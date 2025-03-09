@@ -20,7 +20,7 @@
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/yourusername/ii.git
+   git clone https://github.com/cryptrunner49/ii.git
    ```
 
 2. Navigate to the directory:
@@ -90,6 +90,12 @@ Here’s what’s in store for `ii - I Install`:
 - [ ] **Add history to an embedded database and use to undo operations**: Store history in a lightweight database for robust tracking and rollback.
 - [ ] **Add Flatpak support**: Install and setup Flatpak, and manage packages (install, update, remove).
 - [ ] **Add Snap support**: Install and setup Snap, and manage packages (install, update, remove).
+- [ ] **Add AppImage support**: Install and setup AppImages, and manage packages (install, update, remove).
+- [ ] **Add CMake GitHub project support**: Install and setup CMake projects from GitHub, and manage packages (install, update, remove).
+- [ ] **Add Autotools GitHub project support**: Install and setup Autotools projects from GitHub, and manage packages (install, update, remove).
+- [ ] **Add Meson GitHub project support**: Install and setup Meson projects from GitHub, and manage packages (install, update, remove).
+- [ ] **Add Go GitHub project support**: Install and setup Go projects from GitHub, and manage packages (install, update, remove).
+- [ ] **Add Rust GitHub project support**: Install and setup Rust projects from GitHub, and manage packages (install, update, remove).
 
 ---
 
@@ -129,4 +135,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Contact 📬
 
-Got questions? Open an issue or reach out on [X](https://x.com/yourusername)!
+Got questions? Open an issue or reach out on [X](https://x.com/cryptrunner49)!
