@@ -87,6 +87,7 @@ Here’s what’s in store for `ii - I Install`:
   - [ ] openSUSE (`zypper`).
   - [ ] Alpine (`apk`).
 - [ ] **Add multiple progress animations**: Enhance the CLI with dynamic progress indicators.
+- [ ] **Add history to an embedded database and use to undo operations**: Store history in a lightweight database for robust tracking and rollback.
 
 ---
 
@@ -114,7 +115,7 @@ We’d love your help! To contribute:
 4. Push to the branch (`git push origin feature/amazing-idea`).
 5. Open a pull request!
 
-Check the [Roadmap](#roadmap-) for ideas or suggest your own! 🌟
+Check the [Roadmap](#roadmap-🗺️) for ideas or suggest your own! 🌟
 
 ---
 
