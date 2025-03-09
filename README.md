@@ -67,9 +67,12 @@ Here are some example commands to get you started:
 
 Here’s what’s in store for `ii - I Install`:
 
-- [ ] **Basic Support**: Add support for Debian (`apt`), Fedora (`dnf`), and Arch (`pacman`, `yay`, `paru`).
+- [ ] **Basic Support**: Add support for Debian (`apt`), Fedora (`dnf`), and Arch (`pacman`).
   - [ ] Install packages.
   - [ ] Remove packages.
+- [ ] **AUR (Arch User Repository)**:
+  - [ ] Add support for `yay`.
+  - [ ] Add support for `paru`.
 - [ ] **History Feature**:
   - [ ] Fedora: Leverage `dnf history`.
   - [ ] Debian: Use `apt` logs.
@@ -83,6 +86,7 @@ Here’s what’s in store for `ii - I Install`:
 - [ ] **Additional Distros**:
   - [ ] openSUSE (`zypper`).
   - [ ] Alpine (`apk`).
+- [ ] **Add multiple progress animations**: Enhance the CLI with dynamic progress indicators.
 
 ---
 
