@@ -20,7 +20,7 @@
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/cryptrunner49/ii.git
+   git clone https://github.com/yourusername/ii.git
    ```
 
 2. Navigate to the directory:
@@ -49,7 +49,7 @@ Here are some example commands to get you started:
 | `ii install`      | Same as above, explicitly installs a package. |
 | `ii remove vim`   | Removes `vim` from your system.     |
 | `ii history`      | Displays a history of install/uninstall actions. |
-| `ii undo 55`      | Rolls back the action with ID 55 from the history. |
+| `ii undo 10`      | Rolls back the action with ID 10 from the history. |
 
 ---
 
@@ -88,6 +88,8 @@ Here’s what’s in store for `ii - I Install`:
   - [ ] Alpine (`apk`).
 - [ ] **Add multiple progress animations**: Enhance the CLI with dynamic progress indicators.
 - [ ] **Add history to an embedded database and use to undo operations**: Store history in a lightweight database for robust tracking and rollback.
+- [ ] **Add Flatpak support**: Install and setup Flatpak, and manage packages (install, update, remove).
+- [ ] **Add Snap support**: Install and setup Snap, and manage packages (install, update, remove).
 
 ---
 
@@ -127,4 +129,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## Contact 📬
 
-Got questions? Open an issue or reach out on [X](https://x.com/cryptrunner49)!
+Got questions? Open an issue or reach out on [X](https://x.com/yourusername)!
