@@ -1,7 +1,7 @@
 # ii - I Install 🚀
 
 **Universal Linux Package Manager**  
-**ii** is a simple yet powerful command-line tool designed to unify package management across various Linux distributions. Whether you're on Debian, Fedora, Arch, openSUSE, or Alpine, `ii` acts as a universal wrapper around `apt`, `dnf`, `pacman`, `zypper`, and more, with added features like install/uninstall history and rollback functionality. Say goodbye to memorizing distro-specific commands! 🎉
+**ii** is a simple yet powerful command-line tool designed to unify package management across various Linux distributions. Whether you're on Debian, Fedora, Arch, openSUSE, or Alpine, `ii` acts as a universal wrapper around `apt`, `dnf`, `pacman`, `zypper`, and more, with added features like install/uninstall, history and rollback functionality. Say goodbye to memorizing distro-specific commands! 🎉
 
 ---
 
@@ -10,7 +10,7 @@
 - **Cross-Distro Support**: Install and remove packages on *any* Linux distro with a single command.
 - **History Tracking**: Keep a log of all your installs and uninstalls.
 - **Rollback Operations**: Undo any install or uninstall from your history.
-- **Lightweight & Fast**: A minimal shell script wrapper with no bloat.
+- **Lightweight & Fast**: A minimal and efficient Go-based tool with no unnecessary dependencies.
 - **Extensible**: Easily add support for more package managers.
 
 ---
