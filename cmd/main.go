@@ -6,6 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+
 	"github.com/cryptrunner49/argonaut/parser"
 )
 
@@ -23,7 +26,18 @@ func simulateOperation(operation string, packages []string) {
 	if operation == "update" && len(packages) == 0 {
 		fmt.Printf("Updating package lists: ")
 	} else {
-		fmt.Printf("%s %s: ", operation, pkgList)
+		opStr := ""
+		switch operation {
+		case "install":
+			opStr = "Installing"
+		case "remove":
+			opStr = "Removing"
+		case "update":
+			opStr = "Updating"
+		default:
+			opStr = cases.Title(language.Und).String(operation)
+		}
+		fmt.Printf("%s %s: ", opStr, pkgList)
 	}
 	for i := 0; i < 3; i++ {
 		fmt.Print(".")
@@ -91,16 +105,19 @@ func (pm *PackageManager) executeOperation(operation string, packages []string) 
 			return fmt.Errorf("package name(s) required for %s", operation)
 		}
 	}
-	simulateOperation(strings.Title(operation), packages)
+	// Pass the raw operation so simulateOperation can choose the correct wording.
+	simulateOperation(operation, packages)
 	// In a real implementation, this would execute the command via exec.Command
 	cmd := pm.getCommand(operation, packages)
 	fmt.Printf("Simulated command: %s\n", cmd)
 	return nil
 }
 
-func main() {
-	// Initialize the argument parser
-	p := parser.NewParser()
+// run contains the core logic, returning an exit code and error for testing
+func run(args []string) (int, error) {
+	// Initialize the argument parser with stdout for usage output
+	p := parser.NewParser(os.Stdout)
+	p.SetProgramName("ii")
 
 	// Define flags with short and long names as specified
 	var verbose bool
@@ -111,33 +128,35 @@ func main() {
 	p.BoolVar(&showVersion, "v", "version", false, "Show version information")
 	p.BoolVar(&verbose, "", "verbose", false, "Enable verbose output")
 
-	// Parse command-line arguments
-	p.Parse()
-
-	// Check if no arguments were provided (only the program name)
-	if len(os.Args) == 1 {
-		fmt.Println("No arguments provided.")
-		p.Usage()
-		os.Exit(0)
+	// Parse command-line arguments (skip the program name)
+	err := p.Parse(args[1:])
+	if err != nil {
+		if err == parser.ErrHelpRequested {
+			// Usage is already printed by Parse when --help or -h is provided
+			return 0, nil
+		}
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1, err
 	}
 
-	// Handle help flag (-h or --help)
-	if showHelp {
+	// Check if no arguments were provided (only the program name)
+	if len(args) == 1 {
+		fmt.Println("No arguments provided.")
 		p.Usage()
-		os.Exit(0)
+		return 0, nil
 	}
 
 	// Handle version flag (-v or --version)
 	if showVersion {
 		fmt.Printf("ii version %s\n", Version)
-		os.Exit(0)
+		return 0, nil
 	}
 
 	// Detect the distribution
 	pm := &PackageManager{distro: detectDistro()}
 
 	// Get positional arguments (bare commands and packages)
-	args := p.Args()
+	posArgs := p.Args()
 
 	// Valid operations
 	validOps := map[string]bool{
@@ -150,15 +169,15 @@ func main() {
 	var operation string
 	var packages []string
 
-	if len(args) > 0 {
+	if len(posArgs) > 0 {
 		// Check if the first argument is a valid operation
-		if validOps[args[0]] {
-			operation = args[0]
-			packages = args[1:] // Remaining args are packages
+		if validOps[posArgs[0]] {
+			operation = posArgs[0]
+			packages = posArgs[1:] // Remaining args are packages
 		} else {
 			// Default to install if no valid operation is found
 			operation = "install"
-			packages = args // All args are packages
+			packages = posArgs // All args are packages
 		}
 	}
 
@@ -172,13 +191,24 @@ func main() {
 	if operation == "" {
 		fmt.Println("Error: No operation or packages specified.")
 		p.Usage()
-		os.Exit(1)
+		return 1, fmt.Errorf("no operation or packages specified")
 	}
 
-	err := pm.executeOperation(operation, packages)
+	err = pm.executeOperation(operation, packages)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		p.Usage()
-		os.Exit(1)
+		return 1, err
 	}
+
+	return 0, nil
+}
+
+func main() {
+	// Pass os.Args directly to run
+	exitCode, err := run(os.Args)
+	if err != nil {
+		os.Exit(exitCode)
+	}
+	os.Exit(exitCode)
 }
