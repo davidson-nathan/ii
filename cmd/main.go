@@ -5,9 +5,9 @@ import (
 	"os"
 
 	"github.com/cryptrunner49/argonaut/parser"
-	"github.com/cryptrunner49/ii/pkg"
-	"github.com/cryptrunner49/ii/tui"
-	"github.com/cryptrunner49/ii/utils"
+	"github.com/cryptrunner49/ii/internal/pkg"
+	"github.com/cryptrunner49/ii/internal/tui"
+	"github.com/cryptrunner49/ii/internal/utils"
 )
 
 // Version defines the current version of the tool
