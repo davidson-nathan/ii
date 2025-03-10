@@ -33,6 +33,10 @@ func (pm *PackageManager) getCommand(operation string, packages []string) (strin
 		return pm.fedoraCommand(operation, pkgList), nil
 	case "arch":
 		return pm.archCommand(operation, pkgList), nil
+	case "opensuse":
+		return pm.openSuseCommand(operation, pkgList), nil
+	case "alpine":
+		return pm.alpineCommand(operation, pkgList), nil
 	default:
 		return "", fmt.Errorf("unsupported distribution: %s", pm.distro)
 	}
@@ -79,6 +83,36 @@ func (pm *PackageManager) archCommand(operation, pkgList string) string {
 			return "pacman -Syu --noconfirm"
 		}
 		return fmt.Sprintf("pacman -S %s --noconfirm", pkgList)
+	}
+	return ""
+}
+
+func (pm *PackageManager) openSuseCommand(operation, pkgList string) string {
+	switch operation {
+	case "install":
+		return fmt.Sprintf("zypper install %s", pkgList)
+	case "remove":
+		return fmt.Sprintf("zypper remove %s", pkgList)
+	case "update":
+		if pkgList == "" {
+			return "zypper update"
+		}
+		return fmt.Sprintf("zypper update %s", pkgList)
+	}
+	return ""
+}
+
+func (pm *PackageManager) alpineCommand(operation, pkgList string) string {
+	switch operation {
+	case "install":
+		return fmt.Sprintf("apk add %s", pkgList)
+	case "remove":
+		return fmt.Sprintf("apk del %s", pkgList)
+	case "update":
+		if pkgList == "" {
+			return "apk update"
+		}
+		return fmt.Sprintf("apk add %s", pkgList)
 	}
 	return ""
 }
