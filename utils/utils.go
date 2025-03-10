@@ -1,7 +1,9 @@
 package utils
 
 import (
+	"bufio"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -40,8 +42,26 @@ func formatOperationMessage(operation, pkgList string) string {
 	return fmt.Sprintf("%s %s: ", opStr, pkgList)
 }
 
-// DetectDistro simulates detecting the Linux distribution
+// DetectDistro detects the Linux distribution by reading /etc/os-release
 func DetectDistro() string {
-	// In a real implementation, this would check /etc/os-release or similar
-	return "debian" // Can be "fedora", "arch", "opensuse", "alpine", etc.
+	file, err := os.Open("/etc/os-release")
+	if err != nil {
+		return "unknown"
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := scanner.Text()
+		if strings.HasPrefix(line, "ID=") {
+			// Extract the ID value and return it
+			return strings.Trim(strings.TrimPrefix(line, "ID="), "\"")
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return "unknown"
+	}
+
+	return "unknown"
 }
