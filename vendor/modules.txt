@@ -1,3 +1,13 @@
-# github.com/cryptrunner49/argonaut v0.0.0-20250310010251-e2391c073224
+# github.com/cryptrunner49/argonaut v0.0.0-20250310043412-9c7c26842b23
 ## explicit; go 1.23.7
 github.com/cryptrunner49/argonaut/parser
+# golang.org/x/text v0.23.0
+## explicit; go 1.23.0
+golang.org/x/text/cases
+golang.org/x/text/internal
+golang.org/x/text/internal/language
+golang.org/x/text/internal/language/compact
+golang.org/x/text/internal/tag
+golang.org/x/text/language
+golang.org/x/text/transform
+golang.org/x/text/unicode/norm
