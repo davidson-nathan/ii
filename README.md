@@ -67,6 +67,7 @@ Here are some example commands to get you started:
 
 Here’s what’s in store for `ii - I Install`:
 
+- [ ] Change to Bash or C++ or Rust (Migrate the project to one of the three)
 - [ ] **Basic Support**: Add support for Debian (`apt`), Fedora (`dnf`), and Arch (`pacman`).
   - [ ] Install packages.
   - [ ] Remove packages.
