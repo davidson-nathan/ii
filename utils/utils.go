@@ -10,13 +10,13 @@ import (
 )
 
 // SimulateOperation simulates a package operation with a loading animation
-func SimulateOperation(operation string, packages []string) {
+func SimulateOperation(operation string, packages []string, sleep func(time.Duration)) {
 	pkgList := strings.Join(packages, " ")
 	msg := formatOperationMessage(operation, pkgList)
 	fmt.Print(msg)
 	for i := 0; i < 3; i++ {
 		fmt.Print(".")
-		time.Sleep(500 * time.Millisecond) // Simulate work with delay
+		sleep(500 * time.Millisecond)
 	}
 	fmt.Println(" Done!")
 }
