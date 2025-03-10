@@ -9,25 +9,11 @@ import (
 	"golang.org/x/text/language"
 )
 
-// simulateOperation simulates a package operation with a loading animation
+// SimulateOperation simulates a package operation with a loading animation
 func SimulateOperation(operation string, packages []string) {
 	pkgList := strings.Join(packages, " ")
-	if operation == "update" && len(packages) == 0 {
-		fmt.Printf("Updating package lists: ")
-	} else {
-		opStr := ""
-		switch operation {
-		case "install":
-			opStr = "Installing"
-		case "remove":
-			opStr = "Removing"
-		case "update":
-			opStr = "Updating"
-		default:
-			opStr = cases.Title(language.Und).String(operation)
-		}
-		fmt.Printf("%s %s: ", opStr, pkgList)
-	}
+	msg := formatOperationMessage(operation, pkgList)
+	fmt.Print(msg)
 	for i := 0; i < 3; i++ {
 		fmt.Print(".")
 		time.Sleep(500 * time.Millisecond) // Simulate work with delay
@@ -35,7 +21,26 @@ func SimulateOperation(operation string, packages []string) {
 	fmt.Println(" Done!")
 }
 
-// detectDistro simulates detecting the Linux distribution
+// formatOperationMessage formats the operation message based on the operation and packages
+func formatOperationMessage(operation, pkgList string) string {
+	if operation == "update" && pkgList == "" {
+		return "Updating package lists: "
+	}
+	opStr := ""
+	switch operation {
+	case "install":
+		opStr = "Installing"
+	case "remove":
+		opStr = "Removing"
+	case "update":
+		opStr = "Updating"
+	default:
+		opStr = cases.Title(language.Und).String(operation)
+	}
+	return fmt.Sprintf("%s %s: ", opStr, pkgList)
+}
+
+// DetectDistro simulates detecting the Linux distribution
 func DetectDistro() string {
 	// In a real implementation, this would check /etc/os-release or similar
 	return "debian" // Can be "fedora", "arch", "opensuse", "alpine", etc.
