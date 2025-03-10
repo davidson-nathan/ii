@@ -8,6 +8,9 @@ import (
 	"github.com/cryptrunner49/argonaut/parser"
 )
 
+// Version defines the current version of the tool
+const Version = "v0.0.1"
+
 // PackageManager defines the interface for package management operations
 type PackageManager struct {
 	distro string
@@ -89,13 +92,36 @@ func main() {
 	var operation string
 	var packageName string
 	var verbose bool
+	var showHelp bool
+	var showVersion bool
 
 	p.StringVar(&operation, "operation", "", "Operation to perform (install, uninstall, update)")
 	p.StringVar(&packageName, "package", "", "Package name for install/uninstall")
 	p.BoolVar(&verbose, "verbose", false, "Enable verbose output")
+	p.BoolVar(&showHelp, "help", false, "Show help information")
+	p.BoolVar(&showVersion, "version", false, "Show version information")
 
 	// Parse command-line arguments
 	p.Parse()
+
+	// Check if no arguments were provided (only the program name in os.Args)
+	if len(os.Args) == 1 {
+		fmt.Println("No arguments provided.")
+		p.Usage()
+		os.Exit(0)
+	}
+
+	// Handle --help flag
+	if showHelp {
+		p.Usage()
+		os.Exit(0)
+	}
+
+	// Handle --version flag
+	if showVersion {
+		fmt.Printf("ii version %s\n", Version)
+		os.Exit(0)
+	}
 
 	// Detect the distribution
 	pm := &PackageManager{distro: detectDistro()}
