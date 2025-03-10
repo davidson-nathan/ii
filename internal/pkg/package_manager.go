@@ -2,10 +2,10 @@ package pkg
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
-	"time"
-
-	"github.com/cryptrunner49/ii/internal/utils"
+	"syscall"
 )
 
 // PackageManager defines the interface for package management operations
@@ -45,14 +45,16 @@ func (pm *PackageManager) getCommand(operation string, packages []string) (strin
 func (pm *PackageManager) debianCommand(operation, pkgList string) string {
 	switch operation {
 	case "install":
-		return fmt.Sprintf("apt install %s -y", pkgList)
+		return fmt.Sprintf("apt-get install %s -y", pkgList)
 	case "remove":
-		return fmt.Sprintf("apt remove %s -y", pkgList)
+		return fmt.Sprintf("apt-get remove %s -y", pkgList)
 	case "update":
 		if pkgList == "" {
-			return "apt update"
+			return "apt-get update"
 		}
-		return fmt.Sprintf("apt install %s -y", pkgList)
+		return fmt.Sprintf("apt-get install %s -y", pkgList)
+	case "purge":
+		return fmt.Sprintf("apt-get purge %s -y", pkgList)
 	}
 	return ""
 }
@@ -68,6 +70,8 @@ func (pm *PackageManager) fedoraCommand(operation, pkgList string) string {
 			return "dnf check-update"
 		}
 		return fmt.Sprintf("dnf install %s -y", pkgList)
+	case "purge":
+		return fmt.Sprintf("dnf remove %s -y", pkgList)
 	}
 	return ""
 }
@@ -83,6 +87,8 @@ func (pm *PackageManager) archCommand(operation, pkgList string) string {
 			return "pacman -Syu --noconfirm"
 		}
 		return fmt.Sprintf("pacman -S %s --noconfirm", pkgList)
+	case "purge":
+		return fmt.Sprintf("pacman -Rns %s --noconfirm", pkgList)
 	}
 	return ""
 }
@@ -98,6 +104,8 @@ func (pm *PackageManager) openSuseCommand(operation, pkgList string) string {
 			return "zypper update"
 		}
 		return fmt.Sprintf("zypper update %s", pkgList)
+	case "purge":
+		return fmt.Sprintf("zypper remove --clean-deps %s", pkgList)
 	}
 	return ""
 }
@@ -113,8 +121,40 @@ func (pm *PackageManager) alpineCommand(operation, pkgList string) string {
 			return "apk update"
 		}
 		return fmt.Sprintf("apk add %s", pkgList)
+	case "purge":
+		return fmt.Sprintf("apk del --purge %s", pkgList)
 	}
 	return ""
+}
+
+func executeCommand(cmd string) error {
+	cmdParts := strings.Fields(cmd)
+	if len(cmdParts) == 0 {
+		return fmt.Errorf("empty command")
+	}
+
+	execCmd := exec.Command(cmdParts[0], cmdParts[1:]...)
+
+	// Attach command output directly to terminal
+	execCmd.Stdout = os.Stdout
+	execCmd.Stderr = os.Stderr
+
+	// Use syscall to optimize execution speed
+	execCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	// Start the command
+	if err := execCmd.Start(); err != nil {
+		return fmt.Errorf("command start failed: %s", err)
+	}
+
+	// Wait for it to finish
+	err := execCmd.Wait()
+	if err != nil {
+		return fmt.Errorf("command execution failed: %s", err)
+	}
+
+	fmt.Printf("Command executed successfully: %s\n", cmd)
+	return nil
 }
 
 // ExecuteOperation simulates executing the package management operation
@@ -128,7 +168,9 @@ func (pm *PackageManager) ExecuteOperation(operation string, packages []string) 
 	if err != nil {
 		return err
 	}
-	utils.SimulateOperation(operation, packages, time.Sleep)
-	fmt.Printf("Simulated command: %s\n", cmd)
+	// Print the command that will be executed
+	fmt.Printf("Running command: %s\n", cmd)
+
+	executeCommand(cmd)
 	return nil
 }
