@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cryptrunner49/ii/utils"
+	"github.com/cryptrunner49/ii/internal/utils"
 )
 
 // PackageManager defines the interface for package management operations
