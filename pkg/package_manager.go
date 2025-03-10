@@ -3,6 +3,7 @@ package pkg
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/cryptrunner49/ii/utils"
 )
@@ -93,7 +94,7 @@ func (pm *PackageManager) ExecuteOperation(operation string, packages []string) 
 	if err != nil {
 		return err
 	}
-	utils.SimulateOperation(operation, packages)
+	utils.SimulateOperation(operation, packages, time.Sleep)
 	fmt.Printf("Simulated command: %s\n", cmd)
 	return nil
 }
