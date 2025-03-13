@@ -1,4 +1,4 @@
-# ii - I Install 🚀
+# 📦 ii - I Install 🚀
 
 **Universal Linux Package Manager**  
 **ii** is a simple yet powerful command-line tool designed to unify package management across various Linux distributions. Whether you're on Debian, Fedora, Arch, openSUSE, or Alpine, `ii` acts as a universal wrapper around `apt`, `dnf`, `pacman`, `zypper`, and more, with added features like install/uninstall, history and rollback functionality. Say goodbye to memorizing distro-specific commands! 🎉
