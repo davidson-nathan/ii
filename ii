@@ -4,7 +4,7 @@
 # shellcheck disable=SC1091
 
 HISTORY_FILE="$HOME/.ii_history"
-II_VERSION="0.0.1"
+II_VERSION="0.0.2"
 
 # Detect distro from /etc/os-release
 detect_distro() {
@@ -19,6 +19,7 @@ detect_distro() {
 
 # Set the right package manager based on distro
 set_package_manager() {
+    echo "Detected distribution: $DISTRO_ID"
     case "$DISTRO_ID" in
         debian|ubuntu|linuxmint|pop)
             PM="apt"
@@ -40,6 +41,22 @@ set_package_manager() {
             exit 1
             ;;
     esac
+    echo "Using package manager: $PM"
+}
+
+# Prompt for confirmation
+confirm_action() {
+    local prompt="$1"
+    read -r -p "$prompt [y/N]: " response
+    case "$response" in
+        [yY][eE][sS]|[yY])
+            return 0
+            ;;
+        *)
+            echo "Action cancelled."
+            return 1
+            ;;
+    esac
 }
 
 # Execute and log command
@@ -56,49 +73,131 @@ log_action() {
 # Install package
 install_package() {
     local pkg="$1"
+    echo "Preparing to install package: $pkg"
     case "$PM" in
-        apt) sudo apt install -y "$pkg" ;;
-        dnf) sudo dnf install -y "$pkg" ;;
-        pacman) sudo pacman -S --noconfirm "$pkg" ;;
-        zypper) sudo zypper install -y "$pkg" ;;
-        apk) sudo apk add "$pkg" ;;
+        apt)
+            echo "Command: sudo apt install -y $pkg"
+            confirm_action "Install $pkg using apt?" && sudo apt install -y "$pkg"
+            ;;
+        dnf)
+            echo "Command: sudo dnf install -y $pkg"
+            confirm_action "Install $pkg using dnf?" && sudo dnf install -y "$pkg"
+            ;;
+        pacman)
+            echo "Command: sudo pacman -S --noconfirm $pkg"
+            confirm_action "Install $pkg using pacman?" && sudo pacman -S --noconfirm "$pkg"
+            ;;
+        zypper)
+            echo "Command: sudo zypper install -y $pkg"
+            confirm_action "Install $pkg using zypper?" && sudo zypper install -y "$pkg"
+            ;;
+        apk)
+            echo "Command: sudo apk add $pkg"
+            confirm_action "Install $pkg using apk?" && sudo apk add "$pkg"
+            ;;
     esac
-    log_action "install" "$pkg"
+    if [ $? -eq 0 ]; then
+        log_action "install" "$pkg"
+    else
+        echo "Failed to install $pkg" >&2
+        exit 1
+    fi
 }
 
 # Remove package
 remove_package() {
     local pkg="$1"
+    echo "Preparing to remove package: $pkg"
     case "$PM" in
-        apt) sudo apt remove -y "$pkg" ;;
-        dnf) sudo dnf remove -y "$pkg" ;;
-        pacman) sudo pacman -R --noconfirm "$pkg" ;;
-        zypper) sudo zypper remove -y "$pkg" ;;
-        apk) sudo apk del "$pkg" ;;
+        apt)
+            echo "Command: sudo apt remove -y $pkg"
+            confirm_action "Remove $pkg using apt?" && sudo apt remove -y "$pkg"
+            ;;
+        dnf)
+            echo "Command: sudo dnf remove -y $pkg"
+            confirm_action "Remove $pkg using dnf?" && sudo dnf remove -y "$pkg"
+            ;;
+        pacman)
+            echo "Command: sudo pacman -R --noconfirm $pkg"
+            confirm_action "Remove $pkg using pacman?" && sudo pacman -R --noconfirm "$pkg"
+            ;;
+        zypper)
+            echo "Command: sudo zypper remove -y $pkg"
+            confirm_action "Remove $pkg using zypper?" && sudo zypper remove -y "$pkg"
+            ;;
+        apk)
+            echo "Command: sudo apk del $pkg"
+            confirm_action "Remove $pkg using apk?" && sudo apk del "$pkg"
+            ;;
     esac
-    log_action "remove" "$pkg"
+    if [ $? -eq 0 ]; then
+        log_action "remove" "$pkg"
+    else
+        echo "Failed to remove $pkg" >&2
+        exit 1
+    fi
 }
 
 # Update packages
 update_packages() {
+    echo "Preparing to update all packages"
     case "$PM" in
-        apt) sudo apt update && sudo apt upgrade -y ;;
-        dnf) sudo dnf upgrade --refresh -y ;;
-        pacman) sudo pacman -Syu --noconfirm ;;
-        zypper) sudo zypper refresh && sudo zypper update -y ;;
-        apk) sudo apk update && sudo apk upgrade ;;
+        apt)
+            echo "Commands: sudo apt update && sudo apt upgrade -y"
+            confirm_action "Update packages using apt?" && sudo apt update && sudo apt upgrade -y
+            ;;
+        dnf)
+            echo "Command: sudo dnf upgrade --refresh -y"
+            confirm_action "Update packages using dnf?" && sudo dnf upgrade --refresh -y
+            ;;
+        pacman)
+            echo "Command: sudo pacman -Syu --noconfirm"
+            confirm_action "Update packages using pacman?" && sudo pacman -Syu --noconfirm
+            ;;
+        zypper)
+            echo "Commands: sudo zypper refresh && sudo zypper update -y"
+            confirm_action "Update packages using zypper?" && sudo zypper refresh && sudo zypper update -y
+            ;;
+        apk)
+            echo "Commands: sudo apk update && sudo apk upgrade"
+            confirm_action "Update packages using apk?" && sudo apk update && sudo apk upgrade
+            ;;
     esac
+    if [ $? -ne 0 ]; then
+        echo "Failed to update packages" >&2
+        exit 1
+    fi
 }
 
 # Refresh cache
 refresh_cache() {
+    echo "Preparing to refresh package manager cache"
     case "$PM" in
-        apt) sudo apt update ;;
-        dnf) sudo dnf check-update ;;
-        pacman) sudo pacman -Sy ;;
-        zypper) sudo zypper refresh ;;
-        apk) sudo apk update ;;
+        apt)
+            echo "Command: sudo apt update"
+            confirm_action "Refresh cache using apt?" && sudo apt update
+            ;;
+        dnf)
+            echo "Command: sudo dnf check-update"
+            confirm_action "Refresh cache using dnf?" && sudo dnf check-update
+            ;;
+        pacman)
+            echo "Command: sudo pacman -Sy"
+            confirm_action "Refresh cache using pacman?" && sudo pacman -Sy
+            ;;
+        zypper)
+            echo "Command: sudo zypper refresh"
+            confirm_action "Refresh cache using zypper?" && sudo zypper refresh
+            ;;
+        apk)
+            echo "Command: sudo apk update"
+            confirm_action "Refresh cache using apk?" && sudo apk update
+            ;;
     esac
+    if [ $? -ne 0 ]; then
+        echo "Failed to refresh cache" >&2
+        exit 1
+    fi
 }
 
 # Help menu
@@ -113,7 +212,6 @@ Usage:
   ii refresh               Refresh package manager cache
   ii u                     Shortcut for update
   ii ri <package>          Refresh and install a package
-  ii rollback              Rollback last operation
   ii help                  Show this help message
   ii version               Show script version and detected distro
 EOF
@@ -121,7 +219,6 @@ EOF
 
 # Version flag
 show_version() {
-    # Ensure distro is detected before showing
     detect_distro
     echo "ii - Universal Linux Package Manager (v$II_VERSION) on distro: $DISTRO_ID"
 }
@@ -154,10 +251,6 @@ main() {
             ;;
         refresh)
             refresh_cache
-            ;;
-        ru)
-            refresh_cache
-            update_packages
             ;;
         ri)
             if [ -z "$pkg" ]; then
