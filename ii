@@ -3,7 +3,7 @@
 # ii - Universal Linux Package Manager (distro-detect version)
 # shellcheck disable=SC1091
 
-HISTORY_FILE="$HOME/.ii_history"
+HISTORY_FILE="$HOME/.ii_history.db"
 II_VERSION="0.0.2"
 
 # Detect distro from /etc/os-release
@@ -44,6 +44,79 @@ set_package_manager() {
     echo "Using package manager: $PM"
 }
 
+# Initialize the SQLite database
+init_db() {
+    if ! command -v sqlite3 &> /dev/null; then
+        echo "sqlite3 is not installed. Please install it." >&2
+        exit 1
+    fi
+    sqlite3 "$HISTORY_FILE" <<EOF
+CREATE TABLE IF NOT EXISTS operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    package TEXT NOT NULL,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+EOF
+}
+
+# Log operation to the database and print confirmation
+log_operation() {
+    local action="$1"
+    local package="$2"
+    local package_escaped=${package//\'/\'\'}
+    output=$(sqlite3 "$HISTORY_FILE" <<EOF
+INSERT INTO operations (action, package) VALUES ('$action', '$package_escaped');
+SELECT id, timestamp FROM operations WHERE id = last_insert_rowid();
+EOF
+)
+    if [ -z "$output" ]; then
+        echo "Failed to log operation" >&2
+        exit 1
+    fi
+    IFS='|' read -r id timestamp <<< "$output"
+    echo "[$id] $action $package at $timestamp"
+}
+
+# List history of operations
+list_history() {
+    echo "Operation History:"
+    sqlite3 -header -column "$HISTORY_FILE" "SELECT id, action, package, timestamp FROM operations ORDER BY id DESC;"
+}
+
+# Undo a specific operation
+undo_operation() {
+    local id="$1"
+    if [ -z "$id" ]; then
+        echo "Please specify the ID of the operation to undo."
+        exit 1
+    fi
+    if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+        echo "Invalid ID: $id. Must be an integer."
+        exit 1
+    fi
+    operation=$(sqlite3 "$HISTORY_FILE" "SELECT action, package FROM operations WHERE id = $id;")
+    if [ -z "$operation" ]; then
+        echo "Operation with ID $id not found."
+        exit 1
+    fi
+    IFS='|' read -r action package <<< "$operation"
+    case "$action" in
+        install)
+            echo "Undoing install of $package by removing it."
+            remove_package "$package"
+            ;;
+        remove)
+            echo "Undoing remove of $package by installing it."
+            install_package "$package"
+            ;;
+        *)
+            echo "Unknown action: $action"
+            exit 1
+            ;;
+    esac
+}
+
 # Prompt for confirmation
 confirm_action() {
     local prompt="$1"
@@ -57,17 +130,6 @@ confirm_action() {
             return 1
             ;;
     esac
-}
-
-# Execute and log command
-log_action() {
-    local action="$1"
-    local package="$2"
-    local id
-    id=$(date +%s)
-
-    echo "$id $action $package" >> "$HISTORY_FILE"
-    echo "[$id] $action $package"
 }
 
 # Install package
@@ -97,7 +159,7 @@ install_package() {
             ;;
     esac
     if [ $? -eq 0 ]; then
-        log_action "install" "$pkg"
+        log_operation "install" "$pkg"
     else
         echo "Failed to install $pkg" >&2
         exit 1
@@ -131,7 +193,7 @@ remove_package() {
             ;;
     esac
     if [ $? -eq 0 ]; then
-        log_action "remove" "$pkg"
+        log_operation "remove" "$pkg"
     else
         echo "Failed to remove $pkg" >&2
         exit 1
@@ -200,7 +262,7 @@ refresh_cache() {
     fi
 }
 
-# Help menu
+# Help ԱHelp menu
 usage() {
     cat <<EOF
 Universal Linux Package Manager (ii)
@@ -212,6 +274,8 @@ Usage:
   ii refresh               Refresh package manager cache
   ii u                     Shortcut for update
   ii ri <package>          Refresh and install a package
+  ii history               List history of operations
+  ii undo <ID>             Undo the operation with the specified ID
   ii help                  Show this help message
   ii version               Show script version and detected distro
 EOF
@@ -227,24 +291,24 @@ show_version() {
 main() {
     detect_distro
     set_package_manager
+    init_db  # Initialize the database
 
     cmd="$1"
-    pkg="$2"
-
+    shift
     case "$cmd" in
         install|"")
-            if [ -z "$pkg" ]; then
+            if [ -z "$1" ]; then
                 echo "Please specify a package to install."
                 exit 1
             fi
-            install_package "$pkg"
+            install_package "$1"
             ;;
         remove)
-            if [ -z "$pkg" ]; then
+            if [ -z "$1" ]; then
                 echo "Please specify a package to remove."
                 exit 1
             fi
-            remove_package "$pkg"
+            remove_package "$1"
             ;;
         update|u)
             update_packages
@@ -253,12 +317,18 @@ main() {
             refresh_cache
             ;;
         ri)
-            if [ -z "$pkg" ]; then
+            if [ -z "$1" ]; then
                 echo "Please specify a package to install after refresh."
                 exit 1
             fi
             refresh_cache
-            install_package "$pkg"
+            install_package "$1"
+            ;;
+        history)
+            list_history
+            ;;
+        undo)
+            undo_operation "$1"
             ;;
         version)
             show_version
