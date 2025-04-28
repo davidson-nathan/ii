@@ -1,0 +1,363 @@
+#!/bin/bash
+
+# ii - Universal Linux Package Manager (distro-detect version)
+# shellcheck disable=SC1091
+
+HISTORY_FILE="$HOME/.ii_history.db"
+II_VERSION="0.0.4"
+
+# Detect distro from /etc/os-release
+detect_distro() {
+    if [ -f /etc/os-release ]; then
+        . /etc/os-release
+        DISTRO_ID=${ID,,}   # lowercase
+    else
+        echo "Cannot detect Linux distribution!" >&2
+        exit 1
+    fi
+}
+
+# Set the right package manager based on distro
+set_package_manager() {
+    echo "Detected distribution: $DISTRO_ID"
+    case "$DISTRO_ID" in
+        debian|ubuntu|linuxmint|pop)
+            PM="apt"
+            ;;
+        fedora|rhel|centos|rocky|alma)
+            PM="dnf"
+            ;;
+        arch|manjaro|endeavouros)
+            PM="pacman"
+            ;;
+        opensuse*|suse|sled|sles)
+            PM="zypper"
+            ;;
+        alpine)
+            PM="apk"
+            ;;
+        *)
+            echo "Unsupported Linux distribution: $DISTRO_ID" >&2
+            exit 1
+            ;;
+    esac
+    echo "Using package manager: $PM"
+}
+
+# Initialize the SQLite database
+init_db() {
+    if ! command -v sqlite3 &> /dev/null; then
+        echo "sqlite3 is not installed. Please install it." >&2
+        exit 1
+    fi
+    sqlite3 "$HISTORY_FILE" <<EOF
+CREATE TABLE IF NOT EXISTS operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    action TEXT NOT NULL,
+    package TEXT NOT NULL,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+EOF
+}
+
+# Log operation to the database and print confirmation
+log_operation() {
+    local action="$1"
+    local package="$2"
+    local package_escaped=${package//\'/\'\'}
+    output=$(sqlite3 "$HISTORY_FILE" <<EOF
+INSERT INTO operations (action, package) VALUES ('$action', '$package_escaped');
+SELECT id, timestamp FROM operations WHERE id = last_insert_rowid();
+EOF
+)
+    if [ -z "$output" ]; then
+        echo "Failed to log operation" >&2
+        exit 1
+    fi
+    IFS='|' read -r id timestamp <<< "$output"
+    echo "[$id] $action $package at $timestamp"
+}
+
+# List history of operations
+list_history() {
+    echo "Operation History:"
+    sqlite3 -header -column "$HISTORY_FILE" "SELECT id, action, package, timestamp FROM operations ORDER BY id DESC;"
+}
+
+# Undo a specific operation
+undo_operation() {
+    local id="$1"
+    if [ -z "$id" ]; then
+        echo "Please specify the ID of the operation to undo."
+        exit 1
+    fi
+    if ! [[ "$id" =~ ^[0-9]+$ ]]; then
+        echo "Invalid ID: $id. Must be an integer."
+        exit 1
+    fi
+    operation=$(sqlite3 "$HISTORY_FILE" "SELECT action, package FROM operations WHERE id = $id;")
+    if [ -z "$operation" ]; then
+        echo "Operation with ID $id not found."
+        exit 1
+    fi
+    IFS='|' read -r action package <<< "$operation"
+    case "$action" in
+        install)
+            echo "Undoing install of $package by removing it."
+            remove_package "$package"
+            ;;
+        remove)
+            echo "Undoing remove of $package by installing it."
+            install_package "$package"
+            ;;
+        *)
+            echo "Unknown action: $action"
+            exit 1
+            ;;
+    esac
+}
+
+# Prompt for confirmation
+confirm_action() {
+    local prompt="$1"
+    read -r -p "$prompt [y/N]: " response
+    case "$response" in
+        [yY][eE][sS]|[yY])
+            return 0
+            ;;
+        *)
+            echo "Action cancelled."
+            return 1
+            ;;
+    esac
+}
+
+# Install packages
+install_package() {
+    local packages="$*"
+    echo "Installing packages: $packages"
+    case "$PM" in
+        apt)
+            echo "Command: sudo apt install -y $packages"
+            confirm_action "Install $packages using apt?" && sudo apt install -y $packages
+            ;;
+        dnf)
+            echo "Command: sudo dnf install -y $packages"
+            confirm_action "Install $packages using dnf?" && sudo dnf install -y $packages
+            ;;
+        pacman)
+            echo "Command: sudo pacman -S --noconfirm $packages"
+            confirm_action "Install $packages using pacman?" && sudo pacman -S --noconfirm $packages
+            ;;
+        zypper)
+            echo "Command: sudo zypper install -y $packages"
+            confirm_action "Install $packages using zypper?" && sudo zypper install -y $packages
+            ;;
+        apk)
+            echo "Command: sudo apk add $packages"
+            confirm_action "Install $packages using apk?" && sudo apk add $packages
+            ;;
+    esac
+    if [ $? -eq 0 ]; then
+        echo "Successfully installed packages: $packages"
+        for pkg in $packages; do
+            log_operation "install" "$pkg"
+        done
+    else
+        echo "Failed to install packages: $packages" >&2
+        exit 1
+    fi
+}
+
+# Remove packages
+remove_package() {
+    local packages="$*"
+    echo "Removing packages: $packages"
+    case "$PM" in
+        apt)
+            echo "Command: sudo apt remove -y $packages"
+            confirm_action "Remove $packages using apt?" && sudo apt remove -y $packages
+            ;;
+        dnf)
+            echo "Command: sudo dnf remove -y $packages"
+            confirm_action "Remove $packages using dnf?" && sudo dnf remove -y $packages
+            ;;
+        pacman)
+            echo "Command: sudo pacman -R --noconfirm $packages"
+            confirm_action "Remove $packages using pacman?" && sudo pacman -R --noconfirm $packages
+            ;;
+        zypper)
+            echo "Command: sudo zypper remove -y $packages"
+            confirm_action "Remove $packages using zypper?" && sudo zypper remove -y $packages
+            ;;
+        apk)
+            echo "Command: sudo apk del $packages"
+            confirm_action "Remove $packages using apk?" && sudo apk del $packages
+            ;;
+    esac
+    if [ $? -eq 0 ]; then
+        echo "Successfully removed packages: $packages"
+        for pkg in $packages; do
+            log_operation "remove" "$pkg"
+        done
+    else
+        echo "Failed to remove packages: $packages" >&2
+        exit 1
+    fi
+}
+
+# Update packages
+update_packages() {
+    echo "Updating all packages"
+    case "$PM" in
+        apt)
+            echo "Commands: sudo apt update && sudo apt upgrade -y"
+            confirm_action "Update packages using apt?" && sudo apt update && sudo apt upgrade -y
+            ;;
+        dnf)
+            echo "Command: sudo dnf upgrade --refresh -y"
+            confirm_action "Update packages using dnf?" && sudo dnf upgrade --refresh -y
+            ;;
+        pacman)
+            echo "Command: sudo pacman -Syu --noconfirm"
+            confirm_action "Update packages using pacman?" && sudo pacman -Syu --noconfirm
+            ;;
+        zypper)
+            echo "Commands: sudo zypper refresh && sudo zypper update -y"
+            confirm_action "Update packages using zypper?" && sudo zypper refresh && sudo zypper update -y
+            ;;
+        apk)
+            echo "Commands: sudo apk update && sudo apk upgrade"
+            confirm_action "Update packages using apk?" && sudo apk update && sudo apk upgrade
+            ;;
+    esac
+    if [ $? -eq 0 ]; then
+        echo "Successfully updated packages"
+    else
+        echo "Failed to update packages" >&2
+        exit 1
+    fi
+}
+
+# Refresh cache
+refresh_cache() {
+    echo "Refreshing package manager cache"
+    case "$PM" in
+        apt)
+            echo "Command: sudo apt update"
+            confirm_action "Refresh cache using apt?" && sudo apt update
+            ;;
+        dnf)
+            echo "Command: sudo dnf check-update"
+            confirm_action "Refresh cache using dnf?" && sudo dnf check-update
+            ;;
+        pacman)
+            echo "Command: sudo pacman -Sy"
+            confirm_action "Refresh cache using pacman?" && sudo pacman -Sy
+            ;;
+        zypper)
+            echo "Command: sudo zypper refresh"
+            confirm_action "Refresh cache using zypper?" && sudo zypper refresh
+            ;;
+        apk)
+            echo "Command: sudo apk update"
+            confirm_action "Refresh cache using apk?" && sudo apk update
+            ;;
+    esac
+    if [ $? -eq 0 ]; then
+        echo "Successfully refreshed cache"
+    else
+        echo "Failed to refresh cache" >&2
+        exit 1
+    fi
+}
+
+# Help menu
+usage() {
+    cat <<EOF
+Universal Linux Package Manager (ii)
+
+Usage:
+  ii [install] <package>...   Install one or more packages
+  ii remove <package>...      Remove one or more packages
+  ii update                   Update all packages
+  ii refresh                  Refresh package manager cache
+  ii u                        Shortcut for update
+  ii ri <package>...          Refresh and install one or more packages
+  ii history                  List history of operations
+  ii undo <ID>                Undo the operation with the specified ID
+  ii help                     Show this help message
+  ii version                  Show script version and detected distro
+EOF
+}
+
+# Version flag
+show_version() {
+    detect_distro
+    echo "ii - Universal Linux Package Manager (v$II_VERSION) on distro: $DISTRO_ID"
+}
+
+# Main
+main() {
+    detect_distro
+    set_package_manager
+    init_db  # Initialize the database
+
+    if [ $# -eq 0 ]; then
+        usage
+        exit 0
+    fi
+
+    cmd="$1"
+    shift
+    case "$cmd" in
+        install)
+            if [ $# -eq 0 ]; then
+                echo "Please specify at least one package to install."
+                exit 1
+            fi
+            install_package "$@"
+            ;;
+        remove)
+            if [ $# -eq 0 ]; then
+                echo "Please specify at least one package to remove."
+                exit 1
+            fi
+            remove_package "$@"
+            ;;
+        update|u)
+            update_packages
+            ;;
+        refresh)
+            refresh_cache
+            ;;
+        ri)
+            if [ $# -eq 0 ]; then
+                echo "Please specify at least one package to install after refresh."
+                exit 1
+            fi
+            refresh_cache
+            install_package "$@"
+            ;;
+        history)
+            list_history
+            ;;
+        undo)
+            undo_operation "$1"
+            ;;
+        version)
+            show_version
+            exit 0
+            ;;
+        help)
+            usage
+            exit 0
+            ;;
+        *)
+            # Default to install if the first argument is not a recognized command
+            install_package "$cmd" "$@"
+            ;;
+    esac
+}
+
+main "$@"
