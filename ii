@@ -1,0 +1,184 @@
+#!/bin/bash
+
+# ii - Universal Linux Package Manager (distro-detect version)
+# shellcheck disable=SC1091
+
+HISTORY_FILE="$HOME/.ii_history"
+II_VERSION="0.0.1"
+
+# Detect distro from /etc/os-release
+detect_distro() {
+    if [ -f /etc/os-release ]; then
+        . /etc/os-release
+        DISTRO_ID=${ID,,}   # lowercase
+    else
+        echo "Cannot detect Linux distribution!" >&2
+        exit 1
+    fi
+}
+
+# Set the right package manager based on distro
+set_package_manager() {
+    case "$DISTRO_ID" in
+        debian|ubuntu|linuxmint|pop)
+            PM="apt"
+            ;;
+        fedora|rhel|centos|rocky|alma)
+            PM="dnf"
+            ;;
+        arch|manjaro|endeavouros)
+            PM="pacman"
+            ;;
+        opensuse*|suse|sled|sles)
+            PM="zypper"
+            ;;
+        alpine)
+            PM="apk"
+            ;;
+        *)
+            echo "Unsupported Linux distribution: $DISTRO_ID" >&2
+            exit 1
+            ;;
+    esac
+}
+
+# Execute and log command
+log_action() {
+    local action="$1"
+    local package="$2"
+    local id
+    id=$(date +%s)
+
+    echo "$id $action $package" >> "$HISTORY_FILE"
+    echo "[$id] $action $package"
+}
+
+# Install package
+install_package() {
+    local pkg="$1"
+    case "$PM" in
+        apt) sudo apt install -y "$pkg" ;;
+        dnf) sudo dnf install -y "$pkg" ;;
+        pacman) sudo pacman -S --noconfirm "$pkg" ;;
+        zypper) sudo zypper install -y "$pkg" ;;
+        apk) sudo apk add "$pkg" ;;
+    esac
+    log_action "install" "$pkg"
+}
+
+# Remove package
+remove_package() {
+    local pkg="$1"
+    case "$PM" in
+        apt) sudo apt remove -y "$pkg" ;;
+        dnf) sudo dnf remove -y "$pkg" ;;
+        pacman) sudo pacman -R --noconfirm "$pkg" ;;
+        zypper) sudo zypper remove -y "$pkg" ;;
+        apk) sudo apk del "$pkg" ;;
+    esac
+    log_action "remove" "$pkg"
+}
+
+# Update packages
+update_packages() {
+    case "$PM" in
+        apt) sudo apt update && sudo apt upgrade -y ;;
+        dnf) sudo dnf upgrade --refresh -y ;;
+        pacman) sudo pacman -Syu --noconfirm ;;
+        zypper) sudo zypper refresh && sudo zypper update -y ;;
+        apk) sudo apk update && sudo apk upgrade ;;
+    esac
+}
+
+# Refresh cache
+refresh_cache() {
+    case "$PM" in
+        apt) sudo apt update ;;
+        dnf) sudo dnf check-update ;;
+        pacman) sudo pacman -Sy ;;
+        zypper) sudo zypper refresh ;;
+        apk) sudo apk update ;;
+    esac
+}
+
+# Help menu
+usage() {
+    cat <<EOF
+Universal Linux Package Manager (ii)
+
+Usage:
+  ii [install] <package>   Install a package
+  ii remove <package>      Remove a package
+  ii update                Update all packages
+  ii refresh               Refresh package manager cache
+  ii u                     Shortcut for update
+  ii ri <package>          Refresh and install a package
+  ii rollback              Rollback last operation
+  ii help                  Show this help message
+  ii version               Show script version and detected distro
+EOF
+}
+
+# Version flag
+show_version() {
+    # Ensure distro is detected before showing
+    detect_distro
+    echo "ii - Universal Linux Package Manager (v$II_VERSION) on distro: $DISTRO_ID"
+}
+
+# Main
+main() {
+    detect_distro
+    set_package_manager
+
+    cmd="$1"
+    pkg="$2"
+
+    case "$cmd" in
+        install|"")
+            if [ -z "$pkg" ]; then
+                echo "Please specify a package to install."
+                exit 1
+            fi
+            install_package "$pkg"
+            ;;
+        remove)
+            if [ -z "$pkg" ]; then
+                echo "Please specify a package to remove."
+                exit 1
+            fi
+            remove_package "$pkg"
+            ;;
+        update|u)
+            update_packages
+            ;;
+        refresh)
+            refresh_cache
+            ;;
+        ru)
+            refresh_cache
+            update_packages
+            ;;
+        ri)
+            if [ -z "$pkg" ]; then
+                echo "Please specify a package to install after refresh."
+                exit 1
+            fi
+            refresh_cache
+            install_package "$pkg"
+            ;;
+        version)
+            show_version
+            exit 0
+            ;;
+        help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage
+            ;;
+    esac
+}
+
+main "$@"
