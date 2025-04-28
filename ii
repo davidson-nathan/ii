@@ -4,7 +4,7 @@
 # shellcheck disable=SC1091
 
 HISTORY_FILE="$HOME/.ii_history.db"
-II_VERSION="0.0.2"
+II_VERSION="0.0.4"
 
 # Detect distro from /etc/os-release
 detect_distro() {
@@ -132,77 +132,83 @@ confirm_action() {
     esac
 }
 
-# Install package
+# Install packages
 install_package() {
-    local pkg="$1"
-    echo "Preparing to install package: $pkg"
+    local packages="$*"
+    echo "Installing packages: $packages"
     case "$PM" in
         apt)
-            echo "Command: sudo apt install -y $pkg"
-            confirm_action "Install $pkg using apt?" && sudo apt install -y "$pkg"
+            echo "Command: sudo apt install -y $packages"
+            confirm_action "Install $packages using apt?" && sudo apt install -y $packages
             ;;
         dnf)
-            echo "Command: sudo dnf install -y $pkg"
-            confirm_action "Install $pkg using dnf?" && sudo dnf install -y "$pkg"
+            echo "Command: sudo dnf install -y $packages"
+            confirm_action "Install $packages using dnf?" && sudo dnf install -y $packages
             ;;
         pacman)
-            echo "Command: sudo pacman -S --noconfirm $pkg"
-            confirm_action "Install $pkg using pacman?" && sudo pacman -S --noconfirm "$pkg"
+            echo "Command: sudo pacman -S --noconfirm $packages"
+            confirm_action "Install $packages using pacman?" && sudo pacman -S --noconfirm $packages
             ;;
         zypper)
-            echo "Command: sudo zypper install -y $pkg"
-            confirm_action "Install $pkg using zypper?" && sudo zypper install -y "$pkg"
+            echo "Command: sudo zypper install -y $packages"
+            confirm_action "Install $packages using zypper?" && sudo zypper install -y $packages
             ;;
         apk)
-            echo "Command: sudo apk add $pkg"
-            confirm_action "Install $pkg using apk?" && sudo apk add "$pkg"
+            echo "Command: sudo apk add $packages"
+            confirm_action "Install $packages using apk?" && sudo apk add $packages
             ;;
     esac
     if [ $? -eq 0 ]; then
-        log_operation "install" "$pkg"
+        echo "Successfully installed packages: $packages"
+        for pkg in $packages; do
+            log_operation "install" "$pkg"
+        done
     else
-        echo "Failed to install $pkg" >&2
+        echo "Failed to install packages: $packages" >&2
         exit 1
     fi
 }
 
-# Remove package
+# Remove packages
 remove_package() {
-    local pkg="$1"
-    echo "Preparing to remove package: $pkg"
+    local packages="$*"
+    echo "Removing packages: $packages"
     case "$PM" in
         apt)
-            echo "Command: sudo apt remove -y $pkg"
-            confirm_action "Remove $pkg using apt?" && sudo apt remove -y "$pkg"
+            echo "Command: sudo apt remove -y $packages"
+            confirm_action "Remove $packages using apt?" && sudo apt remove -y $packages
             ;;
         dnf)
-            echo "Command: sudo dnf remove -y $pkg"
-            confirm_action "Remove $pkg using dnf?" && sudo dnf remove -y "$pkg"
+            echo "Command: sudo dnf remove -y $packages"
+            confirm_action "Remove $packages using dnf?" && sudo dnf remove -y $packages
             ;;
         pacman)
-            echo "Command: sudo pacman -R --noconfirm $pkg"
-            confirm_action "Remove $pkg using pacman?" && sudo pacman -R --noconfirm "$pkg"
+            echo "Command: sudo pacman -R --noconfirm $packages"
+            confirm_action "Remove $packages using pacman?" && sudo pacman -R --noconfirm $packages
             ;;
         zypper)
-            echo "Command: sudo zypper remove -y $pkg"
-            confirm_action "Remove $pkg using zypper?" && sudo zypper remove -y "$pkg"
+            echo "Command: sudo zypper remove -y $packages"
+            confirm_action "Remove $packages using zypper?" && sudo zypper remove -y $packages
             ;;
         apk)
-            echo "Command: sudo apk del $pkg"
-            confirm_action "Remove $pkg using apk?" && sudo apk del "$pkg"
+            echo "Command: sudo apk del $packages"
+            confirm_action "Remove $packages using apk?" && sudo apk del $packages
             ;;
     esac
     if [ $? -eq 0 ]; then
-        log_operation "remove" "$pkg"
+        echo "Successfully removed packages: $packages"
+        for pkg in $packages; do
+            log_operation "remove" "$pkg"
+        done
     else
-        echo "Failed to remove $pkg" >&2
+        echo "Failed to remove packages: $packages" >&2
         exit 1
     fi
 }
 
 # Update packages
 update_packages() {
-    echo "Preparing to update all packages"
+    echo "Updating all packages"
     case "$PM" in
         apt)
             echo "Commands: sudo apt update && sudo apt upgrade -y"
@@ -225,7 +231,9 @@ update_packages() {
             confirm_action "Update packages using apk?" && sudo apk update && sudo apk upgrade
             ;;
     esac
-    if [ $? -ne 0 ]; then
+    if [ $? -eq 0 ]; then
+        echo "Successfully updated packages"
+    else
         echo "Failed to update packages" >&2
         exit 1
     fi
@@ -233,7 +241,7 @@ update_packages() {
 
 # Refresh cache
 refresh_cache() {
-    echo "Preparing to refresh package manager cache"
+    echo "Refreshing package manager cache"
     case "$PM" in
         apt)
             echo "Command: sudo apt update"
@@ -256,28 +264,30 @@ refresh_cache() {
             confirm_action "Refresh cache using apk?" && sudo apk update
             ;;
     esac
-    if [ $? -ne 0 ]; then
+    if [ $? -eq 0 ]; then
+        echo "Successfully refreshed cache"
+    else
         echo "Failed to refresh cache" >&2
         exit 1
     fi
 }
 
-# Help ԱHelp menu
+# Help menu
 usage() {
     cat <<EOF
 Universal Linux Package Manager (ii)
 
 Usage:
-  ii [install] <package>   Install a package
-  ii remove <package>      Remove a package
-  ii update                Update all packages
-  ii refresh               Refresh package manager cache
-  ii u                     Shortcut for update
-  ii ri <package>          Refresh and install a package
-  ii history               List history of operations
-  ii undo <ID>             Undo the operation with the specified ID
-  ii help                  Show this help message
-  ii version               Show script version and detected distro
+  ii [install] <package>...   Install one or more packages
+  ii remove <package>...      Remove one or more packages
+  ii update                   Update all packages
+  ii refresh                  Refresh package manager cache
+  ii u                        Shortcut for update
+  ii ri <package>...          Refresh and install one or more packages
+  ii history                  List history of operations
+  ii undo <ID>                Undo the operation with the specified ID
+  ii help                     Show this help message
+  ii version                  Show script version and detected distro
 EOF
 }
 
@@ -293,22 +303,27 @@ main() {
     set_package_manager
     init_db  # Initialize the database
 
+    if [ $# -eq 0 ]; then
+        usage
+        exit 0
+    fi
+
     cmd="$1"
     shift
     case "$cmd" in
-        install|"")
-            if [ -z "$1" ]; then
-                echo "Please specify a package to install."
+        install)
+            if [ $# -eq 0 ]; then
+                echo "Please specify at least one package to install."
                 exit 1
             fi
-            install_package "$1"
+            install_package "$@"
             ;;
         remove)
-            if [ -z "$1" ]; then
-                echo "Please specify a package to remove."
+            if [ $# -eq 0 ]; then
+                echo "Please specify at least one package to remove."
                 exit 1
             fi
-            remove_package "$1"
+            remove_package "$@"
             ;;
         update|u)
             update_packages
@@ -317,12 +332,12 @@ main() {
             refresh_cache
             ;;
         ri)
-            if [ -z "$1" ]; then
-                echo "Please specify a package to install after refresh."
+            if [ $# -eq 0 ]; then
+                echo "Please specify at least one package to install after refresh."
                 exit 1
             fi
             refresh_cache
-            install_package "$1"
+            install_package "$@"
             ;;
         history)
             list_history
@@ -339,7 +354,8 @@ main() {
             exit 0
             ;;
         *)
-            usage
+            # Default to install if the first argument is not a recognized command
+            install_package "$cmd" "$@"
             ;;
     esac
 }
