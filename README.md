@@ -124,16 +124,8 @@ We’d love your help! To contribute:
 4. Push to the branch (`git push origin feature/amazing-idea`).
 5. Open a pull request!
 
-Check the [Roadmap](#roadmap-🗺️) for ideas or suggest your own! 🌟
-
 ---
 
 ## License 📜
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
----
-
-## Contact 📬
-
-Got questions? Open an issue or reach out on [Twitter](https://twitter.com/cryptrunner49)!
