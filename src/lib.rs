@@ -5,12 +5,14 @@
 
 pub mod builder;
 pub mod cli;
+pub mod commands;
 pub mod config;
 pub mod cross_refresher;
 pub mod cross_updater;
 pub mod distro;
 pub mod download;
 pub mod error;
+pub mod gpg;
 pub mod history;
 pub mod install_mode;
 pub mod loading;

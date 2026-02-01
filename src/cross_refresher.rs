@@ -6,13 +6,13 @@
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::error::Result;
 use crate::history::History;
-use crate::loading::AsyncLoadingAnimator;
 use crate::rate_limiter::RateLimiter;
 use crate::repo::manager::RepoManager;
 use crate::repo::tarball::TarballHandler;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -149,23 +149,11 @@ impl CrossRefresher {
             });
         }
 
-        // Spawn loading animation in background
-        let animation = AsyncLoadingAnimator::from(self.config.loading_animation());
-        let anim_task = tokio::spawn(async move {
-            animation.show("Refreshing metadata from repositories...", 30).await;
-        });
-
         // Perform the actual refresh with timeout
         let refresh_result = timeout(
             TokioDuration::from_secs(30),
             self.refresh_all_internal(history, &repos)
         ).await;
-
-        // Cancel the animation task
-        anim_task.abort();
-
-        // Clear the animation line
-        println!("\r{}", " ".repeat(100));
 
         match refresh_result {
             Ok(Ok(result)) => Ok(result),
@@ -176,17 +164,30 @@ impl CrossRefresher {
         }
     }
 
-    /// Internal refresh logic
+    /// Internal refresh logic with progress updates
     async fn refresh_all_internal(&self, history: &History, repos: &[RepoConfig]) -> Result<RefreshResult> {
+        let total_repos = repos.len();
         let mut result = RefreshResult {
-            total: repos.len(),
+            total: total_repos,
             refreshed: 0,
             cached: 0,
             errors: 0,
             details: Vec::new(),
         };
 
-        for repo in repos {
+        // Get terminal width for progress bar
+        let terminal_width = termion::terminal_size().map(|(w, _)| w as usize).unwrap_or(80);
+        let bar_width = terminal_width.saturating_sub(40); // Leave space for text
+
+        for (index, repo) in repos.iter().enumerate() {
+            // Update progress
+            let progress = ((index + 1) * 100) / total_repos;
+            let filled = (progress * bar_width / 100).min(bar_width);
+            let bar = "█".repeat(filled) + &" ".repeat(bar_width - filled);
+            print!("\rRefreshing metadata from {} repositories... [{}] {}% ({}/{})",
+                   total_repos, bar, progress, index + 1, total_repos);
+            std::io::stdout().flush().ok();
+
             match self.refresh_repo(repo, history).await {
                 Ok(detail) => {
                     if detail.cached {
@@ -208,6 +209,11 @@ impl CrossRefresher {
                 }
             }
         }
+
+        // Show final 100% progress
+        let bar = "█".repeat(bar_width);
+        println!("\rRefreshing metadata from {} repositories... [{}] 100% ({}/{})\n",
+               total_repos, bar, total_repos, total_repos);
 
         Ok(result)
     }
@@ -232,7 +238,7 @@ impl CrossRefresher {
                     error: None,
                 })
             }
-            RepoType::Rpm => {
+            RepoType::Rpm { key_url: _ } => {
                 // Apply rate limiting
                 let _permit = self.rate_limiter.acquire(&repo.url).await;
 
@@ -290,6 +296,26 @@ impl CrossRefresher {
     pub fn version_cache(&self) -> &VersionCache {
         &self.version_cache
     }
+}
+
+/// Synchronous wrapper for CrossRefresher::refresh_all
+pub fn cross_refresher_refresh_all_sync(refresher: &CrossRefresher, history: &History) -> Result<RefreshResult> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            refresher.refresh_all(history).await
+        })
+}
+
+/// Synchronous wrapper for CrossRefresher::refresh_repo
+pub fn cross_refresher_refresh_repo_sync(refresher: &CrossRefresher, repo: &RepoConfig, history: &History) -> Result<RefreshDetail> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            refresher.refresh_repo(repo, history).await
+        })
 }
 
 /// Result of a refresh operation
