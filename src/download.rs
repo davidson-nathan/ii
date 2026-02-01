@@ -260,6 +260,50 @@ impl Downloader {
     }
 }
 
+/// Synchronous wrapper for downloading a single file
+pub fn download_file_sync(url: &str, dest: &Path) -> Result<()> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let mut downloader = Downloader::new();
+            downloader.download(url, dest).await
+        })
+}
+
+/// Synchronous wrapper for downloading a single file with progress
+pub fn download_file_with_progress_sync(url: &str, dest: &Path) -> Result<()> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let mut downloader = Downloader::new();
+            downloader.download_with_progress(url, dest).await
+        })
+}
+
+/// Synchronous wrapper for downloading to a string
+pub fn download_to_string_sync(url: &str) -> Result<String> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let mut downloader = Downloader::new();
+            downloader.download_to_string(url).await
+        })
+}
+
+/// Synchronous wrapper for downloading and verifying a file
+pub fn download_and_verify_sync(url: &str, dest: &Path, expected_sha256: &str) -> Result<()> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let mut downloader = Downloader::new();
+            downloader.download_and_verify(url, dest, expected_sha256).await
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

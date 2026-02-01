@@ -57,18 +57,46 @@ pub enum IiError {
     #[error("Repository already exists: {0}")]
     RepoAlreadyExists(String),
 
+    #[error("Could not automatically detect GPG key for repository '{name}'.\n\n\
+           To fix this, re-add the repository with the --key-url flag:\n\
+           \n  ii repo add {repo_type} {name} <url> --key-url <key-url>\n\n\
+           Common key locations for this repository:\n\
+           - {base_url}/repository-key.asc\n\
+           - {base_url}/gpg-key\n\
+           - {base_url}/archive-key.asc")]
+    KeyDetectionFailed {
+        name: String,
+        repo_type: String,
+        base_url: String,
+    },
+
     #[error("Invalid repository URL: {0}")]
     InvalidRepoUrl(String),
 
+    #[error("Invalid .deb file: {0}")]
+    InvalidDebFile(String),
+
+    #[error("Invalid .rpm file: {0}")]
+    InvalidRpmFile(String),
+
+    #[error("Invalid package path: {0}")]
+    InvalidPackagePath(String),
+
+    #[error("Unsupported operation: {0}")]
+    UnsupportedOperation(String),
+
     // Smart User Mode errors
-    #[error("Native packages (apt/pacman/dnf) require root privileges. Run: sudo ii install {0}")]
+    #[error("Native packages (apt/pacman/dnf) require root privileges.\n\nTo install {0}, run:\n  sudo ii install {0}\n\nOr use the --system flag:\n  sudo ii install --system {0}")]
     NativePackageRequiresSudo(String),
 
-    #[error("--user flag is not valid for native packages. Native packages are always system-wide. Run: sudo ii install {0}")]
+    #[error("--user flag is not valid for native packages. Native packages are always system-wide.\n\nTo install {0}, run:\n  sudo ii install {0}\n\nOr use the --system flag:\n  sudo ii install --system {0}")]
     InvalidUserFlagForNative(String),
 
-    #[error("WARNING: {0} is designed for user-local installation. System-wide installation may cause issues.")]
+    #[error("WARNING: {0} is designed for user-local installation. System-wide installation may cause issues.\n\nConsider using:\n  ii install --user {0}")]
     SudoNotRecommended(String),
+
+    #[error("Operation aborted by user")]
+    AbortedByUser,
 
     #[error("Failed to detect package type for: {0}")]
     PackageTypeDetectionFailed(String),

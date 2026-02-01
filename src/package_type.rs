@@ -20,6 +20,10 @@ pub enum PackageType {
     Build,
     /// Cross-distro package (deb:, rpm:, etc.)
     CrossDistro,
+    /// Local .deb file
+    DebFile,
+    /// Local .rpm file
+    RpmFile,
 }
 
 impl std::fmt::Display for PackageType {
@@ -31,6 +35,8 @@ impl std::fmt::Display for PackageType {
             PackageType::Tarball => write!(f, "tarball"),
             PackageType::Build => write!(f, "build"),
             PackageType::CrossDistro => write!(f, "cross-distro"),
+            PackageType::DebFile => write!(f, ".deb file"),
+            PackageType::RpmFile => write!(f, ".rpm file"),
         }
     }
 }
@@ -72,6 +78,16 @@ impl PackageType {
             return Ok(PackageType::CrossDistro);
         }
 
+        // Check for .deb file (local file or URL)
+        if package.ends_with(".deb") {
+            return Ok(PackageType::DebFile);
+        }
+
+        // Check for .rpm file (local file or URL)
+        if package.ends_with(".rpm") {
+            return Ok(PackageType::RpmFile);
+        }
+
         // Check for suffixes
         if package.ends_with(".AppImage") {
             return Ok(PackageType::AppImage);
@@ -106,6 +122,8 @@ impl PackageType {
             PackageType::Tarball => InstallMode::Auto,
             PackageType::Build => InstallMode::Auto,
             PackageType::CrossDistro => InstallMode::Auto,
+            PackageType::DebFile => InstallMode::Auto,
+            PackageType::RpmFile => InstallMode::Auto,
         }
     }
 
@@ -123,7 +141,8 @@ impl PackageType {
     pub fn supports_auto_detect(&self) -> bool {
         matches!(
             self,
-            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro
+            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro |
+            PackageType::DebFile | PackageType::RpmFile
         )
     }
 }

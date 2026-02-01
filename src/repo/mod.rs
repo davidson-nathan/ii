@@ -4,14 +4,60 @@
 //! including DEB, RPM, and tarball repositories.
 
 pub mod deb;
+pub mod deb_installer;
 pub mod manager;
 pub mod rpm;
+pub mod rpm_installer;
+pub mod rpm_repo_parser;
 pub mod tarball;
 
-pub use deb::DebParser;
+pub use deb::{has_deb_signature, try_find_deb_key, DebParser};
+pub use deb_installer::install_deb_file;
 pub use manager::{PackageInfo, RepoManager};
-pub use rpm::RpmParser;
+pub use rpm::{has_repomd_signature, try_find_rpm_key, RpmParser};
+pub use rpm_installer::install_rpm_file;
+pub use rpm_repo_parser::{parse_repo_file, RepoFileEntry};
 pub use tarball::{TarballHandler, VersionStrategy};
+
+use crate::error::Result;
+
+/// Synchronous wrapper for try_find_deb_key
+pub fn try_find_deb_key_sync(base_url: &str) -> Option<String> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .and_then(|handle| handle.block_on(try_find_deb_key(base_url)))
+}
+
+/// Synchronous wrapper for has_deb_signature
+pub fn has_deb_signature_sync(base_url: &str, dist: &str) -> bool {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .map(|handle| handle.block_on(has_deb_signature(base_url, dist)))
+        .unwrap_or(false)
+}
+
+/// Synchronous wrapper for try_find_rpm_key
+pub fn try_find_rpm_key_sync(base_url: &str) -> Option<String> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .and_then(|handle| handle.block_on(try_find_rpm_key(base_url)))
+}
+
+/// Synchronous wrapper for has_repomd_signature
+pub fn has_repomd_signature_sync(base_url: &str) -> bool {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .map(|handle| handle.block_on(has_repomd_signature(base_url)))
+        .unwrap_or(false)
+}
+
+/// Synchronous wrapper for extract_repo_info_from_url
+pub fn extract_repo_info_from_url_sync(url: &str) -> Result<(String, Option<String>)> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(rpm_repo_parser::extract_repo_info_from_url(url))
+}
 
 /// Reason why a package was skipped during parsing
 #[derive(Debug, Clone, PartialEq)]

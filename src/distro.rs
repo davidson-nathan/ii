@@ -303,7 +303,13 @@ impl PackageManager {
 
     /// Generate the command to refresh package cache
     pub fn refresh_command(&self) -> Vec<String> {
-        self.update_command()
+        match self {
+            PackageManager::Apt => vec!["apt-get".to_string(), "update".to_string()],
+            PackageManager::Dnf => vec!["dnf".to_string(), "makecache".to_string()],
+            PackageManager::Pacman => vec!["pacman".to_string(), "-Syy".to_string()],
+            PackageManager::Zypper => vec!["zypper".to_string(), "refresh".to_string()],
+            PackageManager::Apk => vec!["apk".to_string(), "update".to_string()],
+        }
     }
 
     /// Generate the command to upgrade all packages

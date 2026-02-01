@@ -116,6 +116,11 @@ pub enum Commands {
 #[derive(Subcommand, Debug)]
 pub enum RepoAction {
     /// Add a repository
+    ///
+    /// For DEB repos, you can specify dist and component either as positional arguments
+    /// after the URL, or using --dist and --component flags:
+    ///   ii repo add deb my-repo https://example.com/repo jammy main
+    ///   ii repo add deb my-repo https://example.com/repo --dist jammy --component main
     Add {
         #[arg(value_enum)]
         repo_type: RepoTypeArg,
@@ -124,18 +129,38 @@ pub enum RepoAction {
         name: String,
 
         /// Repository URL
-        /// 
+        ///
         /// Note: If your URL contains special shell characters like &, ?, or spaces,
         /// wrap the URL in quotes. Example: 'https://example.com?param=value&other=value'
         url: String,
 
+        /// Optional positional arguments for DEB repos: [dist] [component]
+        /// These can also be specified using --dist and --component flags
+        #[arg(value_name = "DIST_COMPONENT", num_args = 0..=2)]
+        extra_args: Vec<String>,
+
         /// Distribution (for DEB repos)
-        #[arg(short, long)]
+        #[arg(short, long, value_name = "DIST")]
         dist: Option<String>,
 
         /// Component (for DEB repos)
-        #[arg(short, long)]
+        #[arg(short, long, value_name = "COMPONENT")]
         component: Option<String>,
+
+        /// GPG key URL (for DEB/RPM repos)
+        ///
+        /// If specified, the GPG key will be downloaded and stored in ~/.config/ii/keyrings/
+        /// The key can then be used for repository signature verification.
+        #[arg(long, value_name = "URL")]
+        key_url: Option<String>,
+
+        /// Skip GPG key verification (DANGEROUS)
+        ///
+        /// Use this flag to explicitly add a repository without GPG key verification.
+        /// This is a SECURITY RISK - packages from this repository will not be verified.
+        /// Only use this for trusted repositories or testing purposes.
+        #[arg(long)]
+        no_key: bool,
 
         /// Archive type (for tarball repos)
         #[arg(short, long)]
@@ -232,6 +257,7 @@ mod tests {
                     url,
                     dist,
                     component,
+                    extra_args,
                     ..
                 } => {
                     assert_eq!(repo_type, RepoTypeArg::Deb);
@@ -239,6 +265,43 @@ mod tests {
                     assert_eq!(url, "https://example.com/repo");
                     assert_eq!(dist, Some("jammy".to_string()));
                     assert_eq!(component, Some("main".to_string()));
+                    assert!(extra_args.is_empty());
+                }
+                _ => panic!("Expected Add action"),
+            },
+            _ => panic!("Expected Repo command"),
+        }
+    }
+
+    #[test]
+    fn test_repo_add_parsing_positional() {
+        let cli = Cli::parse_from(&[
+            "ii",
+            "repo",
+            "add",
+            "deb",
+            "my-repo",
+            "https://example.com/repo",
+            "jammy",
+            "main",
+        ]);
+        match cli.command {
+            Commands::Repo { action } => match action {
+                RepoAction::Add {
+                    repo_type,
+                    name,
+                    url,
+                    dist,
+                    component,
+                    extra_args,
+                    ..
+                } => {
+                    assert_eq!(repo_type, RepoTypeArg::Deb);
+                    assert_eq!(name, "my-repo");
+                    assert_eq!(url, "https://example.com/repo");
+                    assert_eq!(dist, None);
+                    assert_eq!(component, None);
+                    assert_eq!(extra_args, vec!["jammy", "main"]);
                 }
                 _ => panic!("Expected Add action"),
             },

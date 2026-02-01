@@ -125,7 +125,7 @@ impl LoadingAnimator {
 
 impl Default for LoadingAnimator {
     fn default() -> Self {
-        Self::new(LoadingAnimation::Random)
+        Self::new(LoadingAnimation::Moon)
     }
 }
 
@@ -172,7 +172,7 @@ impl AsyncLoadingAnimator {
 
 impl Default for AsyncLoadingAnimator {
     fn default() -> Self {
-        Self::new(LoadingAnimation::Random)
+        Self::new(LoadingAnimation::Moon)
     }
 }
 
