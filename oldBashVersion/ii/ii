@@ -1,0 +1,319 @@
+#!/bin/bash
+# ii (Install It) v2.0
+# The Universal Package Manager for Digital Sovereigns.
+
+# --- [ CONFIG ] ---
+II_ROOT="$HOME/.config/ii"
+REPOS_DIR="$II_ROOT/repos.d"
+DB_FILE="$II_ROOT/history.db"
+LOG_FILE="$II_ROOT/ii.log"
+BUILD_ROOT="/tmp/ii-build"
+
+# Ensure dirs exist
+mkdir -p "$REPOS_DIR" "$II_ROOT"
+
+# --- [ UTILS ] ---
+
+cleanup() {
+    [ -d "$BUILD_ROOT" ] && rm -rf "$BUILD_ROOT"
+}
+trap cleanup EXIT
+
+log() {
+    echo "[$(date '+%H:%M:%S')] $1" | tee -a "$LOG_FILE"
+}
+
+info() {
+    echo -e "\033[1;34m::\033[0m $1"
+}
+
+success() {
+    echo -e "\033[1;32m==>\033[0m $1"
+}
+
+error() {
+    echo -e "\033[1;31m!! ERROR:\033[0m $1" >&2
+    exit 1
+}
+
+# --- [ DATABASE ] ---
+
+init_db() {
+    if ! command -v sqlite3 &> /dev/null; then
+        error "sqlite3 is required but not installed."
+    fi
+    sqlite3 "$DB_FILE" "CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY, action TEXT, package TEXT, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP);"
+}
+
+record_action() {
+    sqlite3 "$DB_FILE" "INSERT INTO history (action, package) VALUES ('$1', '$2');"
+}
+
+# --- [ REPO MANAGEMENT ] ---
+
+# Helper: Parse debian Packages file
+parse_deb_repo() {
+    local repo_file="$1"
+    local target_pkg="$2"
+    
+    # Check if repo file exists
+    if [ ! -f "$repo_file" ]; then return 1; fi
+    
+    # Source the repo config
+    source "$repo_file"
+    
+    # Must have variables: TYPE=deb URL=... DIST=... COMPONENT=...
+    if [ "$TYPE" != "deb" ]; then return 1; fi
+    
+    info "Checking repo: $NAME ($URL)"
+    
+    # 1. Fetch Metadata (Packages/Packages.gz)
+    local meta_url_plain="${URL}/dists/${DIST}/${COMPONENT}/binary-amd64/Packages"
+    local meta_url_gz="${URL}/dists/${DIST}/${COMPONENT}/binary-amd64/Packages.gz"
+    local meta_content=""
+
+    # Try Plaintext
+    if ! meta_content=$(curl -sL --fail "$meta_url_plain"); then
+        # Try Gzip
+        local gz_data
+        if gz_data=$(curl -sL --fail "$meta_url_gz"); then
+            meta_content=$(echo "$gz_data" | gunzip)
+        fi
+    fi
+
+    if [ -z "$meta_content" ]; then
+        log "Empty metadata for $NAME"
+        return 1
+    fi
+
+    # 2. Parse for Package
+    # Look for block starting with 'Package: $target_pkg'
+    # Then extract Filename, SHA256, Version
+    
+    # Simplified parsing logic using awk
+    local pkg_data
+    pkg_data=$(echo "$meta_content" | awk -v pkg="$target_pkg" '
+        $1 == "Package:" { current_pkg = $2 }
+        current_pkg == pkg { print $0 }
+        $0 == "" { current_pkg = "" }
+    ')
+    
+    if [ -z "$pkg_data" ]; then return 1; fi
+
+    local filename=$(echo "$pkg_data" | grep "Filename:" | head -n1 | awk '{print $2}')
+    local sha=$(echo "$pkg_data" | grep "SHA256:" | head -n1 | awk '{print $2}')
+    local ver=$(echo "$pkg_data" | grep "Version:" | head -n1 | awk '{print $2}')
+    
+    echo "${URL}/${filename}|${sha}|${ver}"
+    return 0
+}
+
+add_repo() {
+    local type="$1"
+    local name="$2"
+    local url="$3"
+    local arg1="$4" # dist for deb
+    local arg2="$5" # component for deb
+
+    local repo_file="$REPOS_DIR/${name}.repo"
+    
+    info "Adding repository '$name' [$type]..."
+    
+    case "$type" in
+        deb)
+            cat <<EOF > "$repo_file"
+TYPE="deb"
+NAME="$name"
+URL="$url"
+DIST="$arg1"
+COMPONENT="$arg2"
+EOF
+            ;;
+        rpm)
+            cat <<EOF > "$repo_file"
+TYPE="rpm"
+NAME="$name"
+URL="$url"
+EOF
+            ;;
+        binary)
+            cat <<EOF > "$repo_file"
+TYPE="binary"
+NAME="$name"
+URL="$url"
+ARCHIVE_TYPE="$arg1" # tar.gz, zip
+INSTALL_PATH="$arg2"
+EOF
+            ;;
+        *)
+            error "Unknown repo type: $type. Supported: deb, rpm, binary"
+            ;;
+    esac
+    
+    success "Repository added."
+}
+
+# --- [ BUILDER ] ---
+
+build_install_deb() {
+    local pkg_name="$1"
+    local pkg_info="$2" # url|sha|ver
+    
+    IFS='|' read -r dl_url expected_sha src_ver <<< "$pkg_info"
+    
+    info "Building $pkg_name v$src_ver from Official Source..."
+    
+    mkdir -p "$BUILD_ROOT"
+    cd "$BUILD_ROOT" || exit 1
+    
+    # 1. Download
+    info "Downloading $dl_url..."
+    wget -q --show-progress -O source.deb "$dl_url"
+    
+    # 2. Verify
+    local got_sha=$(sha256sum source.deb | awk '{print $1}')
+    if [ "$got_sha" != "$expected_sha" ]; then
+        error "SHA256 Mismatch! \nExpected: $expected_sha\nGot:      $got_sha"
+    fi
+    
+    # 3. Create PKGBUILD
+    # Sanitize version for Arch (no hyphens allowed in pkgver, usually replaced by underscore)
+    local arch_ver="${src_ver//-/_}"
+    
+    cat <<EOF > PKGBUILD
+# Maintainer: ii (Install It)
+pkgname="${pkg_name}-ii"
+pkgver="$arch_ver"
+pkgrel=1
+pkgdesc="$pkg_name (Installed via ii from official deb)"
+arch=('x86_64')
+url="$dl_url"
+license=('custom')
+options=('!strip' '!debug')
+source=("source.deb::file://${BUILD_ROOT}/source.deb")
+sha256sums=('$got_sha')
+provides=('$pkg_name')
+conflicts=('$pkg_name')
+
+package() {
+    # Extract deb data
+    bsdtar -xf source.deb
+    bsdtar -xf data.tar.xz
+
+    # Move usr contents
+    if [ -d "usr" ]; then
+        cp -r usr "\$pkgdir/"
+    fi
+    
+    # Check if things are in /bin (older debs) or /opt
+    if [ -d "opt" ]; then
+        cp -r opt "\$pkgdir/"
+    fi
+    
+    # Fix permissions
+    find "\$pkgdir" -type d -exec chmod 755 {} +
+}
+EOF
+
+    # 4. Build & Install
+    info "Compiling Arch Package..."
+    makepkg -si --noconfirm
+    
+    if [ $? -eq 0 ]; then
+        record_action "install" "$pkg_name"
+        success "Installed $pkg_name successfully."
+    else
+        error "Build failed."
+    fi
+}
+
+
+# --- [ COMMANDS ] ---
+
+cmd_install() {
+    local target="$1"
+    if [ -z "$target" ]; then error "No package specified."; fi
+    
+    # 1. Check Local Repos
+    local found_repo=""
+    local found_info=""
+    
+    for repo in "$REPOS_DIR"/*.repo; do
+        [ -e "$repo" ] || continue
+        
+        # Parse deb repos
+        if pkg_info=$(parse_deb_repo "$repo" "$target"); then
+            found_repo="$repo"
+            found_info="$pkg_info"
+            break
+        fi
+        
+        # TODO: Add RPM parsing logic here
+    done
+    
+    if [ -n "$found_repo" ]; then
+        info "Found '$target' in ii repository: $(basename "$found_repo")"
+        build_install_deb "$target" "$found_info"
+    else
+        info "'$target' not found in ii repos. Delegating to System PM (Pacman)..."
+        sudo pacman -S "$target"
+        record_action "install_sys" "$target"
+    fi
+}
+
+cmd_update() {
+    # 1. System Update
+    info "Updating System (Pacman)..."
+    sudo pacman -Syu
+    
+    # 2. Check ii Repos
+    # TODO: Loop through installed ii packages, check repo versions, compare, upgrade.
+    info "Checking ii-managed packages..."
+    # Placeholder for update logic
+}
+
+cmd_repo() {
+    local action="$1"
+    shift
+    case "$action" in
+        add)
+            add_repo "$@"
+            ;;
+        list)
+            ls "$REPOS_DIR"
+            ;;
+        *)
+            error "Usage: ii repo [add|list]"
+            ;;
+    esac
+}
+
+# --- [ MAIN ] ---
+
+init_db
+
+case "$1" in
+    install|i)
+        shift
+        cmd_install "$@"
+        ;;
+    remove|r)
+        shift
+        sudo pacman -Rns "$@"
+        record_action "remove" "$@"
+        ;;
+    update|u)
+        cmd_update
+        ;;
+    repo)
+        shift
+        cmd_repo "$@"
+        ;;
+    help|*)
+        echo "ii - Install It v2.0"
+        echo "Usage:"
+        echo "  ii repo add <type> <name> <url> ..."
+        echo "  ii install <pkg>"
+        echo "  ii update"
+        ;;
+esac

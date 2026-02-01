@@ -1,0 +1,276 @@
+//! Package type detection module
+//!
+//! This module provides functionality for detecting the type of package
+//! based on its name or identifier (prefixes, suffixes, etc.).
+
+use crate::error::{IiError, Result};
+
+/// Package type enumeration
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackageType {
+    /// Native package (apt, pacman, dnf, etc.)
+    Native,
+    /// Flatpak package (flatpak: prefix)
+    Flatpak,
+    /// AppImage package (.AppImage suffix)
+    AppImage,
+    /// Tarball archive (.tar.gz, .tar.xz, etc.)
+    Tarball,
+    /// Build from source (PKGBUILD)
+    Build,
+    /// Cross-distro package (deb:, rpm:, etc.)
+    CrossDistro,
+}
+
+impl std::fmt::Display for PackageType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PackageType::Native => write!(f, "native"),
+            PackageType::Flatpak => write!(f, "flatpak"),
+            PackageType::AppImage => write!(f, "appimage"),
+            PackageType::Tarball => write!(f, "tarball"),
+            PackageType::Build => write!(f, "build"),
+            PackageType::CrossDistro => write!(f, "cross-distro"),
+        }
+    }
+}
+
+impl PackageType {
+    /// Detect package type from package string
+    ///
+    /// # Arguments
+    ///
+    /// * `package` - The package name or identifier
+    ///
+    /// # Returns
+    ///
+    /// The detected package type
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ii::package_type::PackageType;
+    ///
+    /// assert_eq!(PackageType::detect("vim").unwrap(), PackageType::Native);
+    /// assert_eq!(PackageType::detect("flatpak:com.spotify.Client").unwrap(), PackageType::Flatpak);
+    /// assert_eq!(PackageType::detect("app.AppImage").unwrap(), PackageType::AppImage);
+    /// assert_eq!(PackageType::detect("app.tar.gz").unwrap(), PackageType::Tarball);
+    /// assert_eq!(PackageType::detect("deb:vscode").unwrap(), PackageType::CrossDistro);
+    /// ```
+    pub fn detect(package: &str) -> Result<Self> {
+        if package.is_empty() {
+            return Err(IiError::PackageTypeDetectionFailed(
+                "Package name cannot be empty".to_string(),
+            ));
+        }
+
+        // Check for prefixes first
+        if package.starts_with("flatpak:") {
+            return Ok(PackageType::Flatpak);
+        }
+        if package.starts_with("deb:") || package.starts_with("rpm:") {
+            return Ok(PackageType::CrossDistro);
+        }
+
+        // Check for suffixes
+        if package.ends_with(".AppImage") {
+            return Ok(PackageType::AppImage);
+        }
+        if package.ends_with(".tar.gz")
+            || package.ends_with(".tar.xz")
+            || package.ends_with(".tar.bz2")
+            || package.ends_with(".tgz")
+            || package.ends_with(".tar")
+        {
+            return Ok(PackageType::Tarball);
+        }
+
+        // Check for PKGBUILD (build from source)
+        if package == "PKGBUILD" || package.ends_with("/PKGBUILD") {
+            return Ok(PackageType::Build);
+        }
+
+        // Default to native package
+        Ok(PackageType::Native)
+    }
+
+    /// Get the default installation mode for this package type
+    ///
+    /// Returns the recommended installation mode based on the package type's
+    /// natural behavior.
+    pub fn default_mode(&self) -> InstallMode {
+        match self {
+            PackageType::Native => InstallMode::System,
+            PackageType::Flatpak => InstallMode::User,
+            PackageType::AppImage => InstallMode::User,
+            PackageType::Tarball => InstallMode::Auto,
+            PackageType::Build => InstallMode::Auto,
+            PackageType::CrossDistro => InstallMode::Auto,
+        }
+    }
+
+    /// Check if this package type requires sudo for installation
+    pub fn requires_sudo(&self) -> bool {
+        matches!(self, PackageType::Native)
+    }
+
+    /// Check if this package type prefers user-local installation
+    pub fn prefers_user_local(&self) -> bool {
+        matches!(self, PackageType::Flatpak | PackageType::AppImage)
+    }
+
+    /// Check if this package type supports auto-detection based on sudo
+    pub fn supports_auto_detect(&self) -> bool {
+        matches!(
+            self,
+            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro
+        )
+    }
+}
+
+/// Installation mode
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallMode {
+    /// System-wide installation (requires sudo)
+    System,
+    /// User-local installation (no sudo required)
+    User,
+    /// Auto-detect based on sudo presence
+    Auto,
+}
+
+impl std::fmt::Display for InstallMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InstallMode::System => write!(f, "system-wide"),
+            InstallMode::User => write!(f, "user-local"),
+            InstallMode::Auto => write!(f, "auto-detect"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_detect_native_package() {
+        assert_eq!(PackageType::detect("vim").unwrap(), PackageType::Native);
+        assert_eq!(PackageType::detect("curl").unwrap(), PackageType::Native);
+        assert_eq!(PackageType::detect("git").unwrap(), PackageType::Native);
+    }
+
+    #[test]
+    fn test_detect_flatpak_package() {
+        assert_eq!(
+            PackageType::detect("flatpak:com.spotify.Client").unwrap(),
+            PackageType::Flatpak
+        );
+        assert_eq!(
+            PackageType::detect("flatpak:org.gimp.GIMP").unwrap(),
+            PackageType::Flatpak
+        );
+    }
+
+    #[test]
+    fn test_detect_appimage_package() {
+        assert_eq!(
+            PackageType::detect("app.AppImage").unwrap(),
+            PackageType::AppImage
+        );
+        assert_eq!(
+            PackageType::detect("my-app-1.0-x86_64.AppImage").unwrap(),
+            PackageType::AppImage
+        );
+    }
+
+    #[test]
+    fn test_detect_tarball_package() {
+        assert_eq!(
+            PackageType::detect("app.tar.gz").unwrap(),
+            PackageType::Tarball
+        );
+        assert_eq!(
+            PackageType::detect("app.tar.xz").unwrap(),
+            PackageType::Tarball
+        );
+        assert_eq!(
+            PackageType::detect("app.tar.bz2").unwrap(),
+            PackageType::Tarball
+        );
+        assert_eq!(
+            PackageType::detect("app.tgz").unwrap(),
+            PackageType::Tarball
+        );
+        assert_eq!(
+            PackageType::detect("app.tar").unwrap(),
+            PackageType::Tarball
+        );
+    }
+
+    #[test]
+    fn test_detect_cross_distro_package() {
+        assert_eq!(
+            PackageType::detect("deb:vscode").unwrap(),
+            PackageType::CrossDistro
+        );
+        assert_eq!(
+            PackageType::detect("rpm:vscode").unwrap(),
+            PackageType::CrossDistro
+        );
+    }
+
+    #[test]
+    fn test_detect_build_package() {
+        assert_eq!(PackageType::detect("PKGBUILD").unwrap(), PackageType::Build);
+        assert_eq!(
+            PackageType::detect("/path/to/PKGBUILD").unwrap(),
+            PackageType::Build
+        );
+    }
+
+    #[test]
+    fn test_detect_empty_package() {
+        assert!(PackageType::detect("").is_err());
+    }
+
+    #[test]
+    fn test_default_mode() {
+        assert_eq!(PackageType::Native.default_mode(), InstallMode::System);
+        assert_eq!(PackageType::Flatpak.default_mode(), InstallMode::User);
+        assert_eq!(PackageType::AppImage.default_mode(), InstallMode::User);
+        assert_eq!(PackageType::Tarball.default_mode(), InstallMode::Auto);
+        assert_eq!(PackageType::Build.default_mode(), InstallMode::Auto);
+        assert_eq!(PackageType::CrossDistro.default_mode(), InstallMode::Auto);
+    }
+
+    #[test]
+    fn test_requires_sudo() {
+        assert!(PackageType::Native.requires_sudo());
+        assert!(!PackageType::Flatpak.requires_sudo());
+        assert!(!PackageType::AppImage.requires_sudo());
+        assert!(!PackageType::Tarball.requires_sudo());
+        assert!(!PackageType::Build.requires_sudo());
+        assert!(!PackageType::CrossDistro.requires_sudo());
+    }
+
+    #[test]
+    fn test_prefers_user_local() {
+        assert!(!PackageType::Native.prefers_user_local());
+        assert!(PackageType::Flatpak.prefers_user_local());
+        assert!(PackageType::AppImage.prefers_user_local());
+        assert!(!PackageType::Tarball.prefers_user_local());
+        assert!(!PackageType::Build.prefers_user_local());
+        assert!(!PackageType::CrossDistro.prefers_user_local());
+    }
+
+    #[test]
+    fn test_supports_auto_detect() {
+        assert!(!PackageType::Native.supports_auto_detect());
+        assert!(!PackageType::Flatpak.supports_auto_detect());
+        assert!(!PackageType::AppImage.supports_auto_detect());
+        assert!(PackageType::Tarball.supports_auto_detect());
+        assert!(PackageType::Build.supports_auto_detect());
+        assert!(PackageType::CrossDistro.supports_auto_detect());
+    }
+}
