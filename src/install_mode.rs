@@ -108,7 +108,8 @@ impl InstallContext {
                     install_path,
                 })
             }
-            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro => {
+            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro
+            | PackageType::DebFile | PackageType::RpmFile => {
                 // Auto-detect based on sudo
                 let mode = if cli_user {
                     InstallMode::User

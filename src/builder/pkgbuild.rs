@@ -344,7 +344,7 @@ fn extract_version(full_version: &str) -> String {
 fn get_distro_origin(repo_type: &crate::config::RepoType) -> &'static str {
     match repo_type {
         crate::config::RepoType::Deb { .. } => "deb",
-        crate::config::RepoType::Rpm => "rpm",
+        crate::config::RepoType::Rpm { .. } => "rpm",
         crate::config::RepoType::Tarball { .. } => "tarball",
     }
 }

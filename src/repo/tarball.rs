@@ -487,6 +487,39 @@ impl TarballHandler {
     }
 }
 
+/// Synchronous wrapper for TarballHandler::find_package
+pub fn tarball_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let handler = TarballHandler;
+            handler.find_package(repo, package).await
+        })
+}
+
+/// Synchronous wrapper for TarballHandler::list_packages
+pub fn tarball_list_packages_sync(repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let handler = TarballHandler;
+            handler.list_packages(repo).await
+        })
+}
+
+/// Synchronous wrapper for TarballHandler::check_latest_version
+pub fn tarball_check_latest_version_sync(repo: &RepoConfig) -> Result<String> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let handler = TarballHandler;
+            handler.check_latest_version(repo).await
+        })
+}
+
 /// Extract package name from URL
 fn extract_package_name(url: &str) -> String {
     // Simple extraction from URL path

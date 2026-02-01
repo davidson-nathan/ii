@@ -312,8 +312,13 @@ pub enum RepoType {
     Deb {
         dist: String,
         component: String,
+        #[serde(default)]
+        key_url: Option<String>,
     },
-    Rpm,
+    Rpm {
+        #[serde(default)]
+        key_url: Option<String>,
+    },
     Tarball {
         archive_type: String,
         install_path: String,
@@ -399,16 +404,22 @@ impl RepoConfig {
         map.insert("name".to_string(), Value::String(self.name.clone()));
 
         match &self.repo_type {
-            RepoType::Deb { dist, component } => {
+            RepoType::Deb { dist, component, key_url } => {
                 let mut deb_map = toml::map::Map::new();
                 deb_map.insert("type".to_string(), Value::String("deb".to_string()));
                 deb_map.insert("dist".to_string(), Value::String(dist.clone()));
                 deb_map.insert("component".to_string(), Value::String(component.clone()));
+                if let Some(key) = key_url {
+                    deb_map.insert("key_url".to_string(), Value::String(key.clone()));
+                }
                 map.insert("deb".to_string(), Value::Table(deb_map));
             }
-            RepoType::Rpm => {
+            RepoType::Rpm { key_url } => {
                 let mut rpm_map = toml::map::Map::new();
                 rpm_map.insert("type".to_string(), Value::String("rpm".to_string()));
+                if let Some(key) = key_url {
+                    rpm_map.insert("key_url".to_string(), Value::String(key.clone()));
+                }
                 map.insert("rpm".to_string(), Value::Table(rpm_map));
             }
             RepoType::Tarball {
@@ -475,9 +486,23 @@ impl RepoConfig {
                 .unwrap_or("main")
                 .to_string();
 
-            RepoType::Deb { dist, component }
-        } else if let Some(_rpm) = table.get("rpm") {
-            RepoType::Rpm
+            let key_url = deb_table
+                .get("key_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+
+            RepoType::Deb { dist, component, key_url }
+        } else if let Some(rpm) = table.get("rpm") {
+            let rpm_table = rpm.as_table().ok_or_else(|| {
+                IiError::ConfigParseError("Invalid rpm configuration".to_string())
+            })?;
+
+            let key_url = rpm_table
+                .get("key_url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+
+            RepoType::Rpm { key_url }
         } else if let Some(tb) = table.get("tarball") {
             let tb_table = tb.as_table().ok_or_else(|| {
                 IiError::ConfigParseError("Invalid tarball configuration".to_string())

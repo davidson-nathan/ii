@@ -246,7 +246,7 @@ impl CrossUpdater {
                 "()".to_string(),
                 self.generate_deb_package_func(pkg_info),
             ),
-            RepoType::Rpm => (
+            RepoType::Rpm { .. } => (
                 "('rpmextract')".to_string(),
                 "()".to_string(),
                 self.generate_rpm_package_func(pkg_info),
@@ -333,6 +333,57 @@ pub struct UpdateResult {
     pub name: String,
     pub success: bool,
     pub message: String,
+}
+
+/// Synchronous wrapper for CrossUpdater::check_updates
+pub fn cross_updater_check_updates_sync(updater: &CrossUpdater, history: &History) -> Result<Vec<UpdateInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            updater.check_updates(history).await
+        })
+}
+
+/// Synchronous wrapper for CrossUpdater::check_update_for_package
+pub fn cross_updater_check_update_for_package_sync(
+    updater: &CrossUpdater,
+    history: &History,
+    package_name: &str,
+) -> Result<Option<UpdateInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            updater.check_update_for_package(history, package_name).await
+        })
+}
+
+/// Synchronous wrapper for CrossUpdater::update_package
+pub fn cross_updater_update_package_sync(
+    updater: &CrossUpdater,
+    history: &mut History,
+    package_name: &str,
+) -> Result<UpdateResult> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            updater.update_package(history, package_name).await
+        })
+}
+
+/// Synchronous wrapper for CrossUpdater::update_all
+pub fn cross_updater_update_all_sync(
+    updater: &CrossUpdater,
+    history: &mut History,
+) -> Result<Vec<UpdateResult>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            updater.update_all(history).await
+        })
 }
 
 #[cfg(test)]

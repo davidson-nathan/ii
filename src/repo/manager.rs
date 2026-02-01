@@ -118,7 +118,7 @@ impl RepoManager {
                     Err(e) => Err(e),
                 }
             }
-            RepoType::Rpm => {
+            RepoType::Rpm { .. } => {
                 let parser = RpmParser;
                 match parser.find_package(repo, package).await {
                     Ok(Some(pkg)) => Ok(Some(pkg)),
@@ -144,7 +144,7 @@ impl RepoManager {
                 let parser = DebParser;
                 parser.list_packages(repo).await?
             }
-            RepoType::Rpm => {
+            RepoType::Rpm { .. } => {
                 let parser = RpmParser;
                 parser.list_packages(repo).await?
             }
@@ -231,7 +231,7 @@ impl RepoManager {
                 parser.fetch_metadata(repo).await?;
                 Ok(())
             }
-            RepoType::Rpm => {
+            RepoType::Rpm { .. } => {
                 let parser = RpmParser;
                 // Fetch metadata to cache
                 parser.fetch_metadata(repo).await?;
@@ -258,4 +258,44 @@ impl RepoManager {
     pub fn compare_versions(&self, current: &str, latest: &str) -> VersionCompare {
         crate::history::compare_versions(current, latest)
     }
+}
+
+/// Synchronous wrapper for RepoManager::find_package
+pub fn repo_manager_find_package_sync(manager: &RepoManager, package: &str) -> Result<(RepoConfig, PackageInfo)> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            manager.find_package(package).await
+        })
+}
+
+/// Synchronous wrapper for RepoManager::search_repo
+pub fn repo_manager_search_repo_sync(manager: &RepoManager, repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            manager.search_repo(repo, package).await
+        })
+}
+
+/// Synchronous wrapper for RepoManager::list_packages
+pub fn repo_manager_list_packages_sync(manager: &RepoManager, repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            manager.list_packages(repo).await
+        })
+}
+
+/// Synchronous wrapper for RepoManager::refresh_repo
+pub fn repo_manager_refresh_repo_sync(manager: &RepoManager, repo: &RepoConfig) -> Result<()> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            manager.refresh_repo(repo).await
+        })
 }

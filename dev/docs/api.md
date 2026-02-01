@@ -1,4 +1,6 @@
-# API Documentation - ii v2.0
+# API Documentation - ii
+
+> Version: 2.0.1
 
 ## Core Types
 
@@ -38,6 +40,7 @@ pub struct RepoConfig {
     pub repo_type: RepoType,
     pub url: String,
     pub enabled: bool,
+    pub key_url: Option<String>,
 }
 
 impl RepoConfig {
@@ -196,6 +199,127 @@ pub struct Operation {
 }
 ```
 
+## GPG Key Management
+
+### GpgKeyManager
+
+Handles GPG key detection and management for repositories.
+
+**Features:**
+- Automatic key detection from common locations
+- Support for DEB (Release/InRelease) and RPM (repomd.xml.asc) signatures
+- Manual key URL specification
+- Storage in ~/.config/ii/keyrings/
+
+```rust
+pub struct GpgKeyManager {
+    keys_dir: PathBuf,
+}
+
+impl GpgKeyManager {
+    pub fn new() -> Result<Self, IiError>
+    
+    /// Detect GPG key URL from repository metadata
+    pub async fn detect_key_url(&self, repo: &RepoConfig) -> Result<Option<String>>
+    
+    /// Download and import a GPG key from URL
+    pub async fn download_key(&self, url: &str) -> Result<PathBuf>
+    
+    /// Import a GPG key from file
+    pub fn import_key(&self, path: &Path) -> Result<()>
+    
+    /// Check if repository requires GPG verification
+    pub async fn check_signed(&self, repo: &RepoConfig) -> Result<bool>
+    
+    /// List all imported keys
+    pub fn list_keys(&self) -> Result<Vec<String>>
+}
+```
+
+### KeyLocation
+
+Common GPG key file locations.
+
+```rust
+pub enum KeyLocation {
+    RepositoryKeyAsc,
+    GpgKey,
+    ArchiveKeyAsc,
+    ArchiveKeyRing,
+    ReleaseKeyAsc,
+    InRelease,
+    RepomdXmlAsc,
+}
+```
+
+## Rate Limiting
+
+### RateLimiter
+
+Prevents API rate limiting for repository access.
+
+```rust
+pub struct RateLimiter {
+    requests: Arc<AtomicUsize>,
+    interval: Duration,
+    max_requests: usize,
+}
+
+impl RateLimiter {
+    pub fn new(max_requests: usize, interval: Duration) -> Self
+    
+    /// Acquire permission to make a request
+    pub async fn acquire(&self) -> Result<()>
+    
+    /// Wait until rate limit resets
+    pub async fn wait(&self)
+}
+```
+
+## Cross-Platform Operations
+
+### CrossUpdater
+
+Updates packages across multiple distributions.
+
+```rust
+pub struct CrossUpdater {
+    config: Config,
+    executor: PackageManagerExecutor,
+}
+
+impl CrossUpdater {
+    pub fn new(config: Config) -> Self
+    
+    /// Update packages from foreign repositories
+    pub async fn update_cross_packages(&self) -> Result<(), IiError>
+    
+    /// Sync package lists from all repos
+    pub async fn sync_repos(&self) -> Result<(), IiError>
+}
+```
+
+### CrossRefresher
+
+Refreshes package metadata for cross-distribution compatibility.
+
+```rust
+pub struct CrossRefresher {
+    config: Config,
+    downloader: Downloader,
+}
+
+impl CrossRefresher {
+    pub fn new(config: Config) -> Self
+    
+    /// Refresh metadata for all repositories
+    pub async fn refresh_all(&self) -> Result<(), IiError>
+    
+    /// Refresh a specific repository
+    pub async fn refresh_repo(&self, repo: &RepoConfig) -> Result<(), IiError>
+}
+```
+
 ## Repository Management
 
 ### RepoManager
@@ -235,6 +359,19 @@ pub struct PackageInfo {
     pub sha256: Option<String>,
     pub url: String,
     pub repo_name: String,
+}
+```
+
+### PackageType
+
+Supported package file types.
+
+```rust
+#[derive(Debug, Clone)]
+pub enum PackageType {
+    Deb,
+    Rpm,
+    Tarball,
 }
 ```
 
@@ -380,6 +517,16 @@ pub enum IiError {
     #[error("Repository already exists: {0}")]
     RepoAlreadyExists(String),
 
+    // GPG key errors
+    #[error("GPG key not found: {0}")]
+    GpgKeyNotFound(String),
+
+    #[error("GPG key download failed: {0}")]
+    GpgKeyDownloadFailed(String),
+
+    #[error("GPG verification failed: {0}")]
+    GpgVerificationFailed(String),
+
     // Download errors
     #[error("Download failed: {0}")]
     DownloadFailed(String),
@@ -396,6 +543,14 @@ pub enum IiError {
 
     #[error("makepkg failed: {0}")]
     MakepkgFailed(String),
+
+    // Rate limiting errors
+    #[error("Rate limit exceeded, retry after {0:?}")]
+    RateLimitExceeded(Duration),
+
+    // Cross-platform errors
+    #[error("Cross-distro operation failed: {0}")]
+    CrossDistroFailed(String),
 
     // Database errors
     #[error("Database error: {0}")]
@@ -424,6 +579,9 @@ Main CLI structure.
 #[command(name = "ii")]
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
+    #[command(flatten)]
+    pub verbose: clap::builder::ArgAction,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -436,38 +594,126 @@ Available commands.
 ```rust
 #[derive(Subcommand, Debug)]
 pub enum Commands {
-    Install { packages: Vec<String> },
-    Remove { packages: Vec<String> },
+    /// Install packages
+    Install {
+        #[arg(short, long)]
+        verbose: bool,
+        packages: Vec<String>,
+    },
+
+    /// Remove packages
+    Remove {
+        #[arg(short, long)]
+        verbose: bool,
+        packages: Vec<String>,
+    },
+
+    /// Update package lists
     Update,
+
+    /// Refresh all repositories
     Refresh,
-    Ri { packages: Vec<String> },
-    History { limit: Option<usize> },
-    Undo { id: i64 },
-    Repo { action: RepoAction },
+
+    /// Reinstall packages
+    Ri {
+        #[arg(short, long)]
+        verbose: bool,
+        packages: Vec<String>,
+    },
+
+    /// Show operation history
+    History {
+        limit: Option<usize>,
+    },
+
+    /// Undo an operation
+    Undo {
+        id: i64,
+    },
+
+    /// Repository management
+    Repo {
+        action: RepoAction,
+    },
+
+    /// Show version
     Version,
-    Build { path: PathBuf, install: bool },
-    Search { package: String },
+
+    /// Build from PKGBUILD
+    Build {
+        path: PathBuf,
+        #[arg(short, long)]
+        install: bool,
+    },
+
+    /// Search for packages
+    Search {
+        package: String,
+    },
+
+    /// Cross-distro package operations
+    Cross {
+        #[arg(short, long)]
+        verbose: bool,
+        #[command(subcommand)]
+        action: CrossAction,
+    },
+
+    /// Purge package and config files
+    Purge {
+        #[arg(short, long)]
+        verbose: bool,
+        packages: Vec<String>,
+    },
 }
-```
 
-### RepoAction
+/// Cross-distro subcommands
+#[derive(Subcommand, Debug)]
+pub enum CrossAction {
+    /// Refresh cross-distro metadata
+    Refresh,
+    
+    /// Update cross-distro packages
+    Update,
+}
 
-Repository subcommands.
-
-```rust
+/// Repository subcommands
 #[derive(Subcommand, Debug)]
 pub enum RepoAction {
     Add {
+        #[arg(short, long)]
+        verbose: bool,
         repo_type: RepoTypeArg,
         name: String,
         url: String,
+        #[arg(short, long)]
         dist: Option<String>,
+        #[arg(short, long)]
         component: Option<String>,
+        #[arg(short, long)]
         archive_type: Option<String>,
+        #[arg(short, long)]
         install_path: Option<String>,
+        #[arg(short, long)]
+        key_url: Option<String>,
+        #[arg(long)]
+        no_key: bool,
     },
     List,
     Remove { name: String },
     Search { package: String },
+}
+```
+
+### RepoTypeArg
+
+Repository type argument for CLI.
+
+```rust
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum RepoTypeArg {
+    Deb,
+    Rpm,
+    Tarball,
 }
 ```

@@ -3,12 +3,96 @@ use quick_xml::events::Event;
 use quick_xml::reader::Reader;
 use reqwest;
 use std::io::Read;
+use zstd;
 
 use crate::config::RepoConfig;
 use crate::error::{IiError, Result};
 
 use super::manager::PackageInfo;
 use super::{SkipReason, SkippedPackage};
+
+/// Try to find a GPG key URL for an RPM repository by checking common locations
+///
+/// # Arguments
+/// * `base_url` - The base URL of the repository
+///
+/// # Returns
+/// Some(key_url) if a key is found, None otherwise
+pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
+    let client = reqwest::Client::new();
+    
+    // Common key file names and paths
+    let key_paths = vec![
+        "RPM-GPG-KEY",
+        "RPM-GPG-KEY-$basearch",
+        "gpgkey",
+        "gpg-key",
+        "GPG-KEY",
+        "repomd.xml.key",
+        "repodata/repomd.xml.key",
+        "RPM-GPG-KEY-$releasever",
+        "RPM-GPG-KEY-$releasever-$basearch",
+    ];
+    
+    // Expand variables in key paths
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        "arm" => "armhfp",
+        "powerpc64" => "ppc64le",
+        "s390x" => "s390x",
+        _ => std::env::consts::ARCH,
+    };
+    
+    let releasever = "38"; // Default release version
+    
+    for key_path in &key_paths {
+        // Expand variables
+        let expanded_path = key_path
+            .replace("$basearch", arch)
+            .replace("$releasever", releasever);
+        
+        let key_url = if base_url.ends_with('/') {
+            format!("{}{}", base_url, expanded_path)
+        } else {
+            format!("{}/{}", base_url, expanded_path)
+        };
+        
+        tracing::debug!("Trying key URL: {}", key_url);
+        
+        // Try to fetch the key (just check if it exists)
+        match client.head(&key_url).send().await {
+            Ok(response) if response.status().is_success() => {
+                tracing::info!("Found GPG key at: {}", key_url);
+                return Some(key_url);
+            }
+            _ => continue,
+        }
+    }
+    
+    None
+}
+
+/// Check if repomd.xml has a signature file (repomd.xml.asc)
+///
+/// # Arguments
+/// * `base_url` - The base URL of the repository
+///
+/// # Returns
+/// true if a signature file exists, false otherwise
+pub async fn has_repomd_signature(base_url: &str) -> bool {
+    let client = reqwest::Client::new();
+    let sig_url = if base_url.ends_with('/') {
+        format!("{}repodata/repomd.xml.asc", base_url)
+    } else {
+        format!("{}/repodata/repomd.xml.asc", base_url)
+    };
+    
+    match client.head(&sig_url).send().await {
+        Ok(response) => response.status().is_success(),
+        Err(_) => false,
+    }
+}
 
 /// RPM package metadata parser
 #[derive(Debug, Clone)]
@@ -42,6 +126,14 @@ impl RpmParser {
 
     /// Fetch and decompress repository metadata
     pub async fn fetch_metadata(&self, repo: &RepoConfig) -> Result<String> {
+        // Verify this is an RPM repository (ignore key_url field)
+        match &repo.repo_type {
+            crate::config::RepoType::Rpm { key_url: _ } => {
+                // This is an RPM repository, continue
+            }
+            _ => return Err(IiError::RepoParseError("Not an RPM repository".to_string())),
+        }
+
         let repomd_url = format!("{}/repodata/repomd.xml", repo.url);
 
         tracing::debug!("Fetching RPM repomd.xml from: {}", repomd_url);
@@ -66,10 +158,17 @@ impl RpmParser {
             .await
             .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
 
-        let primary_url = self.extract_primary_location(&repomd_content)?;
+        let primary_location = self.extract_primary_location(&repomd_content)?;
+        
+        // Build full URL for primary metadata (location may be relative or absolute)
+        let primary_url = if primary_location.starts_with("http://") || primary_location.starts_with("https://") {
+            primary_location
+        } else {
+            format!("{}/{}", repo.url, primary_location)
+        };
 
-        // Fetch primary.xml.gz
-        tracing::debug!("Fetching primary.xml.gz from: {}", primary_url);
+        // Fetch primary metadata
+        tracing::debug!("Fetching primary metadata from: {}", primary_url);
 
         let primary_response = client
             .get(&primary_url)
@@ -89,12 +188,25 @@ impl RpmParser {
             .await
             .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
 
-        // Decompress gzip
-        let mut decoder = GzDecoder::new(&bytes[..]);
-        let mut decompressed = String::new();
-        decoder
-            .read_to_string(&mut decompressed)
-            .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+        // Decompress based on file extension
+        let decompressed = if primary_url.ends_with(".zst") || primary_url.ends_with(".zst") {
+            // Decompress zstd
+            let mut decoder = zstd::stream::read::Decoder::new(&bytes[..])
+                .map_err(|e| IiError::MetadataDownloadFailed(format!("zstd decompression failed: {}", e)))?;
+            let mut result = String::new();
+            decoder
+                .read_to_string(&mut result)
+                .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+            result
+        } else {
+            // Decompress gzip (default)
+            let mut decoder = GzDecoder::new(&bytes[..]);
+            let mut result = String::new();
+            decoder
+                .read_to_string(&mut result)
+                .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+            result
+        };
 
         Ok(decompressed)
     }
@@ -103,43 +215,74 @@ impl RpmParser {
     fn extract_primary_location(&self, repomd: &str) -> Result<String> {
         let mut reader = Reader::from_str(repomd);
         reader.trim_text(true);
+        // Configure to not check namespaces
+        reader.check_end_names(false);
 
         let mut in_primary = false;
         let mut location = String::new();
 
+        tracing::debug!("Parsing repomd.xml to find primary metadata location");
+
         loop {
             match reader.read_event() {
                 Ok(Event::Start(ref e)) => {
-                    if e.name().into_inner() == b"data" {
-                        if let Some(_attr) = e.attributes().find(|a| {
-                            a.as_ref().unwrap().key.into_inner() == b"name"
-                                && a.as_ref().unwrap().value.as_ref() == b"primary"
-                        }) {
-                            in_primary = true;
+                    // Get the local name (without namespace prefix)
+                    let name_local = e.name().into_inner();
+                    let name_str = String::from_utf8_lossy(&name_local).to_lowercase();
+
+                    tracing::trace!("Processing start element: {}", name_str);
+
+                    if name_str == "data" {
+                        // Check if this is the primary data element
+                        // Look for type="primary" attribute
+                        for attr in e.attributes().flatten() {
+                            let key_local = attr.key.into_inner();
+                            let key_str = String::from_utf8_lossy(&key_local).to_lowercase();
+                            let value_str = String::from_utf8_lossy(&attr.value).to_lowercase();
+
+                            tracing::trace!("Found attribute: {}=\"{}\"", key_str, value_str);
+
+                            if key_str == "type" && value_str == "primary" {
+                                in_primary = true;
+                                tracing::debug!("Found primary data element");
+                                break;
+                            }
                         }
                     }
-                    if in_primary && e.name().into_inner() == b"location" {
-                        if let Some(attr) = e
-                            .attributes()
-                            .find(|a| a.as_ref().unwrap().key.into_inner() == b"href")
-                        {
-                            location =
-                                String::from_utf8_lossy(&attr.as_ref().unwrap().value).to_string();
+
+                    if in_primary && name_str == "location" {
+                        // Extract the href attribute
+                        for attr in e.attributes().flatten() {
+                            let key_local = attr.key.into_inner();
+                            let key_str = String::from_utf8_lossy(&key_local).to_lowercase();
+
+                            if key_str == "href" {
+                                location = String::from_utf8_lossy(&attr.value).to_string();
+                                tracing::debug!("Found primary location: {}", location);
+                                break;
+                            }
                         }
                     }
                 }
                 Ok(Event::End(ref e)) => {
-                    if e.name().into_inner() == b"data" {
+                    let name_local = e.name().into_inner();
+                    let name_str = String::from_utf8_lossy(&name_local).to_lowercase();
+
+                    if name_str == "data" {
                         in_primary = false;
                     }
                 }
                 Ok(Event::Eof) => break,
-                Err(e) => return Err(IiError::XmlParseError(e)),
+                Err(e) => {
+                    tracing::error!("XML parsing error: {}", e);
+                    return Err(IiError::XmlParseError(e));
+                }
                 _ => {}
             }
         }
 
         if location.is_empty() {
+            tracing::error!("Could not find primary.xml location in repomd.xml");
             return Err(IiError::RepoParseError(
                 "Could not find primary.xml location in repomd.xml".to_string(),
             ));
@@ -291,6 +434,28 @@ impl RpmParser {
 
         Ok((packages, skipped_packages))
     }
+}
+
+/// Synchronous wrapper for RpmParser::find_package
+pub fn rpm_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let parser = RpmParser;
+            parser.find_package(repo, package).await
+        })
+}
+
+/// Synchronous wrapper for RpmParser::list_packages
+pub fn rpm_list_packages_sync(repo: &RepoConfig) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
+    tokio::runtime::Handle::try_current()
+        .ok()
+        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .block_on(async {
+            let parser = RpmParser;
+            parser.list_packages(repo).await
+        })
 }
 
 #[cfg(test)]
