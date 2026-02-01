@@ -31,3 +31,8 @@ bin/
 *.backup
 *.bkp
 *.db.index
+.kilocode
+
+# Added by cargo
+
+/target
