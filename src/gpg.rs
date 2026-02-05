@@ -39,34 +39,28 @@ pub fn ensure_keyring_dir() -> Result<PathBuf> {
 /// use ii::gpg::download_key;
 /// # use ii::error::IiError;
 ///
-/// # fn main() -> Result<(), IiError> {
+/// # async fn main() -> Result<(), IiError> {
 /// let key_path = download_key(
 ///     "https://example.com/key.gpg",
 ///     "my-repo"
-/// )?;
+/// ).await?;
 /// println!("Key saved to: {:?}", key_path);
 /// # Ok(())
 /// # }
 /// ```
-pub fn download_key(url: &str, name: &str) -> Result<PathBuf> {
-    // Ensure the keyring directory exists
+pub async fn download_key(url: &str, name: &str) -> Result<PathBuf> {
+    // Ensure keyring directory exists
     let keyring_dir = ensure_keyring_dir()?;
 
-    // Create a safe filename from the repository name
+    // Create a safe filename from repository name
     let safe_name = sanitize_filename(name);
     let key_path = keyring_dir.join(format!("{}.gpg", safe_name));
 
     tracing::info!("Downloading GPG key from {} to {:?}", url, key_path);
 
-    // Create a runtime for the async download
-    let rt = tokio::runtime::Runtime::new()
-        .map_err(|e| IiError::DownloadFailed(format!("Failed to create runtime: {}", e)))?;
-
-    // Download the key using the Downloader
-    rt.block_on(async {
-        let mut downloader = Downloader::new();
-        downloader.download(url, &key_path).await
-    })?;
+    // Download key using Downloader
+    let mut downloader = Downloader::new();
+    downloader.download(url, &key_path).await?;
 
     tracing::info!("GPG key downloaded successfully");
 

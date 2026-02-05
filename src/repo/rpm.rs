@@ -1,8 +1,11 @@
 use flate2::read::GzDecoder;
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
+use regex::Regex;
 use reqwest;
+use reqwest::header;
 use std::io::Read;
+use std::time::Duration;
 use zstd;
 
 use crate::config::RepoConfig;
@@ -10,6 +13,112 @@ use crate::error::{IiError, Result};
 
 use super::manager::PackageInfo;
 use super::{SkipReason, SkippedPackage};
+
+// Constants for DNF emulation
+const USER_AGENT: &str = "dnf/4.14.0 (Linux) ii-package-manager";
+const TIMEOUT_SECS: u64 = 10;
+
+/// Build a configured HTTP client that mimics DNF
+fn build_client() -> reqwest::Client {
+    let mut headers = header::HeaderMap::new();
+    headers.insert(
+        header::USER_AGENT,
+        header::HeaderValue::from_static(USER_AGENT),
+    );
+
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .timeout(Duration::from_secs(TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Get the parent URL by removing the last path component
+/// e.g., "https://example.com/repo/stable/x86_64/" -> "https://example.com/repo/stable/"
+fn get_parent_url(url: &str) -> Option<String> {
+    let url = url.trim_end_matches('/');
+    if url.is_empty() {
+        return None;
+    }
+
+    // Find the last slash that's not the protocol separator
+    if let Some(pos) = url.rfind('/') {
+        if pos > 8 {
+            // After "https://"
+            return Some(format!("{}/", &url[..pos]));
+        }
+    }
+    None
+}
+
+/// Helper to extract potential key files from an HTML directory listing
+fn scan_for_keys_in_html(html: &str) -> Vec<String> {
+    let mut candidates = Vec::new();
+
+    // Look for href links to files that might be keys
+    // Regex for href="filename" or href='filename'
+    // Matches .asc, .key, .gpg extensions or files starting with RPM-GPG-KEY or containing gpgkey
+    let re = match Regex::new(
+        r#"href=["']([^"']+\.(?:asc|key|gpg)|RPM-GPG-KEY[^"']+|[^"']*gpgkey[^"']*)["']"#,
+    ) {
+        Ok(re) => re,
+        Err(_) => return Vec::new(),
+    };
+
+    for cap in re.captures_iter(html) {
+        if let Some(m) = cap.get(1) {
+            candidates.push(m.as_str().to_string());
+        }
+    }
+
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
+/// Check if a URL is a valid RPM repository by looking for repomd.xml
+async fn is_valid_rpm_repo(client: &reqwest::Client, url: &str) -> bool {
+    // Try the URL as-is first
+    let repomd_url = format!("{}/repodata/repomd.xml", url.trim_end_matches('/'));
+
+    tracing::debug!("Checking for repomd.xml at: {}", repomd_url);
+
+    // We use GET instead of HEAD because some mirrors/CDNs block HEAD
+    match client.get(&repomd_url).send().await {
+        Ok(response) if response.status().is_success() => {
+            tracing::info!("Found repomd.xml at: {}", repomd_url);
+            return true;
+        }
+        Ok(response) => {
+            tracing::trace!("repomd.xml not found at {} (HTTP {})", repomd_url, response.status());
+        }
+        Err(e) => {
+            tracing::trace!("Failed to check repomd.xml at {} (Error: {})", repomd_url, e);
+        }
+    }
+
+    // Try parent URL
+    if let Some(parent) = get_parent_url(url) {
+        let parent_repomd_url = format!("{}/repodata/repomd.xml", parent.trim_end_matches('/'));
+        tracing::debug!("Checking for repomd.xml at parent URL: {}", parent_repomd_url);
+        match client.get(&parent_repomd_url).send().await {
+            Ok(response) if response.status().is_success() => {
+                tracing::info!("Found repomd.xml at: {}", parent_repomd_url);
+                return true;
+            }
+            Ok(response) => {
+                tracing::trace!("repomd.xml not found at parent {} (HTTP {})", parent_repomd_url, response.status());
+            }
+            Err(e) => {
+                tracing::trace!("Failed to check repomd.xml at parent {} (Error: {})", parent_repomd_url, e);
+            }
+        }
+    }
+
+    tracing::debug!("No repomd.xml found for URL: {}", url);
+    false
+}
 
 /// Try to find a GPG key URL for an RPM repository by checking common locations
 ///
@@ -19,21 +128,38 @@ use super::{SkipReason, SkippedPackage};
 /// # Returns
 /// Some(key_url) if a key is found, None otherwise
 pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
-    let client = reqwest::Client::new();
-    
-    // Common key file names and paths
-    let key_paths = vec![
+    tracing::info!("Starting GPG key detection for RPM repository: {}", base_url);
+    let client = build_client();
+
+    // First, check if this is a valid RPM repo by looking for repomd.xml
+    tracing::debug!("Validating RPM repository by checking for repomd.xml...");
+    if !is_valid_rpm_repo(&client, base_url).await {
+        tracing::warn!(
+            "URL does not appear to be a valid RPM repository: {}",
+            base_url
+        );
+        return None;
+    }
+    tracing::info!("Valid RPM repository confirmed");
+
+    // Standard locations and names
+    let standard_names = vec![
+        "mullvad-keyring.asc",     // Mullvad-specific
+        "repodata/repomd.xml.key", // DNF standard location
         "RPM-GPG-KEY",
         "RPM-GPG-KEY-$basearch",
         "gpgkey",
         "gpg-key",
         "GPG-KEY",
         "repomd.xml.key",
-        "repodata/repomd.xml.key",
         "RPM-GPG-KEY-$releasever",
         "RPM-GPG-KEY-$releasever-$basearch",
+        "keyring.asc",
+        "archive-key.asc",
+        "repository-key.asc",
+        "public.gpg.key",
     ];
-    
+
     // Expand variables in key paths
     let arch = match std::env::consts::ARCH {
         "x86_64" => "x86_64",
@@ -41,35 +167,106 @@ pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
         "arm" => "armhfp",
         "powerpc64" => "ppc64le",
         "s390x" => "s390x",
+        "x86" => "i386",
         _ => std::env::consts::ARCH,
     };
-    
-    let releasever = "38"; // Default release version
-    
-    for key_path in &key_paths {
-        // Expand variables
-        let expanded_path = key_path
-            .replace("$basearch", arch)
-            .replace("$releasever", releasever);
-        
-        let key_url = if base_url.ends_with('/') {
-            format!("{}{}", base_url, expanded_path)
-        } else {
-            format!("{}/{}", base_url, expanded_path)
-        };
-        
-        tracing::debug!("Trying key URL: {}", key_url);
-        
-        // Try to fetch the key (just check if it exists)
-        match client.head(&key_url).send().await {
-            Ok(response) if response.status().is_success() => {
-                tracing::info!("Found GPG key at: {}", key_url);
-                return Some(key_url);
+    let releasever = "38"; // Default release version fallback
+
+    // Collect URLs to search (Base + Parents)
+    let mut search_urls = Vec::new();
+    search_urls.push(base_url.trim_end_matches('/').to_string());
+
+    let mut current = base_url.to_string();
+    for _ in 0..5 {
+        if let Some(parent) = get_parent_url(&current) {
+            let p = parent.trim_end_matches('/').to_string();
+            if !search_urls.contains(&p) {
+                search_urls.push(p.clone());
             }
-            _ => continue,
+            current = parent;
+        } else {
+            break;
         }
     }
-    
+
+    tracing::debug!("Will search for keys at {} URLs: {:?}", search_urls.len(), search_urls);
+
+    // Phase 1: Fast check for standard keys
+    tracing::info!("Phase 1: Checking {} standard key names", standard_names.len());
+    for url in &search_urls {
+        for name in &standard_names {
+            let path = name
+                .replace("$basearch", arch)
+                .replace("$releasever", releasever);
+            let key_url = format!("{}/{}", url, path);
+
+            tracing::info!("Checking for key at: {}", key_url);
+
+            // We use GET instead of HEAD because some mirrors/CDNs block HEAD
+            if let Ok(resp) = client.get(&key_url).send().await {
+                if resp.status().is_success() {
+                    tracing::info!("Found standard GPG key: {}", key_url);
+                    return Some(key_url);
+                } else {
+                    tracing::trace!("Key not found at {} (HTTP {})", key_url, resp.status());
+                }
+            } else {
+                tracing::trace!("Failed to check key at {}", key_url);
+            }
+        }
+    }
+
+    // Phase 2: Dynamic Discovery (Scraping)
+    // If standard keys fail, download the directory index and look for ANY .asc/.key file
+    tracing::info!("Phase 2: Standard keys not found, attempting directory scraping...");
+
+    for url in &search_urls {
+        tracing::trace!("Scraping {} for key files", url);
+
+        match client.get(url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                // Ensure we are looking at HTML (directory listing)
+                if let Some(ct) = resp.headers().get(header::CONTENT_TYPE) {
+                    let ct_str = ct.to_str().unwrap_or("");
+                    tracing::trace!("Content-Type for {}: {}", url, ct_str);
+                    if !ct_str.contains("text/html") {
+                        tracing::trace!("Skipping {} - not HTML content", url);
+                        continue;
+                    }
+                }
+
+                if let Ok(html) = resp.text().await {
+                    let candidates = scan_for_keys_in_html(&html);
+                    tracing::trace!("Found {} candidate key files in {}", candidates.len(), url);
+
+                    for filename in candidates {
+                        let key_url = format!("{}/{}", url, filename);
+                        tracing::info!("Found candidate key via scraping: {}", key_url);
+
+                        // Verify it exists and looks accessible
+                        if let Ok(check) = client.get(&key_url).send().await {
+                            if check.status().is_success() {
+                                tracing::info!("Successfully verified key at: {}", key_url);
+                                return Some(key_url);
+                            } else {
+                                tracing::trace!("Candidate key verification failed at {} (HTTP {})", key_url, check.status());
+                            }
+                        }
+                    }
+                } else {
+                    tracing::trace!("Failed to read HTML content from {}", url);
+                }
+            }
+            Ok(resp) => {
+                tracing::trace!("Failed to scrape {} (HTTP {})", url, resp.status());
+            }
+            Err(e) => {
+                tracing::trace!("Failed to scrape {} (Error: {})", url, e);
+            }
+        }
+    }
+
+    tracing::warn!("GPG key detection failed for: {}", base_url);
     None
 }
 
@@ -81,17 +278,50 @@ pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
 /// # Returns
 /// true if a signature file exists, false otherwise
 pub async fn has_repomd_signature(base_url: &str) -> bool {
-    let client = reqwest::Client::new();
-    let sig_url = if base_url.ends_with('/') {
-        format!("{}repodata/repomd.xml.asc", base_url)
-    } else {
-        format!("{}/repodata/repomd.xml.asc", base_url)
-    };
-    
-    match client.head(&sig_url).send().await {
-        Ok(response) => response.status().is_success(),
-        Err(_) => false,
+    let client = build_client();
+
+    // Collect all URLs to try (base URL and parent URLs)
+    let mut urls_to_try: Vec<String> = Vec::new();
+    urls_to_try.push(base_url.trim_end_matches('/').to_string());
+
+    // Add parent URLs (up to 3 levels)
+    let mut current_url = base_url.to_string();
+    for _ in 0..3 {
+        if let Some(parent) = get_parent_url(&current_url) {
+            let parent_clean = parent.trim_end_matches('/').to_string();
+            if !urls_to_try.contains(&parent_clean) {
+                urls_to_try.push(parent_clean.clone());
+            }
+            current_url = parent;
+        } else {
+            break;
+        }
     }
+
+    tracing::info!("Checking for repomd.xml.asc signature at {} URLs: {:?}", urls_to_try.len(), urls_to_try);
+
+    // Try each URL
+    for url in &urls_to_try {
+        let sig_url = format!("{}/repodata/repomd.xml.asc", url);
+
+        tracing::info!("Checking for signature at: {}", sig_url);
+
+        match client.get(&sig_url).send().await {
+            Ok(response) if response.status().is_success() => {
+                tracing::info!("Found signature at: {}", sig_url);
+                return true;
+            }
+            Ok(response) => {
+                tracing::warn!("Signature check failed at {} (HTTP {})", sig_url, response.status());
+            }
+            Err(e) => {
+                tracing::warn!("Signature check failed at {} (Error: {})", sig_url, e);
+            }
+        }
+    }
+
+    tracing::warn!("No repomd.xml.asc signature found for base_url: {}", base_url);
+    false
 }
 
 /// RPM package metadata parser
@@ -138,7 +368,7 @@ impl RpmParser {
 
         tracing::debug!("Fetching RPM repomd.xml from: {}", repomd_url);
 
-        let client = reqwest::Client::new();
+        let client = build_client();
         let repomd_response = client
             .get(&repomd_url)
             .send()
@@ -159,12 +389,17 @@ impl RpmParser {
             .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
 
         let primary_location = self.extract_primary_location(&repomd_content)?;
-        
+
         // Build full URL for primary metadata (location may be relative or absolute)
-        let primary_url = if primary_location.starts_with("http://") || primary_location.starts_with("https://") {
+        let primary_url = if primary_location.starts_with("http://")
+            || primary_location.starts_with("https://")
+        {
             primary_location
         } else {
-            format!("{}/{}", repo.url, primary_location)
+            // Handle cases where repo.url might have a trailing slash or not
+            let base = repo.url.trim_end_matches('/');
+            let path = primary_location.trim_start_matches('/');
+            format!("{}/{}", base, path)
         };
 
         // Fetch primary metadata
@@ -189,10 +424,11 @@ impl RpmParser {
             .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
 
         // Decompress based on file extension
-        let decompressed = if primary_url.ends_with(".zst") || primary_url.ends_with(".zst") {
+        let decompressed = if primary_url.ends_with(".zst") {
             // Decompress zstd
-            let mut decoder = zstd::stream::read::Decoder::new(&bytes[..])
-                .map_err(|e| IiError::MetadataDownloadFailed(format!("zstd decompression failed: {}", e)))?;
+            let mut decoder = zstd::stream::read::Decoder::new(&bytes[..]).map_err(|e| {
+                IiError::MetadataDownloadFailed(format!("zstd decompression failed: {}", e))
+            })?;
             let mut result = String::new();
             decoder
                 .read_to_string(&mut result)
@@ -230,8 +466,6 @@ impl RpmParser {
                     let name_local = e.name().into_inner();
                     let name_str = String::from_utf8_lossy(&name_local).to_lowercase();
 
-                    tracing::trace!("Processing start element: {}", name_str);
-
                     if name_str == "data" {
                         // Check if this is the primary data element
                         // Look for type="primary" attribute
@@ -240,11 +474,8 @@ impl RpmParser {
                             let key_str = String::from_utf8_lossy(&key_local).to_lowercase();
                             let value_str = String::from_utf8_lossy(&attr.value).to_lowercase();
 
-                            tracing::trace!("Found attribute: {}=\"{}\"", key_str, value_str);
-
                             if key_str == "type" && value_str == "primary" {
                                 in_primary = true;
-                                tracing::debug!("Found primary data element");
                                 break;
                             }
                         }
@@ -258,7 +489,6 @@ impl RpmParser {
 
                             if key_str == "href" {
                                 location = String::from_utf8_lossy(&attr.value).to_string();
-                                tracing::debug!("Found primary location: {}", location);
                                 break;
                             }
                         }
@@ -361,12 +591,14 @@ impl RpmParser {
                                 let filename =
                                     String::from_utf8_lossy(&attr.as_ref().unwrap().value)
                                         .to_string();
+
                                 // Validate filename doesn't contain path traversal
                                 if filename.contains("..") || filename.starts_with('/') {
                                     let pkg_name = pkg.name.clone();
                                     tracing::warn!(
                                         "Skipping package '{}' with suspicious filename: '{}'. This could indicate a malicious repository.",
-                                        pkg_name, filename
+                                        pkg_name,
+                                        filename
                                     );
                                     skipped_packages.push(SkippedPackage::with_details(
                                         pkg_name,
@@ -377,8 +609,11 @@ impl RpmParser {
                                     in_package = false;
                                     continue;
                                 }
-                                pkg.filename = filename;
-                                pkg.url = format!("{}/{}", base_url, pkg.filename);
+
+                                pkg.filename = filename.clone();
+                                // Handle relative paths properly
+                                let clean_base = base_url.trim_end_matches('/');
+                                pkg.url = format!("{}/{}", clean_base, filename);
                             }
                         }
                     }
@@ -448,7 +683,9 @@ pub fn rpm_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<
 }
 
 /// Synchronous wrapper for RpmParser::list_packages
-pub fn rpm_list_packages_sync(repo: &RepoConfig) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
+pub fn rpm_list_packages_sync(
+    repo: &RepoConfig,
+) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
@@ -494,5 +731,18 @@ mod tests {
         assert_eq!(packages[1].name, "curl");
         assert_eq!(packages[1].version, "7.68");
         assert_eq!(skipped.len(), 0);
+    }
+
+    #[test]
+    fn test_get_parent_url() {
+        assert_eq!(
+            get_parent_url("https://example.com/repo/stable/x86_64/"),
+            Some("https://example.com/repo/stable/".to_string())
+        );
+        assert_eq!(
+            get_parent_url("https://example.com/repo/stable"),
+            Some("https://example.com/repo/".to_string())
+        );
+        assert_eq!(get_parent_url("https://example.com/"), None);
     }
 }
