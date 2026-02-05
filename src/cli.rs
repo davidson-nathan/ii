@@ -195,6 +195,29 @@ pub enum CrossAction {
         /// Package name to update
         package: Option<String>,
     },
+
+    /// Search for a package in configured repositories
+    Search {
+        /// Package name to search for
+        package: String,
+    },
+
+    /// Install a package from configured repositories
+    ///
+    /// Packages can be specified with a prefix to explicitly select the repository type:
+    ///   - rpm:package-name  - Search only RPM repositories
+    ///   - deb:package-name  - Search only DEB repositories
+    ///   - tar:package-name  - Search only tarball repositories
+    ///   - package-name      - Search all repository types (default)
+    ///
+    /// Examples:
+    ///   ii cross install vim              - Search all repos for vim
+    ///   ii cross install rpm:nginx        - Search only RPM repos for nginx
+    ///   ii cross install deb:curl         - Search only DEB repos for curl
+    Install {
+        /// Package(s) to install (with optional rpm:/deb:/tar: prefix)
+        packages: Vec<String>,
+    },
 }
 
 /// Repository type argument

@@ -74,7 +74,7 @@ impl PackageType {
         if package.starts_with("flatpak:") {
             return Ok(PackageType::Flatpak);
         }
-        if package.starts_with("deb:") || package.starts_with("rpm:") {
+        if package.starts_with("deb:") || package.starts_with("rpm:") || package.starts_with("tar:") {
             return Ok(PackageType::CrossDistro);
         }
 
@@ -119,30 +119,30 @@ impl PackageType {
             PackageType::Native => InstallMode::System,
             PackageType::Flatpak => InstallMode::User,
             PackageType::AppImage => InstallMode::User,
-            PackageType::Tarball => InstallMode::Auto,
-            PackageType::Build => InstallMode::Auto,
-            PackageType::CrossDistro => InstallMode::Auto,
-            PackageType::DebFile => InstallMode::Auto,
-            PackageType::RpmFile => InstallMode::Auto,
+            PackageType::Tarball => InstallMode::User,  // Default to User for safety
+            PackageType::Build => InstallMode::User,    // Default to User for safety
+            PackageType::CrossDistro => InstallMode::System,
+            PackageType::DebFile => InstallMode::System,
+            PackageType::RpmFile => InstallMode::System,
         }
     }
 
     /// Check if this package type requires sudo for installation
     pub fn requires_sudo(&self) -> bool {
-        matches!(self, PackageType::Native)
+        matches!(self, PackageType::Native | PackageType::CrossDistro | PackageType::DebFile | PackageType::RpmFile)
     }
 
     /// Check if this package type prefers user-local installation
     pub fn prefers_user_local(&self) -> bool {
-        matches!(self, PackageType::Flatpak | PackageType::AppImage)
+        matches!(self, PackageType::Flatpak | PackageType::AppImage | PackageType::Tarball | PackageType::Build)
     }
 
     /// Check if this package type supports auto-detection based on sudo
     pub fn supports_auto_detect(&self) -> bool {
+        // Technically all support detection, but this method was used to see if we CAN switch modes.
         matches!(
             self,
-            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro |
-            PackageType::DebFile | PackageType::RpmFile
+            PackageType::Tarball | PackageType::Build
         )
     }
 }
@@ -154,8 +154,6 @@ pub enum InstallMode {
     System,
     /// User-local installation (no sudo required)
     User,
-    /// Auto-detect based on sudo presence
-    Auto,
 }
 
 impl std::fmt::Display for InstallMode {
@@ -163,7 +161,6 @@ impl std::fmt::Display for InstallMode {
         match self {
             InstallMode::System => write!(f, "system-wide"),
             InstallMode::User => write!(f, "user-local"),
-            InstallMode::Auto => write!(f, "auto-detect"),
         }
     }
 }
@@ -270,7 +267,7 @@ mod tests {
         assert!(!PackageType::AppImage.requires_sudo());
         assert!(!PackageType::Tarball.requires_sudo());
         assert!(!PackageType::Build.requires_sudo());
-        assert!(!PackageType::CrossDistro.requires_sudo());
+        assert!(PackageType::CrossDistro.requires_sudo());
     }
 
     #[test]

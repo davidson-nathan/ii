@@ -3,6 +3,7 @@
 //! This library provides functionality for managing packages across different
 //! Linux distributions with support for foreign repositories and package building.
 
+pub mod archive_inspector;
 pub mod builder;
 pub mod cli;
 pub mod commands;
@@ -20,6 +21,7 @@ pub mod package_manager;
 pub mod package_type;
 pub mod rate_limiter;
 pub mod repo;
+pub mod security;
 
 pub use builder::{MakepkgBuilder, PkgBuildGenerator};
 pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};

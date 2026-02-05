@@ -388,47 +388,104 @@ impl DebParser {
             _ => return Err(IiError::RepoParseError("Not a DEB repository".to_string())),
         };
 
-        // Construct the Packages URL
+        // Construct the Packages URL - Try .gz, then .xz, then uncompressed
         // Handle both URLs with and without trailing slash
         let base_url = repo.url.trim_end_matches('/');
-        let packages_url = format!(
-            "{}/dists/{}/{}/{}/Packages.gz",
-            base_url,
-            dist,
-            component,
-            detect_arch()
-        );
-
-        tracing::debug!("Fetching DEB metadata from: {}", packages_url);
-        tracing::debug!("Base URL: {}, Dist: {}, Component: {}", base_url, dist, component);
-
-        let client = reqwest::Client::new();
-        let response = client
-            .get(&packages_url)
-            .send()
-            .await
-            .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
-
+        let url_path = format!("dists/{}/{}/{}", dist, component, detect_arch());
+        
+        let client = build_client();
+        
+        // Strategy 1: Try Packages.gz
+        let gz_url = format!("{}/{}/Packages.gz", base_url, url_path);
+        tracing::debug!("Strategy 1: Fetching DEB metadata from: {}", gz_url);
+        
+        match client.get(&gz_url).send().await {
+            Ok(response) if response.status().is_success() => {
+                let bytes = response.bytes().await.map_err(|e| {
+                    tracing::error!("Failed to read response body from {}: {}", gz_url, e);
+                    IiError::MetadataDownloadFailed(e.to_string())
+                })?;
+                
+                // Decompress gzip
+                let mut decoder = GzDecoder::new(&bytes[..]);
+                let mut decompressed = String::new();
+                decoder.read_to_string(&mut decompressed).map_err(|e| {
+                    tracing::error!("Failed to decompress DEB metadata: {}", e);
+                    IiError::MetadataDownloadFailed(e.to_string())
+                })?;
+                
+                tracing::debug!("Successfully fetched and decompressed DEB metadata ({} bytes)", decompressed.len());
+                return Ok(decompressed);
+            }
+            Ok(r) => tracing::debug!("Strategy 1 failed: HTTP {}", r.status()),
+            Err(e) => tracing::debug!("Strategy 1 failed: {}", e),
+        }
+        
+        // Strategy 2: Try Packages.xz
+        let xz_url = format!("{}/{}/Packages.xz", base_url, url_path);
+        tracing::debug!("Strategy 2: Fetching DEB metadata from: {}", xz_url);
+        
+        match client.get(&xz_url).send().await {
+            Ok(response) if response.status().is_success() => {
+                let bytes = response.bytes().await.map_err(|e| {
+                    tracing::error!("Failed to read response body from {}: {}", xz_url, e);
+                    IiError::MetadataDownloadFailed(e.to_string())
+                })?;
+                
+                // Decompress xz using system command (since no xz crate)
+                use std::io::Write;
+                use std::process::{Command, Stdio};
+                
+                let mut child = Command::new("xz")
+                    .arg("-d")
+                    .arg("-c")
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| IiError::MetadataDownloadFailed(format!("Failed to spawn xz: {}", e)))?;
+                
+                if let Some(mut stdin) = child.stdin.take() {
+                    stdin.write_all(&bytes).map_err(|e| IiError::MetadataDownloadFailed(format!("Failed to write to xz: {}", e)))?;
+                }
+                
+                let output = child.wait_with_output().map_err(|e| IiError::MetadataDownloadFailed(format!("Failed to wait for xz: {}", e)))?;
+                
+                if !output.status.success() {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    return Err(IiError::MetadataDownloadFailed(format!("xz decompression failed: {}", stderr)));
+                }
+                
+                let decompressed = String::from_utf8(output.stdout).map_err(|e| IiError::MetadataDownloadFailed(format!("Invalid UTF-8 in metadata: {}", e)))?;
+                
+                tracing::debug!("Successfully fetched and decompressed xz DEB metadata ({} bytes)", decompressed.len());
+                return Ok(decompressed);
+            }
+            Ok(r) => tracing::debug!("Strategy 2 failed: HTTP {}", r.status()),
+            Err(e) => tracing::debug!("Strategy 2 failed: {}", e),
+        }
+        
+        // Strategy 3: Try uncompressed Packages
+        let plain_url = format!("{}/{}/Packages", base_url, url_path);
+        tracing::debug!("Strategy 3: Fetching uncompressed DEB metadata from: {}", plain_url);
+        
+        let response = client.get(&plain_url).send().await.map_err(|e| {
+            IiError::MetadataDownloadFailed(format!("All strategies failed. Last error: {}", e))
+        })?;
+        
         if !response.status().is_success() {
             return Err(IiError::MetadataDownloadFailed(format!(
-                "HTTP {}",
+                "Failed to fetch metadata (tried .gz, .xz, and plain). Last status: HTTP {}", 
                 response.status()
             )));
         }
-
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
-
-        // Decompress gzip
-        let mut decoder = GzDecoder::new(&bytes[..]);
-        let mut decompressed = String::new();
-        decoder
-            .read_to_string(&mut decompressed)
-            .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
-
-        Ok(decompressed)
+        
+        let content = response.text().await.map_err(|e| {
+            IiError::MetadataDownloadFailed(format!("Failed to read response text: {}", e))
+        })?;
+        
+        tracing::debug!("Successfully fetched uncompressed DEB metadata ({} bytes)", content.len());
+        Ok(content)
     }
 
     /// Parse Packages file and find a specific package

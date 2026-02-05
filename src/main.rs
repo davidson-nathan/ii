@@ -1,3 +1,4 @@
+mod archive_inspector;
 mod builder;
 mod cli;
 mod commands;
@@ -32,14 +33,8 @@ use tracing_subscriber::prelude::*;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Safely check if the current process is running as root (effective user ID 0)
-///
-/// This function uses libc::geteuid() which is safe to call as it doesn't require
-/// any special conditions and simply returns the effective user ID of the process.
-/// The unsafe block is necessary because FFI calls are inherently unsafe in Rust,
-/// but this particular call is safe as it doesn't dereference any raw pointers
-/// or cause undefined behavior.
 fn is_running_as_root() -> bool {
-    unsafe { libc::geteuid() == 0 }
+    ii::security::Security::is_root()
 }
 
 /// Determine the configuration mode based on CLI flags and system privileges
@@ -225,7 +220,7 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_install(&config, &history, packages, pm, cli.user, cli.system))?;
+            rt.block_on(cmd_install(&config, &mut history, packages, pm, cli.user, cli.system))?;
         }
         Commands::Remove { packages } => {
             cmd_remove(&config, &history, packages)?;
@@ -247,7 +242,7 @@ fn main() -> Result<()> {
                 pm = pm.with_dry_run();
             }
             cmd_refresh(&config)?;
-            rt.block_on(cmd_install(&config, &history, packages, pm, cli.user, cli.system))?;
+            rt.block_on(cmd_install(&config, &mut history, packages, pm, cli.user, cli.system))?;
         }
         Commands::History { limit } => {
             cmd_history(&history, limit)?;

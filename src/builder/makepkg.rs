@@ -13,24 +13,50 @@ impl MakepkgBuilder {
     pub fn build(pkgbuild_path: &Path, noconfirm: bool) -> Result<PathBuf> {
         tracing::info!("Building package from: {}", pkgbuild_path.display());
 
-        let mut cmd = Command::new("makepkg");
+        let build_dir = pkgbuild_path.parent().ok_or_else(|| {
+            IiError::MakepkgFailed("PKGBUILD path has no parent directory".to_string())
+        })?;
+
+        // Determine execution mode (Root vs User)
+        let is_root = crate::security::Security::is_root();
+        
+        let mut cmd;
+        
+        if is_root {
+             // We are root. We must drop privileges.
+             let sudo_user = crate::security::Security::get_sudo_user()
+                .ok_or_else(|| IiError::PrivilegeError("Running as root without sudo context (SUDO_USER). Cannot drop privileges safely.".to_string()))?;
+             
+             tracing::info!("Running as root, dropping privileges to user '{}' for build", sudo_user);
+
+             // CRITICAL: Fix permissions so the dropped user can write to the build dir
+             // The build dir was likely created by us (root) just now.
+             crate::security::Security::fix_dir_ownership(build_dir, &sudo_user)?;
+
+             cmd = Command::new("runuser");
+             cmd.arg("-u");
+             cmd.arg(&sudo_user);
+             cmd.arg("--");
+             cmd.arg("makepkg");
+        } else {
+             // Already a normal user, run directly
+             cmd = Command::new("makepkg");
+        }
 
         if noconfirm {
             cmd.arg("--noconfirm");
         }
 
         // Run in the PKGBUILD directory
-        cmd.current_dir(pkgbuild_path.parent().ok_or_else(|| {
-            IiError::MakepkgFailed("PKGBUILD path has no parent directory".to_string())
-        })?);
+        cmd.current_dir(build_dir);
 
-        let output = cmd
-            .output()
+        // Run the command and let it inherit stdout/stderr so the user sees progress
+        let status = cmd
+            .status()
             .map_err(|e| IiError::MakepkgFailed(e.to_string()))?;
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(IiError::MakepkgFailed(stderr.to_string()));
+        if !status.success() {
+            return Err(IiError::MakepkgFailed("Build failed (check output above)".to_string()));
         }
 
         // Find the built package
@@ -85,6 +111,7 @@ impl MakepkgBuilder {
             "*.pkg.tar.gz",
             "*.pkg.tar.xz",
             "*.pkg.tar.bz2",
+            "*.pkg.tar",
         ];
 
         for pattern in &patterns {

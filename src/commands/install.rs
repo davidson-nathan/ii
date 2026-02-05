@@ -2,8 +2,9 @@
 
 use crate::builder::MakepkgBuilder;
 use crate::builder::PkgBuildGenerator;
+use crate::commands::cross::cmd_cross_install;
 use crate::config::{Config, RepoConfig};
-use crate::distro::Distro;
+use crate::distro::{Distro, PackageManager};
 use crate::error::{IiError, Result};
 use crate::history::History;
 use crate::install_mode::InstallContext;
@@ -12,20 +13,14 @@ use crate::package_type::{InstallMode, PackageType};
 use crate::repo::manager::{PackageInfo, RepoManager};
 
 /// Safely check if the current process is running as root (effective user ID 0)
-///
-/// This function uses libc::geteuid() which is safe to call as it doesn't require
-/// any special conditions and simply returns the effective user ID of the process.
-/// The unsafe block is necessary because FFI calls are inherently unsafe in Rust,
-/// but this particular call is safe as it doesn't dereference any raw pointers
-/// or cause undefined behavior.
 fn is_running_as_root() -> bool {
-    unsafe { libc::geteuid() == 0 }
+    crate::security::Security::is_root()
 }
 
 /// Install packages with Smart User Mode
 pub async fn cmd_install(
     config: &Config,
-    history: &History,
+    history: &mut History,
     packages: Vec<String>,
     pm: PackageManagerExecutor,
     cli_user: bool,
@@ -83,11 +78,20 @@ pub async fn cmd_install(
             }
         );
 
+        // Prepare context-aware Package Manager Executor
+        // If User mode, we MUST disable sudo to avoid permissions issues (e.g. root-owned ~/.local)
+        let ctx_pm = if context.mode == InstallMode::User {
+             pm.clone().without_sudo()
+        } else {
+             // System mode: keep original (likely sudo-enabled) or ensure it
+             pm.clone().with_sudo()
+        };
+
         // Perform installation based on package type
         match package_type {
             PackageType::Native => {
                 // Native packages always use system-wide installation
-                match pm.install(&[package.clone()]) {
+                match ctx_pm.install(&[package.clone()]) {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!(
@@ -105,7 +109,7 @@ pub async fn cmd_install(
             PackageType::Flatpak => {
                 // Install Flatpak with user/system mode
                 let user_mode = context.mode == InstallMode::User;
-                match pm.install_flatpak(package, user_mode) {
+                match ctx_pm.install_flatpak(package, user_mode) {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed Flatpak package {}", package);
@@ -118,7 +122,7 @@ pub async fn cmd_install(
             }
             PackageType::AppImage => {
                 // Install AppImage to specified path
-                match pm.install_appimage(package, &context.install_path) {
+                match ctx_pm.install_appimage(package, &context.install_path) {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed AppImage {}", package);
@@ -136,11 +140,12 @@ pub async fn cmd_install(
                 failed_packages.push((package.clone(), "tarball".to_string()));
             }
             PackageType::CrossDistro => {
-                // Handle cross-distro installation
-                match pm.install_cross_distro(package, &context.install_path) {
+                // Handle cross-distro installation by delegating to cross module
+                // This handles all prefixes (deb:, rpm:, tar:) and searching configured repos
+                tracing::info!("Delegating to cross-distro installer for {}", package);
+                match cmd_cross_install(config, history, vec![package.clone()]).await {
                     Ok(_) => {
-                        history.record_install(package)?;
-                        tracing::info!("Successfully installed cross-distro package {}", package);
+                        // History recording is handled within cmd_cross_install
                     }
                     Err(e) => {
                         tracing::error!(
@@ -263,6 +268,29 @@ pub async fn download_foreign_package(
     let mut downloader = crate::download::Downloader::new();
     let dest = config.cache_dir.join(&pkg_info.filename);
 
+    // Check if file already exists
+    if dest.exists() {
+        tracing::info!("File found in cache: {}", dest.display());
+        
+        // If we have a checksum, verify it
+        if let Some(expected_sha256) = &pkg_info.sha256 {
+            tracing::info!("Verifying cached file...");
+            match downloader.verify_sha256(&dest, expected_sha256) {
+                Ok(true) => {
+                    tracing::info!("Cached file verified successfully");
+                    return Ok(dest);
+                }
+                _ => {
+                    tracing::warn!("Cached file verification failed, re-downloading");
+                }
+            }
+        } else {
+            // No checksum to verify, assume it's good (user can force refresh if needed)
+            tracing::info!("Using cached file (no checksum available)");
+            return Ok(dest);
+        }
+    }
+
     tracing::info!("Downloading package from {}", pkg_info.url);
     downloader.download(&pkg_info.url, &dest).await?;
 
@@ -342,7 +370,7 @@ fn generate_pkgbuild(
 /// Synchronous wrapper for cmd_install
 pub fn cmd_install_sync(
     config: &Config,
-    history: &History,
+    history: &mut History,
     packages: Vec<String>,
     pm: PackageManagerExecutor,
     cli_user: bool,
