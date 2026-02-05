@@ -42,20 +42,19 @@ impl InstallContext {
         cli_system: bool,
         has_sudo: bool,
     ) -> Result<Self> {
-        // Check for conflicting flags
+        // Enforce: Cannot specify both flags
         if cli_user && cli_system {
             return Err(IiError::ConfigParseError(
                 "Cannot specify both --system and --user flags".to_string(),
             ));
         }
 
-        // Validate package type + flag combinations
         match package_type {
             PackageType::Native => {
-                // Native packages require sudo
+                // Native packages (apt, pacman, etc) MUST run as root
                 if cli_user {
                     return Err(IiError::InvalidUserFlagForNative(
-                        "Native packages are always system-wide".to_string(),
+                        "Native packages require system-wide installation".to_string(),
                     ));
                 }
                 if !has_sudo && !cli_system {
@@ -64,27 +63,19 @@ impl InstallContext {
                     ));
                 }
 
-                let mode = if cli_system {
-                    InstallMode::System
-                } else {
-                    InstallMode::System
-                };
-
                 Ok(Self {
-                    mode,
+                    mode: InstallMode::System,
                     package_type: package_type.clone(),
                     has_sudo,
                     install_path: "/usr/bin".to_string(),
                 })
             }
             PackageType::Flatpak | PackageType::AppImage => {
-                // These prefer user-local mode
-                let mode = if cli_user {
-                    InstallMode::User
-                } else if cli_system {
+                // Default to User, unless System flag is explicitly set
+                let mode = if cli_system {
                     InstallMode::System
                 } else {
-                    InstallMode::User // Default to user
+                    InstallMode::User
                 };
 
                 let install_path = if mode == InstallMode::System {
@@ -108,23 +99,58 @@ impl InstallContext {
                     install_path,
                 })
             }
-            PackageType::Tarball | PackageType::Build | PackageType::CrossDistro
-            | PackageType::DebFile | PackageType::RpmFile => {
-                // Auto-detect based on sudo
+            PackageType::CrossDistro | PackageType::DebFile | PackageType::RpmFile => {
+                // Cross-Distro packages require system build tools (makepkg, pacman -U)
+                // This workflow is fundamentally system-wide in the current design.
+                
+                if cli_user {
+                    return Err(IiError::UnsupportedOperation(
+                        "Cross-distro packages (deb:, rpm:) require system-level tools to build and install. \
+                        User-mode installation is not currently supported for this type.".to_string()
+                    ));
+                }
+
+                if !has_sudo {
+                     return Err(IiError::NativePackageRequiresSudo(
+                        "Cross-distro operations require root privileges to install the final package.".to_string(),
+                    ));
+                }
+
+                Ok(Self {
+                    mode: InstallMode::System,
+                    package_type: package_type.clone(),
+                    has_sudo,
+                    install_path: "/usr/bin".to_string(),
+                })
+            }
+            PackageType::Tarball | PackageType::Build => {
+                // Resolved Logic: No "Auto". Explicitly choose based on context.
+                // If user flag -> User
+                // If system flag -> System
+                // Else -> Detect based on current privileges (has_sudo)
+                
                 let mode = if cli_user {
                     InstallMode::User
                 } else if cli_system {
                     InstallMode::System
+                } else if has_sudo {
+                    InstallMode::System
                 } else {
-                    InstallMode::Auto
+                    InstallMode::User
                 };
 
-                let install_path =
-                    if mode == InstallMode::System || (mode == InstallMode::Auto && has_sudo) {
-                        "/usr/local/bin".to_string()
-                    } else {
-                        "~/.local/bin".to_string()
-                    };
+                let install_path = if mode == InstallMode::System {
+                    "/usr/local/bin".to_string() 
+                } else {
+                    "~/.local/bin".to_string()
+                };
+
+                // Security Check: Don't allow System mode without sudo (unless we are root)
+                if mode == InstallMode::System && !has_sudo {
+                     return Err(IiError::PrivilegeError(
+                        "System-wide installation requires sudo.".to_string()
+                    ));
+                }
 
                 Ok(Self {
                     mode,
@@ -162,9 +188,7 @@ impl InstallContext {
 
     /// Check if this installation requires root privileges
     pub fn requires_root(&self) -> bool {
-        self.mode == InstallMode::System
-            || (self.mode == InstallMode::Auto && self.has_sudo)
-            || self.package_type.requires_sudo()
+        self.mode == InstallMode::System || self.package_type.requires_sudo()
     }
 }
 
@@ -237,7 +261,7 @@ mod tests {
     #[test]
     fn test_tarball_with_sudo() {
         let context = InstallContext::determine(&PackageType::Tarball, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::Auto);
+        assert_eq!(context.mode, InstallMode::System);
         assert_eq!(context.install_path, "/usr/local/bin");
         assert!(context.requires_root());
     }
@@ -246,7 +270,7 @@ mod tests {
     fn test_tarball_without_sudo() {
         let context =
             InstallContext::determine(&PackageType::Tarball, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::Auto);
+        assert_eq!(context.mode, InstallMode::User);
         assert_eq!(context.install_path, "~/.local/bin");
         assert!(!context.requires_root());
     }
@@ -260,17 +284,18 @@ mod tests {
     }
 
     #[test]
-    fn test_tarball_with_system_flag() {
-        let context = InstallContext::determine(&PackageType::Tarball, false, true, false).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/usr/local/bin");
-        assert!(context.requires_root());
+    fn test_tarball_with_system_flag_fail_no_sudo() {
+        // Should catch the warning or error if system flag is used without sudo capabilities,
+        // although determining context might SUCCEED if we assume user can escalate later, 
+        // BUT our new logic blocks System mode if !has_sudo.
+        let result = InstallContext::determine(&PackageType::Tarball, false, true, false);
+        assert!(result.is_err());
     }
 
     #[test]
     fn test_build_with_sudo() {
         let context = InstallContext::determine(&PackageType::Build, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::Auto);
+        assert_eq!(context.mode, InstallMode::System);
         assert_eq!(context.install_path, "/usr/local/bin");
         assert!(context.requires_root());
     }
@@ -278,7 +303,7 @@ mod tests {
     #[test]
     fn test_build_without_sudo() {
         let context = InstallContext::determine(&PackageType::Build, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::Auto);
+        assert_eq!(context.mode, InstallMode::User);
         assert_eq!(context.install_path, "~/.local/bin");
         assert!(!context.requires_root());
     }
@@ -287,18 +312,17 @@ mod tests {
     fn test_cross_distro_with_sudo() {
         let context =
             InstallContext::determine(&PackageType::CrossDistro, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::Auto);
-        assert_eq!(context.install_path, "/usr/local/bin");
+        assert_eq!(context.mode, InstallMode::System);
+        assert_eq!(context.install_path, "/usr/bin");
         assert!(context.requires_root());
     }
 
     #[test]
     fn test_cross_distro_without_sudo() {
-        let context =
-            InstallContext::determine(&PackageType::CrossDistro, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::Auto);
-        assert_eq!(context.install_path, "~/.local/bin");
-        assert!(!context.requires_root());
+        // NOW this should error!
+        let result =
+            InstallContext::determine(&PackageType::CrossDistro, false, false, false);
+        assert!(result.is_err());
     }
 
     #[test]

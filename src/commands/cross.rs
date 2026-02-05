@@ -19,6 +19,12 @@ pub async fn cmd_cross(config: &Config, history: &mut History, action: CrossActi
         CrossAction::Update { package } => {
             cmd_cross_update(config, history, package).await?;
         }
+        CrossAction::Search { package } => {
+            cmd_cross_search(config, &package).await?;
+        }
+        CrossAction::Install { packages } => {
+            cmd_cross_install(config, history, packages).await?;
+        }
     }
     Ok(())
 }
@@ -190,10 +196,15 @@ pub async fn cmd_cross_update_single(config: &Config, history: &mut History, pkg
 
     // Download package
     let download_path = config.cache_dir.join(&update_info.package_info.filename);
-    let mut downloader = crate::download::Downloader::new();
-    downloader
-        .download(&update_info.package_info.url, &download_path)
-        .await?;
+    
+    if download_path.exists() {
+        println!("Package already exists in cache: {}", download_path.display());
+    } else {
+        let mut downloader = crate::download::Downloader::new();
+        downloader
+            .download(&update_info.package_info.url, &download_path)
+            .await?;
+    }
 
     println!("Downloaded to: {}", download_path.display());
 
@@ -207,7 +218,7 @@ pub async fn cmd_cross_update_single(config: &Config, history: &mut History, pkg
     println!("Building package...");
 
     // Build and install
-    let built_pkg = crate::builder::MakepkgBuilder::build(&build_dir, true)?;
+    let built_pkg = crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?;
     println!("Built: {}", built_pkg.display());
 
     // Install package using pacman
@@ -306,7 +317,7 @@ fn generate_pkgbuild_for_cross(
 ) -> Result<String> {
     use crate::config::RepoType;
 
-    let pkgname = format!("ii-cross-{}", pkg_info.name);
+    let pkgname = pkg_info.name.clone();
     let pkgver = pkg_info.version.replace('-', "_");
     let source_url = &pkg_info.url;
 
@@ -360,6 +371,8 @@ url="{}"
 license=('unknown')
 depends={}
 makedepends={}
+options=('!strip' '!debug')
+PKGEXT='.pkg.tar'
 source=("{}")
 sha256sums=('SKIP')
 
@@ -404,6 +417,321 @@ fn generate_tarball_package_func(pkg_info: &crate::repo::manager::PackageInfo, i
 "#,
         pkg_info.filename, install_path
     )
+}
+
+/// Search for a package in configured repositories
+pub async fn cmd_cross_search(config: &Config, package: &str) -> Result<()> {
+    tracing::info!("Searching for package: {}", package);
+
+    let repo_manager = crate::repo::RepoManager::new(config.clone());
+    let repos = config.list_repos()?;
+
+    println!(
+        "Searching for '{}' in {} configured repositories:",
+        package,
+        repos.len()
+    );
+    println!("----------------------------------------------------------------");
+
+    let mut found = false;
+
+    for repo in &repos {
+        if !repo.enabled {
+            continue;
+        }
+
+        match repo_manager.search_repo(repo, package).await {
+            Ok(Some(pkg_info)) => {
+                println!(
+                    "[{}] {} v{} ({})",
+                    repo.name, pkg_info.name, pkg_info.version, pkg_info.filename
+                );
+                println!("    URL: {}", pkg_info.url);
+                if let Some(sha) = &pkg_info.sha256 {
+                    println!("    SHA256: {}", sha);
+                }
+                println!();
+                found = true;
+            }
+            Ok(None) => {
+                // Not found in this repo, continue
+            }
+            Err(e) => {
+                tracing::warn!("Error searching repo {}: {}", repo.name, e);
+            }
+        }
+    }
+
+    if !found {
+        println!(
+            "Package '{}' not found in any configured repository.",
+            package
+        );
+        println!("\nTip: Add a repository using 'ii repo add <type> <name> <url>'");
+    }
+
+    Ok(())
+}
+
+/// Install packages from configured repositories
+///
+/// Supports package prefixes to filter by repository type:
+/// - rpm:package-name  - Search only RPM repositories
+/// - deb:package-name  - Search only DEB repositories
+/// - tar:package-name  - Search only tarball repositories
+/// - package-name      - Search all repository types
+pub async fn cmd_cross_install(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+    tracing::info!("Installing cross-distro packages: {:?}", packages);
+
+    let repo_manager = crate::repo::RepoManager::new(config.clone());
+    let repos = config.list_repos()?;
+
+    if repos.is_empty() {
+        println!("No repositories configured.");
+        println!("Add a repository with: ii repo add <type> <name> <url>");
+        return Ok(());
+    }
+
+    let mut failed_packages: Vec<(String, String)> = Vec::new();
+
+    for package_spec in &packages {
+        // Parse package specification to extract prefix and package name
+        let (repo_type_filter, package_name) = parse_package_spec(package_spec)?;
+
+        println!(
+            "Searching for '{}' in {} repositories...",
+            package_name,
+            if let Some(ref filter) = repo_type_filter {
+                filter.as_str()
+            } else {
+                "all"
+            }
+        );
+
+        // Find package in appropriate repositories
+        let result = find_package_in_repos(&repo_manager, &repos, &package_name, repo_type_filter.as_deref()).await;
+
+        match result {
+            Ok((repo, pkg_info)) => {
+                println!(
+                    "Found {} in repository [{}] (version: {})",
+                    package_name, repo.name, pkg_info.version
+                );
+
+                // Install the package
+                match install_cross_package(config, &repo, &pkg_info).await {
+                    Ok(final_info) => {
+                        // Record in history
+                        history.record_cross_package(
+                            &final_info.name,
+                            &final_info.version,
+                            &repo.name,
+                            match &repo.repo_type {
+                                crate::config::RepoType::Deb { .. } => "deb",
+                                crate::config::RepoType::Rpm { .. } => "rpm",
+                                crate::config::RepoType::Tarball { .. } => "tarball",
+                            },
+                        )?;
+                        println!("Successfully installed '{}' from repository '{}'.", final_info.name, repo.name);
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to install package {}: {}", package_name, e);
+                        failed_packages.push((package_spec.clone(), e.to_string()));
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::error!("Failed to find package {}: {}", package_name, e);
+                failed_packages.push((package_spec.clone(), "not found in repositories".to_string()));
+            }
+        }
+    }
+
+    // Report any failures at end
+    if !failed_packages.is_empty() {
+        let error_msg = failed_packages
+            .iter()
+            .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(crate::error::IiError::PackageNotFoundInRepo(
+            failed_packages[0].0.clone(),
+            error_msg,
+        ));
+    }
+
+    Ok(())
+}
+
+/// Parse package specification to extract optional prefix and package name
+///
+/// Returns (optional_repo_type_filter, package_name)
+fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
+    if let Some(rest) = spec.strip_prefix("rpm:") {
+        Ok((Some("rpm".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("deb:") {
+        Ok((Some("deb".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("tar:") {
+        Ok((Some("tar".to_string()), rest.to_string()))
+    } else {
+        // No prefix - search all repository types
+        Ok((None, spec.to_string()))
+    }
+}
+
+/// Find a package in repositories, optionally filtering by repository type
+async fn find_package_in_repos(
+    repo_manager: &crate::repo::RepoManager,
+    repos: &[crate::config::RepoConfig],
+    package: &str,
+    repo_type_filter: Option<&str>,
+) -> Result<(crate::config::RepoConfig, crate::repo::manager::PackageInfo)> {
+    let mut errors: Vec<(String, crate::error::IiError)> = Vec::new();
+
+    for repo in repos {
+        if !repo.enabled {
+            continue;
+        }
+
+        // Apply repository type filter if specified
+        if let Some(filter) = repo_type_filter {
+            let repo_type_str = match &repo.repo_type {
+                crate::config::RepoType::Deb { .. } => "deb",
+                crate::config::RepoType::Rpm { .. } => "rpm",
+                crate::config::RepoType::Tarball { .. } => "tar",
+            };
+            if repo_type_str != filter {
+                continue;
+            }
+        }
+
+        match repo_manager.search_repo(repo, package).await {
+            Ok(Some(pkg_info)) => return Ok((repo.clone(), pkg_info)),
+            Err(e) => {
+                tracing::warn!("Error searching repo {}: {}", repo.name, e);
+                errors.push((repo.name.clone(), e));
+            }
+            Ok(None) => continue,
+        }
+    }
+
+    let error_msg = if errors.is_empty() {
+        let filter_msg = repo_type_filter
+            .map(|f| format!(" {} repositories", f))
+            .unwrap_or_default();
+        format!("Package '{}' not found in{}.", package, filter_msg)
+    } else {
+        let error_details: Vec<String> = errors
+            .iter()
+            .map(|(repo, err)| format!("{}: {}", repo, err))
+            .collect();
+        format!(
+            "Package '{}' not found. Errors encountered during search:\n{}",
+            package,
+            error_details.join("\n")
+        )
+    };
+
+    Err(crate::error::IiError::PackageNotFoundInRepo(
+        package.to_string(),
+        error_msg,
+    ))
+}
+
+/// Install a cross-distro package
+async fn install_cross_package(
+    config: &Config,
+    repo: &crate::config::RepoConfig,
+    pkg_info: &crate::repo::manager::PackageInfo,
+) -> Result<crate::repo::manager::PackageInfo> {
+    // Download package
+    let download_path = config.cache_dir.join(&pkg_info.filename);
+    
+    // Check if package already exists in cache
+    if download_path.exists() {
+        println!("Package found in cache: {}", download_path.display());
+        // We could verify checksum here if we had it and it was reliable
+    } else {
+        let mut downloader = crate::download::Downloader::new();
+        downloader.download(&pkg_info.url, &download_path).await?;
+        println!("Downloaded to: {}", download_path.display());
+    }
+
+    // Inspect tarball to infer better package info (name) if it's a tarball repo
+    let mut final_pkg_info = pkg_info.clone();
+    let is_tarball_repo = matches!(repo.repo_type, crate::config::RepoType::Tarball { .. });
+
+    if is_tarball_repo {
+        tracing::info!("Inspecting tarball for metadata...");
+        match crate::archive_inspector::inspect_tarball(&download_path) {
+            Ok(metadata) => {
+                if let Some(name) = metadata.name {
+                    tracing::info!("Inferred package name from tarball: {}", name);
+                    final_pkg_info.name = name;
+                }
+            }
+            Err(e) => {
+                tracing::warn!("Failed to inspect tarball: {}", e);
+            }
+        }
+    }
+
+    // Generate PKGBUILD for cross package
+    let build_dir = config.build_root.join(format!("ii-cross-{}", final_pkg_info.name));
+    std::fs::create_dir_all(&build_dir)?;
+
+    // Create update info for PKGBUILD generation
+    let update_info = crate::cross_updater::UpdateInfo {
+        name: final_pkg_info.name.clone(),
+        current_version: final_pkg_info.version.clone(),
+        latest_version: final_pkg_info.version.clone(),
+        repo_name: repo.name.clone(),
+        repo_type: match &repo.repo_type {
+            crate::config::RepoType::Deb { .. } => "deb".to_string(),
+            crate::config::RepoType::Rpm { .. } => "rpm".to_string(),
+            crate::config::RepoType::Tarball { .. } => "tarball".to_string(),
+        },
+        package_info: final_pkg_info.clone(),
+    };
+
+    let pkgbuild_content = generate_pkgbuild_for_cross(&final_pkg_info, &update_info)?;
+    std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
+
+    // Check for existing built package in the build directory
+    let existing_pkg = std::fs::read_dir(&build_dir)?
+        .filter_map(|r| r.ok())
+        .find(|entry| {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            name.ends_with(".pkg.tar") || name.ends_with(".pkg.tar.zst")
+        });
+
+    let built_pkg = if let Some(entry) = existing_pkg {
+        println!("Using existing built package: {}", entry.path().display());
+        entry.path()
+    } else {
+        println!("Building package...");
+        // Build and install
+        crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?
+    };
+
+    println!("Package ready: {}", built_pkg.display());
+
+    // Install package using pacman
+    use std::process::Command;
+    let status = Command::new("sudo")
+        .args(["pacman", "-U", "--noconfirm", built_pkg.to_str().unwrap()])
+        .status()
+        .map_err(|e| crate::error::IiError::IoError(e))?;
+
+    if !status.success() {
+        return Err(crate::error::IiError::PackageOperationFailed(format!(
+            "Failed to install package: exit code {:?}",
+            status.code()
+        )));
+    }
+
+    Ok(final_pkg_info)
 }
 
 /// Synchronous wrapper for cmd_cross

@@ -121,6 +121,12 @@ impl PackageManagerExecutor {
         self
     }
 
+    /// Disable sudo for operations
+    pub fn without_sudo(mut self) -> Self {
+        self.sudo = false;
+        self
+    }
+
     /// Set the loading animation type
     pub fn with_animation(mut self, animation: LoadingAnimation) -> Self {
         self.animation = animation;
@@ -530,19 +536,30 @@ impl PackageManagerExecutor {
             package.to_string()
         };
 
-        // Extract the tarball using system tar command
-        let output = Command::new("tar")
-            .args(["-xf", &tarball_path, "-C", &expanded_path])
-            .output()
-            .map_err(|e| IiError::IoError(e))?;
+        // Extract the tarball using native Rust libraries (safer, cross-platform)
+        let tar_path = std::path::Path::new(&tarball_path);
+        let file = std::fs::File::open(tar_path).map_err(|e| IiError::IoError(e))?;
+        
+        // Handle decompression based on extension (basic auto-detection)
+        let decoder: Box<dyn std::io::Read> = if tarball_path.ends_with(".gz") || tarball_path.ends_with(".tgz") {
+            Box::new(flate2::read::GzDecoder::new(file))
+        } else if tarball_path.ends_with(".xz") {
+            Box::new(xz2::read::XzDecoder::new(file))
+        } else if tarball_path.ends_with(".bz2") {
+            Box::new(bzip2::read::BzDecoder::new(file))
+        } else {
+            Box::new(file)
+        };
 
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(IiError::PackageOperationFailed(format!(
-                "Failed to extract tarball: {}",
-                stderr
-            )));
-        }
+        let mut archive = tar::Archive::new(decoder);
+        
+        // Unpack to target directory
+        // The tar crate automatically sanitizes paths (stripping relative components like ..)
+        // preventing directory traversal attacks.
+        archive.unpack(&expanded_path).map_err(|e| IiError::PackageOperationFailed(format!(
+            "Failed to extract tarball via native library: {}",
+            e
+        )))?;
 
         // Handle post-installation: look for binaries and add to PATH if needed
         // This is a basic implementation - could be enhanced with more sophisticated handling
