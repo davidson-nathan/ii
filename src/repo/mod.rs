@@ -22,10 +22,10 @@ pub use tarball::{TarballHandler, VersionStrategy};
 use crate::error::Result;
 
 /// Synchronous wrapper for try_find_deb_key
-pub fn try_find_deb_key_sync(base_url: &str) -> Option<String> {
+pub fn try_find_deb_key_sync(base_url: &str, dist: &str) -> Option<String> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .and_then(|handle| handle.block_on(try_find_deb_key(base_url)))
+        .and_then(|handle| handle.block_on(try_find_deb_key(base_url, dist)))
 }
 
 /// Synchronous wrapper for has_deb_signature
@@ -45,10 +45,16 @@ pub fn try_find_rpm_key_sync(base_url: &str) -> Option<String> {
 
 /// Synchronous wrapper for has_repomd_signature
 pub fn has_repomd_signature_sync(base_url: &str) -> bool {
-    tokio::runtime::Handle::try_current()
-        .ok()
-        .map(|handle| handle.block_on(has_repomd_signature(base_url)))
-        .unwrap_or(false)
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => {
+            tracing::debug!("has_repomd_signature_sync: Found tokio runtime handle, executing async function");
+            handle.block_on(has_repomd_signature(base_url))
+        }
+        Err(_) => {
+            tracing::warn!("has_repomd_signature_sync: No tokio runtime handle available, returning false");
+            false
+        }
+    }
 }
 
 /// Synchronous wrapper for extract_repo_info_from_url

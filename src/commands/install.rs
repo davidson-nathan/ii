@@ -31,14 +31,14 @@ pub async fn cmd_install(
     cli_user: bool,
     cli_system: bool,
 ) -> Result<()> {
-    let repo_manager = RepoManager::new(config.clone());
+    let _repo_manager = RepoManager::new(config.clone());
     let is_root = is_running_as_root();
 
     tracing::info!("Installing packages: {:?}", packages);
 
     // Check if we're on Arch Linux (can build packages)
     let distro = Distro::detect()?;
-    let can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
+    let _can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
 
     let mut failed_packages: Vec<(String, String)> = Vec::new();
 

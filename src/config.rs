@@ -236,6 +236,12 @@ impl Config {
         fs::remove_file(&repo_file).map_err(|e| IiError::IoError(e))
     }
 
+    /// Check if a repository configuration already exists
+    pub fn repo_exists(&self, name: &str) -> bool {
+        let repo_file = self.repos_dir.join(format!("{}.toml", name));
+        repo_file.exists()
+    }
+
     /// Set the loading animation type
     pub fn set_loading_animation(&mut self, animation: LoadingAnimation) {
         self.loading_animation = animation;
