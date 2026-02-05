@@ -5,6 +5,23 @@ use thiserror::Error;
 /// Centralized error type for all ii operations
 #[derive(Error, Debug)]
 pub enum IiError {
+    // --- NEW ARCHITECTURE ERRORS (Strict & Structured) ---
+    
+    // Security Actionable Errors
+    #[error("Security Violation: {reason} (Context: {context})")]
+    SecurityError {
+        reason: String,
+        context: String, 
+    },
+
+    #[error("Privilege Violation: {0}")]
+    PrivilegeError(String),
+
+    #[error("Integrity Check Failed: {0}")]
+    IntegrityError(String),
+
+    // --- LEGACY / EXISTING ERRORS (Maintained for compatibility) ---
+
     // Configuration errors
     #[error("Configuration not found at {0}")]
     ConfigNotFound(PathBuf),
@@ -150,6 +167,20 @@ pub enum IiError {
 
     #[error("Unknown error: {0}")]
     Unknown(String),
+}
+
+// Helper constructors for better ergonomics
+impl IiError {
+    pub fn security(reason: impl Into<String>, context: impl Into<String>) -> Self {
+        IiError::SecurityError {
+            reason: reason.into(),
+            context: context.into(),
+        }
+    }
+
+    pub fn integrity(msg: impl Into<String>) -> Self {
+        IiError::IntegrityError(msg.into())
+    }
 }
 
 /// Result type alias for ii operations

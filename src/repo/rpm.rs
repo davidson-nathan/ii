@@ -18,6 +18,23 @@ use super::{SkipReason, SkippedPackage};
 const USER_AGENT: &str = "dnf/4.14.0 (Linux) ii-package-manager";
 const TIMEOUT_SECS: u64 = 10;
 
+/// Substitute variables in URL ($basearch, $releasever)
+fn substitute_url_vars(url: &str) -> String {
+    let arch = match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "aarch64" => "aarch64",
+        "arm" => "armhfp",
+        "powerpc64" => "ppc64le",
+        "s390x" => "s390x",
+        "x86" => "i386",
+        _ => std::env::consts::ARCH,
+    };
+    let releasever = "38"; // Default release version fallback
+
+    url.replace("$basearch", arch)
+       .replace("$releasever", releasever)
+}
+
 /// Build a configured HTTP client that mimics DNF
 fn build_client() -> reqwest::Client {
     let mut headers = header::HeaderMap::new();
@@ -160,18 +177,6 @@ pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
         "public.gpg.key",
     ];
 
-    // Expand variables in key paths
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x86_64",
-        "aarch64" => "aarch64",
-        "arm" => "armhfp",
-        "powerpc64" => "ppc64le",
-        "s390x" => "s390x",
-        "x86" => "i386",
-        _ => std::env::consts::ARCH,
-    };
-    let releasever = "38"; // Default release version fallback
-
     // Collect URLs to search (Base + Parents)
     let mut search_urls = Vec::new();
     search_urls.push(base_url.trim_end_matches('/').to_string());
@@ -195,9 +200,7 @@ pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
     tracing::info!("Phase 1: Checking {} standard key names", standard_names.len());
     for url in &search_urls {
         for name in &standard_names {
-            let path = name
-                .replace("$basearch", arch)
-                .replace("$releasever", releasever);
+            let path = substitute_url_vars(name);
             let key_url = format!("{}/{}", url, path);
 
             tracing::info!("Checking for key at: {}", key_url);
@@ -364,7 +367,7 @@ impl RpmParser {
             _ => return Err(IiError::RepoParseError("Not an RPM repository".to_string())),
         }
 
-        let repomd_url = format!("{}/repodata/repomd.xml", repo.url);
+        let repomd_url = format!("{}/repodata/repomd.xml", substitute_url_vars(&repo.url));
 
         tracing::debug!("Fetching RPM repomd.xml from: {}", repomd_url);
 
@@ -474,6 +477,8 @@ impl RpmParser {
                             let key_str = String::from_utf8_lossy(&key_local).to_lowercase();
                             let value_str = String::from_utf8_lossy(&attr.value).to_lowercase();
 
+                            tracing::trace!("Found data element with {}={}", key_str, value_str);
+
                             if key_str == "type" && value_str == "primary" {
                                 in_primary = true;
                                 break;
@@ -489,6 +494,7 @@ impl RpmParser {
 
                             if key_str == "href" {
                                 location = String::from_utf8_lossy(&attr.value).to_string();
+                                tracing::debug!("Found primary location: {}", location);
                                 break;
                             }
                         }
@@ -513,6 +519,7 @@ impl RpmParser {
 
         if location.is_empty() {
             tracing::error!("Could not find primary.xml location in repomd.xml");
+            tracing::debug!("Repomd.xml content: {}", repomd);
             return Err(IiError::RepoParseError(
                 "Could not find primary.xml location in repomd.xml".to_string(),
             ));

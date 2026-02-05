@@ -60,22 +60,86 @@ impl TarballHandler {
             }
         };
 
-        let version = self
-            .check_version(&repo.url, VersionStrategy::Scraping)
-            .await?;
+        // Check the latest version from the repository URL
+        // This uses the three-approach fallback strategy
+        let version = self.check_latest_version(repo).await?;
 
-        let filename = format!("{}-{}.{}", repo.name, version, archive_type);
-        let url = format!("{}/{}", repo.url, filename);
+        // Construct the download URL
+        // For tarball repos, the URL can be:
+        // 1. A direct download link (e.g., https://example.com/latest)
+        // 2. A directory (e.g., https://example.com/downloads/)
+        // We need to handle both cases
+        
+        // First, try to get the final URL after redirects (for direct links)
+        let download_url = match self.get_final_download_url(&repo.url).await {
+            Ok(url) => url,
+            Err(_) => {
+                // Fallback: construct URL from repo name, version, and archive type
+                // This handles the directory case
+                let base_url = repo.url.trim_end_matches('/');
+                format!(
+                    "{}/{}-{}.{}",
+                    base_url,
+                    repo.name,
+                    version,
+                    archive_type
+                )
+            }
+        };
+
+        // Extract filename from URL
+        let filename = download_url
+            .split('/')
+            .last()
+            .unwrap_or(&format!("{}-{}.{}", repo.name, version, archive_type))
+            .to_string();
 
         Ok(PackageInfo {
             name: repo.name.clone(),
             version,
             filename,
             sha256: None,
-            url,
+            url: download_url,
             repo_name: repo.name.clone(),
             dependencies: Vec::new(),
         })
+    }
+
+    /// Get the final download URL after following redirects
+    /// This is used for tarball repos where the URL is a direct download link
+    async fn get_final_download_url(&self, url: &str) -> Result<String> {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::limited(5))
+            .build()
+            .map_err(|e| IiError::DownloadFailed(format!("Failed to build HTTP client: {}", e)))?;
+
+        let response = client
+            .head(url)
+            .header("User-Agent", "ii-package-manager/1.0")
+            .send()
+            .await
+            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
+
+        if !response.status().is_success() && response.status() != reqwest::StatusCode::FOUND {
+            return Err(IiError::DownloadFailed(format!(
+                "HTTP {} from URL",
+                response.status()
+            )));
+        }
+
+        // Get the final URL after redirects
+        let final_url = response.url().as_str();
+
+        // Check if the final URL looks like a direct download (has a file extension)
+        if final_url.contains(".tar.") || final_url.contains(".zip") {
+            Ok(final_url.to_string())
+        } else {
+            // Not a direct download link, return error so caller can construct URL
+            Err(IiError::DownloadFailed(
+                "URL does not point to a downloadable file".to_string(),
+            ))
+        }
     }
 
     /// Check the latest version from the repository

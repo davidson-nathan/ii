@@ -26,10 +26,10 @@ pub fn cmd_build(_config: &Config, path: &Path, install: bool) -> Result<()> {
 
     // Build package using makepkg
     if install {
-        MakepkgBuilder::build_and_install(&canonical_path, true)?;
+        MakepkgBuilder::build_and_install(&pkgbuild_path, true)?;
         tracing::info!("Package built and installed successfully");
     } else {
-        let pkg_path = MakepkgBuilder::build(&canonical_path, true)?;
+        let pkg_path = MakepkgBuilder::build(&pkgbuild_path, true)?;
         tracing::info!("Package built successfully: {}", pkg_path.display());
     }
 
