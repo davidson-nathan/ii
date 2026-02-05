@@ -3,7 +3,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-linux-lightgrey.svg)](https://github.com/nathansandev/ii)
-[![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)](https://github.com/nathansandev/ii/releases)
+[![Version](https://img.shields.io/badge/version-2.0.2-blue.svg)](https://github.com/nathansandev/ii/releases)
 
 **ii** is a Rust-based universal package manager that provides a unified interface for managing packages across different Linux distributions.
 

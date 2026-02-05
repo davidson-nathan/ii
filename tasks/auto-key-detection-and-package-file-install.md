@@ -385,7 +385,7 @@ KeyDetectionFailed {
 **Implementation**:
 ```rust
 if auto_detect_key_failed && key_url.is_none() {
-    println!("⚠️  Warning: Could not find GPG key for this repository.");
+    println!("Warning: Could not find GPG key for this repository.");
     println!("   The repository will be added, but package signatures will not be verified.");
     println!("   This is a security risk. To fix this, re-add with --key-url:");
     println!("   \n  ii repo add {} {} <url> --key-url <key-url>\n", repo_type, name);

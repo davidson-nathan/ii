@@ -256,7 +256,7 @@ fn main() -> Result<()> {
             cmd_undo(&config, &mut history, id)?;
         }
         Commands::Repo { action } => {
-            cmd_repo(&config, action, cli.verbose)?;
+            rt.block_on(cmd_repo(&config, action, cli.verbose))?;
         }
         Commands::Cross { action } => {
             rt.block_on(cmd_cross(&config, &mut history, action))?;

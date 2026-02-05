@@ -36,3 +36,6 @@ bin/
 # Added by cargo
 
 /target
+
+# Others
+tmp

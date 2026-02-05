@@ -1,6 +1,9 @@
 use flate2::read::GzDecoder;
+use regex::Regex;
 use reqwest;
+use reqwest::header;
 use std::io::Read;
+use std::time::Duration;
 
 use crate::config::RepoConfig;
 use crate::error::{IiError, Result};
@@ -8,48 +11,290 @@ use crate::error::{IiError, Result};
 use super::manager::PackageInfo;
 use super::{SkipReason, SkippedPackage};
 
+// Constants for DEB key detection
+const USER_AGENT: &str = "apt/2.4.9 (Linux) ii-package-manager";
+const TIMEOUT_SECS: u64 = 10;
+const KEY_DETECTION_TIMEOUT_SECS: u64 = 3; // Shorter timeout for key detection
+
+/// Build a configured HTTP client for DEB operations
+fn build_client() -> reqwest::Client {
+    let mut headers = header::HeaderMap::new();
+    headers.insert(
+        header::USER_AGENT,
+        header::HeaderValue::from_static(USER_AGENT),
+    );
+
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .timeout(Duration::from_secs(TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Build a configured HTTP client with shorter timeout for key detection
+fn build_key_detection_client() -> reqwest::Client {
+    let mut headers = header::HeaderMap::new();
+    headers.insert(
+        header::USER_AGENT,
+        header::HeaderValue::from_static(USER_AGENT),
+    );
+
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .timeout(Duration::from_secs(KEY_DETECTION_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// Get the parent URL by removing the last path component
+/// e.g., "https://example.com/repo/projects/" -> "https://example.com/repo/"
+fn get_parent_url(url: &str) -> Option<String> {
+    let url = url.trim_end_matches('/');
+    if url.is_empty() {
+        return None;
+    }
+
+    // Find the last slash that's not the protocol separator
+    if let Some(pos) = url.rfind('/') {
+        if pos > 8 {
+            // After "https://"
+            return Some(format!("{}/", &url[..pos]));
+        }
+    }
+    None
+}
+
+/// Helper to extract potential key files from an HTML directory listing
+fn scan_for_keys_in_html(html: &str) -> Vec<String> {
+    let mut candidates = Vec::new();
+
+    // Look for href links to files that might be keys
+    // Matches .asc, .key, .gpg extensions or files containing common key patterns
+    let re = match Regex::new(
+        r#"href=["']([^"']+\.(?:asc|key|gpg)|repo-signing-key[^"']*|repository-key[^"']*|archive-key[^"']*|RPM-GPG-KEY[^"']*|GPG-KEY[^"']*|[^"']*gpgkey[^"']*)["']"#,
+    ) {
+        Ok(re) => re,
+        Err(_) => return Vec::new(),
+    };
+
+    for cap in re.captures_iter(html) {
+        if let Some(m) = cap.get(1) {
+            candidates.push(m.as_str().to_string());
+        }
+    }
+
+    candidates.sort();
+    candidates.dedup();
+    candidates
+}
+
+/// Check if a URL is a valid DEB repository by looking for InRelease or Release.gpg
+async fn is_valid_deb_repo(client: &reqwest::Client, url: &str, dist: &str) -> bool {
+    let base_url = url.trim_end_matches('/');
+    
+    // Try InRelease first (embedded signature)
+    let inrelease_url = format!("{}/dists/{}/InRelease", base_url, dist);
+    tracing::debug!("Checking for InRelease at: {}", inrelease_url);
+
+    match client.get(&inrelease_url).send().await {
+        Ok(response) if response.status().is_success() => {
+            tracing::info!("Found InRelease file at: {}", inrelease_url);
+            return true;
+        }
+        Ok(response) => {
+            tracing::trace!("InRelease not found at {} (HTTP {})", inrelease_url, response.status());
+        }
+        Err(e) => {
+            tracing::trace!("Failed to check InRelease at {} (Error: {})", inrelease_url, e);
+        }
+    }
+
+    // Try Release.gpg (detached signature)
+    let release_gpg_url = format!("{}/dists/{}/Release.gpg", base_url, dist);
+    tracing::debug!("Checking for Release.gpg at: {}", release_gpg_url);
+
+    match client.get(&release_gpg_url).send().await {
+        Ok(response) if response.status().is_success() => {
+            tracing::info!("Found Release.gpg file at: {}", release_gpg_url);
+            return true;
+        }
+        Ok(response) => {
+            tracing::trace!("Release.gpg not found at {} (HTTP {})", release_gpg_url, response.status());
+        }
+        Err(e) => {
+            tracing::trace!("Failed to check Release.gpg at {} (Error: {})", release_gpg_url, e);
+        }
+    }
+
+    // Also try checking for just Release file (some repos have unsigned metadata)
+    let release_url = format!("{}/dists/{}/Release", base_url, dist);
+    match client.get(&release_url).send().await {
+        Ok(response) if response.status().is_success() => {
+            tracing::info!("Found Release file at: {}", release_url);
+            return true;
+        }
+        _ => {}
+    }
+
+    tracing::debug!("No valid DEB repository metadata found for URL: {}", url);
+    false
+}
+
 /// Try to find a GPG key URL for a DEB repository by checking common locations
 ///
 /// # Arguments
 /// * `base_url` - The base URL of the repository
+/// * `dist` - The distribution name (e.g., "jammy", "stable")
 ///
 /// # Returns
 /// Some(key_url) if a key is found, None otherwise
-pub async fn try_find_deb_key(base_url: &str) -> Option<String> {
-    let client = reqwest::Client::new();
-    
-    // Common key file names and paths for DEB repositories
-    let key_paths = vec![
-        "repository-key.asc",
+pub async fn try_find_deb_key(base_url: &str, dist: &str) -> Option<String> {
+    tracing::info!("Starting GPG key detection for DEB repository: {}", base_url);
+    let client = build_key_detection_client();
+
+    // Standard locations and names for DEB keys
+    // PRIORITIZED: Most common paths first for faster detection
+    let standard_names = vec![
+        // Most common patterns (based on real-world usage)
+        "doc/repo-signing-key.gpg",      // Google Cloud APT repos, many cloud providers
+        "doc/repository-key.asc",        // Common documentation subdirectory pattern
+        "repository-key.asc",            // Direct root - very common
+        "RPM-GPG-KEY",                   // DNF/YUM compatible repos
+        "gpgkey",                        // Common key filename
+        // All other paths (kept for compatibility)
         "archive-key.asc",
         "gpg-key",
         "debian-key.gpg",
         "keyring.gpg",
         "Release.key",
         "Release.gpg",
-        "dists/release.key",
         "debian-archive-keyring.gpg",
+        "repo-signing-key.gpg",
+        "signing-key.gpg",
+        "public.key",
+        "gpg-pubkey",
+        "doc/archive-key.asc",
+        "doc/gpg-key",
+        "keyrings/repository-key.asc",
+        "keyrings/archive-key.asc",
+        "keyrings/repo-key.gpg",
+        "keys/repository-key.asc",
+        "keys/repo-signing-key.gpg",
+        "gpg/repository-key.asc",
+        "gpg/repo-signing-key.gpg",
+        "gpg-key",
+        "GPG-KEY",
+        "repomd.xml.key",
     ];
-    
-    for key_path in &key_paths {
-        let key_url = if base_url.ends_with('/') {
-            format!("{}{}", base_url, key_path)
-        } else {
-            format!("{}/{}", base_url, key_path)
-        };
-        
-        tracing::debug!("Trying DEB key URL: {}", key_url);
-        
-        // Try to fetch the key (just check if it exists)
-        match client.head(&key_url).send().await {
-            Ok(response) if response.status().is_success() => {
-                tracing::info!("Found DEB GPG key at: {}", key_url);
-                return Some(key_url);
+
+    // Collect URLs to search (Base + Parents) - REDUCED TO 4 LEVELS
+    let mut search_urls = Vec::new();
+    search_urls.push(base_url.trim_end_matches('/').to_string());
+
+    let mut current = base_url.to_string();
+    for _ in 0..4 {  // Reduced from 5 to 4
+        if let Some(parent) = get_parent_url(&current) {
+            let p = parent.trim_end_matches('/').to_string();
+            if !search_urls.contains(&p) {
+                // EARLY EXIT: Check if this parent is a valid DEB repo
+                // If we find a valid repo, stop adding more parents
+                if is_valid_deb_repo(&client, &p, dist).await {
+                    tracing::info!("Found valid DEB repo at parent level {}, stopping parent traversal", search_urls.len());
+                    search_urls.push(p.clone());
+                    break;
+                }
+                search_urls.push(p.clone());
             }
-            _ => continue,
+            current = parent;
+        } else {
+            break;
         }
     }
-    
+
+    tracing::debug!("Will search for keys at {} URLs: {:?}", search_urls.len(), search_urls);
+
+    // Phase 1: Fast check for standard keys
+    tracing::info!("Phase 1: Checking {} standard key names", standard_names.len());
+    for url in &search_urls {
+        for name in &standard_names {
+            let key_url = if url.ends_with('/') {
+                format!("{}{}", url, name)
+            } else {
+                format!("{}/{}", url, name)
+            };
+
+            tracing::debug!("Checking for key at: {}", key_url);
+
+            // Use GET with shorter timeout (some mirrors/CDNs block HEAD)
+            if let Ok(resp) = client.get(&key_url).send().await {
+                if resp.status().is_success() {
+                    tracing::info!("Found standard GPG key: {}", key_url);
+                    return Some(key_url);
+                } else {
+                    tracing::trace!("Key not found at {} (HTTP {})", key_url, resp.status());
+                }
+            } else {
+                tracing::trace!("Failed to check key at {}", key_url);
+            }
+        }
+    }
+
+    // Phase 2: Dynamic Discovery (Scraping) - ONLY if standard paths fail
+    tracing::info!("Phase 2: Standard keys not found, attempting directory scraping...");
+
+    for url in &search_urls {
+        tracing::trace!("Scraping {} for key files", url);
+
+        match client.get(url).send().await {
+            Ok(resp) if resp.status().is_success() => {
+                // Ensure we are looking at HTML (directory listing)
+                if let Some(ct) = resp.headers().get(header::CONTENT_TYPE) {
+                    let ct_str = ct.to_str().unwrap_or("");
+                    tracing::trace!("Content-Type for {}: {}", url, ct_str);
+                    if !ct_str.contains("text/html") {
+                        tracing::trace!("Skipping {} - not HTML content", url);
+                        continue;
+                    }
+                }
+
+                if let Ok(html) = resp.text().await {
+                    let candidates = scan_for_keys_in_html(&html);
+                    tracing::trace!("Found {} candidate key files in {}", candidates.len(), url);
+
+                    for filename in candidates {
+                        let key_url = if url.ends_with('/') {
+                            format!("{}{}", url, filename)
+                        } else {
+                            format!("{}/{}", url, filename)
+                        };
+                        tracing::info!("Found candidate key via scraping: {}", key_url);
+
+                        // Verify it exists and looks accessible
+                        if let Ok(check) = client.get(&key_url).send().await {
+                            if check.status().is_success() {
+                                tracing::info!("Successfully verified key at: {}", key_url);
+                                return Some(key_url);
+                            } else {
+                                tracing::trace!("Candidate key verification failed at {} (HTTP {})", key_url, check.status());
+                            }
+                        }
+                    }
+                } else {
+                    tracing::trace!("Failed to read HTML content from {}", url);
+                }
+            }
+            Ok(resp) => {
+                tracing::trace!("Failed to scrape {} (HTTP {})", url, resp.status());
+            }
+            Err(e) => {
+                tracing::trace!("Failed to scrape {} (Error: {})", url, e);
+            }
+        }
+    }
+
+    tracing::warn!("GPG key detection failed for: {}", base_url);
     None
 }
 
