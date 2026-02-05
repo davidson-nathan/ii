@@ -206,7 +206,7 @@ impl CrossUpdater {
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
 
         // Build the package
-        let built_pkg = crate::builder::MakepkgBuilder::build(&build_dir, true)?;
+        let built_pkg = crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?;
 
         // Install the package using pacman
         use std::process::Command;
