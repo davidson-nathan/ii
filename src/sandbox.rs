@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-// use crate::error::{IiError, Result};
+// use crate::core::errors::{IiError, Result};
 
 /// Abstraction for sandboxed command execution
 #[derive(Debug)]
