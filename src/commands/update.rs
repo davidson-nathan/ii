@@ -6,8 +6,8 @@ use crate::history::{Action, History};
 use crate::package_manager::PackageManagerExecutor;
 
 /// Update all packages
-pub fn cmd_update(config: &Config, history: &History) -> Result<()> {
-    let mut pm = PackageManagerExecutor::new()?
+pub async fn cmd_update(config: &Config, history: &History) -> Result<()> {
+    let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
     if config.dry_run() {
@@ -16,7 +16,7 @@ pub fn cmd_update(config: &Config, history: &History) -> Result<()> {
 
     tracing::info!("Updating all packages");
 
-    match pm.update() {
+    match pm.update().await {
         Ok(_) => {
             tracing::info!("Successfully updated package lists");
         }
@@ -26,7 +26,7 @@ pub fn cmd_update(config: &Config, history: &History) -> Result<()> {
         }
     }
 
-    match pm.upgrade() {
+    match pm.upgrade().await {
         Ok(_) => {
             history.record(Action::Install, "system-upgrade", true, None)?;
             tracing::info!("Successfully upgraded all packages");

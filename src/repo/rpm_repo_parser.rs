@@ -236,7 +236,8 @@ gpgkey=https://repository.mullvad.net/rpm/mullvad-keyring.asc
             entries[0].display_name.as_ref().unwrap(),
             "Mullvad VPN repository"
         );
-        assert!(entries[0].baseurl.contains("$basearch"));
+        assert!(!entries[0].baseurl.contains("$basearch"));
+        assert!(entries[0].baseurl.contains("https://repository.mullvad.net/rpm/stable/"));
         assert_eq!(entries[0].enabled, true);
         assert_eq!(entries[0].gpgcheck, true);
         assert_eq!(

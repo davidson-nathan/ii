@@ -27,3 +27,6 @@ pub use search::cmd_search;
 pub use undo::cmd_undo;
 pub use update::cmd_update;
 pub use version::cmd_version;
+
+pub mod worker;
+pub use worker::execute as cmd_worker;

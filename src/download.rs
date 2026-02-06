@@ -8,6 +8,8 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use crate::error::{IiError, Result};
+use crate::rate_limiter::RateLimiter;
+use std::sync::Arc;
 
 /// Default timeout values for downloads
 pub const DEFAULT_DOWNLOAD_TIMEOUT_SECS: u64 = 300;
@@ -19,6 +21,7 @@ pub struct Downloader {
     download_timeout_secs: u64,
     connect_timeout_secs: u64,
     client: Option<reqwest::Client>,
+    rate_limiter: Option<Arc<RateLimiter>>,
 }
 
 impl Downloader {
@@ -28,11 +31,12 @@ impl Downloader {
             download_timeout_secs: DEFAULT_DOWNLOAD_TIMEOUT_SECS,
             connect_timeout_secs: DEFAULT_CONNECT_TIMEOUT_SECS,
             client: None,
+            rate_limiter: None,
         }
     }
 
     /// Initialize the async HTTP client
-    fn get_client(&mut self) -> Result<&reqwest::Client> {
+    fn get_client(&mut self) -> Result<reqwest::Client> {
         if self.client.is_none() {
             let client = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(self.download_timeout_secs))
@@ -43,7 +47,7 @@ impl Downloader {
                 .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
             self.client = Some(client);
         }
-        Ok(self.client.as_ref().unwrap())
+        Ok(self.client.as_ref().unwrap().clone())
     }
 
     /// Create a new Downloader with custom timeouts
@@ -52,6 +56,7 @@ impl Downloader {
             download_timeout_secs,
             connect_timeout_secs,
             client: None,
+            rate_limiter: None,
         }
     }
 
@@ -66,100 +71,40 @@ impl Downloader {
         self.connect_timeout_secs = secs;
         self.client = None; // Reset client to use new timeout
     }
+
+    /// Set the rate limiter
+    pub fn with_rate_limiter(mut self, limiter: Arc<RateLimiter>) -> Self {
+        self.rate_limiter = Some(limiter);
+        self
+    }
     
+    /// Download a file with progress bar (async)
     /// Download a file with progress bar (async)
     pub async fn download_with_progress(
         &mut self,
         url: &str,
         dest: &Path,
     ) -> Result<()> {
-        tracing::info!("Downloading: {} -> {}", url, dest.display());
-
-        let client = self.get_client()?;
-
-        let response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-
-        if !response.status().is_success() {
-            return Err(IiError::DownloadFailed(format!(
-                "HTTP {}",
-                response.status()
-            )));
-        }
-
-        let total_size = response
-            .content_length()
-            .unwrap_or(0);
-
-        let progress_bar = if total_size > 0 {
-            let pb = ProgressBar::new(total_size);
-            pb.set_style(ProgressStyle::default_bar()
-                .template("{msg}\n{bar:40.cyan/blue} {bytes}/{total_bytes} ({bytes_per_sec}, {eta})")
-                .unwrap());
-            pb.set_message(format!("Downloading {}", dest.file_name().unwrap_or_default().to_string_lossy()));
-            pb
-        } else {
-            ProgressBar::new_spinner()
-        };
-
-        let mut dest_file = File::create(dest)
-            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-
-        // Stream download to avoid loading entire file into memory
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-            dest_file.write_all(&chunk)
-                .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-            progress_bar.inc(chunk.len() as u64);
-        }
-
-        progress_bar.finish_with_message("Download complete");
-
-        Ok(())
+        self.download_internal(url, dest, true, None).await
     }
 
     /// Download a file without progress (async)
     pub async fn download(&mut self, url: &str, dest: &Path) -> Result<()> {
-        tracing::info!("Downloading: {} -> {}", url, dest.display());
-
-        let client = self.get_client()?;
-
-        let response = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-
-        if !response.status().is_success() {
-            return Err(IiError::DownloadFailed(format!(
-                "HTTP {}",
-                response.status()
-            )));
-        }
-
-        let mut dest_file = File::create(dest)
-            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-
-        // Stream download to avoid loading entire file into memory
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-            dest_file.write_all(&chunk)
-                .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-        }
-
-        Ok(())
+        self.download_internal(url, dest, false, None).await
     }
 
-    /// Download to a string (async)
+    /// Download a file to a string (async)
     pub async fn download_to_string(&mut self, url: &str) -> Result<String> {
         tracing::info!("Fetching: {}", url);
 
         let client = self.get_client()?;
+
+        // Acquire rate limit permit if configured
+        let _permit = if let Some(limiter) = &self.rate_limiter {
+            Some(limiter.acquire(url).await)
+        } else {
+            None
+        };
 
         let response = client
             .get(url)
@@ -180,6 +125,163 @@ impl Downloader {
             .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
 
         Ok(text)
+    }
+
+    /// Internal download implementation with atomic writes and optional verification
+    async fn download_internal(
+        &mut self,
+        url: &str,
+        dest: &Path,
+        show_progress: bool,
+        expected_sha256: Option<&str>,
+    ) -> Result<()> {
+        tracing::info!("Downloading: {} -> {}", url, dest.display());
+
+        let client = self.get_client()?;
+
+        // Acquire rate limit permit if configured
+        let _permit = if let Some(limiter) = &self.rate_limiter {
+            Some(limiter.acquire(url).await)
+        } else {
+            None
+        };
+
+        let mut request_builder = client.get(url);
+
+        // Smart Caching Logic
+        if dest.exists() {
+            if let Ok(metadata) = std::fs::metadata(dest) {
+                if let Ok(modified) = metadata.modified() {
+                    let dt: chrono::DateTime<chrono::Utc> = modified.into();
+                    // HTTP Date format: Sun, 06 Nov 1994 08:49:37 GMT
+                    let http_date = dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+                    tracing::debug!("Smart Caching: Adding If-Modified-Since: {}", http_date);
+                    request_builder = request_builder.header("If-Modified-Since", http_date);
+                }
+            }
+        }
+
+        let response = request_builder
+            .send()
+            .await
+            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
+
+        if response.status() == reqwest::StatusCode::NOT_MODIFIED {
+            tracing::info!("Cached: {} (Not Modified)", dest.display());
+            return Ok(());
+        }
+
+        if !response.status().is_success() {
+            return Err(IiError::DownloadFailed(format!(
+                "HTTP {}",
+                response.status()
+            )));
+        }
+
+        let total_size = response
+            .content_length()
+            .unwrap_or(0);
+
+        let progress_bar = if show_progress {
+            if total_size > 0 {
+                let pb = ProgressBar::new(total_size);
+                pb.set_style(ProgressStyle::default_bar()
+                    .template("{msg}\n{bar:40.cyan/blue} {bytes}/{total_bytes} ({bytes_per_sec}, {eta})")
+                    .unwrap());
+                pb.set_message(format!("Downloading {}", dest.file_name().unwrap_or_default().to_string_lossy()));
+                Some(pb)
+            } else {
+                Some(ProgressBar::new_spinner())
+            }
+        } else {
+            None
+        };
+
+        // Atomic File Write Pattern:
+        // 1. Write to .tmp.<uuid> in the same directory (ensures atomic rename is possible)
+        // 2. Compute hash while writing (streaming)
+        // 3. Close file
+        // 4. Verify hash (if expected)
+        // 5. Rename tmp to target
+
+        let parent_dir = dest.parent().unwrap_or_else(|| Path::new("."));
+        if !parent_dir.exists() {
+             std::fs::create_dir_all(parent_dir).map_err(|e| IiError::IoError(e))?;
+        }
+
+        let temp_filename = format!(".tmp_download_{}", uuid::Uuid::new_v4());
+        let temp_path = parent_dir.join(temp_filename);
+
+        // Scope for file writing to ensure it's closed before rename
+        {
+            let mut dest_file = File::create(&temp_path)
+                .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
+
+            let mut hasher = if expected_sha256.is_some() {
+                Some(sha2::Sha256::new())
+            } else {
+                None
+            };
+
+            let mut stream = response.bytes_stream();
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|e| {
+                   let _ = std::fs::remove_file(&temp_path);
+                   IiError::DownloadFailed(e.to_string())
+                })?;
+
+                dest_file.write_all(&chunk)
+                    .map_err(|e| {
+                        let _ = std::fs::remove_file(&temp_path);
+                        IiError::DownloadFailed(e.to_string())
+                    })?;
+                
+                if let Some(h) = &mut hasher {
+                    h.update(&chunk);
+                }
+
+                if let Some(pb) = &progress_bar {
+                    pb.inc(chunk.len() as u64);
+                }
+            }
+            
+            // Sync to disk
+            dest_file.flush().map_err(|e| IiError::IoError(e))?;
+            dest_file.sync_all().map_err(|e| IiError::IoError(e))?;
+
+            if let Some(pb) = &progress_bar {
+                pb.finish_with_message("Download complete");
+            }
+
+            // Verify
+            if let Some(expected) = expected_sha256 {
+                let result = hasher.unwrap().finalize();
+                let computed_hash = hex::encode(result);
+                let expected_normalized = expected.trim_start_matches("sha256:").to_lowercase();
+                
+                if computed_hash.to_lowercase() != expected_normalized {
+                    // Fail!
+                    drop(dest_file); // Close handle
+                    let _ = std::fs::remove_file(&temp_path);
+                    
+                    tracing::error!("SHA256 verification failed");
+                    tracing::error!("Expected: {}", expected);
+                    tracing::error!("Computed: {}", computed_hash);
+                    
+                    return Err(IiError::VerificationFailed(dest.display().to_string()));
+                } else {
+                    tracing::info!("SHA256 verification passed");
+                }
+            }
+        } // dest_file check dropped
+
+        // Atomic rename
+        std::fs::rename(&temp_path, dest).map_err(|e| {
+            let _ = std::fs::remove_file(&temp_path);
+            IiError::IoError(e)
+        })?;
+
+        Ok(())
     }
 
     /// Verify SHA256 hash of a file
@@ -238,9 +340,7 @@ impl Downloader {
         dest: &Path,
         expected_sha256: &str,
     ) -> Result<()> {
-        self.download(url, dest).await?;
-        self.verify_sha256(dest, expected_sha256)?;
-        Ok(())
+        self.download_internal(url, dest, false, Some(expected_sha256)).await
     }
 
     /// Download a file to a temporary location (async)
@@ -310,7 +410,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_download_to_string() {
-        let mut downloader = Downloader::new();
+        let mut _downloader = Downloader::new();
         // This test would need a real URL
         // let result = downloader.download_to_string("https://example.com").await;
         // assert!(result.is_ok());
