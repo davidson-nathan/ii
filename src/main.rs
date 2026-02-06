@@ -221,7 +221,7 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Install { packages } => {
             let mut pm = PackageManagerExecutor::new(&config)?
-                .with_sudo()
+                // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
@@ -242,7 +242,7 @@ fn main() -> Result<()> {
         }
         Commands::Ri { packages } => {
             let mut pm = PackageManagerExecutor::new(&config)?
-                .with_sudo()
+                // .with_sudo() removed: Strict mode.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
