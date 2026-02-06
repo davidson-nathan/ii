@@ -6,12 +6,12 @@ use crate::history::{Action, History};
 use crate::package_manager::PackageManagerExecutor;
 
 /// Undo an operation
-pub fn cmd_undo(config: &Config, history: &mut History, id: i64) -> Result<()> {
+pub async fn cmd_undo(config: &Config, history: &mut History, id: i64) -> Result<()> {
     tracing::info!("Undoing operation {}", id);
 
     let op = history.undo(id)?;
 
-    let mut pm = PackageManagerExecutor::new()?
+    let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
     if config.dry_run() {
@@ -21,19 +21,19 @@ pub fn cmd_undo(config: &Config, history: &mut History, id: i64) -> Result<()> {
     match op.action {
         Action::Install => {
             // Undo install = remove
-            pm.remove(&[op.package])?;
+            pm.remove(&[op.package]).await?;
         }
         Action::Remove => {
             // Undo remove = install
-            pm.install(&[op.package])?;
+            pm.install(&[op.package]).await?;
         }
         Action::InstallSys => {
             // Undo install-sys = remove
-            pm.remove(&[op.package])?;
+            pm.remove(&[op.package]).await?;
         }
         Action::Purge => {
             // Undo purge = install
-            pm.install(&[op.package])?;
+            pm.install(&[op.package]).await?;
         }
     }
 

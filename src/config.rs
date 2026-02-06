@@ -27,9 +27,13 @@ pub struct Config {
     pub db_path: PathBuf,
     pub log_path: PathBuf,
     pub build_root: PathBuf,
+    pub journal_dir: PathBuf,
     pub loading_animation: LoadingAnimation,
     pub dry_run: bool,
     pub mode: ConfigMode,
+    pub rate_limiter: std::sync::Arc<crate::rate_limiter::RateLimiter>,
+    /// User to drop privileges to for worker tasks (defaults to "nobody")
+    pub worker_user: String,
 }
 
 impl Config {
@@ -76,9 +80,12 @@ impl Config {
             db_path: data_dir.join("ii.db"),
             log_path: log_dir.join("ii.log"),
             build_root: root_dir.join("build"),
+            journal_dir: data_dir.join("journal"),
             loading_animation: LoadingAnimation::Bar,
             dry_run: false,
             mode,
+            rate_limiter: std::sync::Arc::new(crate::rate_limiter::RateLimiter::new()),
+            worker_user: "nobody".to_string(),
         })
     }
 
@@ -100,6 +107,7 @@ impl Config {
             &self.cache_dir,
             &self.keys_dir,
             &self.build_root,
+            &self.journal_dir,
         ];
 
         // Always call create_dir_all - it's idempotent and safe
@@ -141,6 +149,7 @@ impl Config {
             &self.cache_dir,
             &self.keys_dir,
             &self.build_root,
+            &self.journal_dir,
         ];
 
         for dir in dirs {
@@ -305,9 +314,12 @@ impl Default for Config {
             db_path: PathBuf::from("~/.local/share/ii/ii.db"),
             log_path: PathBuf::from("~/.config/ii/ii.log"),
             build_root: PathBuf::from("~/.config/ii/build"),
+            journal_dir: PathBuf::from("~/.local/share/ii/journal"),
             loading_animation: LoadingAnimation::Bar,
             dry_run: false,
             mode: ConfigMode::User,
+            rate_limiter: std::sync::Arc::new(crate::rate_limiter::RateLimiter::new()),
+            worker_user: "nobody".to_string(),
         })
     }
 }

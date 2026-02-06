@@ -453,9 +453,8 @@ impl RpmParser {
     /// Extract primary.xml location from repomd.xml
     fn extract_primary_location(&self, repomd: &str) -> Result<String> {
         let mut reader = Reader::from_str(repomd);
-        reader.trim_text(true);
-        // Configure to not check namespaces
-        reader.check_end_names(false);
+        reader.config_mut().trim_text(true);
+        reader.config_mut().check_end_names = false;
 
         let mut in_primary = false;
         let mut location = String::new();
@@ -548,7 +547,7 @@ impl RpmParser {
         base_url: &str,
     ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
         let mut reader = Reader::from_str(content);
-        reader.trim_text(true);
+        reader.config_mut().trim_text(true);
 
         let mut packages = Vec::new();
         let mut current_package: Option<PackageInfo> = None;
@@ -573,7 +572,7 @@ impl RpmParser {
                     if in_package && e.name().into_inner() == b"name" {
                         if let Ok(Event::Text(text)) = reader.read_event() {
                             if let Some(ref mut pkg) = current_package {
-                                pkg.name = text.unescape().unwrap_or_default().to_string();
+                                pkg.name = String::from_utf8_lossy(&text).to_string();
                             }
                         }
                     }
@@ -633,7 +632,7 @@ impl RpmParser {
                                 if let Ok(Event::Text(text)) = reader.read_event() {
                                     if let Some(ref mut pkg) = current_package {
                                         pkg.sha256 =
-                                            Some(text.unescape().unwrap_or_default().to_string());
+                                            Some(String::from_utf8_lossy(&text).to_string());
                                     }
                                 }
                             }
@@ -642,7 +641,7 @@ impl RpmParser {
                     if in_package && e.name().into_inner() == b"rpm:requires" {
                         if let Ok(Event::Text(text)) = reader.read_event() {
                             if let Some(ref mut pkg) = current_package {
-                                let dep_name = text.unescape().unwrap_or_default().to_string();
+                                let dep_name = String::from_utf8_lossy(&text).to_string();
                                 // Filter out version constraints and keep only package names
                                 let dep = dep_name
                                     .split_whitespace()
