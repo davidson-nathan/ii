@@ -38,14 +38,14 @@ fn inspect_archive<R: Read>(mut archive: Archive<R>) -> Result<PackageMetadata> 
     let mut name = None;
     let mut _version = None;
     let mut top_level_dir: Option<String> = None;
-    let mut entry_count = 0;
+    let mut _entry_count = 0;
 
     let entries = archive.entries().map_err(IiError::IoError)?;
 
     for entry in entries {
-        let mut entry = entry.map_err(IiError::IoError)?;
+        let entry = entry.map_err(IiError::IoError)?;
         let path = entry.path().map_err(IiError::IoError)?.to_path_buf();
-        entry_count += 1;
+        _entry_count += 1;
 
         // update top_level_dir logic
         if let Some(first_comp) = path.components().next() {

@@ -340,7 +340,7 @@ pub struct RefreshDetail {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // use super::*;
 
     #[test]
     fn test_version_cache_key() {

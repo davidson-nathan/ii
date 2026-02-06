@@ -16,6 +16,12 @@ mod package_manager;
 mod package_type;
 mod rate_limiter;
 mod repo;
+mod sandbox;
+mod security;
+mod traits;
+mod transaction;
+mod validation;
+mod worker;
 
 use clap::Parser;
 use cli::{Cli, Commands};
@@ -214,8 +220,8 @@ fn main() -> Result<()> {
     // Dispatch commands
     match cli.command {
         Commands::Install { packages } => {
-            let mut pm = PackageManagerExecutor::new()?
-                .with_sudo()
+            let mut pm = PackageManagerExecutor::new(&config)?
+                // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
@@ -223,32 +229,32 @@ fn main() -> Result<()> {
             rt.block_on(cmd_install(&config, &mut history, packages, pm, cli.user, cli.system))?;
         }
         Commands::Remove { packages } => {
-            cmd_remove(&config, &history, packages)?;
+            rt.block_on(cmd_remove(&config, &history, packages))?;
         }
         Commands::Purge { packages } => {
-            cmd_purge(&config, &history, packages)?;
+            rt.block_on(cmd_purge(&config, &history, packages))?;
         }
         Commands::Update => {
-            cmd_update(&config, &history)?;
+            rt.block_on(cmd_update(&config, &history))?;
         }
         Commands::Refresh => {
-            cmd_refresh(&config)?;
+            rt.block_on(cmd_refresh(&config))?;
         }
         Commands::Ri { packages } => {
-            let mut pm = PackageManagerExecutor::new()?
-                .with_sudo()
+            let mut pm = PackageManagerExecutor::new(&config)?
+                // .with_sudo() removed: Strict mode.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            cmd_refresh(&config)?;
+            rt.block_on(cmd_refresh(&config))?;
             rt.block_on(cmd_install(&config, &mut history, packages, pm, cli.user, cli.system))?;
         }
         Commands::History { limit } => {
             cmd_history(&history, limit)?;
         }
         Commands::Undo { id } => {
-            cmd_undo(&config, &mut history, id)?;
+            rt.block_on(cmd_undo(&config, &mut history, id))?;
         }
         Commands::Repo { action } => {
             rt.block_on(cmd_repo(&config, action, cli.verbose))?;
@@ -264,6 +270,11 @@ fn main() -> Result<()> {
         }
         Commands::Search { package } => {
             rt.block_on(cmd_search(&config, &package))?;
+        }
+        Commands::InternalWorker { task } => {
+            // Worker commands don't use the standard config loading/logging path usually,
+            // but for now reusing them is fine.
+            rt.block_on(commands::cmd_worker(task))?;
         }
     }
 

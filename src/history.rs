@@ -148,7 +148,7 @@ impl History {
         ).map_err(IiError::DatabaseError)?;
 
         let rows = stmt
-            .query_map([limit], |row| {
+            .query_map([limit as i64], |row| {
                 let action_str: String = row.get(1)?;
                 let action = action_str
                     .parse()
