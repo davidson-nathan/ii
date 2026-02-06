@@ -39,13 +39,15 @@ pub fn ensure_keyring_dir() -> Result<PathBuf> {
 /// use ii::gpg::download_key;
 /// # use ii::error::IiError;
 ///
-/// # async fn main() -> Result<(), IiError> {
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
 /// let key_path = download_key(
 ///     "https://example.com/key.gpg",
 ///     "my-repo"
 /// ).await?;
 /// println!("Key saved to: {:?}", key_path);
 /// # Ok(())
+/// # })
 /// # }
 /// ```
 pub async fn download_key(url: &str, name: &str) -> Result<PathBuf> {
@@ -163,6 +165,64 @@ fn sanitize_filename(name: &str) -> String {
         "unknown".to_string()
     } else {
         sanitized.to_string()
+    }
+}
+
+/// Verify a file signature using GPG (gpgv)
+/// 
+/// # Arguments
+/// * `signed_file` - Path to the signed file (e.g. InRelease)
+/// * `key_path` - Path to the public key to use for verification
+///
+/// # Returns
+/// Ok(true) if valid, Ok(false) if invalid, Err if gpgv execution fails
+pub fn verify_signature(signed_file: &std::path::Path, key_path: &std::path::Path) -> Result<bool> {
+    // Usage: gpgv --keyring <key> <signed_file>
+    let output = std::process::Command::new("gpgv")
+        .arg("--keyring")
+        .arg(key_path.as_os_str())
+        .arg("--ignore-time-conflict") // Avoid issues with clock skew
+        .arg(signed_file.as_os_str())
+        .output()
+        .map_err(|e| IiError::IoError(e))?;
+
+    if output.status.success() {
+        Ok(true)
+    } else {
+        tracing::warn!("GPG verification failed for {:?}: {}", signed_file, String::from_utf8_lossy(&output.stderr));
+        Ok(false)
+    }
+}
+
+/// Verify a detached signature using GPG (gpgv)
+///
+/// # Arguments
+/// * `data_file` - Path to the data file (e.g. Release)
+/// * `signature_file` - Path to the signature file (e.g. Release.gpg)
+/// * `key_path` - Path to the public key to use for verification
+///
+/// # Returns
+/// Ok(true) if valid, Ok(false) if invalid, Err if gpgv execution fails
+pub fn verify_detached_signature(
+    data_file: &std::path::Path, 
+    signature_file: &std::path::Path, 
+    key_path: &std::path::Path
+) -> Result<bool> {
+    // Usage: gpgv --keyring <key> <sig_file> <data_file>
+    let output = std::process::Command::new("gpgv")
+        .arg("--keyring")
+        .arg(key_path.as_os_str())
+        .arg("--ignore-time-conflict")
+        .arg(signature_file.as_os_str())
+        .arg(data_file.as_os_str())
+        .output()
+        .map_err(|e| IiError::IoError(e))?;
+
+    if output.status.success() {
+        Ok(true)
+    } else {
+        tracing::warn!("GPG detached verification failed for {:?}: {}", data_file, String::from_utf8_lossy(&output.stderr));
+        Ok(false)
     }
 }
 

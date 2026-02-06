@@ -24,43 +24,48 @@ GREEN := \033[0;32m
 YELLOW := \033[0;33m
 NC := \033[0m # No Color
 
-.PHONY: all build test lint fmt check clean install uninstall help
+# Space optimization: Binary name (extract from Cargo.toml or default)
+BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
+RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
+
+.PHONY: all build test lint fmt check clean install uninstall help debug test-coverage run version doc static
 
 # Default target
 all: build
 
-# Build release binary
+# Build release binary - removes old binary only, keeps library cache
 build:
-	@echo "$(GREEN)Building ii v$(VERSION)...$(NC)"
-	@echo "$(YELLOW)Commit: $(COMMIT)$(NC)"
-	@echo "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)"
+	@printf "$(GREEN)Building ii v$(VERSION)...$(NC)\n"
+	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
+	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
+	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release
 
 # Build debug binary
 debug:
-	@echo "$(YELLOW)Building ii in debug mode...$(NC)"
+	@printf "$(YELLOW)Building ii in debug mode...$(NC)\n"
 	$(CARGO) build
 
 # Run tests
 test:
-	@echo "$(GREEN)Running unit tests...$(NC)"
+	@printf "$(GREEN)Running unit tests...$(NC)\n"
 	$(CARGO) test --lib
-	@echo "$(GREEN)Running integration tests...$(NC)"
+	@printf "$(GREEN)Running integration tests...$(NC)\n"
 	$(CARGO) test --test integration
 
 # Run tests with coverage
 test-coverage:
-	@echo "$(GREEN)Running tests with coverage...$(NC)"
+	@printf "$(GREEN)Running tests with coverage...$(NC)\n"
 	$(CARGO) tarpaulin --output-dir target/cov
 
 # Run clippy linter
 lint:
-	@echo "$(YELLOW)Running clippy linter...$(NC)"
+	@printf "$(YELLOW)Running clippy linter...$(NC)\n"
 	$(CARGO) clippy --all-targets --all-features -- -D warnings
 
 # Format code
 fmt:
-	@echo "$(YELLOW)Formatting code with rustfmt...$(NC)"
+	@printf "$(YELLOW)Formatting code with rustfmt...$(NC)\n"
 	$(CARGO) fmt --all
 
 # Check code (fmt + lint + test)
@@ -68,28 +73,28 @@ check: fmt lint test
 
 # Clean build artifacts
 clean:
-	@echo "$(GREEN)Cleaning build artifacts...$(NC)"
+	@printf "$(GREEN)Cleaning build artifacts...$(NC)\n"
 	$(CARGO) clean
 	rm -rf target/cov
 
 # Install binary
 install: build
-	@echo "$(GREEN)Installing ii to $(BINDIR)...$(NC)"
+	@printf "$(GREEN)Installing ii to $(BINDIR)...$(NC)\n"
 	install -D -m 755 $(BUILD_DIR)/ii $(DESTDIR)$(BINDIR)/ii
-	@echo "$(GREEN)Installing man page...$(NC)"
+	@printf "$(GREEN)Installing man page...$(NC)\n"
 	install -D -m 644 docs/ii.1 $(DESTDIR)$(MANDIR)/ii.1
-	@echo "$(GREEN)Installation complete!$(NC)"
+	@printf "$(GREEN)Installation complete!$(NC)\n"
 
 # Uninstall binary
 uninstall:
-	@echo "$(GREEN)Uninstalling ii...$(NC)"
+	@printf "$(GREEN)Uninstalling ii...$(NC)\n"
 	rm -f $(DESTDIR)$(BINDIR)/ii
 	rm -f $(DESTDIR)$(MANDIR)/ii.1
-	@echo "$(GREEN)Uninstallation complete!$(NC)"
+	@printf "$(GREEN)Uninstallation complete!$(NC)\n"
 
 # Run ii directly from source
 run: debug
-	@echo "$(GREEN)Running ii...$(NC)"
+	@printf "$(GREEN)Running ii...$(NC)\n"
 	$(BUILD_DIR)/ii $(filter-out $@,$(MAKECMDGOALS))
 
 # Show version
@@ -98,18 +103,13 @@ version:
 
 # Generate documentation
 doc:
-	@echo "$(GREEN)Generating documentation...$(NC)"
+	@printf "$(GREEN)Generating documentation...$(NC)\n"
 	$(CARGO) doc --no-deps --open
 
 # Build static binary
 static:
-	@echo "$(GREEN)Building static binary...$(NC)"
+	@printf "$(GREEN)Building static binary...$(NC)\n"
 	$(CARGO) build --release --target x86_64-unknown-linux-musl
-
-# Docker build
-docker:
-	@echo "$(GREEN)Building Docker image...$(NC)"
-	docker build -t ii:latest .
 
 # Help target
 help:
@@ -133,9 +133,4 @@ help:
 	@echo "  version          - Show version information"
 	@echo "  doc              - Generate documentation"
 	@echo "  static           - Build static binary"
-	@echo "  docker           - Build Docker image"
 	@echo "  help             - Show this help message"
-
-# Handle unknown targets by passing to run
-%:
-	@$(MAKE) run ARGS="$@"
