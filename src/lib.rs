@@ -3,42 +3,41 @@
 //! This library provides functionality for managing packages across different
 //! Linux distributions with support for foreign repositories and package building.
 
-pub mod archive_inspector;
+// pub mod archive_inspector; // moved to infra
 pub mod builder;
 pub mod cli;
-pub mod commands;
+
 pub mod config;
-pub mod cross_refresher;
-pub mod cross_updater;
-pub mod distro;
-pub mod download;
-pub mod error;
-pub mod gpg;
-pub mod history;
-pub mod install_mode;
-pub mod loading;
-pub mod package_manager;
-pub mod package_type;
-pub mod rate_limiter;
-pub mod repo;
+// pub mod cross_refresher; // moved to app/refresher
+// pub mod cross_updater; // moved to app/updater
+// pub mod distro; // moved to backends/native/detect
+// pub mod package_manager; // moved to backends/native
+// pub mod repo; // moved to backends/cross
+// pub mod loading; // moved to cli/render/progress
 pub mod sandbox;
 pub mod security;
 pub mod traits;
-pub mod transaction;
+// pub mod transaction; // moved to core
 pub mod validation;
 pub mod worker;
+
+pub mod backends;
+pub mod core;
+pub mod infra;
+pub mod app;
 
 pub use builder::{MakepkgBuilder, PkgBuildGenerator};
 pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
 pub use config::{Config, ConfigMode, RepoConfig, RepoType};
-pub use cross_refresher::{CrossRefresher, RefreshDetail, RefreshResult, VersionCache};
-pub use cross_updater::{CrossUpdater, UpdateInfo, UpdateResult};
-pub use distro::Distro;
-pub use error::{IiError, Result};
-pub use history::{Action, History, VersionCompare};
-pub use install_mode::InstallContext;
-pub use loading::{AsyncLoadingAnimator, LoadingAnimation, LoadingAnimator};
-pub use package_manager::PackageManagerExecutor;
-pub use package_type::{InstallMode, PackageType};
-pub use rate_limiter::{RateLimiter, RateLimiterConfig, RateLimitPermit};
-pub use repo::manager::{PackageInfo, RepoManager};
+pub use crate::app::refresher::{CrossRefresher, RefreshDetail, RefreshResult, VersionCache};
+pub use crate::app::updater::{CrossUpdater, UpdateInfo, UpdateResult};
+pub use backends::native::detect::Distro;
+pub use core::errors::{IiError, Result};
+pub use core::history::{Action, History, VersionCompare};
+pub use core::models::install_mode::InstallContext;
+pub use cli::render::progress::{AsyncLoadingAnimator, LoadingAnimation, LoadingAnimator};
+pub use backends::native::PackageManagerExecutor;
+pub use core::models::package::InstallMode;
+pub use core::models::package::PackageType;
+pub use infra::rate_limit::{RateLimiter, RateLimiterConfig, RateLimitPermit};
+pub use backends::cross::manager::{PackageInfo, RepoManager};

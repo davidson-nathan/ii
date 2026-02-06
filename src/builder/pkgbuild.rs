@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::config::RepoConfig;
-use crate::error::{IiError, Result};
+use crate::core::errors::{IiError, Result};
 
 /// Validate a name for use in PKGBUILD generation
 /// Stricter than general package name validation
@@ -76,7 +76,7 @@ impl PkgBuildGenerator {
     /// Generate a PKGBUILD for a DEB package
     pub fn generate_deb_pkgbuild(
         pkg_name: &str,
-        pkg_info: &crate::repo::manager::PackageInfo,
+        pkg_info: &crate::backends::cross::manager::PackageInfo,
         deb_path: &Path,
     ) -> Result<String> {
         let mut options = PkgBuildOptions::default();
@@ -106,7 +106,7 @@ impl PkgBuildGenerator {
     /// Generate a PKGBUILD for an RPM package
     pub fn generate_rpm_pkgbuild(
         pkg_name: &str,
-        pkg_info: &crate::repo::manager::PackageInfo,
+        pkg_info: &crate::backends::cross::manager::PackageInfo,
         rpm_path: &Path,
     ) -> Result<String> {
         let mut options = PkgBuildOptions::default();
@@ -136,7 +136,7 @@ impl PkgBuildGenerator {
     /// Generate a PKGBUILD for a tarball
     pub fn generate_tarball_pkgbuild(
         pkg_name: &str,
-        pkg_info: &crate::repo::manager::PackageInfo,
+        pkg_info: &crate::backends::cross::manager::PackageInfo,
         tarball_path: &Path,
     ) -> Result<String> {
         let mut options = PkgBuildOptions::default();
