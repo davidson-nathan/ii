@@ -200,7 +200,8 @@ pub async fn cmd_cross_update_single(config: &Config, history: &mut History, pkg
     if download_path.exists() {
         println!("Package already exists in cache: {}", download_path.display());
     } else {
-        let mut downloader = crate::download::Downloader::new();
+        let mut downloader = crate::download::Downloader::new()
+            .with_rate_limiter(config.rate_limiter.clone());
         downloader
             .download(&update_info.package_info.url, &download_path)
             .await?;
@@ -652,9 +653,28 @@ async fn install_cross_package(
         println!("Package found in cache: {}", download_path.display());
         // We could verify checksum here if we had it and it was reliable
     } else {
-        let mut downloader = crate::download::Downloader::new();
-        downloader.download(&pkg_info.url, &download_path).await?;
-        println!("Downloaded to: {}", download_path.display());
+        if crate::security::Security::is_root() {
+            // Use privilege separation
+             // Note: cache_dir usually owned by root or user. If root, we must ensure dropped user can write.
+             // But config.cache_dir might be /var/lib/ii/cache (root owned).
+             // If we drop to nobody, they can't write there.
+             // Strategy: Download to temp dir that we chown, then move to cache.
+             
+             let temp_dir = tempfile::TempDir::new().map_err(|e| crate::error::IiError::IoError(e))?;
+             let temp_file = temp_dir.path().join(&pkg_info.filename);
+             
+             crate::worker::Worker::spawn_download(&pkg_info.url, &temp_file, None, &config.worker_user, temp_dir.path())?;
+             
+             // Move to final location
+             std::fs::rename(&temp_file, &download_path).map_err(|e| crate::error::IiError::IoError(e))?;
+             
+             println!("Downloaded via worker to: {}", download_path.display());
+        } else {
+            let mut downloader = crate::download::Downloader::new()
+                .with_rate_limiter(config.rate_limiter.clone());
+            downloader.download(&pkg_info.url, &download_path).await?;
+            println!("Downloaded to: {}", download_path.display());
+        }
     }
 
     // Inspect tarball to infer better package info (name) if it's a tarball repo

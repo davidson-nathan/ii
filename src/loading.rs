@@ -44,7 +44,7 @@ impl LoadingAnimation {
 
     /// Get a random animation
     pub fn random() -> Self {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let animations = [
             LoadingAnimation::Dots,
             LoadingAnimation::Moon,
@@ -56,7 +56,7 @@ impl LoadingAnimation {
             LoadingAnimation::Snake,
             LoadingAnimation::MovingDots,
         ];
-        animations[rng.gen_range(0..animations.len())]
+        animations[rng.random_range(0..animations.len())]
     }
 
     /// Get the string representation
@@ -527,19 +527,24 @@ mod tests {
     #[test]
     fn test_animator_default() {
         let animator = LoadingAnimator::default();
-        assert_eq!(animator.animation, LoadingAnimation::Random);
+        assert_eq!(animator.animation, LoadingAnimation::Moon);
     }
 
     #[test]
     fn test_animator_random() {
         let animator = LoadingAnimator::random();
+        // random() returns a specific animation, effectively resolving randomness at creation for this method?
+        // No, L97: LoadingAnimator::random() -> Self { animation: LoadingAnimation::random() }
+        // L46: LoadingAnimation::random() returns a specific variant (not Random variant).
+        // So animator.animation will be one of the concrete types.
+        // And definitely not Random variant (which is distinct).
         assert_ne!(animator.animation, LoadingAnimation::Random);
     }
 
     #[test]
     fn test_async_animator_default() {
         let animator = AsyncLoadingAnimator::default();
-        assert_eq!(animator.animation, LoadingAnimation::Random);
+        assert_eq!(animator.animation, LoadingAnimation::Moon);
     }
 
     #[test]

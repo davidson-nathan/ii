@@ -21,7 +21,12 @@ pub mod package_manager;
 pub mod package_type;
 pub mod rate_limiter;
 pub mod repo;
+pub mod sandbox;
 pub mod security;
+pub mod traits;
+pub mod transaction;
+pub mod validation;
+pub mod worker;
 
 pub use builder::{MakepkgBuilder, PkgBuildGenerator};
 pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
