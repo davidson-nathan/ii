@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use toml::Value;
 use url::Url;
 
-use crate::error::{IiError, Result};
-use crate::loading::LoadingAnimation;
+use crate::core::errors::{IiError, Result};
+use crate::cli::render::progress::LoadingAnimation;
 
 /// Configuration mode: system-wide or user-local
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub struct Config {
     pub loading_animation: LoadingAnimation,
     pub dry_run: bool,
     pub mode: ConfigMode,
-    pub rate_limiter: std::sync::Arc<crate::rate_limiter::RateLimiter>,
+    pub rate_limiter: std::sync::Arc<crate::infra::rate_limit::RateLimiter>,
     /// User to drop privileges to for worker tasks (defaults to "nobody")
     pub worker_user: String,
 }
@@ -84,7 +84,7 @@ impl Config {
             loading_animation: LoadingAnimation::Bar,
             dry_run: false,
             mode,
-            rate_limiter: std::sync::Arc::new(crate::rate_limiter::RateLimiter::new()),
+            rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
         })
     }
@@ -318,7 +318,7 @@ impl Default for Config {
             loading_animation: LoadingAnimation::Bar,
             dry_run: false,
             mode: ConfigMode::User,
-            rate_limiter: std::sync::Arc::new(crate::rate_limiter::RateLimiter::new()),
+            rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
         })
     }

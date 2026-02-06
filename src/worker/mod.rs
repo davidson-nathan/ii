@@ -1,6 +1,6 @@
-use std::path::{Path, PathBuf};
-use crate::error::{IiError, Result};
-use crate::download::Downloader;
+use std::path::Path;
+use crate::core::errors::{IiError, Result};
+use crate::infra::download::Downloader;
 
 use crate::security::Security;
 
@@ -38,7 +38,7 @@ impl Worker {
         let exe = std::env::current_exe().map_err(|e| IiError::IoError(e))?;
         let exe_str = exe.to_string_lossy();
 
-        let mut args = vec!["internal-worker", "extract", source.to_str().unwrap(), target.to_str().unwrap()];
+        let args = vec!["internal-worker", "extract", source.to_str().unwrap(), target.to_str().unwrap()];
         
         Security::spawn_as_user(&exe_str, &args, user, None)
     }
