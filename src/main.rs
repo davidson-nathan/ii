@@ -1,39 +1,36 @@
-mod archive_inspector;
 mod builder;
 mod cli;
-mod commands;
+
 mod config;
-mod cross_refresher;
-mod cross_updater;
-mod distro;
-mod download;
-mod error;
-mod gpg;
-mod history;
-mod install_mode;
-mod loading;
-mod package_manager;
-mod package_type;
-mod rate_limiter;
-mod repo;
+// mod cross_refresher; // moved
+// mod cross_updater; // moved
+// mod distro; // moved
+// mod loading; // moved to cli/render/progress
+// mod package_manager; // moved
+// mod repo; // moved
 mod sandbox;
 mod security;
 mod traits;
-mod transaction;
 mod validation;
 mod worker;
 
+// Refactor modules
+mod backends;
+mod core;
+mod infra;
+mod app;
+
 use clap::Parser;
 use cli::{Cli, Commands};
-use commands::{
+use crate::cli::commands::{
     cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh, cmd_remove,
-    cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version,
+    cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
 use config::{Config, ConfigMode};
-use error::{IiError, Result};
-use history::History;
-use loading::{LoadingAnimation, LoadingAnimator};
-use package_manager::PackageManagerExecutor;
+use core::errors::{IiError, Result};
+use core::history::History;
+use crate::cli::render::progress::{LoadingAnimation, LoadingAnimator};
+use backends::native::PackageManagerExecutor;
 use tracing_subscriber::prelude::*;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -274,7 +271,7 @@ fn main() -> Result<()> {
         Commands::InternalWorker { task } => {
             // Worker commands don't use the standard config loading/logging path usually,
             // but for now reusing them is fine.
-            rt.block_on(commands::cmd_worker(task))?;
+            rt.block_on(cmd_worker(task))?;
         }
     }
 
