@@ -1,5 +1,5 @@
 use std::path::Path;
-use crate::error::Result;
+use crate::core::errors::Result;
 
 /// Trait for executing system commands
 /// Allows mocking of shell commands in tests
@@ -43,10 +43,10 @@ impl CommandExecutor for RealCommandExecutor {
                 .args(&args)
                 .status()
                 .await
-                .map_err(|e| crate::error::IiError::IoError(e))?;
+                .map_err(|e| crate::core::errors::IiError::IoError(e))?;
                 
             if !status.success() {
-                return Err(crate::error::IiError::CommandFailed(format!("{} exited with {}", command, status)));
+                return Err(crate::core::errors::IiError::CommandFailed(format!("{} exited with {}", command, status)));
             }
             Ok(())
         })
@@ -63,11 +63,11 @@ impl CommandExecutor for RealCommandExecutor {
                 .args(&args)
                 .output()
                 .await
-                .map_err(|e| crate::error::IiError::IoError(e))?;
+                .map_err(|e| crate::core::errors::IiError::IoError(e))?;
                 
             if !output.status.success() {
                  let stderr = String::from_utf8_lossy(&output.stderr);
-                 return Err(crate::error::IiError::CommandFailed(format!("{} failed: {}", command, stderr)));
+                 return Err(crate::core::errors::IiError::CommandFailed(format!("{} failed: {}", command, stderr)));
             }
             
             Ok(String::from_utf8_lossy(&output.stdout).to_string())
