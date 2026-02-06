@@ -1,6 +1,6 @@
 use regex::Regex;
 use lazy_static::lazy_static;
-use crate::error::{IiError, Result};
+use crate::core::errors::{IiError, Result};
 
 lazy_static! {
     /// Whitelist for package names: alphanumeric, -, _, +, .

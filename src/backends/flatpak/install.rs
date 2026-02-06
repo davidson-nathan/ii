@@ -1,0 +1,26 @@
+use crate::core::errors::{IiError, Result};
+use tokio::process::Command;
+
+/// Install a Flatpak package
+pub async fn install(package: &str, user: bool) -> Result<()> {
+    let mut cmd = Command::new("flatpak");
+    cmd.arg("install").arg("-y");
+    
+    if user {
+        cmd.arg("--user");
+    } else {
+        cmd.arg("--system");
+    }
+    
+    cmd.arg(package);
+
+    let status = cmd.status().await.map_err(IiError::IoError)?;
+
+    if !status.success() {
+         return Err(IiError::PackageOperationFailed(format!(
+             "Flatpak install failed for {}", package
+         )));
+    }
+
+    Ok(())
+}

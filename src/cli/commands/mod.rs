@@ -1,0 +1,32 @@
+//! Command handlers for the ii package manager
+//!
+//! This module contains all command handlers for the CLI, organized by functionality.
+
+pub mod build;
+pub mod cross;
+pub mod history;
+pub mod install;
+pub mod purge;
+pub mod refresh;
+pub mod remove;
+pub mod repo;
+pub mod search;
+pub mod undo;
+pub mod update;
+pub mod version;
+
+pub use build::cmd_build;
+pub use cross::cmd_cross;
+pub use history::cmd_history;
+pub use install::cmd_install;
+pub use purge::cmd_purge;
+pub use refresh::cmd_refresh;
+pub use remove::cmd_remove;
+pub use repo::cmd_repo;
+pub use search::cmd_search;
+pub use undo::cmd_undo;
+pub use update::cmd_update;
+pub use version::cmd_version;
+
+pub mod worker;
+pub use worker::execute as cmd_worker;
