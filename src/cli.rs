@@ -110,6 +110,38 @@ pub enum Commands {
         /// Package name to search for
         package: String,
     },
+
+    /// Internal worker process (Hidden)
+    ///
+    /// This command is used internally by ii to run unprivileged tasks.
+    /// Do not use directly.
+    #[command(hide = true)]
+    InternalWorker {
+        #[command(subcommand)]
+        task: WorkerTask,
+    },
+}
+
+/// Worker tasks
+#[derive(Subcommand, Debug)]
+pub enum WorkerTask {
+    /// Download a file
+    Download {
+        /// URL to download
+        url: String,
+        /// Target path (must be writable by user)
+        target: PathBuf,
+        /// Expected SHA256 checksum (optional)
+        #[arg(long)]
+        sha256: Option<String>,
+    },
+    /// Extract an archive
+    Extract {
+        /// Source archive path
+        source: PathBuf,
+        /// Target directory
+        target: PathBuf,
+    },
 }
 
 /// Repository subcommands

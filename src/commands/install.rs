@@ -4,7 +4,7 @@ use crate::builder::MakepkgBuilder;
 use crate::builder::PkgBuildGenerator;
 use crate::commands::cross::cmd_cross_install;
 use crate::config::{Config, RepoConfig};
-use crate::distro::{Distro, PackageManager};
+use crate::distro::Distro;
 use crate::error::{IiError, Result};
 use crate::history::History;
 use crate::install_mode::InstallContext;
@@ -80,18 +80,15 @@ pub async fn cmd_install(
 
         // Prepare context-aware Package Manager Executor
         // If User mode, we MUST disable sudo to avoid permissions issues (e.g. root-owned ~/.local)
-        let ctx_pm = if context.mode == InstallMode::User {
-             pm.clone().without_sudo()
-        } else {
-             // System mode: keep original (likely sudo-enabled) or ensure it
-             pm.clone().with_sudo()
-        };
+        // If System mode, we strictly required Root privilege in InstallContext, so we are running as root.
+        // We do NOT enable "sudo" command prefix because we expect to run directly as root.
+        let ctx_pm = pm.clone().without_sudo();
 
         // Perform installation based on package type
         match package_type {
             PackageType::Native => {
                 // Native packages always use system-wide installation
-                match ctx_pm.install(&[package.clone()]) {
+                match ctx_pm.install(&[package.clone()]).await {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!(
@@ -109,7 +106,7 @@ pub async fn cmd_install(
             PackageType::Flatpak => {
                 // Install Flatpak with user/system mode
                 let user_mode = context.mode == InstallMode::User;
-                match ctx_pm.install_flatpak(package, user_mode) {
+                match ctx_pm.install_flatpak(package, user_mode).await {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed Flatpak package {}", package);
@@ -122,7 +119,7 @@ pub async fn cmd_install(
             }
             PackageType::AppImage => {
                 // Install AppImage to specified path
-                match ctx_pm.install_appimage(package, &context.install_path) {
+                match ctx_pm.install_appimage(package, &context.install_path).await {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed AppImage {}", package);
@@ -265,7 +262,8 @@ pub async fn download_foreign_package(
     config: &Config,
     pkg_info: &PackageInfo,
 ) -> Result<std::path::PathBuf> {
-    let mut downloader = crate::download::Downloader::new();
+    let mut downloader = crate::download::Downloader::new()
+        .with_rate_limiter(config.rate_limiter.clone());
     let dest = config.cache_dir.join(&pkg_info.filename);
 
     // Check if file already exists
@@ -291,17 +289,12 @@ pub async fn download_foreign_package(
         }
     }
 
-    tracing::info!("Downloading package from {}", pkg_info.url);
-    downloader.download(&pkg_info.url, &dest).await?;
-
-    // Verify SHA256 if available
     if let Some(expected_sha256) = &pkg_info.sha256 {
-        let valid = downloader.verify_sha256(&dest, expected_sha256)?;
-        if !valid {
-            return Err(IiError::VerificationFailed(
-                "SHA256 mismatch for downloaded package".to_string(),
-            ));
-        }
+        tracing::info!("Downloading and verifying package from {}", pkg_info.url);
+        downloader.download_and_verify(&pkg_info.url, &dest, expected_sha256).await?;
+    } else {
+        tracing::info!("Downloading package from {}", pkg_info.url);
+        downloader.download(&pkg_info.url, &dest).await?;
     }
 
     Ok(dest)

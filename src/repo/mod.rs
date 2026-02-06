@@ -11,13 +11,11 @@ pub mod rpm_installer;
 pub mod rpm_repo_parser;
 pub mod tarball;
 
-pub use deb::{has_deb_signature, try_find_deb_key, DebParser};
+pub use deb::{has_deb_signature, try_find_deb_key};
 pub use deb_installer::install_deb_file;
-pub use manager::{PackageInfo, RepoManager};
-pub use rpm::{has_repomd_signature, try_find_rpm_key, RpmParser};
+pub use manager::RepoManager;
+pub use rpm::{has_repomd_signature, try_find_rpm_key};
 pub use rpm_installer::install_rpm_file;
-pub use rpm_repo_parser::{parse_repo_file, RepoFileEntry};
-pub use tarball::{TarballHandler, VersionStrategy};
 
 use crate::error::Result;
 

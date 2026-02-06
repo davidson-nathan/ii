@@ -381,112 +381,187 @@ impl DebParser {
         self.parse_all_packages(&metadata, &repo.url)
     }
 
-    /// Fetch and decompress repository metadata
+    /// Fetch and verify repository metadata
     pub async fn fetch_metadata(&self, repo: &RepoConfig) -> Result<String> {
         let (dist, component) = match &repo.repo_type {
             crate::config::RepoType::Deb { dist, component, key_url: _ } => (dist, component),
             _ => return Err(IiError::RepoParseError("Not a DEB repository".to_string())),
         };
 
-        // Construct the Packages URL - Try .gz, then .xz, then uncompressed
-        // Handle both URLs with and without trailing slash
+        // Paths setup
         let base_url = repo.url.trim_end_matches('/');
-        let url_path = format!("dists/{}/{}/{}", dist, component, detect_arch());
+        let arch = detect_arch();
+        // The path inside Release file is usually "component/binary-arch/Packages.gz" (checking standard debian repo layout)
+        // e.g. "main/binary-amd64/Packages.gz" or "main/binary-amd64/Packages"
+        let packages_rel_path = format!("{}/{}/Packages.gz", component, arch);
+        
+        // We will download metadata to a temporary directory for verification
+        let temp_dir = tempfile::Builder::new().prefix("ii-metadata-").tempdir().map_err(|e| IiError::IoError(e))?;
+        let temp_path = temp_dir.path();
         
         let client = build_client();
-        
-        // Strategy 1: Try Packages.gz
-        let gz_url = format!("{}/{}/Packages.gz", base_url, url_path);
-        tracing::debug!("Strategy 1: Fetching DEB metadata from: {}", gz_url);
-        
-        match client.get(&gz_url).send().await {
-            Ok(response) if response.status().is_success() => {
-                let bytes = response.bytes().await.map_err(|e| {
-                    tracing::error!("Failed to read response body from {}: {}", gz_url, e);
-                    IiError::MetadataDownloadFailed(e.to_string())
-                })?;
-                
-                // Decompress gzip
-                let mut decoder = GzDecoder::new(&bytes[..]);
-                let mut decompressed = String::new();
-                decoder.read_to_string(&mut decompressed).map_err(|e| {
-                    tracing::error!("Failed to decompress DEB metadata: {}", e);
-                    IiError::MetadataDownloadFailed(e.to_string())
-                })?;
-                
-                tracing::debug!("Successfully fetched and decompressed DEB metadata ({} bytes)", decompressed.len());
-                return Ok(decompressed);
+        let mut verified_meta_checksum: Option<String> = None;
+        let mut verification_active = false;
+
+        // --- GPG VERIFICATION ---
+        // Check if we have a key for this repo
+        if crate::gpg::key_exists(&repo.name) {
+            tracing::info!("Verifying signatures for repo '{}'...", repo.name);
+            verification_active = true;
+            let key_path = crate::gpg::get_key_path(&repo.name).unwrap();
+
+            // Try InRelease (Signed inline)
+            let inrelease_url = format!("{}/dists/{}/InRelease", base_url, dist);
+            let inrelease_path = temp_path.join("InRelease");
+            
+            let mut inrelease_ok = false;
+            
+            // Download InRelease
+            tracing::debug!("Attempting InRelease verification from: {}", inrelease_url);
+            if let Ok(resp) = client.get(&inrelease_url).send().await {
+                 if resp.status().is_success() {
+                    match resp.bytes().await {
+                        Ok(content) => {
+                            if let Ok(_) = std::fs::write(&inrelease_path, &content) {
+                                if crate::gpg::verify_signature(&inrelease_path, &key_path).unwrap_or(false) {
+                                    tracing::info!("InRelease signature verified successfully.");
+                                    let content_str = String::from_utf8_lossy(&content);
+                                    verified_meta_checksum = Self::parse_release_file_checksum(&content_str, &packages_rel_path);
+                                    inrelease_ok = true;
+                                } else {
+                                    tracing::warn!("InRelease signature verification FAILED.");
+                                }
+                            }
+                        },
+                        Err(_) => {}
+                    }
+                 }
             }
-            Ok(r) => tracing::debug!("Strategy 1 failed: HTTP {}", r.status()),
-            Err(e) => tracing::debug!("Strategy 1 failed: {}", e),
-        }
-        
-        // Strategy 2: Try Packages.xz
-        let xz_url = format!("{}/{}/Packages.xz", base_url, url_path);
-        tracing::debug!("Strategy 2: Fetching DEB metadata from: {}", xz_url);
-        
-        match client.get(&xz_url).send().await {
-            Ok(response) if response.status().is_success() => {
-                let bytes = response.bytes().await.map_err(|e| {
-                    tracing::error!("Failed to read response body from {}: {}", xz_url, e);
-                    IiError::MetadataDownloadFailed(e.to_string())
-                })?;
-                
-                // Decompress xz using system command (since no xz crate)
-                use std::io::Write;
-                use std::process::{Command, Stdio};
-                
-                let mut child = Command::new("xz")
-                    .arg("-d")
-                    .arg("-c")
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(|e| IiError::MetadataDownloadFailed(format!("Failed to spawn xz: {}", e)))?;
-                
-                if let Some(mut stdin) = child.stdin.take() {
-                    stdin.write_all(&bytes).map_err(|e| IiError::MetadataDownloadFailed(format!("Failed to write to xz: {}", e)))?;
+
+            // If InRelease failed, try legacy Release + Release.gpg
+            if !inrelease_ok {
+                tracing::debug!("InRelease failed, trying Release + Release.gpg");
+                let release_url = format!("{}/dists/{}/Release", base_url, dist);
+                let release_gpg_url = format!("{}/dists/{}/Release.gpg", base_url, dist);
+                let release_path = temp_path.join("Release");
+                let release_gpg_path = temp_path.join("Release.gpg");
+
+                // Download Release
+                let release_content = match client.get(&release_url).send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                         let content = resp.bytes().await.map_err(|e| IiError::HttpError(e))?;
+                         std::fs::write(&release_path, &content).map_err(|e| IiError::IoError(e))?;
+                         content
+                    },
+                    _ => {
+                         return Err(IiError::MetadataDownloadFailed("Could not download Release file (and InRelease missing/invalid)".to_string()));
+                    }
+                };
+
+                // Download Release.gpg
+                match client.get(&release_gpg_url).send().await {
+                    Ok(resp) if resp.status().is_success() => {
+                        let content = resp.bytes().await.map_err(|e| IiError::HttpError(e))?;
+                        std::fs::write(&release_gpg_path, &content).map_err(|e| IiError::IoError(e))?;
+                        
+                        // Verify
+                        if crate::gpg::verify_detached_signature(&release_path, &release_gpg_path, &key_path).unwrap_or(false) {
+                            tracing::info!("Release.gpg signature verified successfully.");
+                            let content_str = String::from_utf8_lossy(&release_content);
+                            verified_meta_checksum = Self::parse_release_file_checksum(&content_str, &packages_rel_path);
+                        } else {
+                            return Err(IiError::IntegrityError(format!("Signature verification failed for repo {}", repo.name)));
+                        }
+                    },
+                     _ => {
+                         return Err(IiError::MetadataDownloadFailed("Could not download Release.gpg for verification".to_string()));
+                    }
                 }
-                
-                let output = child.wait_with_output().map_err(|e| IiError::MetadataDownloadFailed(format!("Failed to wait for xz: {}", e)))?;
-                
-                if !output.status.success() {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    return Err(IiError::MetadataDownloadFailed(format!("xz decompression failed: {}", stderr)));
-                }
-                
-                let decompressed = String::from_utf8(output.stdout).map_err(|e| IiError::MetadataDownloadFailed(format!("Invalid UTF-8 in metadata: {}", e)))?;
-                
-                tracing::debug!("Successfully fetched and decompressed xz DEB metadata ({} bytes)", decompressed.len());
-                return Ok(decompressed);
             }
-            Ok(r) => tracing::debug!("Strategy 2 failed: HTTP {}", r.status()),
-            Err(e) => tracing::debug!("Strategy 2 failed: {}", e),
+        } else {
+            tracing::warn!("No GPG key found for repo '{}'. SKIPPING VERIFICATION.", repo.name);
         }
+
+        // --- FETCH PACKAGES ---
+        // Construct the Packages URL - Try .gz (Standard)
+        // We focus on Packages.gz as it's the standard entry in Release usually.
+        let url_path = format!("dists/{}/{}/Packages.gz", dist, packages_rel_path);
+        // Note: packages_rel_path is e.g. "main/binary-amd64/Packages.gz"
+        // base_url/dists/dist/main/binary-amd64/Packages.gz
+        let real_gz_url = format!("{}/dists/{}/{}", base_url, dist, packages_rel_path);
         
-        // Strategy 3: Try uncompressed Packages
-        let plain_url = format!("{}/{}/Packages", base_url, url_path);
-        tracing::debug!("Strategy 3: Fetching uncompressed DEB metadata from: {}", plain_url);
-        
-        let response = client.get(&plain_url).send().await.map_err(|e| {
-            IiError::MetadataDownloadFailed(format!("All strategies failed. Last error: {}", e))
-        })?;
+        tracing::debug!("Fetching Packages metadata from: {}", real_gz_url);
+
+        let response = client.get(&real_gz_url).send().await.map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
         
         if !response.status().is_success() {
-            return Err(IiError::MetadataDownloadFailed(format!(
-                "Failed to fetch metadata (tried .gz, .xz, and plain). Last status: HTTP {}", 
-                response.status()
-            )));
+             return Err(IiError::MetadataDownloadFailed(format!("Failed to fetch Packages.gz: HTTP {}", response.status())));
         }
         
-        let content = response.text().await.map_err(|e| {
-            IiError::MetadataDownloadFailed(format!("Failed to read response text: {}", e))
+        let bytes = response.bytes().await.map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+
+        // --- VERIFY CHECKSUM ---
+        if verification_active {
+            if let Some(expected_sha) = verified_meta_checksum {
+                use sha2::{Sha256, Digest};
+                let mut hasher = Sha256::new();
+                hasher.update(&bytes);
+                let result = hasher.finalize();
+                let actual_sha = hex::encode(result);
+                
+                if actual_sha != expected_sha {
+                     return Err(IiError::IntegrityError(format!(
+                         "Checksum mismatch for Packages.gz!\nExpected: {}\nActual:   {}", 
+                         expected_sha, actual_sha
+                     )));
+                }
+                tracing::info!("Packages.gz checksum verified against signed metadata.");
+            } else {
+                 return Err(IiError::IntegrityError("Could not find checksum for Packages.gz in signed Release file. Repository structure might be unusual.".to_string()));
+            }
+        }
+
+        // Decompress gzip
+        let mut decoder = GzDecoder::new(&bytes[..]);
+        let mut decompressed = String::new();
+        decoder.read_to_string(&mut decompressed).map_err(|e| {
+            tracing::error!("Failed to decompress DEB metadata: {}", e);
+            IiError::MetadataDownloadFailed(e.to_string())
         })?;
         
-        tracing::debug!("Successfully fetched uncompressed DEB metadata ({} bytes)", content.len());
-        Ok(content)
+        Ok(decompressed)
     }
+
+/// Helper to extract checksum from Release file content
+fn parse_release_file_checksum(release_content: &str, target_path: &str) -> Option<String> {
+    let mut current_section = "";
+    
+    for line in release_content.lines() {
+        let line = line.trim_end(); // Remove only trailing newlines/spaces
+        
+        if line.starts_with("SHA256:") {
+            current_section = "SHA256";
+            continue;
+        } else if line.starts_with("MD5Sum:") || line.starts_with("SHA1:") {
+            current_section = "OTHER";
+            continue;
+        }
+        
+        // Lines starting with space are part of the current section
+        if (line.starts_with(' ') || line.starts_with('\t')) && current_section == "SHA256" {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            // Format: checksum size filename
+            if parts.len() >= 3 {
+                let checksum = parts[0];
+                let filename = parts[2];
+                if filename == target_path {
+                    return Some(checksum.to_string());
+                }
+            }
+        }
+    }
+    None
+}
 
     /// Parse Packages file and find a specific package
     fn parse_packages(&self, content: &str, target: &str, base_url: &str) -> Option<PackageInfo> {
