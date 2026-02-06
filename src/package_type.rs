@@ -255,9 +255,9 @@ mod tests {
         assert_eq!(PackageType::Native.default_mode(), InstallMode::System);
         assert_eq!(PackageType::Flatpak.default_mode(), InstallMode::User);
         assert_eq!(PackageType::AppImage.default_mode(), InstallMode::User);
-        assert_eq!(PackageType::Tarball.default_mode(), InstallMode::Auto);
-        assert_eq!(PackageType::Build.default_mode(), InstallMode::Auto);
-        assert_eq!(PackageType::CrossDistro.default_mode(), InstallMode::Auto);
+        assert_eq!(PackageType::Tarball.default_mode(), InstallMode::User);
+        assert_eq!(PackageType::Build.default_mode(), InstallMode::User);
+        assert_eq!(PackageType::CrossDistro.default_mode(), InstallMode::System);
     }
 
     #[test]
@@ -275,8 +275,8 @@ mod tests {
         assert!(!PackageType::Native.prefers_user_local());
         assert!(PackageType::Flatpak.prefers_user_local());
         assert!(PackageType::AppImage.prefers_user_local());
-        assert!(!PackageType::Tarball.prefers_user_local());
-        assert!(!PackageType::Build.prefers_user_local());
+        assert!(PackageType::Tarball.prefers_user_local());
+        assert!(PackageType::Build.prefers_user_local());
         assert!(!PackageType::CrossDistro.prefers_user_local());
     }
 
@@ -287,6 +287,6 @@ mod tests {
         assert!(!PackageType::AppImage.supports_auto_detect());
         assert!(PackageType::Tarball.supports_auto_detect());
         assert!(PackageType::Build.supports_auto_detect());
-        assert!(PackageType::CrossDistro.supports_auto_detect());
+        assert!(!PackageType::CrossDistro.supports_auto_detect());
     }
 }

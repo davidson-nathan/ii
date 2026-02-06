@@ -43,9 +43,20 @@ pub async fn cmd_search(config: &Config, package: &str) -> Result<()> {
         }
     }
 
+    // Also search via native package manager
+    let pm = crate::package_manager::PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+    if config.dry_run() {
+         // dry run handle if needed
+    }
+    
+    if pm.search(package).await? {
+         println!("Found in native package manager.");
+         found = true;
+    }
+
     if !found {
         println!(
-            "Package '{}' not found in any configured repository.",
+            "Package '{}' not found in any configured repository or native package manager.",
             package
         );
         println!("\nTip: Add a repository using 'ii repo add <type> <name> <url>'");

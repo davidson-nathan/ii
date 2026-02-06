@@ -30,7 +30,7 @@ impl Default for RateLimiterConfig {
         Self {
             requests_per_domain: 1,
             domain_window_secs: 2,
-            max_concurrent: 5,
+            max_concurrent: 4,
             request_timeout_secs: 30,
             max_redirects: 5,
             cache_ttl_mins: 60,
