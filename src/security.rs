@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::process::Command;
-use crate::error::{IiError, Result};
+use crate::core::errors::{IiError, Result};
 
 /// Security utility for privilege management
 pub struct Security;
