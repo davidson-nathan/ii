@@ -13,12 +13,16 @@ ii install <package> [package...]
 ```
 
 **Examples:**
+
 ```bash
 ii install htop
 ii install htop git curl
 ii install --verbose htop
 ii install ./package.deb
 ii install https://example.com/downloads/package.deb
+ii install deb:vscode
+ii install tar:vscode
+ii install rpm:vscode
 ```
 
 ### remove
@@ -66,24 +70,28 @@ ii repo add <type> <name> <url> [options]
 ```
 
 **DEB Repository:**
+
 ```bash
 ii repo add deb <name> <url> <dist> <component>
 # Example: ii repo add deb vscode https://packages.microsoft.com/repos/vscode stable main
 ```
 
 **RPM Repository:**
+
 ```bash
 ii repo add rpm <name> <url>
 # Example: ii repo add rpm fedora https://download.fedoraproject.org/pub/fedora/linux/releases
 ```
 
 **Tarball Repository:**
+
 ```bash
 ii repo add tarball <name> <url> [archive_type] [install_path]
 # Example: ii repo add tarball my-apps https://example.com/tarballs
 ```
 
 **Note:** Quote URLs containing special characters (`&`, `?`, spaces):
+
 ```bash
 ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64'
 ```

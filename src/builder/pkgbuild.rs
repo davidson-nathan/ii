@@ -358,11 +358,6 @@ fn get_distro_origin(repo_type: &crate::config::RepoType) -> &'static str {
 /// 1. Manually specify dependencies in the PKGBUILD
 /// 2. Use tools like `dpkg -I package.deb` to extract real dependencies from DEB files
 /// 3. Consider using `debtap` or similar tools for proper DEB to Arch conversion
-fn infer_deb_depends(_pkg_name: &str) -> Vec<String> {
-    // Return empty dependencies to avoid incorrect inference
-    // Users should manually specify dependencies in the PKGBUILD
-    Vec::new()
-}
 
 /// Infer dependencies from RPM package name
 ///
@@ -373,11 +368,6 @@ fn infer_deb_depends(_pkg_name: &str) -> Vec<String> {
 /// 1. Manually specify dependencies in the PKGBUILD
 /// 2. Use tools like `rpm -qpR package.rpm` to extract real dependencies from RPM files
 /// 3. Consider using `rpm2cpio` or similar tools for proper RPM to Arch conversion
-fn infer_rpm_depends(_pkg_name: &str) -> Vec<String> {
-    // Return empty dependencies to avoid incorrect inference
-    // Users should manually specify dependencies in the PKGBUILD
-    Vec::new()
-}
 
 #[cfg(test)]
 mod tests {

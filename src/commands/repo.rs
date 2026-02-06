@@ -8,7 +8,7 @@ use crate::repo::{
     extract_repo_info_from_url_sync, has_deb_signature, has_repomd_signature, try_find_deb_key,
     try_find_rpm_key,
 };
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 use std::io::{self, Write};
 
 /// Repository management

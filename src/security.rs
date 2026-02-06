@@ -1,7 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use crate::error::{IiError, Result};
-use std::os::unix::fs::PermissionsExt;
 
 /// Security utility for privilege management
 pub struct Security;
@@ -83,7 +82,7 @@ impl Security {
     /// Prepare a Command to run as the target user
     /// If we are root, it wraps execution in `runuser` or `sudo -u`
     /// If we are not root, it runs as is (verifying we are already that user, or erroring)
-    pub fn wrap_command(mut cmd: Command, target_user: &str, binary_name: &str) -> Result<Command> {
+    pub fn wrap_command(cmd: Command, target_user: &str, binary_name: &str) -> Result<Command> {
         let current_root = Self::is_root();
 
         if current_root {
