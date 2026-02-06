@@ -2,7 +2,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::error::{IiError, Result};
+use crate::core::errors::{IiError, Result};
 
 /// Makepkg wrapper for building Arch Linux packages
 #[derive(Debug, Clone)]
