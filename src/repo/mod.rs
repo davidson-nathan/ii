@@ -17,7 +17,7 @@ pub use manager::RepoManager;
 pub use rpm::{has_repomd_signature, try_find_rpm_key};
 pub use rpm_installer::install_rpm_file;
 
-use crate::error::Result;
+use crate::core::errors::Result;
 
 /// Synchronous wrapper for try_find_deb_key
 pub fn try_find_deb_key_sync(base_url: &str, dist: &str) -> Option<String> {
@@ -59,7 +59,7 @@ pub fn has_repomd_signature_sync(base_url: &str) -> bool {
 pub fn extract_repo_info_from_url_sync(url: &str) -> Result<(String, Option<String>)> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::error::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
         .block_on(rpm_repo_parser::extract_repo_info_from_url(url))
 }
 
