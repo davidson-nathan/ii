@@ -32,6 +32,7 @@ bin/
 *.bkp
 *.db.index
 .kilocode
+.shiji
 
 # Added by cargo
 
