@@ -80,12 +80,9 @@ pub async fn cmd_install(
 
         // Prepare context-aware Package Manager Executor
         // If User mode, we MUST disable sudo to avoid permissions issues (e.g. root-owned ~/.local)
-        let ctx_pm = if context.mode == InstallMode::User {
-             pm.clone().without_sudo()
-        } else {
-             // System mode: keep original (likely sudo-enabled) or ensure it
-             pm.clone().with_sudo()
-        };
+        // If System mode, we strictly required Root privilege in InstallContext, so we are running as root.
+        // We do NOT enable "sudo" command prefix because we expect to run directly as root.
+        let ctx_pm = pm.clone().without_sudo();
 
         // Perform installation based on package type
         match package_type {

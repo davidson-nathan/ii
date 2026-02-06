@@ -57,9 +57,11 @@ impl InstallContext {
                         "Native packages require system-wide installation".to_string(),
                     ));
                 }
-                if !has_sudo && !cli_system {
-                    return Err(IiError::NativePackageRequiresSudo(
-                        "Run with sudo".to_string(),
+                
+                // Strict check: Must be root
+                if !has_sudo {
+                    return Err(IiError::PrivilegeError(
+                        "System operations require root privileges. Please run as root (e.g. sudo ii install ...).".to_string(),
                     ));
                 }
 
@@ -71,12 +73,19 @@ impl InstallContext {
                 })
             }
             PackageType::Flatpak | PackageType::AppImage => {
-                // Default to User, unless System flag is explicitly set
+                // Determine mode
                 let mode = if cli_system {
                     InstallMode::System
                 } else {
                     InstallMode::User
                 };
+
+                // Security Check: System mode requires Root
+                if mode == InstallMode::System && !has_sudo {
+                    return Err(IiError::PrivilegeError(
+                        "System-wide installation requires root privileges. Please run as root.".to_string(),
+                    ));
+                }
 
                 let install_path = if mode == InstallMode::System {
                     if matches!(package_type, PackageType::Flatpak) {
@@ -100,28 +109,48 @@ impl InstallContext {
                 })
             }
             PackageType::CrossDistro | PackageType::DebFile | PackageType::RpmFile => {
-                // Cross-Distro packages require system build tools (makepkg, pacman -U)
-                // This workflow is fundamentally system-wide in the current design.
-                
+                // Determine mode:
+                // 1. If --user flag -> User
+                // 2. If --system flag -> System (requires root)
+                // 3. If running as root -> System
+                // 4. If running as user -> User (Simulated/Local install)
+
                 if cli_user {
-                    return Err(IiError::UnsupportedOperation(
-                        "Cross-distro packages (deb:, rpm:) require system-level tools to build and install. \
-                        User-mode installation is not currently supported for this type.".to_string()
-                    ));
+                    let install_path = "~/.local".to_string();
+                    Ok(Self {
+                        mode: InstallMode::User,
+                        package_type: package_type.clone(),
+                        has_sudo,
+                        install_path,
+                    })
+                } else if cli_system {
+                    if !has_sudo {
+                         return Err(IiError::PrivilegeError(
+                            "System-wide installation requires root privileges.".to_string(),
+                        ));
+                    }
+                    Ok(Self {
+                        mode: InstallMode::System,
+                        package_type: package_type.clone(),
+                        has_sudo,
+                        install_path: "/usr/bin".to_string(),
+                    })
+                } else if has_sudo {
+                    Ok(Self {
+                        mode: InstallMode::System,
+                        package_type: package_type.clone(),
+                        has_sudo,
+                        install_path: "/usr/bin".to_string(),
+                    })
+                } else {
+                    // Default to User mode if not root
+                   Ok(Self {
+                        mode: InstallMode::User,
+                        package_type: package_type.clone(),
+                        has_sudo,
+                        install_path: "~/.local".to_string(),
+                    })
                 }
-
-                if !has_sudo {
-                     return Err(IiError::NativePackageRequiresSudo(
-                        "Cross-distro operations require root privileges to install the final package.".to_string(),
-                    ));
-                }
-
-                Ok(Self {
-                    mode: InstallMode::System,
-                    package_type: package_type.clone(),
-                    has_sudo,
-                    install_path: "/usr/bin".to_string(),
-                })
             }
             PackageType::Tarball | PackageType::Build => {
                 // Resolved Logic: No "Auto". Explicitly choose based on context.
@@ -209,8 +238,8 @@ mod tests {
         let result = InstallContext::determine(&PackageType::Native, false, false, false);
         assert!(result.is_err());
         match result.unwrap_err() {
-            IiError::NativePackageRequiresSudo(_) => {}
-            _ => panic!("Expected NativePackageRequiresSudo error"),
+            IiError::PrivilegeError(_) => {}
+            _ => panic!("Expected PrivilegeError error"),
         }
     }
 
@@ -235,6 +264,18 @@ mod tests {
 
     #[test]
     fn test_flatpak_with_system_flag() {
+        // Now errors if not root
+        let result = InstallContext::determine(&PackageType::Flatpak, false, true, false);
+        assert!(result.is_err());
+         match result.unwrap_err() {
+            IiError::PrivilegeError(_) => {}
+            _ => panic!("Expected PrivilegeError error"),
+        }
+    }
+    
+    #[test]
+    fn test_flatpak_with_system_flag_and_sudo() {
+        // Succeeds if root
         let context = InstallContext::determine(&PackageType::Flatpak, false, true, true).unwrap();
         assert_eq!(context.mode, InstallMode::System);
         assert_eq!(context.install_path, "/var/lib/flatpak");
@@ -252,10 +293,13 @@ mod tests {
 
     #[test]
     fn test_appimage_with_system_flag() {
-        let context = InstallContext::determine(&PackageType::AppImage, false, true, true).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/opt/appimages");
-        assert!(context.should_warn().is_some());
+         // Now errors if not root
+        let result = InstallContext::determine(&PackageType::AppImage, false, true, false);
+        assert!(result.is_err());
+         match result.unwrap_err() {
+            IiError::PrivilegeError(_) => {}
+            _ => panic!("Expected PrivilegeError error"),
+        }
     }
 
     #[test]
@@ -319,10 +363,23 @@ mod tests {
 
     #[test]
     fn test_cross_distro_without_sudo() {
-        // NOW this should error!
+        // Now this should SUCCEED and default to User mode
+        let context =
+            InstallContext::determine(&PackageType::CrossDistro, false, false, false).unwrap();
+        assert_eq!(context.mode, InstallMode::User);
+        assert_eq!(context.install_path, "~/.local");
+    }
+
+    #[test]
+    fn test_cross_distro_system_without_sudo() {
+        // This should ERROR because we explicitly asked for --system without root
         let result =
-            InstallContext::determine(&PackageType::CrossDistro, false, false, false);
+            InstallContext::determine(&PackageType::CrossDistro, false, true, false);
         assert!(result.is_err());
+        match result.unwrap_err() {
+            IiError::PrivilegeError(_) => {}
+            _ => panic!("Expected PrivilegeError"),
+        }
     }
 
     #[test]
