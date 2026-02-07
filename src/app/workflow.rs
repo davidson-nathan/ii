@@ -280,8 +280,32 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
 
 /// Refresh package manager cache workflow
 pub async fn refresh(config: &Config) -> Result<()> {
+    let is_root = is_running_as_root();
+
+    // Check if running as root and warn user
+    if is_root {
+        eprintln!("WARNING: The 'refresh' command should NOT be run as root/sudo.");
+        eprintln!("Running refresh as root is unnecessary and may cause issues.");
+        eprint!("Do you want to continue anyway? [y/N]: ");
+        use std::io::{self, Write};
+        if let Err(e) = io::stdout().flush() {
+            return Err(IiError::IoError(e));
+        }
+
+        let mut input = String::new();
+        if let Err(e) = io::stdin().read_line(&mut input) {
+            return Err(IiError::IoError(e));
+        }
+        let input = input.trim().to_lowercase();
+        if input != "y" && input != "yes" {
+            eprintln!("Refresh cancelled by user.");
+            return Err(IiError::PrivilegeError(
+                "Refresh cancelled: Running as root is not recommended for refresh command".to_string()
+            ));
+        }
+    }
+
     let mut pm = PackageManagerExecutor::new(config)?
-        .with_sudo()
         .with_animation(config.loading_animation());
     if config.dry_run() {
         pm = pm.with_dry_run();
