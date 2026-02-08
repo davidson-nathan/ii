@@ -3,7 +3,7 @@ use std::io;
 pub mod detect;
 use detect::{Distro, PackageManager};
 use crate::core::errors::{IiError, Result};
-use crate::cli::render::progress::{LoadingAnimation, LoadingAnimator};
+use crate::infra::progress::{LoadingAnimation, LoadingAnimator};
 use crate::traits::{CommandExecutor, RealCommandExecutor};
 use crate::security::Security;
 

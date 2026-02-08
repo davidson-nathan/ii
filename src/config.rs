@@ -6,7 +6,7 @@ use toml::Value;
 use url::Url;
 
 use crate::core::errors::{IiError, Result};
-use crate::cli::render::progress::LoadingAnimation;
+use crate::infra::progress::LoadingAnimation;
 
 /// Configuration mode: system-wide or user-local
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
