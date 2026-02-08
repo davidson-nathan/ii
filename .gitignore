@@ -32,7 +32,6 @@ bin/
 *.bkp
 *.db.index
 .kilocode
-.shiji
 
 # Added by cargo
 
@@ -41,3 +40,22 @@ bin/
 # Others
 tmp
 /dev
+
+# Shiji (project data)
+.shiji/*
+!.shiji/
+!.shiji/shiji.conf
+!.shiji/memories.md
+!.shiji/task/
+!.shiji/task/*.md
+!.shiji/rules/
+!.shiji/rules/*.md
+.shiji/snapshots/
+.shiji/index.db
+.shiji/session.db
+
+# Shiji (project docs)
+dev/shiji/SDD.md
+dev/shiji/PLAN.md
+dev/shiji/SPEC.md
+dev/shiji/TASK.md
