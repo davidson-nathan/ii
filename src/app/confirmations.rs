@@ -1,5 +1,5 @@
 use crate::core::errors::Result;
-use crate::cli::prompts;
+use std::io::{self, Write};
 
 pub struct Policy;
 
@@ -16,14 +16,27 @@ impl Policy {
         } else {
              format!("Install '{}' to user space?", package)
         };
-        
-        prompts::confirm(&msg)
+
+        prompt_confirm(&msg)
     }
     
      pub fn require_confirmation(msg: &str) -> Result<()> {
-         if !prompts::confirm(msg)? {
+         if !prompt_confirm(msg)? {
              return Err(crate::core::errors::IiError::AbortedByUser);
          }
          Ok(())
      }
+}
+
+fn prompt_confirm(message: &str) -> Result<bool> {
+    print!("{} [y/N]: ", message);
+    io::stdout().flush().map_err(crate::core::errors::IiError::IoError)?;
+
+    let mut input = String::new();
+    io::stdin()
+        .read_line(&mut input)
+        .map_err(crate::core::errors::IiError::IoError)?;
+
+    let normalized = input.trim().to_lowercase();
+    Ok(matches!(normalized.as_str(), "y" | "yes"))
 }
