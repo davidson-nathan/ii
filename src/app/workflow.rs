@@ -1,4 +1,3 @@
-// use crate::commands::cross::cmd_cross_install; // We will use generic install logic eventually
 use crate::config::Config;
 use crate::backends::native::detect::Distro;
 use crate::core::errors::{IiError, Result};
@@ -6,7 +5,6 @@ use crate::core::history::History;
 use crate::core::models::install_mode::InstallContext;
 use crate::backends::native::PackageManagerExecutor;
 use crate::core::models::package::{InstallMode, PackageType};
-use crate::backends::cross::manager::RepoManager;
 
 /// Safely check if the current process is running as root
 fn is_running_as_root() -> bool {
@@ -22,7 +20,6 @@ pub async fn install(
     cli_user: bool,
     cli_system: bool,
 ) -> Result<()> {
-    let _repo_manager = RepoManager::new(config.clone());
     let is_root = is_running_as_root();
 
     tracing::info!("Installing packages: {:?}", packages);
@@ -122,12 +119,13 @@ pub async fn install(
                 failed_packages.push((package.clone(), "tarball".to_string()));
             }
             PackageType::CrossDistro => {
-                // Here we need to call cross installer logic.
-                // For now, I'll reference the command directly to avoid circular dependency hell
-                // or code duplication before I move cross logic too.
-                tracing::info!("Delegating to cross-distro installer for {}", package);
-                // We access cmd_cross_install via crate::commands::cross
-                match crate::cli::commands::cross::cmd_cross_install(config, history, vec![package.clone()]).await {
+                match crate::app::cross_install::install_cross_packages(
+                    config,
+                    history,
+                    std::slice::from_ref(package),
+                )
+                .await
+                {
                     Ok(_) => {}
                     Err(e) => {
                         tracing::error!("Failed to install cross-distro package {}: {}", package, e);
