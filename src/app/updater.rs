@@ -5,7 +5,7 @@
 
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::{CrossPackageInfo, History, VersionCompare};
+use crate::core::history::{History, VersionCompare};
 use crate::backends::cross::manager::{PackageInfo, RepoManager};
 
 /// Cross-distro package updater
@@ -136,7 +136,7 @@ impl CrossUpdater {
         };
 
         // Perform the update
-        match self.perform_update(&installed, &update_info).await {
+        match self.perform_update(&update_info).await {
             Ok(_) => {
                 // Update database
                 history.update_cross_package_version(package_name, &update_info.latest_version)?;
@@ -183,17 +183,16 @@ impl CrossUpdater {
     }
 
     /// Perform the actual update operation
-    async fn perform_update(
-        &self,
-        _installed: &CrossPackageInfo,
-        update_info: &UpdateInfo,
-    ) -> Result<()> {
+    async fn perform_update(&self, update_info: &UpdateInfo) -> Result<()> {
         // Download the package
         let download_path = self.config.cache_dir.join(&update_info.package_info.filename);
-        let mut downloader = crate::infra::download::Downloader::new();
-        downloader
-            .download(&update_info.package_info.url, &download_path)
-            .await?;
+        if !download_path.exists() {
+            let mut downloader = crate::infra::download::Downloader::new()
+                .with_rate_limiter(self.config.rate_limiter.clone());
+            downloader
+                .download(&update_info.package_info.url, &download_path)
+                .await?;
+        }
 
         // Generate PKGBUILD for the foreign package
         let build_dir = self
@@ -202,7 +201,11 @@ impl CrossUpdater {
             .join(format!("ii-cross-{}", update_info.name));
         std::fs::create_dir_all(&build_dir)?;
 
-        let pkgbuild_content = self.generate_pkgbuild_for_cross(&update_info.package_info)?;
+        let pkgbuild_content = crate::app::cross_install::generate_pkgbuild_for_cross(
+            &self.config,
+            &update_info.package_info,
+            update_info,
+        )?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
 
         // Build the package
@@ -223,96 +226,6 @@ impl CrossUpdater {
         }
 
         Ok(())
-    }
-
-    /// Generate PKGBUILD content for a cross-distro package
-    fn generate_pkgbuild_for_cross(&self, pkg_info: &PackageInfo) -> Result<String> {
-        use crate::config::RepoType;
-
-        // Find the repository for this package
-        let repos = self.config.list_repos()?;
-        let repo = repos
-            .iter()
-            .find(|r| r.name == pkg_info.repo_name)
-            .ok_or_else(|| IiError::RepoNotFound(pkg_info.repo_name.clone()))?;
-
-        let pkgname = format!("ii-cross-{}", pkg_info.name);
-        let pkgver = pkg_info.version.replace('-', "_");
-        let source_url = &pkg_info.url;
-
-        let (depends, makedepends, package_func) = match &repo.repo_type {
-            RepoType::Deb { .. } => (
-                "('dpkg')".to_string(),
-                "()".to_string(),
-                self.generate_deb_package_func(pkg_info),
-            ),
-            RepoType::Rpm { .. } => (
-                "('rpmextract')".to_string(),
-                "()".to_string(),
-                self.generate_rpm_package_func(pkg_info),
-            ),
-            RepoType::Tarball { install_path, .. } => (
-                "()".to_string(),
-                "()".to_string(),
-                self.generate_tarball_package_func(pkg_info, &install_path),
-            ),
-        };
-
-        let content = format!(
-            r#"# Maintainer: ii-cross-generator
-pkgname={}
-pkgver={}
-pkgrel=1
-pkgdesc="Cross-distro package: {}"
-arch=('x86_64')
-url="{}"
-license=('unknown')
-depends={}
-makedepends={}
-source=("{}")
-sha256sums=('SKIP')
-
-package() {{
-{}
-}}
-"#,
-            pkgname, pkgver, pkg_info.name, repo.url, depends, makedepends, source_url, package_func
-        );
-
-        Ok(content)
-    }
-
-    /// Generate package() function for DEB packages
-    fn generate_deb_package_func(&self, pkg_info: &PackageInfo) -> String {
-        format!(
-            r#"    cd "$srcdir"
-    ar x {}
-    tar -xf data.tar.* -C "$pkgdir/"
-"#,
-            pkg_info.filename
-        )
-    }
-
-    /// Generate package() function for RPM packages
-    fn generate_rpm_package_func(&self, pkg_info: &PackageInfo) -> String {
-        format!(
-            r#"    cd "$srcdir"
-    rpmextract.sh {}
-    cp -r * "$pkgdir/"
-"#,
-            pkg_info.filename
-        )
-    }
-
-    /// Generate package() function for Tarball packages
-    fn generate_tarball_package_func(&self, pkg_info: &PackageInfo, install_path: &str) -> String {
-        format!(
-            r#"    cd "$srcdir"
-    mkdir -p "$pkgdir{1}"
-    tar -xf {0} -C "$pkgdir{1}" --strip-components=1
-"#,
-            pkg_info.filename, install_path
-        )
     }
 }
 

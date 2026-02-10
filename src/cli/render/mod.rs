@@ -1,5 +1,3 @@
-pub mod progress;
-
 /// Verbosity levels
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verbosity {
