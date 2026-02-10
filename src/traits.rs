@@ -9,6 +9,9 @@ pub trait CommandExecutor: Send + Sync {
     
     /// Execute a command and return stdout
     fn execute_capture(&self, command: &str, args: &[&str]) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + '_>>;
+    
+    /// Execute a command silently (suppress stdout/stderr) and check for success
+    fn execute_silent(&self, command: &str, args: &[&str]) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>>;
 }
 
 /// Trait for downloading files
@@ -71,6 +74,31 @@ impl CommandExecutor for RealCommandExecutor {
             }
             
             Ok(String::from_utf8_lossy(&output.stdout).to_string())
+        })
+    }
+
+    fn execute_silent(&self, command: &str, args: &[&str]) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        let command = command.to_string();
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        Box::pin(async move {
+            use tokio::process::Command;
+            use std::process::Stdio;
+            
+            let output = Command::new(&command)
+                .args(&args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .await
+                .map_err(|e| crate::core::errors::IiError::IoError(e))?;
+                
+            if !output.status.success() {
+                // On error, show the stderr for debugging
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                return Err(crate::core::errors::IiError::CommandFailed(format!("{} failed: {}", command, stderr)));
+            }
+            Ok(())
         })
     }
 }
