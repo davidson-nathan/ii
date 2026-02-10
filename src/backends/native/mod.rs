@@ -3,7 +3,7 @@ use std::io;
 pub mod detect;
 use detect::{Distro, PackageManager};
 use crate::core::errors::{IiError, Result};
-use crate::infra::progress::{LoadingAnimation, LoadingAnimator};
+use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use crate::traits::{CommandExecutor, RealCommandExecutor};
 use crate::security::Security;
 
@@ -25,6 +25,7 @@ pub struct PackageManagerExecutor {
     sudo: bool,
     animation: LoadingAnimation,
     dry_run: bool,
+    silent: bool,
     allowed_commands: Option<Vec<String>>, // None = allow all commands
     executor: std::sync::Arc<dyn CommandExecutor>,
     config: crate::config::Config,
@@ -39,6 +40,7 @@ impl Clone for PackageManagerExecutor {
             sudo: self.sudo,
             animation: self.animation.clone(),
             dry_run: self.dry_run,
+            silent: self.silent,
             allowed_commands: self.allowed_commands.clone(),
             executor: self.executor.clone(),
             config: self.config.clone(),
@@ -53,6 +55,7 @@ impl std::fmt::Debug for PackageManagerExecutor {
             .field("sudo", &self.sudo)
             .field("animation", &self.animation)
             .field("dry_run", &self.dry_run)
+            .field("silent", &self.silent)
             .field("allowed_commands", &self.allowed_commands)
             .field("config", &self.config)
             // rate_limiter doesn't implement Debug smoothly without noise, skipped or just exist check
@@ -86,6 +89,7 @@ impl PackageManagerExecutor {
             sudo: false,
             animation: LoadingAnimation::Random,
             dry_run: false,
+            silent: false,
             allowed_commands: None, // None = allow all commands (backward compatibility)
             executor: std::sync::Arc::new(RealCommandExecutor),
             config: config.clone(),
@@ -110,6 +114,7 @@ impl PackageManagerExecutor {
             sudo,
             animation,
             dry_run,
+            silent: false,
             allowed_commands: None, // None = allow all commands (backward compatibility)
             executor: std::sync::Arc::new(RealCommandExecutor),
             config: config.clone(),
@@ -303,6 +308,12 @@ impl PackageManagerExecutor {
         self
     }
 
+    /// Enable silent mode (suppress stdout/stderr)
+    pub fn with_silent(mut self) -> Self {
+        self.silent = true;
+        self
+    }
+
     /// Set the list of allowed commands for command sandboxing
     /// If None or empty, all commands are allowed (backward compatibility)
     pub fn with_allowed_commands(mut self, commands: Option<Vec<String>>) -> Self {
@@ -369,17 +380,17 @@ impl PackageManagerExecutor {
         const VALID_PACKAGE_MANAGERS: &[&str] = &[
             "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo"
         ];
-        
+
         // NOTE: If using sudo, the first arg is sudo, but validate_package_arg will filter args.
         // We need to be careful.
         // If self.sudo, we inject "sudo".
-        
+
         // Validate all arguments for safety (Package names mostly)
         for (i, arg) in cmd_args.iter().enumerate() {
             // Skip the command binary itself (index 0) if it's in our allowlist
             if i == 0 {
                  if !VALID_PACKAGE_MANAGERS.contains(&arg) {
-                     return Err(IiError::CommandFailed(format!(
+                      return Err(IiError::CommandFailed(format!(
                         "Invalid command binary: '{}'. Only package manager commands are allowed.",
                         arg
                     )));
@@ -397,15 +408,42 @@ impl PackageManagerExecutor {
                     "sudo command not found".to_string(),
                 ));
             }
-            
+
             // Reconstruct args with sudo
             let mut sudo_args = vec!["sudo"];
             sudo_args.extend(cmd_args);
-            
+
             // Execute: sudo <cmd> <args>
-            self.executor.execute("sudo", &sudo_args[1..]).await
+            if self.silent {
+                self.executor.execute_silent("sudo", &sudo_args[1..]).await
+            } else {
+                self.executor.execute("sudo", &sudo_args[1..]).await
+            }
         } else {
-            self.executor.execute(cmd_args[0], &cmd_args[1..]).await
+            // Execute without sudo - if it fails due to permissions, show helpful error
+            let result = if self.silent {
+                self.executor.execute_silent(cmd_args[0], &cmd_args[1..]).await
+            } else {
+                self.executor.execute(cmd_args[0], &cmd_args[1..]).await
+            };
+
+            // Check if the error is due to missing privileges
+            if let Err(e) = &result {
+                let error_msg = e.to_string().to_lowercase();
+                // Common permission error patterns
+                if error_msg.contains("permission") || error_msg.contains("denied") ||
+                   error_msg.contains("you cannot perform this operation") ||
+                   error_msg.contains("insufficient permissions") ||
+                   error_msg.contains("must be root") ||
+                   error_msg.contains("need root") ||
+                   error_msg.contains("access denied") {
+                    return Err(IiError::PrivilegeError(
+                        format!("This operation requires root privileges. Please run this command with sudo.")
+                    ));
+                }
+            }
+
+            result
         }
     }
 
@@ -419,6 +457,13 @@ impl PackageManagerExecutor {
         let animator = LoadingAnimator::new(self.animation);
         let mut stdout = io::stdout();
         animator.show(&mut stdout, message, duration);
+    }
+
+    /// Show a loading animation for the specified duration without printing "Completed!"
+    fn show_loading_silent(&self, message: &str, duration: u64) {
+        let animator = LoadingAnimator::new(self.animation);
+        let mut stdout = io::stdout();
+        animator.show_silent(&mut stdout, message, duration);
     }
 
     /// Install packages
@@ -443,7 +488,7 @@ impl PackageManagerExecutor {
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
         let args = self.pm.remove_command(&args);
-        self.show_loading(&format!("Removing {} package(s)...", packages.len()), 2);
+        self.show_loading_silent(&format!("Removing {} package(s)...", packages.len()), 2);
         self.execute_command(&args).await
     }
 
