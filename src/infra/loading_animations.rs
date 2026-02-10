@@ -102,6 +102,16 @@ impl LoadingAnimator {
 
     /// Show a loading animation for the specified duration (sync version)
     pub fn show<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        self.show_with_completion(writer, message, duration, true);
+    }
+
+    /// Show a loading animation for the specified duration without printing "Completed!"
+    pub fn show_silent<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        self.show_with_completion(writer, message, duration, false);
+    }
+
+    /// Show a loading animation for the specified duration with optional completion message
+    fn show_with_completion<W: Write>(&self, writer: &mut W, message: &str, duration: u64, show_completion: bool) {
         let animation = if self.animation == LoadingAnimation::Random {
             LoadingAnimation::random()
         } else {
@@ -109,16 +119,16 @@ impl LoadingAnimator {
         };
 
         match animation {
-            LoadingAnimation::Dots => loading_dots(writer, message, duration),
-            LoadingAnimation::Moon => loading_moon(writer, message, duration),
-            LoadingAnimation::Bar => loading_progress_bar(writer, message, duration),
-            LoadingAnimation::Rainbow => loading_rainbow_bar(writer, message, duration),
-            LoadingAnimation::Bouncing => loading_bouncing_dots(writer, message, duration),
-            LoadingAnimation::Typing => loading_typing_effect(writer, message, duration),
-            LoadingAnimation::Pacman => loading_pacman(writer, message, duration),
-            LoadingAnimation::Snake => loading_snake(writer, message, duration),
-            LoadingAnimation::MovingDots => loading_moving_dots(writer, message, duration),
-            LoadingAnimation::Random => loading_dots(writer, message, duration), // Fallback to dots
+            LoadingAnimation::Dots => loading_dots(writer, message, duration, show_completion),
+            LoadingAnimation::Moon => loading_moon(writer, message, duration, show_completion),
+            LoadingAnimation::Bar => loading_progress_bar(writer, message, duration, show_completion),
+            LoadingAnimation::Rainbow => loading_rainbow_bar(writer, message, duration, show_completion),
+            LoadingAnimation::Bouncing => loading_bouncing_dots(writer, message, duration, show_completion),
+            LoadingAnimation::Typing => loading_typing_effect(writer, message, duration, show_completion),
+            LoadingAnimation::Pacman => loading_pacman(writer, message, duration, show_completion),
+            LoadingAnimation::Snake => loading_snake(writer, message, duration, show_completion),
+            LoadingAnimation::MovingDots => loading_moving_dots(writer, message, duration, show_completion),
+            LoadingAnimation::Random => loading_dots(writer, message, duration, show_completion), // Fallback to dots
         }
     }
 }
@@ -187,7 +197,7 @@ impl From<LoadingAnimation> for AsyncLoadingAnimator {
 // ============================================================================
 
 /// Simple dots loading animation
-pub fn loading_dots<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_dots<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     write!(writer, "{}", message).unwrap();
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(duration) {
@@ -195,11 +205,15 @@ pub fn loading_dots<W: Write>(writer: &mut W, message: &str, duration: u64) {
         writer.flush().unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
-    writeln!(writer, " Done!").unwrap();
+    if show_completion {
+        writeln!(writer, " Done!").unwrap();
+    } else {
+        writeln!(writer).unwrap();
+    }
 }
 
 /// Moon phase loading animation
-pub fn loading_moon<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_moon<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let phases = ["🌑", "🌒", "🌓", "🌔", "🌕", "🌖", "🌗", "🌘"];
     let start = Instant::now();
     let mut i = 0;
@@ -209,11 +223,15 @@ pub fn loading_moon<W: Write>(writer: &mut W, message: &str, duration: u64) {
         i += 1;
         std::thread::sleep(Duration::from_millis(200));
     }
-    writeln!(writer, "\rDone!{}", " ".repeat(message.len() + 2)).unwrap();
+    if show_completion {
+        writeln!(writer, "\rDone!{}", " ".repeat(message.len() + 2)).unwrap();
+    } else {
+        writeln!(writer, "\r{}", " ".repeat(message.len() + 2)).unwrap();
+    }
 }
 
 /// Progress bar loading animation
-pub fn loading_progress_bar<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_progress_bar<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let total = 100;
     let sleep_duration = Duration::from_millis(duration * 10);
     for i in 0..=total {
@@ -222,11 +240,15 @@ pub fn loading_progress_bar<W: Write>(writer: &mut W, message: &str, duration: u
         writer.flush().unwrap();
         std::thread::sleep(sleep_duration);
     }
-    writeln!(writer, "\rCompleted!{}", " ".repeat(message.len() + total + 10)).unwrap();
+    if show_completion {
+        writeln!(writer, "\rCompleted!{}", " ".repeat(message.len() + total + 10)).unwrap();
+    } else {
+        writeln!(writer, "\r{}", " ".repeat(message.len() + total + 10)).unwrap();
+    }
 }
 
 /// Rainbow progress bar loading animation
-pub fn loading_rainbow_bar<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_rainbow_bar<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let total: usize = 100;
     let sleep_duration = Duration::from_millis(duration * 10);
     for i in 0..=total {
@@ -253,16 +275,25 @@ pub fn loading_rainbow_bar<W: Write>(writer: &mut W, message: &str, duration: u6
         writer.flush().unwrap();
         std::thread::sleep(sleep_duration);
     }
-    writeln!(
-        writer,
-        "\rCompleted!{}",
-        " ".repeat(message.len() + total + 10)
-    )
-    .unwrap();
+    if show_completion {
+        writeln!(
+            writer,
+            "\rCompleted!{}",
+            " ".repeat(message.len() + total + 10)
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            writer,
+            "\r{}",
+            " ".repeat(message.len() + total + 10)
+        )
+        .unwrap();
+    }
 }
 
 /// Bouncing dots loading animation
-pub fn loading_bouncing_dots<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_bouncing_dots<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let ticks = ["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"];
     let start = Instant::now();
     let mut i = 0;
@@ -272,11 +303,15 @@ pub fn loading_bouncing_dots<W: Write>(writer: &mut W, message: &str, duration: 
         i += 1;
         std::thread::sleep(Duration::from_millis(150));
     }
-    writeln!(writer, "\rDone!").unwrap();
+    if show_completion {
+        writeln!(writer, "\rDone!").unwrap();
+    } else {
+        writeln!(writer).unwrap();
+    }
 }
 
 /// Typing effect loading animation
-pub fn loading_typing_effect<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_typing_effect<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let mut typed = String::new();
     for c in message.chars() {
         typed.push(c);
@@ -285,11 +320,15 @@ pub fn loading_typing_effect<W: Write>(writer: &mut W, message: &str, duration: 
         std::thread::sleep(Duration::from_millis(100));
     }
     std::thread::sleep(Duration::from_secs(duration));
-    writeln!(writer, "\rDone!").unwrap();
+    if show_completion {
+        writeln!(writer, "\rDone!").unwrap();
+    } else {
+        writeln!(writer).unwrap();
+    }
 }
 
 /// Pacman loading animation
-pub fn loading_pacman<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_pacman<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let field_width = 30;
     let pacman_length = 5;
     let start = Instant::now();
@@ -310,11 +349,15 @@ pub fn loading_pacman<W: Write>(writer: &mut W, message: &str, duration: u64) {
         writer.flush().unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
-    writeln!(writer, "\rDone!").unwrap();
+    if show_completion {
+        writeln!(writer, "\rDone!").unwrap();
+    } else {
+        writeln!(writer).unwrap();
+    }
 }
 
 /// Snake loading animation
-pub fn loading_snake<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_snake<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let field_width = 30;
     let snake_length = 5;
     let start = Instant::now();
@@ -331,11 +374,15 @@ pub fn loading_snake<W: Write>(writer: &mut W, message: &str, duration: u64) {
         writer.flush().unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
-    writeln!(writer, "\rDone!").unwrap();
+    if show_completion {
+        writeln!(writer, "\rDone!").unwrap();
+    } else {
+        writeln!(writer).unwrap();
+    }
 }
 
 /// Moving dots loading animation
-pub fn loading_moving_dots<W: Write>(writer: &mut W, message: &str, duration: u64) {
+pub fn loading_moving_dots<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
     let field_width = 50;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(duration) {
@@ -348,7 +395,11 @@ pub fn loading_moving_dots<W: Write>(writer: &mut W, message: &str, duration: u6
         writer.flush().unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
-    writeln!(writer, "\rDone!").unwrap();
+    if show_completion {
+        writeln!(writer, "\rDone!").unwrap();
+    } else {
+        writeln!(writer).unwrap();
+    }
 }
 
 // ============================================================================

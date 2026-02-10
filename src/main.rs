@@ -29,7 +29,7 @@ use crate::cli::commands::{
 use config::{Config, ConfigMode};
 use core::errors::{IiError, Result};
 use core::history::History;
-use crate::infra::progress::{LoadingAnimation, LoadingAnimator};
+use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use backends::native::PackageManagerExecutor;
 use tracing_subscriber::prelude::*;
 
