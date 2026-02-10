@@ -6,7 +6,7 @@ use toml::Value;
 use url::Url;
 
 use crate::core::errors::{IiError, Result};
-use crate::cli::render::progress::LoadingAnimation;
+use crate::infra::loading_animations::LoadingAnimation;
 
 /// Configuration mode: system-wide or user-local
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,22 +185,42 @@ impl Config {
     /// Load a repository configuration by name
     pub fn load_repo(&self, name: &str) -> Result<RepoConfig> {
         let repo_file = self.repos_dir.join(format!("{}.toml", name));
+        tracing::info!("load_repo: loading '{}' from {:?}", name, repo_file);
+        
         if !repo_file.exists() {
+            tracing::warn!("load_repo: file does not exist");
             return Err(IiError::RepoNotFound(name.to_string()));
         }
 
         let content =
-            fs::read_to_string(&repo_file).map_err(|e| IiError::ConfigParseError(e.to_string()))?;
+            fs::read_to_string(&repo_file).map_err(|e| {
+                tracing::error!("load_repo: failed to read file: {}", e);
+                IiError::ConfigParseError(e.to_string())
+            })?;
+
+        tracing::info!("load_repo: file content length: {} bytes", content.len());
+        if content.trim().is_empty() {
+            tracing::error!("load_repo: file is empty");
+            return Err(IiError::ConfigParseError("File is empty".to_string()));
+        }
 
         let value: Value = content
             .parse::<Value>()
-            .map_err(|e| IiError::ConfigParseError(e.to_string()))?;
+            .map_err(|e| {
+                tracing::error!("load_repo: failed to parse TOML: {}", e);
+                IiError::ConfigParseError(e.to_string())
+            })?;
+        
+        tracing::info!("load_repo: successfully parsed TOML");
         RepoConfig::from_toml(name, &value)
     }
 
     /// List all configured repositories
     pub fn list_repos(&self) -> Result<Vec<RepoConfig>> {
+        tracing::info!("list_repos: checking repos_dir at {:?}", self.repos_dir);
+        
         if !self.repos_dir.exists() {
+            tracing::warn!("list_repos: repos_dir does not exist");
             return Ok(vec![]);
         }
 
@@ -210,16 +230,26 @@ impl Config {
             let entry = entry.map_err(|e| IiError::IoError(e))?;
             let path = entry.path();
 
+            tracing::info!("list_repos: found file {:?}", path);
+
             if path.extension().map(|ext| ext.to_str()) == Some(Some("toml")) {
                 if let Some(name) = path.file_stem().and_then(|n| n.to_str()) {
+                    tracing::info!("list_repos: attempting to load repo '{}'", name);
                     match self.load_repo(name) {
-                        Ok(repo) => repos.push(repo),
-                        Err(_) => continue,
+                        Ok(repo) => {
+                            tracing::info!("list_repos: successfully loaded repo '{}'", name);
+                            repos.push(repo);
+                        }
+                        Err(e) => {
+                            tracing::error!("list_repos: failed to load repo '{}': {}", name, e);
+                            continue;
+                        }
                     }
                 }
             }
         }
 
+        tracing::info!("list_repos: returning {} repos", repos.len());
         Ok(repos)
     }
 
@@ -248,7 +278,10 @@ impl Config {
     /// Check if a repository configuration already exists
     pub fn repo_exists(&self, name: &str) -> bool {
         let repo_file = self.repos_dir.join(format!("{}.toml", name));
-        repo_file.exists()
+        tracing::info!("repo_exists: checking for '{}' at {:?}", name, repo_file);
+        let exists = repo_file.exists();
+        tracing::info!("repo_exists: '{}' exists: {}", name, exists);
+        exists
     }
 
     /// Set the loading animation type

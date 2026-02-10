@@ -35,7 +35,7 @@ pub use backends::native::detect::Distro;
 pub use core::errors::{IiError, Result};
 pub use core::history::{Action, History, VersionCompare};
 pub use core::models::install_mode::InstallContext;
-pub use cli::render::progress::{AsyncLoadingAnimator, LoadingAnimation, LoadingAnimator};
+pub use infra::loading_animations::{AsyncLoadingAnimator, LoadingAnimation, LoadingAnimator};
 pub use backends::native::PackageManagerExecutor;
 pub use core::models::package::InstallMode;
 pub use core::models::package::PackageType;
