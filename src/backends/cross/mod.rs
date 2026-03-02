@@ -1,7 +1,7 @@
 pub mod deb;
+pub mod manager;
 pub mod rpm;
 pub mod tarball;
-pub mod manager;
 
 // Re-exports matching old repo/mod.rs API logic but mapped to new structure
 pub use deb::{has_deb_signature, try_find_deb_key};
@@ -46,11 +46,15 @@ pub fn try_find_rpm_key_sync(base_url: &str) -> Option<String> {
 pub fn has_repomd_signature_sync(base_url: &str) -> bool {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) => {
-            tracing::debug!("has_repomd_signature_sync: Found tokio runtime handle, executing async function");
+            tracing::debug!(
+                "has_repomd_signature_sync: Found tokio runtime handle, executing async function"
+            );
             handle.block_on(has_repomd_signature(base_url))
         }
         Err(_) => {
-            tracing::warn!("has_repomd_signature_sync: No tokio runtime handle available, returning false");
+            tracing::warn!(
+                "has_repomd_signature_sync: No tokio runtime handle available, returning false"
+            );
             false
         }
     }
@@ -60,7 +64,9 @@ pub fn has_repomd_signature_sync(base_url: &str) -> bool {
 pub fn extract_repo_info_from_url_sync(url: &str) -> Result<(String, Option<String>)> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(rpm::parser::extract_repo_info_from_url(url))
 }
 
@@ -114,4 +120,95 @@ impl SkippedPackage {
             details: Some(details),
         }
     }
+}
+
+/// Apply package customizations for cross-distro packages (DEB/RPM)
+///
+/// This function applies customizations like custom names, desktop files, and hooks
+/// to installed packages. Currently a scaffold - not fully implemented.
+///
+/// # Arguments
+/// * `config` - Application configuration
+/// * `package_type` - Type of package ("DEB" or "RPM")
+/// * `package_name` - Name of the package to customize
+/// * `install_dir` - Optional installation directory path
+///
+/// # Returns
+/// * Ok(()) if successful
+/// * Err(IiError) if config loading fails
+pub fn apply_package_customizations(
+    config: &crate::config::Config,
+    package_type: &str,
+    package_name: &str,
+    _install_dir: Option<&std::path::Path>,
+) -> Result<()> {
+    use crate::core::models::app_config::AppConfigManager;
+
+    tracing::info!(
+        "Applying {} customizations for package: {}",
+        package_type,
+        package_name
+    );
+
+    // Load app config for customizations
+    let app_config_manager = AppConfigManager::new(config)?;
+    let app_config = app_config_manager.load(package_name)?.ok_or_else(|| {
+        crate::core::errors::IiError::ConfigParseError(format!(
+            "No app config found for package: {}",
+            package_name
+        ))
+    })?;
+
+    // Scaffold: Custom name handling
+    // For cross-distro packages, custom names would need to be applied to desktop entries
+    // This would require finding and modifying the installed .desktop file
+    if let Some(custom_name) = &app_config.custom_name {
+        tracing::info!(
+            "Custom name for {} package: {} (scaffold - not implemented)",
+            package_type,
+            custom_name
+        );
+        // TODO: Find and modify the installed .desktop file with custom name
+    }
+
+    // Scaffold: Custom desktop file handling
+    // For cross-distro packages, custom desktop files would need to be copied to
+    // the appropriate location (e.g., /usr/share/applications/)
+    if let Some(custom_desktop) = &app_config.custom_desktop {
+        tracing::info!(
+            "Custom desktop for {} package: {} (scaffold - not implemented)",
+            package_type,
+            custom_desktop
+        );
+        // TODO: Copy custom desktop file to the appropriate location
+    }
+
+    // Scaffold: Post hook execution
+    // For cross-distro packages, post hooks would be executed after installation
+    if let Some(post_hook) = &app_config.post_hook {
+        tracing::info!(
+            "Post hook for {} package: {} (scaffold - not implemented)",
+            package_type,
+            post_hook.script_path
+        );
+        // TODO: Execute post hook with appropriate environment variables
+        // The install_dir might be None for cross-distro packages since they're installed
+        // system-wide by the package manager
+    }
+
+    // Scaffold: Pre hook execution (not implemented yet)
+    if let Some(pre_hook) = &app_config.pre_hook {
+        tracing::info!(
+            "Pre hook for {} package: {} (scaffold - not implemented)",
+            package_type,
+            pre_hook.script_path
+        );
+        // TODO: Execute pre hook before installation
+    }
+
+    tracing::warn!(
+        "{} customizations are scaffold only - not fully implemented yet",
+        package_type
+    );
+    Ok(())
 }

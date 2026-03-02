@@ -35,7 +35,7 @@ fn substitute_url_vars(url: &str) -> String {
     let releasever = "38"; // Default release version fallback
 
     url.replace("$basearch", arch)
-       .replace("$releasever", releasever)
+        .replace("$releasever", releasever)
 }
 
 /// Build a configured HTTP client that mimics DNF
@@ -111,27 +111,46 @@ async fn is_valid_rpm_repo(client: &reqwest::Client, url: &str) -> bool {
             return true;
         }
         Ok(response) => {
-            tracing::trace!("repomd.xml not found at {} (HTTP {})", repomd_url, response.status());
+            tracing::trace!(
+                "repomd.xml not found at {} (HTTP {})",
+                repomd_url,
+                response.status()
+            );
         }
         Err(e) => {
-            tracing::trace!("Failed to check repomd.xml at {} (Error: {})", repomd_url, e);
+            tracing::trace!(
+                "Failed to check repomd.xml at {} (Error: {})",
+                repomd_url,
+                e
+            );
         }
     }
 
     // Try parent URL
     if let Some(parent) = get_parent_url(url) {
         let parent_repomd_url = format!("{}/repodata/repomd.xml", parent.trim_end_matches('/'));
-        tracing::debug!("Checking for repomd.xml at parent URL: {}", parent_repomd_url);
+        tracing::debug!(
+            "Checking for repomd.xml at parent URL: {}",
+            parent_repomd_url
+        );
         match client.get(&parent_repomd_url).send().await {
             Ok(response) if response.status().is_success() => {
                 tracing::info!("Found repomd.xml at: {}", parent_repomd_url);
                 return true;
             }
             Ok(response) => {
-                tracing::trace!("repomd.xml not found at parent {} (HTTP {})", parent_repomd_url, response.status());
+                tracing::trace!(
+                    "repomd.xml not found at parent {} (HTTP {})",
+                    parent_repomd_url,
+                    response.status()
+                );
             }
             Err(e) => {
-                tracing::trace!("Failed to check repomd.xml at parent {} (Error: {})", parent_repomd_url, e);
+                tracing::trace!(
+                    "Failed to check repomd.xml at parent {} (Error: {})",
+                    parent_repomd_url,
+                    e
+                );
             }
         }
     }
@@ -148,7 +167,10 @@ async fn is_valid_rpm_repo(client: &reqwest::Client, url: &str) -> bool {
 /// # Returns
 /// Some(key_url) if a key is found, None otherwise
 pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
-    tracing::info!("Starting GPG key detection for RPM repository: {}", base_url);
+    tracing::info!(
+        "Starting GPG key detection for RPM repository: {}",
+        base_url
+    );
     let client = build_client();
 
     // First, check if this is a valid RPM repo by looking for repomd.xml
@@ -197,10 +219,17 @@ pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
         }
     }
 
-    tracing::debug!("Will search for keys at {} URLs: {:?}", search_urls.len(), search_urls);
+    tracing::debug!(
+        "Will search for keys at {} URLs: {:?}",
+        search_urls.len(),
+        search_urls
+    );
 
     // Phase 1: Fast check for standard keys
-    tracing::info!("Phase 1: Checking {} standard key names", standard_names.len());
+    tracing::info!(
+        "Phase 1: Checking {} standard key names",
+        standard_names.len()
+    );
     for url in &search_urls {
         for name in &standard_names {
             let path = substitute_url_vars(name);
@@ -255,7 +284,11 @@ pub async fn try_find_rpm_key(base_url: &str) -> Option<String> {
                                 tracing::info!("Successfully verified key at: {}", key_url);
                                 return Some(key_url);
                             } else {
-                                tracing::trace!("Candidate key verification failed at {} (HTTP {})", key_url, check.status());
+                                tracing::trace!(
+                                    "Candidate key verification failed at {} (HTTP {})",
+                                    key_url,
+                                    check.status()
+                                );
                             }
                         }
                     }
@@ -304,7 +337,11 @@ pub async fn has_repomd_signature(base_url: &str) -> bool {
         }
     }
 
-    tracing::info!("Checking for repomd.xml.asc signature at {} URLs: {:?}", urls_to_try.len(), urls_to_try);
+    tracing::info!(
+        "Checking for repomd.xml.asc signature at {} URLs: {:?}",
+        urls_to_try.len(),
+        urls_to_try
+    );
 
     // Try each URL
     for url in &urls_to_try {
@@ -318,7 +355,11 @@ pub async fn has_repomd_signature(base_url: &str) -> bool {
                 return true;
             }
             Ok(response) => {
-                tracing::warn!("Signature check failed at {} (HTTP {})", sig_url, response.status());
+                tracing::warn!(
+                    "Signature check failed at {} (HTTP {})",
+                    sig_url,
+                    response.status()
+                );
             }
             Err(e) => {
                 tracing::warn!("Signature check failed at {} (Error: {})", sig_url, e);
@@ -326,7 +367,10 @@ pub async fn has_repomd_signature(base_url: &str) -> bool {
         }
     }
 
-    tracing::warn!("No repomd.xml.asc signature found for base_url: {}", base_url);
+    tracing::warn!(
+        "No repomd.xml.asc signature found for base_url: {}",
+        base_url
+    );
     false
 }
 
@@ -469,14 +513,14 @@ impl RpmParser {
                 Ok(Event::Start(ref e)) => {
                     // Get the local name (without namespace prefix)
                     let name_local = e.name().into_inner();
-                    let name_str = String::from_utf8_lossy(&name_local).to_lowercase();
+                    let name_str = String::from_utf8_lossy(name_local).to_lowercase();
 
                     if name_str == "data" {
                         // Check if this is the primary data element
                         // Look for type="primary" attribute
                         for attr in e.attributes().flatten() {
                             let key_local = attr.key.into_inner();
-                            let key_str = String::from_utf8_lossy(&key_local).to_lowercase();
+                            let key_str = String::from_utf8_lossy(key_local).to_lowercase();
                             let value_str = String::from_utf8_lossy(&attr.value).to_lowercase();
 
                             tracing::trace!("Found data element with {}={}", key_str, value_str);
@@ -492,7 +536,7 @@ impl RpmParser {
                         // Extract the href attribute
                         for attr in e.attributes().flatten() {
                             let key_local = attr.key.into_inner();
-                            let key_str = String::from_utf8_lossy(&key_local).to_lowercase();
+                            let key_str = String::from_utf8_lossy(key_local).to_lowercase();
 
                             if key_str == "href" {
                                 location = String::from_utf8_lossy(&attr.value).to_string();
@@ -504,7 +548,7 @@ impl RpmParser {
                 }
                 Ok(Event::End(ref e)) => {
                     let name_local = e.name().into_inner();
-                    let name_str = String::from_utf8_lossy(&name_local).to_lowercase();
+                    let name_str = String::from_utf8_lossy(name_local).to_lowercase();
 
                     if name_str == "data" {
                         in_primary = false;
@@ -570,6 +614,9 @@ impl RpmParser {
                             url: String::new(),
                             repo_name: String::new(),
                             dependencies: Vec::new(),
+                            install_dir: None,
+                            launcher_path: None,
+                            desktop_entry_path: None,
                         });
                     }
                     if in_package && e.name().into_inner() == b"name" {
@@ -582,24 +629,22 @@ impl RpmParser {
                     if in_package && e.name().into_inner() == b"version" {
                         if let Some(attr) = e
                             .attributes()
-                            .find(|a| a.as_ref().unwrap().key.into_inner() == b"ver")
+                            .filter_map(|a| a.ok())
+                            .find(|a| a.key.into_inner() == b"ver")
                         {
                             if let Some(ref mut pkg) = current_package {
-                                pkg.version =
-                                    String::from_utf8_lossy(&attr.as_ref().unwrap().value)
-                                        .to_string();
+                                pkg.version = String::from_utf8_lossy(&attr.value).to_string();
                             }
                         }
                     }
                     if in_package && e.name().into_inner() == b"location" {
                         if let Some(attr) = e
                             .attributes()
-                            .find(|a| a.as_ref().unwrap().key.into_inner() == b"href")
+                            .filter_map(|a| a.ok())
+                            .find(|a| a.key.into_inner() == b"href")
                         {
                             if let Some(ref mut pkg) = current_package {
-                                let filename =
-                                    String::from_utf8_lossy(&attr.as_ref().unwrap().value)
-                                        .to_string();
+                                let filename = String::from_utf8_lossy(&attr.value).to_string();
 
                                 // Validate filename doesn't contain path traversal
                                 if filename.contains("..") || filename.starts_with('/') {
@@ -629,9 +674,10 @@ impl RpmParser {
                     if in_package && e.name().into_inner() == b"checksum" {
                         if let Some(attr) = e
                             .attributes()
-                            .find(|a| a.as_ref().unwrap().key.into_inner() == b"type")
+                            .filter_map(|a| a.ok())
+                            .find(|a| a.key.into_inner() == b"type")
                         {
-                            if attr.as_ref().unwrap().value.as_ref() == b"sha256" {
+                            if attr.value.as_ref() == b"sha256" {
                                 if let Ok(Event::Text(text)) = reader.read_event() {
                                     if let Some(ref mut pkg) = current_package {
                                         pkg.sha256 =
@@ -684,7 +730,9 @@ impl RpmParser {
 pub fn rpm_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let parser = RpmParser;
             parser.find_package(repo, package).await
@@ -697,7 +745,9 @@ pub fn rpm_list_packages_sync(
 ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let parser = RpmParser;
             parser.list_packages(repo).await
@@ -740,6 +790,78 @@ mod tests {
         assert_eq!(packages[1].name, "curl");
         assert_eq!(packages[1].version, "7.68");
         assert_eq!(skipped.len(), 0);
+    }
+
+    #[test]
+    fn test_parse_primary_xml_supports_case_insensitive_lookup() {
+        let content = r#"<?xml version="1.0" encoding="utf-8"?>
+<metadata packages="1">
+  <package type="rpm">
+    <name>VIM</name>
+    <arch>x86_64</arch>
+    <version ver="8.2"></version>
+    <location href="Packages/vim-8.2.x86_64.rpm"/>
+  </package>
+</metadata>
+"#;
+
+        let parser = RpmParser;
+        let pkg = parser.parse_primary_xml(content, "vim", "").unwrap();
+
+        assert_eq!(pkg.name, "VIM");
+    }
+
+    #[test]
+    fn test_parse_primary_xml_returns_none_for_missing_package() {
+        let content = r#"<?xml version="1.0" encoding="utf-8"?>
+<metadata packages="1">
+  <package type="rpm">
+    <name>vim</name>
+    <arch>x86_64</arch>
+    <version ver="8.2"></version>
+    <location href="Packages/vim-8.2.x86_64.rpm"/>
+  </package>
+</metadata>
+"#;
+
+        let parser = RpmParser;
+        assert!(parser.parse_primary_xml(content, "curl", "").is_none());
+    }
+
+    #[test]
+    fn test_parse_primary_xml_ignores_epoch_in_version_field() {
+        let content = r#"<?xml version="1.0" encoding="utf-8"?>
+<metadata packages="1">
+  <package type="rpm">
+    <name>vim</name>
+    <arch>x86_64</arch>
+    <version epoch="2" ver="8.2" rel="1234"></version>
+    <location href="Packages/vim-2:8.2-1234.x86_64.rpm"/>
+  </package>
+</metadata>
+"#;
+
+        let parser = RpmParser;
+        let (packages, skipped) = parser.parse_all_packages(content, "").unwrap();
+
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].version, "8.2");
+        assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn test_scan_for_keys_in_html_finds_common_rpm_key_names() {
+        let html = r#"
+            <a href="RPM-GPG-KEY-fedora">gpg key</a>
+            <a href="keys/repository-key.asc">repo key</a>
+            <a href="notes.txt">notes</a>
+        "#;
+
+        let candidates = scan_for_keys_in_html(html);
+
+        assert!(candidates.contains(&"RPM-GPG-KEY-fedora".to_string()));
+        assert!(candidates.contains(&"keys/repository-key.asc".to_string()));
+        assert_eq!(candidates.len(), 2);
     }
 
     #[test]

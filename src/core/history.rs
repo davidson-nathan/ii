@@ -4,6 +4,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use crate::core::errors::IiError;
+use crate::core::DbResultExt;
 
 /// Action types for history tracking
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +61,7 @@ pub struct History {
 impl History {
     /// Create a new History instance
     pub fn new(db_path: &Path) -> Result<Self, IiError> {
-        let db = Connection::open(db_path).map_err(IiError::DatabaseError)?;
+        let db = Connection::open(db_path).to_db_result()?;
         Ok(Self { db })
     }
 
@@ -78,21 +79,21 @@ impl History {
             )",
                 [],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         self.db
             .execute(
                 "CREATE INDEX IF NOT EXISTS idx_operations_package ON operations(package)",
                 [],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         self.db
             .execute(
                 "CREATE INDEX IF NOT EXISTS idx_operations_timestamp ON operations(timestamp)",
                 [],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         Ok(())
     }
@@ -110,7 +111,7 @@ impl History {
 
         let mut stmt = self.db.prepare(
             "INSERT INTO operations (action, package, timestamp, success, output) VALUES (?, ?, ?, ?, ?)"
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         stmt.execute(rusqlite::params![
             action.as_str(),
@@ -119,7 +120,7 @@ impl History {
             if success { 1 } else { 0 },
             output_str
         ])
-        .map_err(IiError::DatabaseError)?;
+        .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }
@@ -145,7 +146,7 @@ impl History {
 
         let mut stmt = self.db.prepare(
             "SELECT id, action, package, timestamp, success, output FROM operations ORDER BY id DESC LIMIT ?"
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         let rows = stmt
             .query_map([limit as i64], |row| {
@@ -166,11 +167,11 @@ impl History {
                     output: row.get(5)?,
                 })
             })
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         let mut operations = Vec::new();
         for op in rows {
-            operations.push(op.map_err(IiError::DatabaseError)?);
+            operations.push(op.to_db_result()?);
         }
 
         Ok(operations)
@@ -180,7 +181,7 @@ impl History {
     pub fn get(&self, id: i64) -> Result<Operation, IiError> {
         let mut stmt = self.db.prepare(
             "SELECT id, action, package, timestamp, success, output FROM operations WHERE id = ?"
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         stmt.query_row([id], |row| {
             let action_str: String = row.get(1)?;
@@ -222,7 +223,7 @@ impl History {
                     output: row.get(5)?,
                 })
             }
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         // Record the undo operation
         let undo_action = match operation.action {
@@ -235,9 +236,9 @@ impl History {
         tx.execute(
             "INSERT INTO operations (action, package, timestamp, success, output) VALUES (?, ?, ?, ?, ?)",
             rusqlite::params![undo_action.as_str(), &operation.package, chrono::Utc::now().to_rfc3339(), 1, None as Option<String>]
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
-        tx.commit().map_err(IiError::DatabaseError)?;
+        tx.commit().to_db_result()?;
 
         Ok(operation)
     }
@@ -246,7 +247,7 @@ impl History {
     pub fn get_package_history(&self, package: &str) -> Result<Vec<Operation>, IiError> {
         let mut stmt = self.db.prepare(
             "SELECT id, action, package, timestamp, success, output FROM operations WHERE package = ? ORDER BY id DESC"
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         let rows = stmt
             .query_map([package], |row| {
@@ -267,11 +268,11 @@ impl History {
                     output: row.get(5)?,
                 })
             })
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         let mut operations = Vec::new();
         for op in rows {
-            operations.push(op.map_err(IiError::DatabaseError)?);
+            operations.push(op.to_db_result()?);
         }
 
         Ok(operations)
@@ -288,7 +289,7 @@ impl History {
     pub fn clear(&self) -> Result<(), IiError> {
         self.db
             .execute("DELETE FROM operations", [])
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
         Ok(())
     }
 
@@ -304,43 +305,50 @@ impl History {
                 repo_type TEXT NOT NULL,
                 install_date TEXT NOT NULL,
                 last_checked TEXT,
-                latest_available TEXT
+                latest_available TEXT,
+                install_dir TEXT,
+                launcher_path TEXT,
+                desktop_entry_path TEXT
             )",
                 [],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         self.db
             .execute(
                 "CREATE INDEX IF NOT EXISTS idx_cross_packages_name ON installed_cross_packages(name)",
                 [],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         self.db
             .execute(
                 "CREATE INDEX IF NOT EXISTS idx_cross_packages_repo ON installed_cross_packages(repo_name)",
                 [],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         Ok(())
     }
 
     /// Record an installed cross-distro package
+    #[allow(clippy::too_many_arguments)]
     pub fn record_cross_package(
         &self,
         name: &str,
         version: &str,
         repo_name: &str,
         repo_type: &str,
+        install_dir: Option<&str>,
+        launcher_path: Option<&str>,
+        desktop_entry_path: Option<&str>,
     ) -> Result<i64, IiError> {
         let install_date = Utc::now().to_rfc3339();
 
         let mut stmt = self.db.prepare(
-            "INSERT INTO installed_cross_packages (name, version, repo_name, repo_type, install_date, last_checked, latest_available)
-            VALUES (?, ?, ?, ?, ?, ?, ?)"
-        ).map_err(IiError::DatabaseError)?;
+            "INSERT INTO installed_cross_packages (name, version, repo_name, repo_type, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).to_db_result()?;
 
         stmt.execute(rusqlite::params![
             name,
@@ -350,8 +358,11 @@ impl History {
             install_date,
             None::<String>,
             None::<String>,
+            install_dir,
+            launcher_path,
+            desktop_entry_path,
         ])
-        .map_err(IiError::DatabaseError)?;
+        .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }
@@ -367,7 +378,7 @@ impl History {
                 "UPDATE installed_cross_packages SET version = ?, last_checked = ? WHERE name = ?",
                 rusqlite::params![new_version, Utc::now().to_rfc3339(), name],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
         Ok(())
     }
 
@@ -382,16 +393,16 @@ impl History {
                 "UPDATE installed_cross_packages SET latest_available = ?, last_checked = ? WHERE name = ?",
                 rusqlite::params![latest_version, Utc::now().to_rfc3339(), name],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
         Ok(())
     }
 
     /// Get all installed cross-distro packages
     pub fn list_cross_packages(&self) -> Result<Vec<CrossPackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, name, version, repo_name, repo_type, install_date, last_checked, latest_available 
+            "SELECT id, name, version, repo_name, repo_type, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
              FROM installed_cross_packages ORDER BY name"
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         let rows = stmt
             .query_map([], |row| {
@@ -404,13 +415,16 @@ impl History {
                     install_date: row.get(5)?,
                     last_checked: row.get(6)?,
                     latest_available: row.get(7)?,
+                    install_dir: row.get(8)?,
+                    launcher_path: row.get(9)?,
+                    desktop_entry_path: row.get(10)?,
                 })
             })
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
 
         let mut packages = Vec::new();
         for pkg in rows {
-            packages.push(pkg.map_err(IiError::DatabaseError)?);
+            packages.push(pkg.to_db_result()?);
         }
 
         Ok(packages)
@@ -419,9 +433,9 @@ impl History {
     /// Get a specific cross-distro package
     pub fn get_cross_package(&self, name: &str) -> Result<Option<CrossPackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, name, version, repo_name, repo_type, install_date, last_checked, latest_available 
+            "SELECT id, name, version, repo_name, repo_type, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
              FROM installed_cross_packages WHERE name = ?"
-        ).map_err(IiError::DatabaseError)?;
+        ).to_db_result()?;
 
         let result = stmt.query_row([name], |row| {
             Ok(CrossPackageInfo {
@@ -433,6 +447,9 @@ impl History {
                 install_date: row.get(5)?,
                 last_checked: row.get(6)?,
                 latest_available: row.get(7)?,
+                install_dir: row.get(8)?,
+                launcher_path: row.get(9)?,
+                desktop_entry_path: row.get(10)?,
             })
         });
 
@@ -450,7 +467,7 @@ impl History {
                 "DELETE FROM installed_cross_packages WHERE name = ?",
                 [name],
             )
-            .map_err(IiError::DatabaseError)?;
+            .to_db_result()?;
         Ok(())
     }
 }
@@ -466,6 +483,9 @@ pub struct CrossPackageInfo {
     pub install_date: String,
     pub last_checked: Option<String>,
     pub latest_available: Option<String>,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
 }
 
 impl CrossPackageInfo {
@@ -537,8 +557,8 @@ fn compare_rpm_versions(current: &str, latest: &str) -> Option<VersionCompare> {
         let version_release: Vec<&str> = if parts.len() == 2 { parts[1] } else { parts[0] }
             .splitn(2, '-')
             .collect();
-        let version = version_release.get(0).map(|s| *s).unwrap_or(s);
-        let release = version_release.get(1).map(|s| *s);
+        let version = version_release.first().copied().unwrap_or(s);
+        let release = version_release.get(1).copied();
         (epoch, version.to_string(), release.map(|s| s.to_string()))
     };
 
@@ -618,14 +638,10 @@ fn compare_deb_versions(current: &str, latest: &str) -> Option<VersionCompare> {
 
     Some(if cmp > 0 {
         VersionCompare::Lesser
-    } else if cmp < 0 {
+    } else if cmp < 0 || latest > current {
         VersionCompare::Greater
     } else {
-        if latest > current {
-            VersionCompare::Greater
-        } else {
-            VersionCompare::Lesser
-        }
+        VersionCompare::Lesser
     })
 }
 
@@ -802,6 +818,92 @@ mod tests {
         // Undo operation
         let undo_op = history.undo(id)?;
         assert_eq!(undo_op.package, "vim");
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_history_count_and_clear() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        history.init()?;
+
+        assert_eq!(history.count()?, 0);
+
+        history.record_install("vim")?;
+        history.record_remove("vim")?;
+
+        assert_eq!(history.count()?, 2);
+
+        history.clear()?;
+        assert_eq!(history.count()?, 0);
+        assert!(history.list(None)?.is_empty());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_history_package_history_and_output() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        history.init()?;
+
+        let id = history.record(Action::Install, "vim", false, Some("dependency error"))?;
+        history.record(Action::Remove, "vim", true, None)?;
+        history.record_install("curl")?;
+
+        let op = history.get(id)?;
+        assert!(!op.success);
+        assert_eq!(op.output.as_deref(), Some("dependency error"));
+
+        let vim_ops = history.get_package_history("vim")?;
+        assert_eq!(vim_ops.len(), 2);
+        assert_eq!(vim_ops[0].package, "vim");
+        assert_eq!(vim_ops[1].package, "vim");
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_cross_package_tracking_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        history.init_cross_packages()?;
+
+        history.record_cross_package(
+            "vscode",
+            "1.95.0",
+            "vscode-repo",
+            "tarball",
+            Some("/opt/ii/apps/vscode"),
+            Some("/usr/local/bin/code"),
+            Some("/usr/local/share/applications/code.desktop"),
+        )?;
+
+        let pkg = history.get_cross_package("vscode")?.unwrap();
+        assert_eq!(pkg.name, "vscode");
+        assert_eq!(pkg.version, "1.95.0");
+        assert_eq!(pkg.repo_name, "vscode-repo");
+        assert_eq!(pkg.install_dir.as_deref(), Some("/opt/ii/apps/vscode"));
+        assert!(!pkg.has_update());
+
+        history.update_cross_package_latest("vscode", "1.96.0")?;
+        let pkg = history.get_cross_package("vscode")?.unwrap();
+        assert_eq!(pkg.latest_available.as_deref(), Some("1.96.0"));
+        assert!(pkg.has_update());
+
+        history.update_cross_package_version("vscode", "1.96.0")?;
+        let pkg = history.get_cross_package("vscode")?.unwrap();
+        assert_eq!(pkg.version, "1.96.0");
+
+        history.remove_cross_package("vscode")?;
+        assert!(history.get_cross_package("vscode")?.is_none());
 
         Ok(())
     }

@@ -63,7 +63,7 @@ impl OperationStage {
     pub fn format_message(&self, use_colors: bool) -> String {
         let prefix = self.prefix();
         let message = self.message();
-        
+
         if use_colors {
             format!(
                 "{} {}{}{}",
@@ -101,16 +101,12 @@ impl StageTracker {
         }
     }
 
-    /// Create with default stages
-    pub fn default() -> Self {
-        Self::new(OperationStage::all())
-    }
-
     /// Create with color support
     pub fn with_colors(use_colors: bool) -> Self {
-        let mut tracker = Self::default();
-        tracker.use_colors = use_colors;
-        tracker
+        Self {
+            use_colors,
+            ..Self::default()
+        }
     }
 
     /// Get the current stage
@@ -259,7 +255,7 @@ impl StageTracker {
 
 impl Default for StageTracker {
     fn default() -> Self {
-        Self::default()
+        Self::new(OperationStage::all())
     }
 }
 
@@ -289,19 +285,19 @@ mod tests {
     #[test]
     fn test_stage_tracker() {
         let mut tracker = StageTracker::default();
-        
+
         assert_eq!(tracker.current(), OperationStage::ResolvingDependencies);
         assert_eq!(tracker.current_index(), 0);
         assert_eq!(tracker.total_stages(), 5);
         assert!(!tracker.is_complete());
-        
+
         tracker.advance();
         assert_eq!(tracker.current(), OperationStage::DownloadingPackages);
         assert_eq!(tracker.current_index(), 1);
-        
+
         tracker.set_stage_type(OperationStage::InstallingPackages);
         assert_eq!(tracker.current(), OperationStage::InstallingPackages);
-        
+
         tracker.reset();
         assert_eq!(tracker.current(), OperationStage::ResolvingDependencies);
     }
@@ -309,12 +305,12 @@ mod tests {
     #[test]
     fn test_stage_tracker_progress() {
         let mut tracker = StageTracker::default();
-        
+
         assert_eq!(tracker.progress(), 0);
-        
+
         tracker.advance();
         assert_eq!(tracker.progress(), 20); // 1/5 = 20%
-        
+
         tracker.advance();
         assert_eq!(tracker.progress(), 40); // 2/5 = 40%
     }

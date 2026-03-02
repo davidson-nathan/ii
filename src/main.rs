@@ -1,36 +1,10 @@
-mod builder;
-mod cli;
-
-mod config;
-// mod cross_refresher; // moved
-// mod cross_updater; // moved
-// mod distro; // moved
-// mod loading; // moved to cli/render/progress
-// mod package_manager; // moved
-// mod repo; // moved
-mod sandbox;
-mod security;
-mod traits;
-mod validation;
-mod worker;
-
-// Refactor modules
-mod backends;
-mod core;
-mod infra;
-mod app;
-
 use clap::Parser;
-use cli::{Cli, Commands};
-use crate::cli::commands::{
-    cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh, cmd_remove,
-    cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
+use ii::cli::commands::{
+    cmd_app_config, cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh,
+    cmd_remove, cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
-use config::{Config, ConfigMode};
-use core::errors::{IiError, Result};
-use core::history::History;
-use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
-use backends::native::PackageManagerExecutor;
+use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
+use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -74,9 +48,8 @@ fn init_logging(config: &Config, verbose: bool) -> Result<()> {
     let log_file = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
-        .write(true)
         .open(&config.log_path)
-        .map_err(|e| IiError::IoError(e))?;
+        .map_err(IiError::IoError)?;
 
     // Set log level based on verbose flag
     // Default: WARN (quiet mode), with --verbose: INFO
@@ -114,7 +87,11 @@ fn cmd_demo(cli: &Cli) {
     let mut stdout = io::stdout();
 
     // Run the loading animation demo
-    let animation = LoadingAnimation::from_str(&cli.animation).unwrap_or(LoadingAnimation::Random);
+    let animation = cli
+        .animation
+        .as_deref()
+        .and_then(|value| value.parse::<LoadingAnimation>().ok())
+        .unwrap_or(LoadingAnimation::Random);
     let animator = LoadingAnimator::new(animation);
     animator.show(&mut stdout, &format!("Demo: {} process", cli.process), 3);
 
@@ -128,7 +105,10 @@ fn cmd_demo(cli: &Cli) {
     // Print verbose info if enabled
     if cli.verbose {
         println!("Verbose mode enabled.");
-        println!("Animation: {}", cli.animation);
+        println!(
+            "Animation: {}",
+            cli.animation.as_deref().unwrap_or("random")
+        );
 
         println!("Process type: {}", cli.process);
     }
@@ -177,16 +157,19 @@ fn main() -> Result<()> {
     };
 
     config.ensure_directories()?;
+    config.load_main_config()?;
 
     // Set loading animation from CLI argument
-    if let Some(animation) = LoadingAnimation::from_str(&cli.animation) {
-        config.set_loading_animation(animation);
-    } else {
-        eprintln!(
-            "Invalid animation type '{}'. Using bar animation.",
-            cli.animation
-        );
-        config.set_loading_animation(LoadingAnimation::Bar);
+    if let Some(animation_arg) = cli.animation.as_deref() {
+        if let Ok(animation) = animation_arg.parse::<LoadingAnimation>() {
+            config.set_loading_animation(animation);
+        } else {
+            eprintln!(
+                "Invalid animation type '{}'. Using current configured animation '{}'.",
+                animation_arg,
+                config.loading_animation()
+            );
+        }
     }
 
     // Set dry run mode from CLI argument
@@ -223,10 +206,17 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_install(&config, &mut history, packages, pm, cli.user, cli.system))?;
+            rt.block_on(cmd_install(
+                &config,
+                &mut history,
+                packages,
+                pm,
+                cli.user,
+                cli.system,
+            ))?;
         }
         Commands::Remove { packages } => {
-            rt.block_on(cmd_remove(&config, &history, packages))?;
+            rt.block_on(cmd_remove(&config, &mut history, packages))?;
         }
         Commands::Purge { packages } => {
             rt.block_on(cmd_purge(&config, &history, packages))?;
@@ -245,7 +235,14 @@ fn main() -> Result<()> {
                 pm = pm.with_dry_run();
             }
             rt.block_on(cmd_refresh(&config))?;
-            rt.block_on(cmd_install(&config, &mut history, packages, pm, cli.user, cli.system))?;
+            rt.block_on(cmd_install(
+                &config,
+                &mut history,
+                packages,
+                pm,
+                cli.user,
+                cli.system,
+            ))?;
         }
         Commands::History { limit } => {
             cmd_history(&history, limit)?;
@@ -272,6 +269,9 @@ fn main() -> Result<()> {
             // Worker commands don't use the standard config loading/logging path usually,
             // but for now reusing them is fine.
             rt.block_on(cmd_worker(task))?;
+        }
+        Commands::AppConfig { action } => {
+            rt.block_on(cmd_app_config(&config, action))?;
         }
     }
 
