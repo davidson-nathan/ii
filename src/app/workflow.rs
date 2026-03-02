@@ -1,16 +1,65 @@
-use crate::config::Config;
 use crate::backends::native::detect::Distro;
+use crate::backends::native::PackageManagerExecutor;
+use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 use crate::core::models::install_mode::InstallContext;
-use crate::backends::native::PackageManagerExecutor;
 use crate::core::models::package::{InstallMode, PackageType};
-use crate::infra::progress::StageTracker;
 use crate::infra::progress::formatter::TerminalFormatter;
+use crate::infra::progress::Spinner;
+use crate::infra::progress::StageTracker;
+
+/// Parse package specification to extract prefix and package name
+///
+/// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", or None
+fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
+    if let Some(rest) = spec.strip_prefix("tar:") {
+        (Some("tar"), rest)
+    } else if let Some(rest) = spec.strip_prefix("deb:") {
+        (Some("deb"), rest)
+    } else if let Some(rest) = spec.strip_prefix("rpm:") {
+        (Some("rpm"), rest)
+    } else if let Some(rest) = spec.strip_prefix("tarball:") {
+        (Some("tar"), rest)
+    } else {
+        (None, spec)
+    }
+}
 
 /// Safely check if the current process is running as root
 fn is_running_as_root() -> bool {
     crate::security::Security::is_root()
+}
+
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod tests {
+    use super::parse_cross_package_prefix;
+
+    #[test]
+    fn parse_cross_package_prefix_detects_all_supported_prefixes() {
+        assert_eq!(
+            parse_cross_package_prefix("tar:vscode"),
+            (Some("tar"), "vscode")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("deb:curl"),
+            (Some("deb"), "curl")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("rpm:nginx"),
+            (Some("rpm"), "nginx")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("tarball:zed"),
+            (Some("tar"), "zed")
+        );
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_leaves_plain_package_names_unchanged() {
+        assert_eq!(parse_cross_package_prefix("vim"), (None, "vim"));
+    }
 }
 
 /// Install packages workflow
@@ -34,52 +83,111 @@ pub async fn install(
     let formatter = TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!("{}", formatter.format_info(&format!("Installing {} package(s)", packages.len())));
+    println!(
+        "{}",
+        formatter.format_info(&format!("Installing {} package(s)", packages.len()))
+    );
 
     let mut failed_packages: Vec<(String, String)> = Vec::new();
 
     for package in &packages {
+        // Check for cross package prefixes (tar:, deb:, rpm:)
+        // These should bypass the install system and go directly to cross package operations
+        let (prefix, _package_name) = parse_cross_package_prefix(package);
+
+        if let Some(pkg_type) = prefix {
+            // Direct cross package operation - bypass the install system
+            match crate::app::cross_install::install_cross_package_direct(
+                config, history, package, pkg_type,
+            )
+            .await
+            {
+                Ok(_) => {
+                    tracing::info!("Successfully installed cross package: {}", package);
+                    continue;
+                }
+                Err(e) => {
+                    tracing::error!("Failed to install cross package {}: {}", package, e);
+                    failed_packages
+                        .push((package.clone(), format!("cross package ({})", pkg_type)));
+                    continue;
+                }
+            }
+        }
+
+        // Extract package name early for better spinner messages
+        let package_name = crate::core::models::package::PackageType::extract_package_name(package);
+
         // Detect package type
         let package_type = PackageType::detect(package)?;
 
         // Determine install mode
         let context = InstallContext::determine(&package_type, cli_user, cli_system, is_root)?;
 
+        // Use cross-install spinner style for CrossDistro packages
+        let spinner = if package_type == PackageType::CrossDistro {
+            Spinner::start_with_options(
+                format!("Searching for '{}' in all repositories...", package_name),
+                crate::app::cross_install::cross_spinner_options(config),
+            )
+        } else {
+            Spinner::start_with_options(
+                format!("Preparing installation for '{}'", package_name),
+                config.spinner_options(),
+            )
+        };
+
         // Show warning if needed
         if let Some(warning) = context.should_warn() {
-            eprintln!("{}", formatter.format_warning(&warning));
-            eprintln!("{}", formatter.format_info(&format!("Installing to {} (system-wide)", context.install_path)));
+            spinner.clear();
+            eprintln!("{}", formatter.format_warning(warning));
+            eprintln!(
+                "{}",
+                formatter.format_info(&format!(
+                    "Installing to {} (system-wide)",
+                    context.install_path
+                ))
+            );
 
             // Prompt user for confirmation
             eprint!("{}", formatter.format_prompt("Do you want to continue?"));
             use std::io::{self, Write};
             if let Err(e) = io::stdout().flush() {
-                 return Err(IiError::IoError(e));
+                return Err(IiError::IoError(e));
             }
 
             let mut input = String::new();
             if let Err(e) = io::stdin().read_line(&mut input) {
-                 return Err(IiError::IoError(e));
+                return Err(IiError::IoError(e));
             }
             let input = input.trim().to_lowercase();
             if input != "y" && input != "yes" {
-                eprintln!("{}", formatter.format_warning("Installation cancelled by user."));
+                eprintln!(
+                    "{}",
+                    formatter.format_warning("Installation cancelled by user.")
+                );
                 failed_packages.push((package.clone(), "cancelled".to_string()));
                 continue;
             }
         }
 
         // Show installation info
-        println!("{}", formatter.format_info(&format!(
-            "Installing {} to {} ({})",
-            package,
-            context.install_path,
-            if context.mode == InstallMode::System {
-                "system-wide"
-            } else {
-                "user-local"
-            }
-        )));
+        if package_type != PackageType::CrossDistro {
+            spinner.clear();
+            println!(
+                "{}",
+                formatter.format_info(&format!(
+                    "Installing {} to {} ({})",
+                    package_name,
+                    context.install_path,
+                    if context.mode == InstallMode::System {
+                        "system-wide"
+                    } else {
+                        "user-local"
+                    }
+                ))
+            );
+        }
 
         // Prepare context-aware Package Manager Executor
         let ctx_pm = pm.clone().without_sudo();
@@ -87,47 +195,76 @@ pub async fn install(
         // Perform installation based on package type
         match package_type {
             PackageType::Native => {
-                match ctx_pm.install(&[package.clone()]).await {
+                spinner.set_message("Installing via native package manager...");
+                match ctx_pm.install(std::slice::from_ref(package)).await {
                     Ok(_) => {
                         history.record_install(package)?;
-                        tracing::info!("Successfully installed {} via native package manager", package);
+                        tracing::info!(
+                            "Successfully installed {} via native package manager",
+                            package
+                        );
+                        spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
                         tracing::error!("Failed to install {}: {}", package, e);
-                        failed_packages.push((package.clone(), "native package manager".to_string()));
+                        failed_packages
+                            .push((package.clone(), "native package manager".to_string()));
+                        spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
             }
             PackageType::Flatpak => {
                 let user_mode = context.mode == InstallMode::User;
+                spinner.set_message("Installing Flatpak package...");
                 match ctx_pm.install_flatpak(package, user_mode).await {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed Flatpak package {}", package);
+                        spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
                         tracing::error!("Failed to install Flatpak {}: {}", package, e);
                         failed_packages.push((package.clone(), "Flatpak".to_string()));
+                        spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
             }
             PackageType::AppImage => {
-                match ctx_pm.install_appimage(package, &context.install_path).await {
+                spinner.set_message("Installing AppImage...");
+                match ctx_pm
+                    .install_appimage(package, &context.install_path)
+                    .await
+                {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed AppImage {}", package);
+                        spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
                         tracing::error!("Failed to install AppImage {}: {}", package, e);
                         failed_packages.push((package.clone(), "AppImage".to_string()));
+                        spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
             }
             PackageType::Tarball => {
-                eprintln!("{}", formatter.format_warning("Tarball installation is a planned feature."));
-                failed_packages.push((package.clone(), "tarball".to_string()));
+                spinner.set_message("Installing tarball...");
+                match ctx_pm.install_tarball(package, &context.install_path).await {
+                    Ok(_) => {
+                        history.record_install(package)?;
+                        tracing::info!("Successfully installed tarball {}", package);
+                        spinner.success(format!("Installed '{}'", package));
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to install tarball {}: {}", package, e);
+                        failed_packages.push((package.clone(), "tarball".to_string()));
+                        spinner.fail(format!("Failed to install '{}'", package));
+                    }
+                }
             }
             PackageType::CrossDistro => {
+                // Cross-install handles its own spinners, so clear ours
+                spinner.clear();
                 match crate::app::cross_install::install_cross_packages(
                     config,
                     history,
@@ -135,38 +272,54 @@ pub async fn install(
                 )
                 .await
                 {
-                    Ok(_) => {}
+                    Ok(_) => {
+                        // Success message is already shown by cross_install
+                    }
                     Err(e) => {
-                        tracing::error!("Failed to install cross-distro package {}: {}", package, e);
+                        tracing::error!(
+                            "Failed to install cross-distro package {}: {}",
+                            package_name,
+                            e
+                        );
                         failed_packages.push((package.clone(), "cross-distro".to_string()));
                     }
                 }
             }
             PackageType::Build => {
-                 tracing::warn!("Build package type not applicable for install command: {}", package);
-                 failed_packages.push((package.clone(), "build".to_string()));
+                tracing::warn!(
+                    "Build package type not applicable for install command: {}",
+                    package
+                );
+                failed_packages.push((package.clone(), "build".to_string()));
+                spinner.fail(format!("Failed to install '{}'", package));
             }
             PackageType::DebFile => {
+                spinner.set_message("Installing local .deb file...");
                 match crate::backends::cross::install_deb_file(config, package).await {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed .deb file {}", package);
+                        spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
                         tracing::error!("Failed to install .deb file {}: {}", package, e);
                         failed_packages.push((package.clone(), ".deb file".to_string()));
+                        spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
             }
             PackageType::RpmFile => {
-                 match crate::backends::cross::install_rpm_file(config, package).await {
+                spinner.set_message("Installing local .rpm file...");
+                match crate::backends::cross::install_rpm_file(config, package).await {
                     Ok(_) => {
                         history.record_install(package)?;
                         tracing::info!("Successfully installed .rpm file {}", package);
+                        spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
-                         tracing::error!("Failed to install .rpm file {}: {}", package, e);
-                         failed_packages.push((package.clone(), ".rpm file".to_string()));
+                        tracing::error!("Failed to install .rpm file {}: {}", package, e);
+                        failed_packages.push((package.clone(), ".rpm file".to_string()));
+                        spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
             }
@@ -187,62 +340,111 @@ pub async fn install(
     }
 
     // Show success message
-    println!("{}", formatter.format_success(&format!("Successfully installed {} package(s)", packages.len())));
+    println!(
+        "{}",
+        formatter.format_success(&format!(
+            "Successfully installed {} package(s)",
+            packages.len()
+        ))
+    );
 
     Ok(())
 }
 
 /// Remove packages workflow
-pub async fn remove(
-    config: &Config,
-    history: &History,
-    packages: Vec<String>,
-) -> Result<()> {
-    let mut pm = PackageManagerExecutor::new(config)?
-        .with_animation(config.loading_animation())
-        .with_silent();
-    if config.dry_run() {
-        pm = pm.with_dry_run();
-    }
-
+pub async fn remove(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
 
     // Initialize formatter
     let formatter = TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!("{}", formatter.format_info(&format!("Removing {} package(s)", packages.len())));
+    println!(
+        "{}",
+        formatter.format_info(&format!("Removing {} package(s)", packages.len()))
+    );
 
     let mut successfully_removed = 0;
+    let mut failed_packages: Vec<(String, String)> = Vec::new();
 
     for package in &packages {
-        match pm.remove(&[package.clone()]).await {
+        // Check for cross package prefixes (tar:, deb:, rpm:)
+        // These should bypass the install system and go directly to cross package operations
+        let (prefix, _package_name) = parse_cross_package_prefix(package);
+
+        if let Some(pkg_type) = prefix {
+            // Direct cross package removal - bypass the install system
+            match crate::app::cross_install::remove_cross_package_direct(
+                config, history, package, pkg_type,
+            )
+            .await
+            {
+                Ok(_) => {
+                    tracing::info!("Successfully removed cross package: {}", package);
+                    successfully_removed += 1;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::error!("Failed to remove cross package {}: {}", package, e);
+                    failed_packages
+                        .push((package.clone(), format!("cross package ({})", pkg_type)));
+                    continue;
+                }
+            }
+        }
+
+        // Extract the actual package name by stripping any prefix (tar:, deb:, etc.)
+        let package_name = crate::core::models::package::PackageType::extract_package_name(package);
+
+        // For native packages, use the package manager
+        let mut pm = PackageManagerExecutor::new(config)?
+            .with_animation(config.loading_animation())
+            .with_silent();
+        if config.dry_run() {
+            pm = pm.with_dry_run();
+        }
+
+        match pm.remove(&[package_name.to_string()]).await {
             Ok(_) => {
-                history.record_remove(package)?;
-                tracing::info!("Successfully removed {}", package);
+                history.record_remove(package_name)?;
+                tracing::info!("Successfully removed {}", package_name);
                 successfully_removed += 1;
             }
             Err(e) => {
-                tracing::error!("Failed to remove {}: {}", package, e);
-                return Err(e);
+                tracing::error!("Failed to remove {}: {}", package_name, e);
+                failed_packages.push((
+                    package_name.to_string(),
+                    "native package manager".to_string(),
+                ));
             }
         }
     }
 
     // Print success message with appropriate color for removal
     if successfully_removed > 0 {
-        println!("{}", formatter.format_removed(&format!("Successfully removed {} package(s)", successfully_removed)));
+        println!(
+            "{}",
+            formatter.format_removed(&format!(
+                "Successfully removed {} package(s)",
+                successfully_removed
+            ))
+        );
+    }
+
+    if !failed_packages.is_empty() {
+        let error_msg = failed_packages
+            .iter()
+            .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
+            .collect::<Vec<_>>()
+            .join(", ");
+        eprintln!("{}", formatter.format_error(&error_msg));
     }
 
     Ok(())
 }
 
 /// Purge packages workflow
-pub async fn purge(
-    config: &Config,
-    history: &History,
-    packages: Vec<String>,
-) -> Result<()> {
+pub async fn purge(config: &Config, history: &History, packages: Vec<String>) -> Result<()> {
     let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
@@ -253,7 +455,7 @@ pub async fn purge(
     tracing::info!("Purging packages: {:?}", packages);
 
     for package in &packages {
-        match pm.purge(&[package.clone()]).await {
+        match pm.purge(std::slice::from_ref(package)).await {
             Ok(_) => {
                 history.record_purge(package)?;
                 tracing::info!("Successfully purged {}", package);
@@ -280,25 +482,45 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
     let formatter = TerminalFormatter::with_colors(true);
 
     tracing::info!("Updating all packages");
-    println!("{}", formatter.format_info("Starting full system upgrade..."));
+    println!(
+        "{}",
+        formatter.format_info("Starting full system upgrade...")
+    );
 
     match pm.update().await {
         Ok(_) => {
-            println!("{}", formatter.format_info("Package lists updated successfully"));
+            println!(
+                "{}",
+                formatter.format_info("Package lists updated successfully")
+            );
         }
         Err(e) => {
-            eprintln!("{}", formatter.format_error(&format!("Failed to update: {}", e)));
+            eprintln!(
+                "{}",
+                formatter.format_error(&format!("Failed to update: {}", e))
+            );
             return Err(e);
         }
     }
 
     match pm.upgrade().await {
         Ok(_) => {
-            history.record(crate::core::history::Action::Install, "system-upgrade", true, None)?;
-            println!("{}", formatter.format_success("Successfully upgraded all packages"));
+            history.record(
+                crate::core::history::Action::Install,
+                "system-upgrade",
+                true,
+                None,
+            )?;
+            println!(
+                "{}",
+                formatter.format_success("Successfully upgraded all packages")
+            );
         }
         Err(e) => {
-            eprintln!("{}", formatter.format_error(&format!("Failed to upgrade: {}", e)));
+            eprintln!(
+                "{}",
+                formatter.format_error(&format!("Failed to upgrade: {}", e))
+            );
             return Err(e);
         }
     }
@@ -313,9 +535,19 @@ pub async fn refresh(config: &Config) -> Result<()> {
 
     // Check if running as root and warn user
     if is_root {
-        eprintln!("{}", formatter.format_warning("The 'refresh' command should NOT be run as root/sudo."));
-        eprintln!("{}", formatter.format_warning("Running refresh as root is unnecessary and may cause issues."));
-        eprint!("{}", formatter.format_prompt("Do you want to continue anyway?"));
+        eprintln!(
+            "{}",
+            formatter.format_warning("The 'refresh' command should NOT be run as root/sudo.")
+        );
+        eprintln!(
+            "{}",
+            formatter
+                .format_warning("Running refresh as root is unnecessary and may cause issues.")
+        );
+        eprint!(
+            "{}",
+            formatter.format_prompt("Do you want to continue anyway?")
+        );
         use std::io::{self, Write};
         if let Err(e) = io::stdout().flush() {
             return Err(IiError::IoError(e));
@@ -329,13 +561,13 @@ pub async fn refresh(config: &Config) -> Result<()> {
         if input != "y" && input != "yes" {
             eprintln!("{}", formatter.format_warning("Refresh cancelled by user."));
             return Err(IiError::PrivilegeError(
-                "Refresh cancelled: Running as root is not recommended for refresh command".to_string()
+                "Refresh cancelled: Running as root is not recommended for refresh command"
+                    .to_string(),
             ));
         }
     }
 
-    let mut pm = PackageManagerExecutor::new(config)?
-        .with_animation(config.loading_animation());
+    let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
@@ -345,10 +577,16 @@ pub async fn refresh(config: &Config) -> Result<()> {
 
     match pm.refresh().await {
         Ok(_) => {
-            println!("{}", formatter.format_success("Successfully refreshed package cache"));
+            println!(
+                "{}",
+                formatter.format_success("Successfully refreshed package cache")
+            );
         }
         Err(e) => {
-            eprintln!("{}", formatter.format_error(&format!("Failed to refresh: {}", e)));
+            eprintln!(
+                "{}",
+                formatter.format_error(&format!("Failed to refresh: {}", e))
+            );
             return Err(e);
         }
     }

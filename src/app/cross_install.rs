@@ -4,6 +4,26 @@ use crate::backends::cross::RepoManager;
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
+use crate::core::models::app_config::{execute_hook, AppConfigManager};
+use crate::core::IoResultExt;
+use crate::infra::progress::{format_size, Spinner, SpinnerOptions, SpinnerType};
+use indicatif::{ProgressBar, ProgressStyle};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+use termion::{color, style};
+
+#[path = "cross_install/backends/mod.rs"]
+mod backends;
+
+const DEFAULT_SYSTEM_TARBALL_ROOT: &str = "/opt/ii/apps";
+const DEFAULT_USER_TARBALL_ROOT: &str = "~/.local/share/ii/apps";
+const DEFAULT_SYSTEM_BIN_DIR: &str = "/usr/local/bin";
+const DEFAULT_USER_BIN_DIR: &str = "~/.local/bin";
+const DEFAULT_SYSTEM_DESKTOP_DIR: &str = "/usr/local/share/applications";
+const DEFAULT_USER_DESKTOP_DIR: &str = "~/.local/share/applications";
 
 /// Install cross-distro packages from configured repositories.
 pub async fn install_cross_packages(
@@ -13,7 +33,8 @@ pub async fn install_cross_packages(
 ) -> Result<()> {
     tracing::info!("Installing cross-distro packages: {:?}", packages);
 
-    let repo_manager = RepoManager::new(config.clone());
+    let config = std::sync::Arc::new(config.clone());
+    let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
     let repos = config.list_repos()?;
 
     if repos.is_empty() {
@@ -27,45 +48,60 @@ pub async fn install_cross_packages(
     for package_spec in packages {
         let (repo_type_filter, package_name) = parse_package_spec(package_spec)?;
 
-        println!(
-            "Searching for '{}' in {} repositories...",
-            package_name,
-            if let Some(ref filter) = repo_type_filter {
-                filter.as_str()
-            } else {
-                "all"
-            }
+        let spinner = Spinner::start_with_options(
+            format!(
+                "Searching for '{}' in {} repositories...",
+                package_name,
+                repo_type_filter.as_deref().unwrap_or("all")
+            ),
+            cross_spinner_options(&config),
         );
 
-        match find_package_in_repos(&repo_manager, &repos, &package_name, repo_type_filter.as_deref()).await {
+        match find_package_in_repos(
+            &repo_manager,
+            &repos,
+            &package_name,
+            repo_type_filter.as_deref(),
+        )
+        .await
+        {
             Ok((repo, pkg_info)) => {
-                println!(
-                    "Found {} in repository [{}] (version: {})",
+                spinner.success(format!(
+                    "Found '{}' in repository [{}] (version: {})",
                     package_name, repo.name, pkg_info.version
-                );
+                ));
 
-                match install_cross_package(config, &repo, &pkg_info).await {
+                match install_cross_package(&config, &repo, &pkg_info).await {
                     Ok(final_info) => {
                         history.record_cross_package(
                             &final_info.name,
                             &final_info.version,
                             &repo.name,
                             repo_type_for_history(&repo.repo_type),
+                            final_info.install_dir.as_deref(),
+                            final_info.launcher_path.as_deref(),
+                            final_info.desktop_entry_path.as_deref(),
                         )?;
                         println!(
                             "Successfully installed '{}' from repository '{}'.",
                             final_info.name, repo.name
                         );
+                        println!("Installed '{}'", final_info.name);
                     }
                     Err(e) => {
+                        eprintln!("Failed to install '{}': {}", package_name, e);
                         tracing::error!("Failed to install package {}: {}", package_name, e);
                         failed_packages.push((package_spec.clone(), e.to_string()));
                     }
                 }
             }
             Err(e) => {
+                spinner.fail(format!("Package '{}' not found", package_name));
                 tracing::error!("Failed to find package {}: {}", package_name, e);
-                failed_packages.push((package_spec.clone(), "not found in repositories".to_string()));
+                failed_packages.push((
+                    package_spec.clone(),
+                    "not found in repositories".to_string(),
+                ));
             }
         }
     }
@@ -85,6 +121,483 @@ pub async fn install_cross_packages(
     Ok(())
 }
 
+/// Install a cross package directly (bypassing the install system)
+///
+/// This function is called when a package is specified with a prefix (tar:, deb:, rpm:)
+/// and should bypass the normal install system, going directly to the cross package operations.
+///
+/// # Arguments
+/// * `config` - The configuration
+/// * `history` - The history tracker
+/// * `package_spec` - The full package specification (e.g., "tar:package-name")
+/// * `pkg_type` - The package type ("tar", "deb", or "rpm")
+pub async fn install_cross_package_direct(
+    config: &Config,
+    history: &mut History,
+    package_spec: &str,
+    pkg_type: &str,
+) -> Result<()> {
+    tracing::info!(
+        "Installing cross package directly: {} (type: {})",
+        package_spec,
+        pkg_type
+    );
+
+    let config = std::sync::Arc::new(config.clone());
+    let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
+    let repos = config.list_repos()?;
+
+    if repos.is_empty() {
+        return Err(IiError::PackageNotFoundInRepo(
+            package_spec.to_string(),
+            "No repositories configured. Add a repository with: ii repo add <type> <name> <url>"
+                .to_string(),
+        ));
+    }
+
+    // Parse package spec to get the package name (without prefix)
+    let (_, package_name) = parse_package_spec(package_spec)?;
+
+    // Filter repos by type based on prefix
+    let _repo_type_filter = Some(pkg_type.to_string());
+
+    let spinner = Spinner::start_with_options(
+        format!(
+            "Searching for '{}' in {} repositories...",
+            package_name, pkg_type
+        ),
+        cross_spinner_options(&config),
+    );
+
+    match find_package_in_repos(&repo_manager, &repos, &package_name, Some(pkg_type)).await {
+        Ok((repo, pkg_info)) => {
+            spinner.success(format!(
+                "Found '{}' in repository [{}] (version: {})",
+                package_name, repo.name, pkg_info.version
+            ));
+
+            match install_cross_package_direct_internal(&config, &repo, &pkg_info, pkg_type).await {
+                Ok(final_info) => {
+                    history.record_cross_package(
+                        &final_info.name,
+                        &final_info.version,
+                        &repo.name,
+                        pkg_type,
+                        final_info.install_dir.as_deref(),
+                        final_info.launcher_path.as_deref(),
+                        final_info.desktop_entry_path.as_deref(),
+                    )?;
+                    println!(
+                        "Successfully installed '{}' from repository '{}'.",
+                        final_info.name, repo.name
+                    );
+                    println!("Installed '{}'", final_info.name);
+                    Ok(())
+                }
+                Err(e) => {
+                    eprintln!("Failed to install '{}': {}", package_name, e);
+                    tracing::error!("Failed to install package {}: {}", package_name, e);
+                    Err(e)
+                }
+            }
+        }
+        Err(e) => {
+            spinner.fail(format!("Package '{}' not found", package_name));
+            tracing::error!("Failed to find package {}: {}", package_name, e);
+            Err(e)
+        }
+    }
+}
+
+/// Clean up old cached versions of a package, keeping only the most recent ones
+///
+/// # Arguments
+/// * `config` - The configuration
+/// * `package_name` - The base package name (without version)
+/// * `current_filename` - The filename of the current version (to keep)
+fn cleanup_old_cache_versions(config: &Config, package_name: &str, current_filename: &str) {
+    let cache_dir = &config.cache_dir;
+
+    // Find all cached files for this package
+    let mut cached_files: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
+
+    if let Ok(entries) = std::fs::read_dir(cache_dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
+                // Check if this file belongs to the same package
+                // We match by package name prefix (e.g., "code-stable" for vscode)
+                if filename.starts_with(package_name)
+                    || filename.contains(&package_name.replace('-', "_"))
+                {
+                    if let Ok(metadata) = std::fs::metadata(&path) {
+                        if let Ok(modified) = metadata.modified() {
+                            // Skip the current file
+                            if filename != current_filename {
+                                cached_files.push((path, modified));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sort by modification time (oldest first)
+    cached_files.sort_by_key(|(_, time)| *time);
+
+    // Calculate how many files to remove
+    let files_to_remove = if cached_files.len() > config.max_cache_versions.saturating_sub(1) {
+        cached_files.len() - (config.max_cache_versions - 1)
+    } else {
+        0
+    };
+
+    // Remove oldest files
+    for (path, _) in cached_files.into_iter().take(files_to_remove) {
+        tracing::info!("Removing old cached version: {}", path.display());
+        if let Err(e) = std::fs::remove_file(&path) {
+            tracing::warn!(
+                "Failed to remove old cached version {}: {}",
+                path.display(),
+                e
+            );
+        }
+    }
+}
+
+/// Internal function to install a cross package directly
+/// This handles the actual installation based on package type
+async fn install_cross_package_direct_internal(
+    config: &Config,
+    repo: &RepoConfig,
+    pkg_info: &PackageInfo,
+    pkg_type: &str,
+) -> Result<PackageInfo> {
+    let spinner = Spinner::start_with_options(
+        format!("Preparing '{}'...", pkg_info.name),
+        cross_spinner_options(config),
+    );
+    let download_path = config.cache_dir.join(&pkg_info.filename);
+
+    if download_path.exists() {
+        spinner.set_message("Using cached package file...");
+        println!("Package found in cache: {}", download_path.display());
+    } else {
+        spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
+        let mut downloader = crate::infra::download::Downloader::new()
+            .with_rate_limiter(config.rate_limiter.clone());
+        downloader
+            .download_with_progress(&pkg_info.url, &download_path)
+            .await?;
+        println!("Downloaded to: {}", download_path.display());
+
+        // Clean up old cached versions after successful download
+        cleanup_old_cache_versions(config, &pkg_info.name, &pkg_info.filename);
+    }
+
+    let mut final_pkg_info = pkg_info.clone();
+
+    match pkg_type {
+        "tar" => {
+            // Tarball installation - can be done by both sudo and normal user
+            spinner.clear();
+            let tarball_spinner = Spinner::start_with_options(
+                "Inspecting tarball metadata...",
+                cross_spinner_options(config),
+            );
+            tracing::info!("Inspecting tarball for metadata...");
+            match crate::infra::archive::inspect_tarball(&download_path) {
+                Ok(metadata) => {
+                    if let Some(name) = metadata.name {
+                        if should_use_inferred_package_name(&name) {
+                            tracing::info!("Inferred package name from tarball: {}", name);
+                            final_pkg_info.name = name;
+                        } else {
+                            tracing::warn!(
+                                "Failed to extract valid name from tarball for package '{}'",
+                                final_pkg_info.name
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to inspect tarball: {}", e);
+                }
+            }
+            tarball_spinner.info("Installing tarball package...");
+
+            let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+
+            // Set the paths in the package info for tracking
+            final_pkg_info.install_dir = Some(result.install_dir.to_string_lossy().to_string());
+            final_pkg_info.launcher_path = Some(result.launcher_path.to_string_lossy().to_string());
+            final_pkg_info.desktop_entry_path =
+                Some(result.desktop_entry_path.to_string_lossy().to_string());
+
+            println!("Installed to: {}", result.install_dir.display());
+            println!("Launcher: {}", result.launcher_path.display());
+            println!("Desktop entry: {}", result.desktop_entry_path.display());
+
+            Ok(final_pkg_info)
+        }
+        "deb" => {
+            // DEB installation - requires sudo
+            spinner.clear();
+
+            // Check if running as root
+            let is_root = crate::security::Security::is_root();
+            if !is_root {
+                return Err(IiError::PrivilegeError(
+                    "Installing DEB packages requires root privileges. Please run with sudo."
+                        .to_string(),
+                ));
+            }
+
+            let deb_spinner = Spinner::start_with_options(
+                "Installing DEB package...",
+                cross_spinner_options(config),
+            );
+
+            // Use the backend to install the DEB file
+            match crate::backends::cross::install_deb_file(config, &download_path.to_string_lossy())
+                .await
+            {
+                Ok(_) => {
+                    deb_spinner.success(format!("Installed '{}'", final_pkg_info.name));
+                    Ok(final_pkg_info)
+                }
+                Err(e) => {
+                    deb_spinner.fail(format!("Failed to install '{}'", final_pkg_info.name));
+                    Err(e)
+                }
+            }
+        }
+        "rpm" => {
+            // RPM installation - requires sudo
+            spinner.clear();
+
+            // Check if running as root
+            let is_root = crate::security::Security::is_root();
+            if !is_root {
+                return Err(IiError::PrivilegeError(
+                    "Installing RPM packages requires root privileges. Please run with sudo."
+                        .to_string(),
+                ));
+            }
+
+            let rpm_spinner = Spinner::start_with_options(
+                "Installing RPM package...",
+                cross_spinner_options(config),
+            );
+
+            // Use the backend to install the RPM file
+            match crate::backends::cross::install_rpm_file(config, &download_path.to_string_lossy())
+                .await
+            {
+                Ok(_) => {
+                    rpm_spinner.success(format!("Installed '{}'", final_pkg_info.name));
+                    Ok(final_pkg_info)
+                }
+                Err(e) => {
+                    rpm_spinner.fail(format!("Failed to install '{}'", final_pkg_info.name));
+                    Err(e)
+                }
+            }
+        }
+        _ => {
+            spinner.fail(format!("Unknown package type: {}", pkg_type));
+            Err(IiError::PackageOperationFailed(format!(
+                "Unknown package type: {}",
+                pkg_type
+            )))
+        }
+    }
+}
+
+/// Remove a cross package directly (bypassing the install system)
+///
+/// This function is called when a package is specified with a prefix (tar:, deb:, rpm:)
+/// and should bypass the normal install system, going directly to the cross package removal.
+///
+/// # Arguments
+/// * `config` - The configuration
+/// * `history` - The history tracker
+/// * `package_spec` - The full package specification (e.g., "tar:package-name")
+/// * `pkg_type` - The package type ("tar", "deb", or "rpm")
+pub async fn remove_cross_package_direct(
+    config: &Config,
+    history: &mut History,
+    package_spec: &str,
+    pkg_type: &str,
+) -> Result<()> {
+    tracing::info!(
+        "Removing cross package directly: {} (type: {})",
+        package_spec,
+        pkg_type
+    );
+
+    // Parse package spec to get the package name (without prefix)
+    let (_, package_name) = parse_package_spec(package_spec)?;
+
+    // Check if package is installed as a cross-distro package
+    // Try exact match first, then case-insensitive search
+    let installed = history.get_cross_package(&package_name)?;
+
+    // If not found, try case-insensitive search through all packages
+    let pkg_info = if installed.is_none() {
+        let all_pkgs = history.list_cross_packages()?;
+        all_pkgs
+            .into_iter()
+            .find(|p| p.name.to_lowercase() == package_name.to_lowercase())
+    } else {
+        installed
+    };
+
+    match pkg_info {
+        Some(pkg_info) => {
+            // Use the actual installed name for cleanup
+            let actual_name = &pkg_info.name;
+
+            match pkg_type {
+                "tar" => {
+                    // Tarball removal - can be done by both sudo and normal user
+
+                    // Use stored paths if available, otherwise construct them
+                    let install_dir = pkg_info
+                        .install_dir
+                        .as_ref()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            let user_dir = format!(
+                                "{}/.local/share/ii/apps",
+                                std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                            );
+                            PathBuf::from(user_dir).join(actual_name)
+                        });
+
+                    let launcher_path = pkg_info
+                        .launcher_path
+                        .as_ref()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            let user_bin = format!(
+                                "{}/.local/bin",
+                                std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                            );
+                            PathBuf::from(user_bin).join(actual_name)
+                        });
+
+                    let desktop_entry_path = pkg_info
+                        .desktop_entry_path
+                        .as_ref()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| {
+                            let user_desktop = format!(
+                                "{}/.local/share/applications",
+                                std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                            );
+                            PathBuf::from(user_desktop).join(format!("{}.desktop", actual_name))
+                        });
+
+                    // Check if we need sudo for system directories
+                    let needs_sudo = !install_dir.to_string_lossy().starts_with("/home")
+                        && !install_dir.to_string_lossy().starts_with("~/");
+
+                    // If needs sudo and not running as root, show error
+                    if needs_sudo {
+                        let is_root = crate::security::Security::is_root();
+                        if !is_root {
+                            return Err(IiError::PrivilegeError(
+                                format!("Removing tarball package '{}' from system directory requires root privileges. The package was installed to {}. Please run with sudo.",
+                                    actual_name, install_dir.display())
+                            ));
+                        }
+                    }
+
+                    // Remove the launcher
+                    if launcher_path.exists() {
+                        std::fs::remove_file(&launcher_path).to_io_result()?;
+                        tracing::info!("Removed launcher: {}", launcher_path.display());
+                    }
+
+                    // Remove the desktop entry
+                    if desktop_entry_path.exists() {
+                        std::fs::remove_file(&desktop_entry_path).to_io_result()?;
+                        tracing::info!("Removed desktop entry: {}", desktop_entry_path.display());
+                    }
+
+                    // Remove the installation directory
+                    if install_dir.exists() {
+                        std::fs::remove_dir_all(&install_dir).to_io_result()?;
+                        tracing::info!("Removed installation directory: {}", install_dir.display());
+                    }
+
+                    // Remove the record from the database
+                    history.remove_cross_package(actual_name)?;
+                    tracing::info!("Successfully removed cross-distro package: {}", actual_name);
+
+                    println!("Successfully removed tarball package '{}'", actual_name);
+                    Ok(())
+                }
+                "deb" | "rpm" => {
+                    // DEB/RPM removal - requires sudo
+                    let is_root = crate::security::Security::is_root();
+                    if !is_root {
+                        return Err(IiError::PrivilegeError(
+                            format!("Removing {} package '{}' requires root privileges. Please run with sudo.",
+                                pkg_type.to_uppercase(), package_name)
+                        ));
+                    }
+
+                    // For DEB/RPM, we use the native package manager to remove
+                    let pm = crate::backends::native::PackageManagerExecutor::new(config)?
+                        .with_sudo()
+                        .with_animation(config.loading_animation());
+
+                    match pm.remove(&[package_name.to_string()]).await {
+                        Ok(_) => {
+                            // Remove the record from the database
+                            history.remove_cross_package(&package_name)?;
+                            tracing::info!(
+                                "Successfully removed {} package: {}",
+                                pkg_type.to_uppercase(),
+                                package_name
+                            );
+                            println!(
+                                "Successfully removed {} package '{}'",
+                                pkg_type.to_uppercase(),
+                                package_name
+                            );
+                            Ok(())
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} package {}: {}",
+                                pkg_type.to_uppercase(),
+                                package_name,
+                                e
+                            );
+                            Err(e)
+                        }
+                    }
+                }
+                _ => Err(IiError::PackageOperationFailed(format!(
+                    "Unknown package type: {}",
+                    pkg_type
+                ))),
+            }
+        }
+        None => {
+            tracing::warn!("Cross-distro package '{}' not found", package_name);
+            Err(IiError::PackageNotFoundInRepo(
+                package_name.to_string(),
+                "Package not found in cross-distro package history".to_string(),
+            ))
+        }
+    }
+}
+
 /// Parse package specification to extract optional prefix and package name.
 ///
 /// Returns `(optional_repo_type_filter, package_name)`.
@@ -94,6 +607,8 @@ fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
     } else if let Some(rest) = spec.strip_prefix("deb:") {
         Ok((Some("deb".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("tar:") {
+        Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("tarball:") {
         Ok((Some("tar".to_string()), rest.to_string()))
     } else {
         Ok((None, spec.to_string()))
@@ -152,7 +667,10 @@ async fn find_package_in_repos(
         )
     };
 
-    Err(IiError::PackageNotFoundInRepo(package.to_string(), error_msg))
+    Err(IiError::PackageNotFoundInRepo(
+        package.to_string(),
+        error_msg,
+    ))
 }
 
 /// Install a single cross-distro package.
@@ -161,94 +679,919 @@ async fn install_cross_package(
     repo: &RepoConfig,
     pkg_info: &PackageInfo,
 ) -> Result<PackageInfo> {
+    let spinner = Spinner::start_with_options(
+        format!("Preparing '{}'...", pkg_info.name),
+        cross_spinner_options(config),
+    );
     let download_path = config.cache_dir.join(&pkg_info.filename);
 
     if download_path.exists() {
+        spinner.set_message("Using cached package file...");
         println!("Package found in cache: {}", download_path.display());
-    } else if crate::security::Security::is_root() {
-        let temp_dir = tempfile::TempDir::new().map_err(IiError::IoError)?;
-        let temp_file = temp_dir.path().join(&pkg_info.filename);
-
-        crate::worker::Worker::spawn_download(
-            &pkg_info.url,
-            &temp_file,
-            None,
-            &config.worker_user,
-            temp_dir.path(),
-        )?;
-
-        std::fs::rename(&temp_file, &download_path).map_err(IiError::IoError)?;
-        println!("Downloaded via worker to: {}", download_path.display());
     } else {
-        let mut downloader =
-            crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
-        downloader.download(&pkg_info.url, &download_path).await?;
+        spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
+        let mut downloader = crate::infra::download::Downloader::new()
+            .with_rate_limiter(config.rate_limiter.clone());
+        downloader
+            .download_with_progress(&pkg_info.url, &download_path)
+            .await?;
         println!("Downloaded to: {}", download_path.display());
+
+        // Clean up old cached versions after successful download
+        cleanup_old_cache_versions(config, &pkg_info.name, &pkg_info.filename);
     }
 
     let mut final_pkg_info = pkg_info.clone();
     if matches!(repo.repo_type, RepoType::Tarball { .. }) {
+        spinner.clear();
+        let tarball_spinner = Spinner::start_with_options(
+            "Inspecting tarball metadata...",
+            cross_spinner_options(config),
+        );
         tracing::info!("Inspecting tarball for metadata...");
         match crate::infra::archive::inspect_tarball(&download_path) {
             Ok(metadata) => {
                 if let Some(name) = metadata.name {
-                    tracing::info!("Inferred package name from tarball: {}", name);
-                    final_pkg_info.name = name;
+                    if should_use_inferred_package_name(&name) {
+                        tracing::info!("Inferred package name from tarball: {}", name);
+                        final_pkg_info.name = name;
+                    } else {
+                        tracing::warn!(
+                            "Failed to extract valid name from tarball for package '{}'",
+                            final_pkg_info.name
+                        );
+                    }
                 }
             }
             Err(e) => {
                 tracing::warn!("Failed to inspect tarball: {}", e);
             }
         }
+        tarball_spinner.info("Installing tarball package...");
+
+        let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+
+        // Set the paths in the package info for tracking
+        final_pkg_info.install_dir = Some(result.install_dir.to_string_lossy().to_string());
+        final_pkg_info.launcher_path = Some(result.launcher_path.to_string_lossy().to_string());
+        final_pkg_info.desktop_entry_path =
+            Some(result.desktop_entry_path.to_string_lossy().to_string());
+
+        println!("Installed to: {}", result.install_dir.display());
+        println!("Launcher: {}", result.launcher_path.display());
+        println!("Desktop entry: {}", result.desktop_entry_path.display());
+
+        return Ok(final_pkg_info);
     }
 
-    let build_dir = config.build_root.join(format!("ii-cross-{}", final_pkg_info.name));
-    std::fs::create_dir_all(&build_dir)?;
-
-    let update_info = UpdateInfo {
-        name: final_pkg_info.name.clone(),
-        current_version: final_pkg_info.version.clone(),
-        latest_version: final_pkg_info.version.clone(),
-        repo_name: repo.name.clone(),
-        repo_type: repo_type_for_history(&repo.repo_type).to_string(),
-        package_info: final_pkg_info.clone(),
-    };
-
-    let pkgbuild_content = generate_pkgbuild_for_cross(config, &final_pkg_info, &update_info)?;
-    std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
-
-    let existing_pkg = std::fs::read_dir(&build_dir)?
-        .filter_map(|r| r.ok())
-        .find(|entry| {
-            let path = entry.path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            name.ends_with(".pkg.tar") || name.ends_with(".pkg.tar.zst")
-        });
-
-    let built_pkg = if let Some(entry) = existing_pkg {
-        println!("Using existing built package: {}", entry.path().display());
-        entry.path()
-    } else {
-        println!("Building package...");
-        crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?
-    };
-
-    println!("Package ready: {}", built_pkg.display());
-
-    use std::process::Command;
-    let status = Command::new("sudo")
-        .args(["pacman", "-U", "--noconfirm", built_pkg.to_str().unwrap()])
-        .status()
-        .map_err(IiError::IoError)?;
-
-    if !status.success() {
-        return Err(IiError::PackageOperationFailed(format!(
-            "Failed to install package: exit code {:?}",
-            status.code()
-        )));
+    spinner.clear();
+    let install_spinner = Spinner::start_with_options(
+        format!("Installing '{}'...", final_pkg_info.name),
+        cross_spinner_options(config),
+    );
+    install_spinner.set_message("Selecting distro install backend...");
+    let backend = backends::backend_for_current_distro()?;
+    install_spinner.set_message(format!(
+        "Installing with {} backend...",
+        backend.distro_label()
+    ));
+    if let Err(e) = backend.install_cross_repo_package(config, repo, &final_pkg_info) {
+        install_spinner.fail(format!(
+            "Cross-repo backend for {} is planned",
+            backend.distro_label()
+        ));
+        return Err(e);
     }
-
+    install_spinner.success(format!("Installed '{}'", final_pkg_info.name));
     Ok(final_pkg_info)
+}
+
+pub(crate) fn cross_spinner_options(config: &Config) -> SpinnerOptions {
+    let mut options = config.spinner_options();
+    // Keep cross-install spinners less visually noisy in terminal emulators like VS Code.
+    options.spinner_type = SpinnerType::Dots;
+    // Slower tick interval for calmer visual feedback
+    options.tick_interval = options
+        .tick_interval
+        .max(std::time::Duration::from_millis(300));
+    // Longer message interval to prevent flashing (only update messages every 800ms)
+    options.min_message_interval = std::time::Duration::from_millis(800);
+    options
+}
+
+#[derive(Debug)]
+struct TarballInstallResult {
+    install_dir: PathBuf,
+    launcher_path: PathBuf,
+    desktop_entry_path: PathBuf,
+}
+
+fn install_tarball_direct(
+    repo: &RepoConfig,
+    package_name: &str,
+    tarball_path: &Path,
+) -> Result<TarballInstallResult> {
+    let defaults = default_tarball_locations();
+    let app_root = resolve_tarball_install_root(repo, &defaults);
+    let package_slug = safe_package_slug(package_name);
+    let install_dir = app_root.join(&package_slug);
+
+    if install_dir.exists() {
+        fs::remove_dir_all(&install_dir).to_io_result()?;
+    }
+    fs::create_dir_all(&install_dir).to_io_result()?;
+
+    extract_tarball_with_progress(tarball_path, &install_dir)?;
+
+    // Check if this is a Chromium/Electron app and fix chrome-sandbox permissions
+    if let Err(e) = check_and_fix_chromium_sandbox(&install_dir) {
+        tracing::warn!("Failed to check/fix chrome-sandbox permissions: {}", e);
+    };
+
+    let executable = find_best_executable(&install_dir, &package_slug)?.ok_or_else(|| {
+        IiError::PackageOperationFailed("No executable found in tarball".to_string())
+    })?;
+
+    fs::create_dir_all(&defaults.bin_dir).to_io_result()?;
+    let launcher_path = defaults.bin_dir.join(&package_slug);
+    write_launcher_script(&launcher_path, &executable)?;
+
+    fs::create_dir_all(&defaults.desktop_dir).to_io_result()?;
+    let desktop_entry_path = defaults
+        .desktop_dir
+        .join(format!("{}.desktop", package_slug));
+
+    // Load app config for customizations
+    let config = Config::new().unwrap_or_else(|_| Config::default());
+    let app_config_manager = AppConfigManager::new(&config).ok();
+    let app_config = app_config_manager
+        .as_ref()
+        .and_then(|m| m.load(package_name).ok().flatten());
+
+    // Use package name directly as display name (no custom name override)
+    let display_name = package_name.to_string();
+
+    // Use custom desktop file if configured, otherwise generate default
+    if let Some(custom_desktop) = app_config.as_ref().and_then(|c| c.custom_desktop.as_ref()) {
+        let custom_desktop_path = PathBuf::from(custom_desktop);
+        if custom_desktop_path.exists() {
+            // Copy custom desktop file to the target location
+            fs::copy(&custom_desktop_path, &desktop_entry_path).to_io_result()?;
+            tracing::info!("Using custom desktop file: {}", custom_desktop);
+        } else {
+            tracing::warn!(
+                "Custom desktop file not found: {}, using default",
+                custom_desktop
+            );
+            write_desktop_entry(
+                &desktop_entry_path,
+                &display_name,
+                &launcher_path,
+                &install_dir,
+            )?;
+        }
+    } else {
+        write_desktop_entry(
+            &desktop_entry_path,
+            &display_name,
+            &launcher_path,
+            &install_dir,
+        )?;
+    }
+
+    // Execute post hook if configured
+    if let Some(app_cfg) = app_config {
+        if let Some(post_hook) = &app_cfg.post_hook {
+            tracing::info!("Executing post hook for package: {}", package_name);
+            match execute_hook(post_hook, &install_dir) {
+                Ok(result) => {
+                    if result.success {
+                        tracing::info!("Post hook executed successfully");
+                        if !result.output.trim().is_empty() {
+                            println!("Post hook output:\n{}", result.output);
+                        }
+                    } else {
+                        tracing::warn!("Post hook failed: {}", result.output);
+                        eprintln!("Warning: Post hook failed: {}", result.output);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to execute post hook: {}", e);
+                    eprintln!("Warning: Failed to execute post hook: {}", e);
+                }
+            }
+        }
+    }
+
+    Ok(TarballInstallResult {
+        install_dir,
+        launcher_path,
+        desktop_entry_path,
+    })
+}
+
+/// Check if the extracted package is a Chromium/Electron app and fix chrome-sandbox permissions
+///
+/// Chromium-based applications (like VSCode, Chrome, Electron apps) require the chrome-sandbox
+/// binary to be owned by root with mode 4755 (setuid root) for proper sandboxing.
+///
+/// This function searches for chrome-sandbox in the install directory, checks if permissions
+/// need to be fixed, and prompts the user before attempting the fix.
+fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
+    // Search for chrome-sandbox in the install directory
+    let Some(sandbox_path) = find_chrome_sandbox(install_dir) else {
+        return Ok(());
+    };
+
+    tracing::info!("Found chrome-sandbox at: {:?}", sandbox_path);
+
+    // Check current permissions
+    let metadata = fs::metadata(&sandbox_path).to_io_result()?;
+
+    use std::os::unix::fs::MetadataExt;
+    let current_mode = metadata.permissions().mode();
+    let current_uid = metadata.uid();
+
+    // Check if already correctly configured (owned by root, mode 4755)
+    let is_correct = current_uid == 0 && (current_mode & 0o4755) == 0o4755;
+
+    if is_correct {
+        tracing::info!("chrome-sandbox already has correct permissions (root:4755)");
+        return Ok(());
+    }
+
+    // Permissions need to be fixed
+    let sandbox_str = sandbox_path.to_string_lossy().to_string();
+    let fix_command = format!(
+        "sudo chown root:root '{}' && sudo chmod 4755 '{}'",
+        sandbox_str, sandbox_str
+    );
+
+    // Print professional warning message
+    println!();
+    println!(
+        "{}Security Notice{} - Chromium/Electron App Detected",
+        style::Bold,
+        style::Reset
+    );
+    println!();
+    println!("The chrome-sandbox binary requires special permissions for proper sandboxing:");
+    println!("  • Owner: root:root");
+    println!("  • Mode: 4755 (setuid root)");
+    println!();
+    println!("Current status:");
+    println!("  • Owner UID: {}", current_uid);
+    println!("  • Mode: {:o}", current_mode);
+    println!();
+
+    // Prompt user for automatic fix
+    let apply_fix = prompt_for_sandbox_fix()?;
+
+    if apply_fix {
+        tracing::info!("Attempting automatic chrome-sandbox permission fix...");
+
+        let is_root = crate::security::Security::is_root();
+
+        let result = if is_root {
+            fix_sandbox_permissions_direct(&sandbox_path)
+        } else {
+            fix_sandbox_permissions_with_sudo(&sandbox_path)
+        };
+
+        match result {
+            Ok(()) => {
+                println!();
+                println!(
+                    "{}✓{} chrome-sandbox permissions fixed successfully",
+                    color::Fg(color::Green),
+                    color::Fg(color::Reset)
+                );
+            }
+            Err(e) => {
+                println!();
+                println!(
+                    "{}✗{} Failed to fix chrome-sandbox permissions: {}",
+                    color::Fg(color::Red),
+                    color::Fg(color::Reset),
+                    e
+                );
+                println!("  Run the following command manually:");
+                println!("  {}", fix_command);
+            }
+        }
+    } else {
+        println!(
+            "{}ℹ{} Skipping chrome-sandbox permission fix",
+            color::Fg(color::Cyan),
+            color::Fg(color::Reset)
+        );
+        println!("  The application may fail to start without proper sandboxing.");
+    }
+    println!();
+
+    Ok(())
+}
+
+/// Prompt user for chrome-sandbox permission fix
+fn prompt_for_sandbox_fix() -> Result<bool> {
+    use crate::cli::prompts;
+
+    print!(
+        "{}Would you like to apply this fix automatically?{} ",
+        color::Fg(color::Yellow),
+        color::Fg(color::Reset)
+    );
+
+    let _ = std::io::stdout().flush();
+
+    let input = prompts::read_line()?;
+    let input = input.trim().to_lowercase();
+
+    Ok(input.is_empty() || input == "y" || input == "yes")
+}
+
+/// Search for chrome-sandbox file in the install directory
+fn find_chrome_sandbox(install_dir: &Path) -> Option<PathBuf> {
+    // Common locations for chrome-sandbox
+    let common_names = ["chrome-sandbox", "chrome-sandbox-bin", "sandbox"];
+
+    for name in &common_names {
+        let path = install_dir.join(name);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+
+    // Search recursively (with depth limit to avoid excessive searching)
+    let max_depth = 3;
+    search_file_recursive(install_dir, "chrome-sandbox", max_depth)
+        .or_else(|| search_file_recursive(install_dir, "chrome-sandbox-bin", max_depth))
+        .or_else(|| search_file_recursive(install_dir, "sandbox", max_depth))
+}
+
+/// Recursively search for a file with depth limit
+fn search_file_recursive(dir: &Path, filename: &str, depth: u32) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+
+    let entries = fs::read_dir(dir).ok()?;
+
+    for entry in entries {
+        let entry = entry.ok()?;
+        let path = entry.path();
+
+        if path.is_file() {
+            if let Some(name) = path.file_name() {
+                if name == filename {
+                    return Some(path);
+                }
+            }
+        } else if path.is_dir() {
+            if let Some(found) = search_file_recursive(&path, filename, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
+}
+
+/// Fix chrome-sandbox permissions directly (when running as root)
+fn fix_sandbox_permissions_direct(sandbox_path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Change ownership to root:root
+    let output = std::process::Command::new("chown")
+        .arg("root:root")
+        .arg(sandbox_path)
+        .output()
+        .to_io_result()?;
+
+    if !output.status.success() {
+        tracing::warn!(
+            "Failed to chown chrome-sandbox: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // Set mode to 4755 (setuid root, readable/executable by all)
+    let mut perms = fs::metadata(sandbox_path).to_io_result()?.permissions();
+    perms.set_mode(0o4755);
+    fs::set_permissions(sandbox_path, perms).to_io_result()?;
+
+    Ok(())
+}
+
+/// Fix chrome-sandbox permissions using sudo (when not running as root)
+fn fix_sandbox_permissions_with_sudo(sandbox_path: &Path) -> Result<()> {
+    // Use sudo to change ownership and permissions
+    let sandbox_str = sandbox_path.to_string_lossy();
+
+    // Try with sudo -n (non-interactive) first
+    let output = std::process::Command::new("sudo")
+        .arg("-n")
+        .arg("sh")
+        .arg("-c")
+        .arg(format!(
+            "chown root:root '{}' && chmod 4755 '{}'",
+            sandbox_str, sandbox_str
+        ))
+        .output();
+
+    match output {
+        Ok(output) if output.status.success() => {
+            tracing::info!("chrome-sandbox permissions fixed via sudo");
+            Ok(())
+        }
+        Ok(output) => {
+            // sudo failed, might need password or not be available
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            Err(IiError::CommandFailed(format!(
+                "Failed to fix chrome-sandbox permissions via sudo: {}",
+                stderr.trim()
+            )))
+        }
+        Err(e) => Err(IiError::CommandFailed(format!(
+            "Failed to execute sudo: {}",
+            e
+        ))),
+    }
+}
+
+#[derive(Debug)]
+struct TarballLocations {
+    app_root_system: PathBuf,
+    app_root_user: PathBuf,
+    bin_dir: PathBuf,
+    desktop_dir: PathBuf,
+}
+
+fn default_tarball_locations() -> TarballLocations {
+    let is_root = crate::security::Security::is_root();
+    TarballLocations {
+        app_root_system: PathBuf::from(DEFAULT_SYSTEM_TARBALL_ROOT),
+        app_root_user: expand_home(DEFAULT_USER_TARBALL_ROOT),
+        bin_dir: if is_root {
+            PathBuf::from(DEFAULT_SYSTEM_BIN_DIR)
+        } else {
+            expand_home(DEFAULT_USER_BIN_DIR)
+        },
+        desktop_dir: if is_root {
+            PathBuf::from(DEFAULT_SYSTEM_DESKTOP_DIR)
+        } else {
+            expand_home(DEFAULT_USER_DESKTOP_DIR)
+        },
+    }
+}
+
+fn resolve_tarball_install_root(repo: &RepoConfig, defaults: &TarballLocations) -> PathBuf {
+    let is_root = crate::security::Security::is_root();
+    if let RepoType::Tarball { install_path, .. } = &repo.repo_type {
+        if !install_path.trim().is_empty() && install_path.trim() != "/usr/local" {
+            return expand_home(install_path);
+        }
+    }
+    if is_root {
+        defaults.app_root_system.clone()
+    } else {
+        defaults.app_root_user.clone()
+    }
+}
+
+fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) -> Result<()> {
+    let (total_entries, common_root) = analyze_archive(archive_path)?;
+
+    // Use spinner for small archives, progress bar for large ones
+    if total_entries <= 10 {
+        // For very small archives, just extract silently
+        with_tar_archive(archive_path, |archive| {
+            for entry in archive.entries().to_io_result()? {
+                let mut entry = entry.to_io_result()?;
+                let entry_path = entry.path().to_io_result()?.to_path_buf();
+                let sanitized = sanitize_archive_relative_path(&entry_path)?;
+                let relative = strip_common_root(&sanitized, common_root.as_deref());
+
+                if relative.as_os_str().is_empty() {
+                    continue;
+                }
+
+                let target = destination.join(relative);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).to_io_result()?;
+                }
+                entry.unpack(&target).to_io_result()?;
+            }
+            Ok(())
+        })?;
+        return Ok(());
+    }
+
+    // For larger archives, use a progress indicator
+    let pb = ProgressBar::new(total_entries);
+    // Calm, non-flashing template - single line, minimal updates
+    pb.set_style(
+        ProgressStyle::default_bar()
+            .template("{prefix:.cyan} {msg}\n{bar:40} {pos}/{len} ({percent}%)")
+            .expect("valid extraction progress template")
+            .progress_chars("▓░"),
+    );
+    pb.set_prefix("Extracting");
+    let filename = archive_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| "archive".to_string());
+    pb.set_message(filename.clone());
+
+    // Update progress less frequently to avoid terminal flashing
+    // Only update every N entries based on archive size
+    let update_interval = if total_entries > 1000 {
+        (total_entries / 100).max(10)
+    } else if total_entries > 100 {
+        (total_entries / 20).max(5)
+    } else {
+        1
+    };
+
+    with_tar_archive(archive_path, |archive| {
+        let mut count = 0u64;
+        for entry in archive.entries().to_io_result()? {
+            let mut entry = entry.to_io_result()?;
+            let entry_path = entry.path().to_io_result()?.to_path_buf();
+            let sanitized = sanitize_archive_relative_path(&entry_path)?;
+            let relative = strip_common_root(&sanitized, common_root.as_deref());
+
+            if relative.as_os_str().is_empty() {
+                count += 1;
+                continue;
+            }
+
+            let target = destination.join(relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).to_io_result()?;
+            }
+            entry.unpack(&target).to_io_result()?;
+            count += 1;
+
+            // Only update progress at intervals to prevent flashing
+            if count.is_multiple_of(update_interval) || count >= total_entries {
+                pb.set_position(count);
+            }
+        }
+        Ok(())
+    })?;
+
+    pb.finish_with_message(format!(
+        "✓ Extracted {} ({})",
+        filename,
+        format_size(total_entries)
+    ));
+    Ok(())
+}
+
+fn analyze_archive(archive_path: &Path) -> Result<(u64, Option<String>)> {
+    with_tar_archive(archive_path, |archive| {
+        let mut total = 0_u64;
+        let mut common_root: Option<String> = None;
+
+        for entry in archive.entries().to_io_result()? {
+            let entry = entry.to_io_result()?;
+            let path = entry.path().to_io_result()?.to_path_buf();
+            let sanitized = sanitize_archive_relative_path(&path)?;
+            if sanitized.as_os_str().is_empty() {
+                continue;
+            }
+            total += 1;
+
+            let first = sanitized.components().next().and_then(|c| match c {
+                Component::Normal(value) => value.to_str().map(|s| s.to_string()),
+                _ => None,
+            });
+
+            match (&common_root, first) {
+                (None, Some(component)) => common_root = Some(component),
+                (Some(current), Some(component)) if current == &component => {}
+                _ => common_root = None,
+            }
+        }
+
+        Ok((total, common_root))
+    })
+}
+
+fn with_tar_archive<T, F>(archive_path: &Path, mut callback: F) -> Result<T>
+where
+    F: FnMut(&mut tar::Archive<Box<dyn Read>>) -> Result<T>,
+{
+    let file = File::open(archive_path).to_io_result()?;
+    let reader: Box<dyn Read> = match archive_path.to_string_lossy().to_ascii_lowercase().as_str() {
+        path if path.ends_with(".tar.gz") || path.ends_with(".tgz") => {
+            Box::new(flate2::read::GzDecoder::new(file))
+        }
+        path if path.ends_with(".tar.xz") => Box::new(xz2::read::XzDecoder::new(file)),
+        path if path.ends_with(".tar.bz2") => Box::new(bzip2::read::BzDecoder::new(file)),
+        path if path.ends_with(".tar") => Box::new(file),
+        _ => {
+            return Err(IiError::PackageOperationFailed(format!(
+                "Unsupported archive format: {}",
+                archive_path.display()
+            )))
+        }
+    };
+
+    let mut archive = tar::Archive::new(reader);
+    callback(&mut archive)
+}
+
+fn sanitize_archive_relative_path(path: &Path) -> Result<PathBuf> {
+    let mut output = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => output.push(part),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(IiError::SecurityError {
+                    reason: "Unsafe path found in archive".to_string(),
+                    context: path.display().to_string(),
+                });
+            }
+        }
+    }
+    Ok(output)
+}
+
+fn strip_common_root(path: &Path, common_root: Option<&str>) -> PathBuf {
+    if let Some(root) = common_root {
+        let mut components = path.components();
+        if let Some(Component::Normal(first)) = components.next() {
+            if first == std::ffi::OsStr::new(root) {
+                let mut stripped = PathBuf::new();
+                for component in components {
+                    stripped.push(component.as_os_str());
+                }
+                return stripped;
+            }
+        }
+    }
+    path.to_path_buf()
+}
+
+fn find_best_executable(dir: &Path, package_slug: &str) -> Result<Option<PathBuf>> {
+    let mut executables = Vec::new();
+    collect_executables(dir, &mut executables)?;
+    if executables.is_empty() {
+        return Ok(None);
+    }
+
+    executables.sort();
+    if let Some(best) = executables.iter().find(|path| {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .map(|name| name.eq_ignore_ascii_case(package_slug))
+            .unwrap_or(false)
+    }) {
+        return Ok(Some(best.clone()));
+    }
+
+    if let Some(bin_candidate) = executables.iter().find(|path| {
+        path.components()
+            .any(|c| c == Component::Normal(std::ffi::OsStr::new("bin")))
+    }) {
+        return Ok(Some(bin_candidate.clone()));
+    }
+
+    Ok(executables.into_iter().next())
+}
+
+fn collect_executables(dir: &Path, output: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir).to_io_result()? {
+        let entry = entry.to_io_result()?;
+        let path = entry.path();
+        let metadata = entry.metadata().to_io_result()?;
+        if metadata.is_dir() {
+            collect_executables(&path, output)?;
+            continue;
+        }
+        if metadata.is_file() && is_executable(&metadata) {
+            output.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn is_executable(metadata: &std::fs::Metadata) -> bool {
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+    false
+}
+
+fn write_launcher_script(path: &Path, executable: &Path) -> Result<()> {
+    let command = shell_quote(executable);
+    let content = format!("#!/bin/sh\nexec {} \"$@\"\n", command);
+    fs::write(path, content).to_io_result()?;
+
+    {
+        let mut perms = fs::metadata(path).to_io_result()?.permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(path, perms).to_io_result()?;
+    }
+    Ok(())
+}
+
+fn write_desktop_entry(
+    path: &Path,
+    package_name: &str,
+    launcher_path: &Path,
+    install_dir: &Path,
+) -> Result<()> {
+    let escaped_exec = launcher_path.to_string_lossy();
+    let content = format!(
+        "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %U\nTerminal=false\nCategories=Utility;\nPath={}\n",
+        package_name,
+        escaped_exec,
+        install_dir.display()
+    );
+    fs::write(path, content).to_io_result()?;
+
+    {
+        let mut perms = fs::metadata(path).to_io_result()?.permissions();
+        perms.set_mode(0o644);
+        fs::set_permissions(path, perms).to_io_result()?;
+    }
+    Ok(())
+}
+
+fn safe_package_slug(input: &str) -> String {
+    let slug: String = input
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let cleaned = slug.trim_matches('-').to_string();
+    if cleaned.is_empty() {
+        "package".to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn should_use_inferred_package_name(inferred: &str) -> bool {
+    // Always prefer the inferred name from the tarball if it's not empty
+    // The tarball internal name is the canonical name for the package
+    // The name has already been cleaned by clean_package_name() to be lowercase
+    !inferred.is_empty()
+}
+
+fn expand_home(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(rest);
+        }
+    }
+    PathBuf::from(path)
+}
+
+fn shell_quote(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\'', "'\"'\"'");
+    format!("'{}'", raw)
+}
+
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod tests {
+    use super::{
+        parse_package_spec, repo_type_for_history, resolve_tarball_install_root,
+        should_use_inferred_package_name, TarballLocations,
+    };
+    use crate::config::{RepoConfig, RepoType};
+    use std::path::PathBuf;
+
+    #[test]
+    fn inferred_name_accepts_valid_names() {
+        // Should accept any non-empty inferred name
+        assert!(should_use_inferred_package_name("vscode"));
+        assert!(should_use_inferred_package_name("code"));
+        assert!(should_use_inferred_package_name("firefox"));
+        assert!(should_use_inferred_package_name("electron"));
+    }
+
+    #[test]
+    fn inferred_name_rejects_empty_names() {
+        // Should reject empty inferred name
+        assert!(!should_use_inferred_package_name(""));
+    }
+
+    #[test]
+    fn parse_package_spec_detects_all_cross_repo_prefixes() {
+        assert_eq!(
+            parse_package_spec("deb:curl").unwrap(),
+            (Some("deb".to_string()), "curl".to_string())
+        );
+        assert_eq!(
+            parse_package_spec("rpm:nginx").unwrap(),
+            (Some("rpm".to_string()), "nginx".to_string())
+        );
+        assert_eq!(
+            parse_package_spec("tar:vscode").unwrap(),
+            (Some("tar".to_string()), "vscode".to_string())
+        );
+        assert_eq!(
+            parse_package_spec("tarball:zed").unwrap(),
+            (Some("tar".to_string()), "zed".to_string())
+        );
+    }
+
+    #[test]
+    fn parse_package_spec_leaves_unprefixed_packages_unfiltered() {
+        assert_eq!(
+            parse_package_spec("vim").unwrap(),
+            (None, "vim".to_string())
+        );
+    }
+
+    #[test]
+    fn repo_type_for_history_matches_cross_repo_variants() {
+        assert_eq!(
+            repo_type_for_history(&RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: Some("https://example.com/deb.asc".to_string()),
+            }),
+            "deb"
+        );
+        assert_eq!(
+            repo_type_for_history(&RepoType::Rpm {
+                key_url: Some("https://example.com/rpm.asc".to_string()),
+            }),
+            "rpm"
+        );
+        assert_eq!(
+            repo_type_for_history(&RepoType::Tarball {
+                archive_type: "tar.xz".to_string(),
+                install_path: "/opt/apps".to_string(),
+            }),
+            "tarball"
+        );
+    }
+
+    #[test]
+    fn resolve_tarball_install_root_uses_custom_repo_path() {
+        let repo = RepoConfig {
+            name: "tools".to_string(),
+            repo_type: RepoType::Tarball {
+                archive_type: "tar.xz".to_string(),
+                install_path: "/opt/ii/apps".to_string(),
+            },
+            url: "https://example.com/tarballs".to_string(),
+            enabled: true,
+        };
+        let defaults = TarballLocations {
+            app_root_system: PathBuf::from("/system/apps"),
+            app_root_user: PathBuf::from("/user/apps"),
+            bin_dir: PathBuf::from("/bin"),
+            desktop_dir: PathBuf::from("/desktop"),
+        };
+
+        assert_eq!(
+            resolve_tarball_install_root(&repo, &defaults),
+            PathBuf::from("/opt/ii/apps")
+        );
+    }
+
+    #[test]
+    fn resolve_tarball_install_root_uses_default_location_for_usr_local() {
+        let repo = RepoConfig {
+            name: "tools".to_string(),
+            repo_type: RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/usr/local".to_string(),
+            },
+            url: "https://example.com/tarballs".to_string(),
+            enabled: true,
+        };
+        let defaults = TarballLocations {
+            app_root_system: PathBuf::from("/system/apps"),
+            app_root_user: PathBuf::from("/user/apps"),
+            bin_dir: PathBuf::from("/bin"),
+            desktop_dir: PathBuf::from("/desktop"),
+        };
+        let expected = if crate::security::Security::is_root() {
+            PathBuf::from("/system/apps")
+        } else {
+            PathBuf::from("/user/apps")
+        };
+
+        assert_eq!(resolve_tarball_install_root(&repo, &defaults), expected);
+    }
 }
 
 /// Generate PKGBUILD content for a cross-distro package.
@@ -314,7 +1657,14 @@ package() {{
 {}
 }}
 "#,
-        pkgname, pkgver, pkg_info.name, update_info.repo_name, depends, makedepends, source_url, package_func
+        pkgname,
+        pkgver,
+        pkg_info.name,
+        update_info.repo_name,
+        depends,
+        makedepends,
+        source_url,
+        package_func
     );
 
     Ok(content)

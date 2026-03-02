@@ -1,16 +1,11 @@
 /// Verbosity levels
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verbosity {
     Quiet,
+    #[default]
     Normal,
     Verbose,
     Debug,
-}
-
-impl Default for Verbosity {
-    fn default() -> Self {
-        Self::Normal
-    }
 }
 
 /// Helper to print based on verbosity
@@ -34,10 +29,10 @@ impl Console {
             println!("[VERBOSE] {}", msg);
         }
     }
-    
+
     pub fn debug(&self, msg: &str) {
         if self.verbosity >= Verbosity::Debug {
-             println!("[DEBUG] {}", msg);
+            println!("[DEBUG] {}", msg);
         }
     }
 }

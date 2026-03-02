@@ -3,23 +3,24 @@
 //! This module provides functionality for updating cross-distro packages
 //! with version comparison and dependency resolution.
 
+use crate::backends::cross::manager::{PackageInfo, RepoManager};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{History, VersionCompare};
-use crate::backends::cross::manager::{PackageInfo, RepoManager};
+use std::sync::Arc;
 
 /// Cross-distro package updater
 #[derive(Debug)]
 pub struct CrossUpdater {
-    config: Config,
+    config: Arc<Config>,
     repo_manager: RepoManager,
 }
 
 impl CrossUpdater {
     /// Create a new cross-distro updater
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Arc<Config>) -> Self {
         Self {
-            repo_manager: RepoManager::new(config.clone()),
+            repo_manager: RepoManager::new(Arc::clone(&config)),
             config,
         }
     }
@@ -28,7 +29,7 @@ impl CrossUpdater {
     pub async fn check_updates(&self, history: &History) -> Result<Vec<UpdateInfo>> {
         let installed_packages = history.list_cross_packages()?;
         let repos = self.config.list_repos()?;
-        let mut updates = Vec::new();
+        let mut updates = Vec::with_capacity(installed_packages.len());
 
         for pkg in &installed_packages {
             // Find the repository for this package
@@ -37,7 +38,8 @@ impl CrossUpdater {
                 match self.repo_manager.search_repo(repo, &pkg.name).await {
                     Ok(Some(latest)) => {
                         // Compare versions
-                        let comparison = crate::core::history::compare_versions(&pkg.version, &latest.version);
+                        let comparison =
+                            crate::core::history::compare_versions(&pkg.version, &latest.version);
 
                         if comparison == VersionCompare::Lesser {
                             updates.push(UpdateInfo {
@@ -82,7 +84,8 @@ impl CrossUpdater {
 
         match self.repo_manager.search_repo(repo, package_name).await {
             Ok(Some(latest)) => {
-                let comparison = crate::core::history::compare_versions(&installed.version, &latest.version);
+                let comparison =
+                    crate::core::history::compare_versions(&installed.version, &latest.version);
 
                 if comparison == VersionCompare::Lesser {
                     Ok(Some(UpdateInfo {
@@ -146,9 +149,7 @@ impl CrossUpdater {
                     success: true,
                     message: format!(
                         "Successfully updated '{}' from {} to {}",
-                        package_name,
-                        update_info.current_version,
-                        update_info.latest_version
+                        package_name, update_info.current_version, update_info.latest_version
                     ),
                 })
             }
@@ -185,7 +186,10 @@ impl CrossUpdater {
     /// Perform the actual update operation
     async fn perform_update(&self, update_info: &UpdateInfo) -> Result<()> {
         // Download the package
-        let download_path = self.config.cache_dir.join(&update_info.package_info.filename);
+        let download_path = self
+            .config
+            .cache_dir
+            .join(&update_info.package_info.filename);
         if !download_path.exists() {
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
@@ -213,10 +217,13 @@ impl CrossUpdater {
 
         // Install the package using pacman
         use std::process::Command;
+        let built_pkg_str = built_pkg
+            .to_str()
+            .ok_or_else(|| IiError::InvalidPath(built_pkg.clone()))?;
         let status = Command::new("sudo")
-            .args(["pacman", "-U", "--noconfirm", built_pkg.to_str().unwrap()])
+            .args(["pacman", "-U", "--noconfirm", built_pkg_str])
             .status()
-            .map_err(|e| IiError::IoError(e))?;
+            .map_err(IiError::IoError)?;
 
         if !status.success() {
             return Err(IiError::PackageOperationFailed(format!(
@@ -249,13 +256,16 @@ pub struct UpdateResult {
 }
 
 /// Synchronous wrapper for CrossUpdater::check_updates
-pub fn cross_updater_check_updates_sync(updater: &CrossUpdater, history: &History) -> Result<Vec<UpdateInfo>> {
+pub fn cross_updater_check_updates_sync(
+    updater: &CrossUpdater,
+    history: &History,
+) -> Result<Vec<UpdateInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            updater.check_updates(history).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { updater.check_updates(history).await })
 }
 
 /// Synchronous wrapper for CrossUpdater::check_update_for_package
@@ -266,9 +276,13 @@ pub fn cross_updater_check_update_for_package_sync(
 ) -> Result<Option<UpdateInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
-            updater.check_update_for_package(history, package_name).await
+            updater
+                .check_update_for_package(history, package_name)
+                .await
         })
 }
 
@@ -280,10 +294,10 @@ pub fn cross_updater_update_package_sync(
 ) -> Result<UpdateResult> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            updater.update_package(history, package_name).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { updater.update_package(history, package_name).await })
 }
 
 /// Synchronous wrapper for CrossUpdater::update_all
@@ -293,10 +307,10 @@ pub fn cross_updater_update_all_sync(
 ) -> Result<Vec<UpdateResult>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            updater.update_all(history).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { updater.update_all(history).await })
 }
 
 #[cfg(test)]
