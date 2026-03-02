@@ -1,8 +1,9 @@
+use rand::Rng;
 use std::fmt::Display;
 use std::io::Write;
+use std::str::FromStr;
 use std::time::{Duration, Instant};
 use termion::{color, cursor};
-use rand::Rng;
 
 /// Available loading animation types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,24 +23,18 @@ pub enum LoadingAnimation {
 impl LoadingAnimation {
     /// Get all available animation types
     pub fn all() -> &'static [&'static str] {
-        &["dots", "moon", "bar", "rainbow", "bouncing", "typing", "pacman", "snake", "moving_dots", "random"]
-    }
-
-    /// Parse from string
-    pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_lowercase().as_str() {
-            "dots" => Some(LoadingAnimation::Dots),
-            "moon" => Some(LoadingAnimation::Moon),
-            "bar" => Some(LoadingAnimation::Bar),
-            "rainbow" => Some(LoadingAnimation::Rainbow),
-            "bouncing" => Some(LoadingAnimation::Bouncing),
-            "typing" => Some(LoadingAnimation::Typing),
-            "pacman" => Some(LoadingAnimation::Pacman),
-            "snake" => Some(LoadingAnimation::Snake),
-            "moving_dots" => Some(LoadingAnimation::MovingDots),
-            "random" => Some(LoadingAnimation::Random),
-            _ => None,
-        }
+        &[
+            "dots",
+            "moon",
+            "bar",
+            "rainbow",
+            "bouncing",
+            "typing",
+            "pacman",
+            "snake",
+            "moving_dots",
+            "random",
+        ]
     }
 
     /// Get a random animation
@@ -82,6 +77,26 @@ impl Display for LoadingAnimation {
     }
 }
 
+impl FromStr for LoadingAnimation {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "dots" => Ok(LoadingAnimation::Dots),
+            "moon" => Ok(LoadingAnimation::Moon),
+            "bar" => Ok(LoadingAnimation::Bar),
+            "rainbow" => Ok(LoadingAnimation::Rainbow),
+            "bouncing" => Ok(LoadingAnimation::Bouncing),
+            "typing" => Ok(LoadingAnimation::Typing),
+            "pacman" => Ok(LoadingAnimation::Pacman),
+            "snake" => Ok(LoadingAnimation::Snake),
+            "moving_dots" => Ok(LoadingAnimation::MovingDots),
+            "random" => Ok(LoadingAnimation::Random),
+            _ => Err(()),
+        }
+    }
+}
+
 /// Loading animation executor (sync version)
 pub struct LoadingAnimator {
     animation: LoadingAnimation,
@@ -111,7 +126,13 @@ impl LoadingAnimator {
     }
 
     /// Show a loading animation for the specified duration with optional completion message
-    fn show_with_completion<W: Write>(&self, writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+    fn show_with_completion<W: Write>(
+        &self,
+        writer: &mut W,
+        message: &str,
+        duration: u64,
+        show_completion: bool,
+    ) {
         let animation = if self.animation == LoadingAnimation::Random {
             LoadingAnimation::random()
         } else {
@@ -121,13 +142,23 @@ impl LoadingAnimator {
         match animation {
             LoadingAnimation::Dots => loading_dots(writer, message, duration, show_completion),
             LoadingAnimation::Moon => loading_moon(writer, message, duration, show_completion),
-            LoadingAnimation::Bar => loading_progress_bar(writer, message, duration, show_completion),
-            LoadingAnimation::Rainbow => loading_rainbow_bar(writer, message, duration, show_completion),
-            LoadingAnimation::Bouncing => loading_bouncing_dots(writer, message, duration, show_completion),
-            LoadingAnimation::Typing => loading_typing_effect(writer, message, duration, show_completion),
+            LoadingAnimation::Bar => {
+                loading_progress_bar(writer, message, duration, show_completion)
+            }
+            LoadingAnimation::Rainbow => {
+                loading_rainbow_bar(writer, message, duration, show_completion)
+            }
+            LoadingAnimation::Bouncing => {
+                loading_bouncing_dots(writer, message, duration, show_completion)
+            }
+            LoadingAnimation::Typing => {
+                loading_typing_effect(writer, message, duration, show_completion)
+            }
             LoadingAnimation::Pacman => loading_pacman(writer, message, duration, show_completion),
             LoadingAnimation::Snake => loading_snake(writer, message, duration, show_completion),
-            LoadingAnimation::MovingDots => loading_moving_dots(writer, message, duration, show_completion),
+            LoadingAnimation::MovingDots => {
+                loading_moving_dots(writer, message, duration, show_completion)
+            }
             LoadingAnimation::Random => loading_dots(writer, message, duration, show_completion), // Fallback to dots
         }
     }
@@ -231,7 +262,12 @@ pub fn loading_moon<W: Write>(writer: &mut W, message: &str, duration: u64, show
 }
 
 /// Progress bar loading animation
-pub fn loading_progress_bar<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_progress_bar<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let total = 100;
     let sleep_duration = Duration::from_millis(duration * 10);
     for i in 0..=total {
@@ -241,14 +277,24 @@ pub fn loading_progress_bar<W: Write>(writer: &mut W, message: &str, duration: u
         std::thread::sleep(sleep_duration);
     }
     if show_completion {
-        writeln!(writer, "\rCompleted!{}", " ".repeat(message.len() + total + 10)).unwrap();
+        writeln!(
+            writer,
+            "\rCompleted!{}",
+            " ".repeat(message.len() + total + 10)
+        )
+        .unwrap();
     } else {
         writeln!(writer, "\r{}", " ".repeat(message.len() + total + 10)).unwrap();
     }
 }
 
 /// Rainbow progress bar loading animation
-pub fn loading_rainbow_bar<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_rainbow_bar<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let total: usize = 100;
     let sleep_duration = Duration::from_millis(duration * 10);
     for i in 0..=total {
@@ -283,17 +329,17 @@ pub fn loading_rainbow_bar<W: Write>(writer: &mut W, message: &str, duration: u6
         )
         .unwrap();
     } else {
-        writeln!(
-            writer,
-            "\r{}",
-            " ".repeat(message.len() + total + 10)
-        )
-        .unwrap();
+        writeln!(writer, "\r{}", " ".repeat(message.len() + total + 10)).unwrap();
     }
 }
 
 /// Bouncing dots loading animation
-pub fn loading_bouncing_dots<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_bouncing_dots<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let ticks = ["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"];
     let start = Instant::now();
     let mut i = 0;
@@ -311,7 +357,12 @@ pub fn loading_bouncing_dots<W: Write>(writer: &mut W, message: &str, duration: 
 }
 
 /// Typing effect loading animation
-pub fn loading_typing_effect<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_typing_effect<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let mut typed = String::new();
     for c in message.chars() {
         typed.push(c);
@@ -328,7 +379,12 @@ pub fn loading_typing_effect<W: Write>(writer: &mut W, message: &str, duration: 
 }
 
 /// Pacman loading animation
-pub fn loading_pacman<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_pacman<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let field_width = 30;
     let pacman_length = 5;
     let start = Instant::now();
@@ -336,13 +392,11 @@ pub fn loading_pacman<W: Write>(writer: &mut W, message: &str, duration: u64, sh
         let pos = (start.elapsed().as_millis() / 150 % field_width as u128) as usize;
         let mut field = vec!['.'; field_width];
         let start_idx = pos.saturating_sub(pacman_length - 1);
-        for i in start_idx..=pos {
-            if i < field_width {
-                if i == pos {
-                    field[i] = if pos % 2 == 0 { 'C' } else { 'c' };
-                } else {
-                    field[i] = ' ';
-                }
+        for (i, cell) in field.iter_mut().enumerate().take(pos + 1).skip(start_idx) {
+            if i == pos {
+                *cell = if pos.is_multiple_of(2) { 'C' } else { 'c' };
+            } else {
+                *cell = ' ';
             }
         }
         write!(writer, "\r{} {}", message, field.iter().collect::<String>()).unwrap();
@@ -357,18 +411,25 @@ pub fn loading_pacman<W: Write>(writer: &mut W, message: &str, duration: u64, sh
 }
 
 /// Snake loading animation
-pub fn loading_snake<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_snake<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let field_width = 30;
     let snake_length = 5;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(duration) {
         let pos = (start.elapsed().as_millis() / 150 % field_width as u128) as usize;
         let mut field = vec![' '; field_width];
-        let start_idx = if pos >= snake_length - 1 { pos.saturating_sub(snake_length - 1) } else { 0 };
-        for i in start_idx..=pos {
-            if i < field_width {
-                field[i] = if i == pos { '■' } else { '□' };
-            }
+        let start_idx = if pos >= snake_length - 1 {
+            pos.saturating_sub(snake_length - 1)
+        } else {
+            0
+        };
+        for (i, cell) in field.iter_mut().enumerate().take(pos + 1).skip(start_idx) {
+            *cell = if i == pos { '■' } else { '□' };
         }
         write!(writer, "\r{} {}", message, field.iter().collect::<String>()).unwrap();
         writer.flush().unwrap();
@@ -382,7 +443,12 @@ pub fn loading_snake<W: Write>(writer: &mut W, message: &str, duration: u64, sho
 }
 
 /// Moving dots loading animation
-pub fn loading_moving_dots<W: Write>(writer: &mut W, message: &str, duration: u64, show_completion: bool) {
+pub fn loading_moving_dots<W: Write>(
+    writer: &mut W,
+    message: &str,
+    duration: u64,
+    show_completion: bool,
+) {
     let field_width = 50;
     let start = Instant::now();
     while start.elapsed() < Duration::from_secs(duration) {
@@ -390,7 +456,9 @@ pub fn loading_moving_dots<W: Write>(writer: &mut W, message: &str, duration: u6
         let pos = (progress * field_width as f64).min(field_width as f64 - 1.0) as usize;
         let mut field = vec![' '; field_width];
         field[pos] = '.';
-        if pos + 1 < field_width { field[pos + 1] = '.'; }
+        if pos + 1 < field_width {
+            field[pos + 1] = '.';
+        }
         write!(writer, "\r{} {}", message, field.iter().collect::<String>()).unwrap();
         writer.flush().unwrap();
         std::thread::sleep(Duration::from_millis(100));
@@ -494,13 +562,11 @@ pub async fn async_loading_pacman(message: &str, duration: u64) {
         let pos = (start.elapsed().as_millis() / 150 % field_width as u128) as usize;
         let mut field = vec!['.'; field_width];
         let start_idx = pos.saturating_sub(pacman_length - 1);
-        for i in start_idx..=pos {
-            if i < field_width {
-                if i == pos {
-                    field[i] = if pos % 2 == 0 { 'C' } else { 'c' };
-                } else {
-                    field[i] = ' ';
-                }
+        for (i, cell) in field.iter_mut().enumerate().take(pos + 1).skip(start_idx) {
+            if i == pos {
+                *cell = if pos.is_multiple_of(2) { 'C' } else { 'c' };
+            } else {
+                *cell = ' ';
             }
         }
         print!("\r{} {}", message, field.iter().collect::<String>());
@@ -519,10 +585,8 @@ pub async fn async_loading_snake(message: &str, duration: u64) {
         let pos = (start.elapsed().as_millis() / 150 % field_width as u128) as usize;
         let mut field = vec![' '; field_width];
         let start_idx = pos.saturating_sub(snake_length - 1);
-        for i in start_idx..=pos {
-            if i < field_width {
-                field[i] = if i == pos { '■' } else { '□' };
-            }
+        for (i, cell) in field.iter_mut().enumerate().take(pos + 1).skip(start_idx) {
+            *cell = if i == pos { '■' } else { '□' };
         }
         print!("\r{} {}", message, field.iter().collect::<String>());
         std::io::stdout().flush().unwrap();
@@ -540,7 +604,9 @@ pub async fn async_loading_moving_dots(message: &str, duration: u64) {
         let pos = (progress * field_width as f64).min(field_width as f64 - 1.0) as usize;
         let mut field = vec![' '; field_width];
         field[pos] = '.';
-        if pos + 1 < field_width { field[pos + 1] = '.'; }
+        if pos + 1 < field_width {
+            field[pos + 1] = '.';
+        }
         print!("\r{} {}", message, field.iter().collect::<String>());
         std::io::stdout().flush().unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -556,16 +622,22 @@ mod tests {
     #[test]
     fn test_loading_dots() {
         let mut output = Cursor::new(Vec::new());
-        loading_dots(&mut output, "Test", 0);
+        loading_dots(&mut output, "Test", 0, true);
         let result = String::from_utf8(output.into_inner()).unwrap();
         assert!(result.contains(" Done!"));
     }
 
     #[test]
     fn test_animation_from_str() {
-        assert_eq!(LoadingAnimation::from_str("dots"), Some(LoadingAnimation::Dots));
-        assert_eq!(LoadingAnimation::from_str("moon"), Some(LoadingAnimation::Moon));
-        assert_eq!(LoadingAnimation::from_str("invalid"), None);
+        assert_eq!(
+            "dots".parse::<LoadingAnimation>().ok(),
+            Some(LoadingAnimation::Dots)
+        );
+        assert_eq!(
+            "moon".parse::<LoadingAnimation>().ok(),
+            Some(LoadingAnimation::Moon)
+        );
+        assert_eq!("invalid".parse::<LoadingAnimation>().ok(), None);
     }
 
     #[test]

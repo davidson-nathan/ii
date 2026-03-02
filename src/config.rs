@@ -6,7 +6,9 @@ use toml::Value;
 use url::Url;
 
 use crate::core::errors::{IiError, Result};
+use crate::core::IoResultExt;
 use crate::infra::loading_animations::LoadingAnimation;
+use crate::infra::progress::{SpinnerOptions, SpinnerTheme};
 
 /// Configuration mode: system-wide or user-local
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,19 +23,30 @@ pub enum ConfigMode {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub root_dir: PathBuf,
+    /// Directory for repository configurations (repos.d)
     pub repos_dir: PathBuf,
+    /// Directory for app configurations (apps.d)
+    pub apps_dir: PathBuf,
+    /// Directory for system package configurations (system.d)
+    pub system_dir: PathBuf,
+    /// Directory for user package configurations (user.d)
+    pub user_dir: PathBuf,
     pub cache_dir: PathBuf,
-    pub keys_dir: PathBuf,
+    pub keyrings_dir: PathBuf,
     pub db_path: PathBuf,
     pub log_path: PathBuf,
     pub build_root: PathBuf,
     pub journal_dir: PathBuf,
     pub loading_animation: LoadingAnimation,
+    pub spinner_theme: SpinnerTheme,
+    pub spinner_min_message_interval_ms: u64,
     pub dry_run: bool,
     pub mode: ConfigMode,
     pub rate_limiter: std::sync::Arc<crate::infra::rate_limit::RateLimiter>,
     /// User to drop privileges to for worker tasks (defaults to "nobody")
     pub worker_user: String,
+    /// Maximum number of cached versions to keep for each package (default: 3)
+    pub max_cache_versions: usize,
 }
 
 impl Config {
@@ -49,12 +62,12 @@ impl Config {
 
     /// Create a new Config instance with the specified mode
     pub fn with_mode(mode: ConfigMode) -> Result<Self> {
-        let (root_dir, cache_dir, data_dir, log_dir) = match mode {
+        let (root_dir, cache_dir, data_dir, system_config_dir) = match mode {
             ConfigMode::System => (
                 PathBuf::from("/etc/ii"),
                 PathBuf::from("/var/cache/ii"),
                 PathBuf::from("/var/lib/ii"),
-                PathBuf::from("/var/log/ii"),
+                PathBuf::from("/etc/ii"), // System configs are in /etc/ii/
             ),
             ConfigMode::User => (
                 dirs::config_dir()
@@ -66,26 +79,38 @@ impl Config {
                 dirs::data_dir()
                     .unwrap_or_else(|| PathBuf::from("~/.local/share"))
                     .join("ii"),
-                dirs::config_dir()
-                    .unwrap_or_else(|| PathBuf::from("~/.config"))
-                    .join("ii"),
+                PathBuf::from("/etc/ii"), // System configs only available in system mode
             ),
+        };
+
+        // For system mode, log_path is in /etc/ii/; for user mode, in log_dir
+        let log_path = match mode {
+            ConfigMode::System => root_dir.join("ii.log"),
+            ConfigMode::User => dirs::config_dir()
+                .unwrap_or_else(|| PathBuf::from("~/.config"))
+                .join("ii/ii.log"),
         };
 
         Ok(Self {
             root_dir: root_dir.clone(),
-            repos_dir: root_dir.join("repos"),
+            repos_dir: root_dir.join("repos.d"),
+            apps_dir: root_dir.join("apps.d"),
+            system_dir: system_config_dir.join("system.d"),
+            user_dir: root_dir.join("user.d"),
             cache_dir: cache_dir.clone(),
-            keys_dir: root_dir.join("keys"),
+            keyrings_dir: root_dir.join("keyrings"),
             db_path: data_dir.join("ii.db"),
-            log_path: log_dir.join("ii.log"),
+            log_path,
             build_root: root_dir.join("build"),
             journal_dir: data_dir.join("journal"),
-            loading_animation: LoadingAnimation::Bar,
+            loading_animation: LoadingAnimation::Moon,
+            spinner_theme: SpinnerTheme::Ocean,
+            spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode,
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
+            max_cache_versions: 3,
         })
     }
 
@@ -101,37 +126,83 @@ impl Config {
     /// Ensure user directories exist with normal permissions (0o755)
     /// This creates directories without sudo, suitable for user-local operations
     fn ensure_user_directories(&self) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+
+        // Only create user-local directories, skip system directories like /etc/ii/
         let dirs = [
             &self.root_dir,
             &self.repos_dir,
+            &self.apps_dir,
+            &self.user_dir,
             &self.cache_dir,
-            &self.keys_dir,
+            &self.keyrings_dir,
             &self.build_root,
             &self.journal_dir,
         ];
 
-        // Always call create_dir_all - it's idempotent and safe
+        // Get current user's UID
+        let current_uid = unsafe { libc::getuid() };
+
+        // Only create directories and set permissions on ones we own
         for dir in dirs {
-            fs::create_dir_all(dir).map_err(|e| IiError::IoError(e))?;
-            // Set permissions unconditionally (idempotent)
-            let mut perms = fs::metadata(dir)
-                .map_err(|e| IiError::IoError(e))?
-                .permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(dir, perms).map_err(|e| IiError::IoError(e))?;
+            // Skip if directory is a system path (like /etc/ii/)
+            if dir.to_string_lossy().starts_with("/etc/") {
+                tracing::debug!("Skipping system directory in user mode: {}", dir.display());
+                continue;
+            }
+
+            fs::create_dir_all(dir).map_err(IiError::IoError)?;
+
+            // Only set permissions on directories we own
+            // Skip if directory is owned by another user (e.g., root)
+            if let Ok(metadata) = fs::metadata(dir) {
+                let dir_uid = metadata.uid();
+                if dir_uid == current_uid {
+                    let mut perms = metadata.permissions();
+                    perms.set_mode(0o755);
+                    if let Err(e) = fs::set_permissions(dir, perms) {
+                        tracing::warn!("Failed to set permissions on {}: {}", dir.display(), e);
+                        // Continue anyway - permissions issue is non-fatal
+                    }
+                } else {
+                    tracing::debug!(
+                        "Skipping permission change on {} (owned by uid {}, current uid: {})",
+                        dir.display(),
+                        dir_uid,
+                        current_uid
+                    );
+                }
+            }
         }
 
         // Ensure parent directory for db_path exists with normal permissions
         if let Some(parent) = self.db_path.parent() {
-            let existed = parent.exists();
-            fs::create_dir_all(parent).map_err(|e| IiError::IoError(e))?;
-            // Set normal permissions (0o755 - readable/executable by all, writable by owner)
-            if !existed {
-                let mut perms = fs::metadata(parent)
-                    .map_err(|e| IiError::IoError(e))?
-                    .permissions();
-                perms.set_mode(0o755);
-                fs::set_permissions(parent, perms).map_err(|e| IiError::IoError(e))?;
+            // Skip if db_path is in a system location
+            if parent.to_string_lossy().starts_with("/etc/") {
+                tracing::debug!(
+                    "Skipping system db_path parent in user mode: {}",
+                    parent.display()
+                );
+            } else {
+                let existed = parent.exists();
+                fs::create_dir_all(parent).map_err(IiError::IoError)?;
+                // Only set normal permissions (0o755) on directories we own
+                if !existed {
+                    if let Ok(metadata) = fs::metadata(parent) {
+                        let parent_uid = metadata.uid();
+                        if parent_uid == current_uid {
+                            let mut perms = metadata.permissions();
+                            perms.set_mode(0o755);
+                            if let Err(e) = fs::set_permissions(parent, perms) {
+                                tracing::warn!(
+                                    "Failed to set permissions on {}: {}",
+                                    parent.display(),
+                                    e
+                                );
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -146,8 +217,11 @@ impl Config {
         let dirs = [
             &self.root_dir,
             &self.repos_dir,
+            &self.apps_dir,
+            &self.system_dir,
+            &self.user_dir,
             &self.cache_dir,
-            &self.keys_dir,
+            &self.keyrings_dir,
             &self.build_root,
             &self.journal_dir,
         ];
@@ -155,27 +229,25 @@ impl Config {
         for dir in dirs {
             // Check if directory exists before creating
             let existed = dir.exists();
-            fs::create_dir_all(dir).map_err(|e| IiError::IoError(e))?;
+            fs::create_dir_all(dir).map_err(IiError::IoError)?;
             // Only set normal permissions (0o755) on newly created directories
             if !existed {
-                let mut perms = fs::metadata(dir)
-                    .map_err(|e| IiError::IoError(e))?
-                    .permissions();
+                let mut perms = fs::metadata(dir).map_err(IiError::IoError)?.permissions();
                 perms.set_mode(0o755);
-                fs::set_permissions(dir, perms).map_err(|e| IiError::IoError(e))?;
+                fs::set_permissions(dir, perms).map_err(IiError::IoError)?;
             }
         }
 
         // Ensure parent directory for db_path exists
         if let Some(parent) = self.db_path.parent() {
             let existed = parent.exists();
-            fs::create_dir_all(parent).map_err(|e| IiError::IoError(e))?;
+            fs::create_dir_all(parent).map_err(IiError::IoError)?;
             if !existed {
                 let mut perms = fs::metadata(parent)
-                    .map_err(|e| IiError::IoError(e))?
+                    .map_err(IiError::IoError)?
                     .permissions();
                 perms.set_mode(0o755);
-                fs::set_permissions(parent, perms).map_err(|e| IiError::IoError(e))?;
+                fs::set_permissions(parent, perms).map_err(IiError::IoError)?;
             }
         }
 
@@ -184,19 +256,18 @@ impl Config {
 
     /// Load a repository configuration by name
     pub fn load_repo(&self, name: &str) -> Result<RepoConfig> {
-        let repo_file = self.repos_dir.join(format!("{}.toml", name));
+        let repo_file = self.repos_dir.join(format!("{}.conf", name));
         tracing::info!("load_repo: loading '{}' from {:?}", name, repo_file);
-        
+
         if !repo_file.exists() {
             tracing::warn!("load_repo: file does not exist");
             return Err(IiError::RepoNotFound(name.to_string()));
         }
 
-        let content =
-            fs::read_to_string(&repo_file).map_err(|e| {
-                tracing::error!("load_repo: failed to read file: {}", e);
-                IiError::ConfigParseError(e.to_string())
-            })?;
+        let content = fs::read_to_string(&repo_file).map_err(|e| {
+            tracing::error!("load_repo: failed to read file: {}", e);
+            IiError::ConfigParseError(e.to_string())
+        })?;
 
         tracing::info!("load_repo: file content length: {} bytes", content.len());
         if content.trim().is_empty() {
@@ -204,21 +275,20 @@ impl Config {
             return Err(IiError::ConfigParseError("File is empty".to_string()));
         }
 
-        let value: Value = content
-            .parse::<Value>()
-            .map_err(|e| {
-                tracing::error!("load_repo: failed to parse TOML: {}", e);
-                IiError::ConfigParseError(e.to_string())
-            })?;
-        
-        tracing::info!("load_repo: successfully parsed TOML");
+        let table: toml::Table = toml::from_str(&content).map_err(|e| {
+            tracing::error!("load_repo: failed to parse config: {}", e);
+            IiError::ConfigParseError(e.to_string())
+        })?;
+        let value = Value::Table(table);
+
+        tracing::info!("load_repo: successfully parsed config");
         RepoConfig::from_toml(name, &value)
     }
 
     /// List all configured repositories
     pub fn list_repos(&self) -> Result<Vec<RepoConfig>> {
         tracing::info!("list_repos: checking repos_dir at {:?}", self.repos_dir);
-        
+
         if !self.repos_dir.exists() {
             tracing::warn!("list_repos: repos_dir does not exist");
             return Ok(vec![]);
@@ -226,13 +296,13 @@ impl Config {
 
         let mut repos = Vec::new();
 
-        for entry in fs::read_dir(&self.repos_dir).map_err(|e| IiError::IoError(e))? {
-            let entry = entry.map_err(|e| IiError::IoError(e))?;
+        for entry in fs::read_dir(&self.repos_dir).map_err(IiError::IoError)? {
+            let entry = entry.map_err(IiError::IoError)?;
             let path = entry.path();
 
             tracing::info!("list_repos: found file {:?}", path);
 
-            if path.extension().map(|ext| ext.to_str()) == Some(Some("toml")) {
+            if path.extension().map(|ext| ext.to_str()) == Some(Some("conf")) {
                 if let Some(name) = path.file_stem().and_then(|n| n.to_str()) {
                     tracing::info!("list_repos: attempting to load repo '{}'", name);
                     match self.load_repo(name) {
@@ -253,31 +323,31 @@ impl Config {
         Ok(repos)
     }
 
-    /// Save a repository configuration
+    /// Save a repository configuration (uses .conf extension)
     pub fn save_repo(&self, repo: &RepoConfig) -> Result<()> {
-        let repo_file = self.repos_dir.join(format!("{}.toml", repo.name));
+        let repo_file = self.repos_dir.join(format!("{}.conf", repo.name));
 
         let value = repo.to_toml();
         let content =
             toml::to_string(&value).map_err(|e| IiError::ConfigSaveError(e.to_string()))?;
 
-        fs::write(&repo_file, content).map_err(|e| IiError::IoError(e))
+        fs::write(&repo_file, content).map_err(IiError::IoError)
     }
 
     /// Remove a repository configuration
     pub fn remove_repo(&self, name: &str) -> Result<()> {
-        let repo_file = self.repos_dir.join(format!("{}.toml", name));
+        let repo_file = self.repos_dir.join(format!("{}.conf", name));
 
         if !repo_file.exists() {
             return Err(IiError::RepoNotFound(name.to_string()));
         }
 
-        fs::remove_file(&repo_file).map_err(|e| IiError::IoError(e))
+        fs::remove_file(&repo_file).map_err(IiError::IoError)
     }
 
     /// Check if a repository configuration already exists
     pub fn repo_exists(&self, name: &str) -> bool {
-        let repo_file = self.repos_dir.join(format!("{}.toml", name));
+        let repo_file = self.repos_dir.join(format!("{}.conf", name));
         tracing::info!("repo_exists: checking for '{}' at {:?}", name, repo_file);
         let exists = repo_file.exists();
         tracing::info!("repo_exists: '{}' exists: {}", name, exists);
@@ -292,6 +362,115 @@ impl Config {
     /// Get the current loading animation type
     pub fn loading_animation(&self) -> LoadingAnimation {
         self.loading_animation
+    }
+
+    /// Set the spinner theme.
+    pub fn set_spinner_theme(&mut self, theme: SpinnerTheme) {
+        self.spinner_theme = theme;
+    }
+
+    /// Get the spinner theme.
+    pub fn spinner_theme(&self) -> SpinnerTheme {
+        self.spinner_theme
+    }
+
+    /// Set minimum interval between spinner message updates in milliseconds.
+    pub fn set_spinner_min_message_interval_ms(&mut self, ms: u64) {
+        // Keep this within practical bounds to avoid freezing updates or terminal spam.
+        self.spinner_min_message_interval_ms = ms.clamp(50, 10_000);
+    }
+
+    /// Get minimum spinner message update interval in milliseconds.
+    pub fn spinner_min_message_interval_ms(&self) -> u64 {
+        self.spinner_min_message_interval_ms
+    }
+
+    /// Build centralized spinner options from current config values.
+    pub fn spinner_options(&self) -> SpinnerOptions {
+        let mut options = SpinnerOptions::for_loading_animation(self.loading_animation());
+        options.theme = self.spinner_theme();
+        options.min_message_interval =
+            std::time::Duration::from_millis(self.spinner_min_message_interval_ms());
+        options
+    }
+
+    /// Load `ii.conf` if present and apply supported runtime settings.
+    pub fn load_main_config(&mut self) -> Result<()> {
+        let config_file = self.root_dir.join("ii.conf");
+        if !config_file.exists() {
+            return Ok(());
+        }
+
+        let content = fs::read_to_string(&config_file).to_io_result()?;
+        let value: Value = toml::from_str(&content)
+            .map_err(|e| IiError::ConfigParseError(format!("Invalid ii.conf: {}", e)))?;
+        let table = value
+            .as_table()
+            .ok_or_else(|| IiError::ConfigParseError("Invalid ii.conf root table".to_string()))?;
+
+        if let Some(animation) = table.get("loading_animation").and_then(|v| v.as_str()) {
+            if let Ok(parsed) = animation.parse::<LoadingAnimation>() {
+                self.set_loading_animation(parsed);
+            }
+        }
+
+        if let Some(dry_run) = table.get("dry_run").and_then(|v| v.as_bool()) {
+            self.set_dry_run(dry_run);
+        }
+
+        if let Some(worker_user) = table.get("worker_user").and_then(|v| v.as_str()) {
+            self.worker_user = worker_user.to_string();
+        }
+
+        if let Some(spinner) = table.get("spinner").and_then(|v| v.as_table()) {
+            if let Some(theme) = spinner.get("theme").and_then(|v| v.as_str()) {
+                if let Ok(parsed_theme) = theme.parse::<SpinnerTheme>() {
+                    self.set_spinner_theme(parsed_theme);
+                }
+            }
+            if let Some(ms) = spinner
+                .get("min_message_interval_ms")
+                .and_then(|v| v.as_integer())
+            {
+                if ms >= 0 {
+                    self.set_spinner_min_message_interval_ms(ms as u64);
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Persist runtime settings to `ii.conf`.
+    pub fn save_main_config(&self) -> Result<()> {
+        let config_file = self.root_dir.join("ii.conf");
+
+        let mut spinner = toml::map::Map::new();
+        spinner.insert(
+            "theme".to_string(),
+            Value::String(self.spinner_theme().as_str().to_string()),
+        );
+        spinner.insert(
+            "min_message_interval_ms".to_string(),
+            Value::Integer(self.spinner_min_message_interval_ms() as i64),
+        );
+
+        let mut table = toml::map::Map::new();
+        table.insert(
+            "loading_animation".to_string(),
+            Value::String(self.loading_animation().as_str().to_string()),
+        );
+        table.insert("dry_run".to_string(), Value::Boolean(self.dry_run()));
+        table.insert(
+            "worker_user".to_string(),
+            Value::String(self.worker_user.clone()),
+        );
+        table.insert("spinner".to_string(), Value::Table(spinner));
+
+        let content = toml::to_string_pretty(&Value::Table(table))
+            .map_err(|e| IiError::ConfigSaveError(e.to_string()))?;
+
+        fs::write(config_file, content).map_err(IiError::IoError)
     }
 
     /// Set dry run mode
@@ -341,18 +520,24 @@ impl Default for Config {
     fn default() -> Self {
         Self::new().unwrap_or_else(|_| Self {
             root_dir: PathBuf::from("~/.config/ii"),
-            repos_dir: PathBuf::from("~/.config/ii/repos"),
+            repos_dir: PathBuf::from("~/.config/ii/repos.d"),
+            apps_dir: PathBuf::from("~/.config/ii/apps.d"),
+            system_dir: PathBuf::from("/etc/ii/system.d"), // System configs only in system mode
+            user_dir: PathBuf::from("~/.config/ii/user.d"),
             cache_dir: PathBuf::from("~/.cache/ii"),
-            keys_dir: PathBuf::from("~/.config/ii/keys"),
+            keyrings_dir: PathBuf::from("~/.config/ii/keyrings"),
             db_path: PathBuf::from("~/.local/share/ii/ii.db"),
             log_path: PathBuf::from("~/.config/ii/ii.log"),
             build_root: PathBuf::from("~/.config/ii/build"),
             journal_dir: PathBuf::from("~/.local/share/ii/journal"),
-            loading_animation: LoadingAnimation::Bar,
+            loading_animation: LoadingAnimation::Moon,
+            spinner_theme: SpinnerTheme::Ocean,
+            spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
+            max_cache_versions: 3,
         })
     }
 }
@@ -452,16 +637,23 @@ impl RepoConfig {
     /// Convert to TOML value
     pub fn to_toml(&self) -> Value {
         let mut map = toml::map::Map::new();
-        map.insert("name".to_string(), Value::String(self.name.clone()));
+        map.insert("name".to_string(), Value::String(self.name.to_string()));
 
         match &self.repo_type {
-            RepoType::Deb { dist, component, key_url } => {
+            RepoType::Deb {
+                dist,
+                component,
+                key_url,
+            } => {
                 let mut deb_map = toml::map::Map::new();
                 deb_map.insert("type".to_string(), Value::String("deb".to_string()));
-                deb_map.insert("dist".to_string(), Value::String(dist.clone()));
-                deb_map.insert("component".to_string(), Value::String(component.clone()));
+                deb_map.insert("dist".to_string(), Value::String(dist.to_string()));
+                deb_map.insert(
+                    "component".to_string(),
+                    Value::String(component.to_string()),
+                );
                 if let Some(key) = key_url {
-                    deb_map.insert("key_url".to_string(), Value::String(key.clone()));
+                    deb_map.insert("key_url".to_string(), Value::String(key.to_string()));
                 }
                 map.insert("deb".to_string(), Value::Table(deb_map));
             }
@@ -469,7 +661,7 @@ impl RepoConfig {
                 let mut rpm_map = toml::map::Map::new();
                 rpm_map.insert("type".to_string(), Value::String("rpm".to_string()));
                 if let Some(key) = key_url {
-                    rpm_map.insert("key_url".to_string(), Value::String(key.clone()));
+                    rpm_map.insert("key_url".to_string(), Value::String(key.to_string()));
                 }
                 map.insert("rpm".to_string(), Value::Table(rpm_map));
             }
@@ -481,17 +673,17 @@ impl RepoConfig {
                 tb_map.insert("type".to_string(), Value::String("tarball".to_string()));
                 tb_map.insert(
                     "archive_type".to_string(),
-                    Value::String(archive_type.clone()),
+                    Value::String(archive_type.to_string()),
                 );
                 tb_map.insert(
                     "install_path".to_string(),
-                    Value::String(install_path.clone()),
+                    Value::String(install_path.to_string()),
                 );
                 map.insert("tarball".to_string(), Value::Table(tb_map));
             }
         }
 
-        map.insert("url".to_string(), Value::String(self.url.clone()));
+        map.insert("url".to_string(), Value::String(self.url.to_string()));
         map.insert("enabled".to_string(), Value::Boolean(self.enabled));
 
         Value::Table(map)
@@ -542,7 +734,11 @@ impl RepoConfig {
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
 
-            RepoType::Deb { dist, component, key_url }
+            RepoType::Deb {
+                dist,
+                component,
+                key_url,
+            }
         } else if let Some(rpm) = table.get("rpm") {
             let rpm_table = rpm.as_table().ok_or_else(|| {
                 IiError::ConfigParseError("Invalid rpm configuration".to_string())
@@ -587,5 +783,301 @@ impl RepoConfig {
             url,
             enabled,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, ConfigMode, RepoConfig, RepoType};
+    use crate::infra::loading_animations::LoadingAnimation;
+    use crate::infra::progress::{SpinnerTheme, SpinnerType};
+    use std::path::Path;
+
+    fn make_test_config(base: &std::path::Path) -> Config {
+        let root = base.join("config/ii");
+        let cache = base.join("cache/ii");
+        let data = base.join("data/ii");
+
+        Config {
+            root_dir: root.clone(),
+            repos_dir: root.join("repos.d"),
+            apps_dir: root.join("apps.d"),
+            system_dir: base.join("system.d"),
+            user_dir: root.join("user.d"),
+            cache_dir: cache,
+            keyrings_dir: root.join("keyrings"),
+            db_path: data.join("ii.db"),
+            log_path: root.join("ii.log"),
+            build_root: root.join("build"),
+            journal_dir: data.join("journal"),
+            loading_animation: LoadingAnimation::Moon,
+            spinner_theme: SpinnerTheme::Ocean,
+            spinner_min_message_interval_ms: 500,
+            dry_run: false,
+            mode: ConfigMode::User,
+            rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
+            worker_user: "nobody".to_string(),
+            max_cache_versions: 3,
+        }
+    }
+
+    #[test]
+    fn repo_config_round_trip_preserves_deb_key_settings() {
+        let repo = RepoConfig::new(
+            "deb-keyed".to_string(),
+            RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: Some("https://example.com/keys/deb.asc".to_string()),
+            },
+            "https://example.com/debian".to_string(),
+        )
+        .unwrap();
+
+        let parsed = RepoConfig::from_toml("deb-keyed", &repo.to_toml()).unwrap();
+
+        assert_eq!(parsed.name, "deb-keyed");
+        assert_eq!(parsed.url, "https://example.com/debian");
+        assert_eq!(parsed.enabled, repo.enabled);
+        assert_eq!(
+            parsed.repo_type,
+            RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: Some("https://example.com/keys/deb.asc".to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn repo_config_round_trip_preserves_rpm_key_settings() {
+        let repo = RepoConfig::new(
+            "rpm-keyed".to_string(),
+            RepoType::Rpm {
+                key_url: Some("https://example.com/keys/rpm.asc".to_string()),
+            },
+            "https://example.com/rpm".to_string(),
+        )
+        .unwrap();
+
+        let parsed = RepoConfig::from_toml("rpm-keyed", &repo.to_toml()).unwrap();
+
+        assert_eq!(
+            parsed.repo_type,
+            RepoType::Rpm {
+                key_url: Some("https://example.com/keys/rpm.asc".to_string()),
+            }
+        );
+    }
+
+    #[test]
+    fn repo_config_round_trip_preserves_tarball_install_shape() {
+        let repo = RepoConfig::new(
+            "tar-tools".to_string(),
+            RepoType::Tarball {
+                archive_type: "tar.xz".to_string(),
+                install_path: "/opt/ii/apps".to_string(),
+            },
+            "https://example.com/tarballs".to_string(),
+        )
+        .unwrap();
+
+        let parsed = RepoConfig::from_toml("tar-tools", &repo.to_toml()).unwrap();
+
+        assert_eq!(
+            parsed.repo_type,
+            RepoType::Tarball {
+                archive_type: "tar.xz".to_string(),
+                install_path: "/opt/ii/apps".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn repo_config_rejects_insecure_repo_urls_for_all_cross_repo_types() {
+        let deb_err = RepoConfig::new(
+            "deb-insecure".to_string(),
+            RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            "http://example.com/debian".to_string(),
+        )
+        .unwrap_err();
+        assert!(deb_err.to_string().contains("HTTPS"));
+
+        let rpm_err = RepoConfig::new(
+            "rpm-insecure".to_string(),
+            RepoType::Rpm { key_url: None },
+            "http://example.com/rpm".to_string(),
+        )
+        .unwrap_err();
+        assert!(rpm_err.to_string().contains("HTTPS"));
+
+        let tar_err = RepoConfig::new(
+            "tar-insecure".to_string(),
+            RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/opt".to_string(),
+            },
+            "http://example.com/tarballs".to_string(),
+        )
+        .unwrap_err();
+        assert!(tar_err.to_string().contains("HTTPS"));
+    }
+
+    #[test]
+    fn repo_config_from_toml_rejects_invalid_names() {
+        let value = toml::from_str::<toml::Value>(
+            r#"
+url = "https://example.com/rpm"
+[rpm]
+type = "rpm"
+"#,
+        )
+        .unwrap();
+
+        let err = RepoConfig::from_toml("bad/name", &value).unwrap_err();
+        assert!(err.to_string().contains("invalid characters"));
+    }
+
+    #[test]
+    fn repo_config_from_toml_requires_url() {
+        let value = toml::from_str::<toml::Value>(
+            r#"
+[rpm]
+type = "rpm"
+"#,
+        )
+        .unwrap();
+
+        let err = RepoConfig::from_toml("rpm-missing-url", &value).unwrap_err();
+        assert!(err.to_string().contains("Missing URL"));
+    }
+
+    #[test]
+    fn repo_config_from_toml_defaults_tarball_shape_when_optional_fields_are_missing() {
+        let value = toml::from_str::<toml::Value>(
+            r#"
+url = "https://example.com/tarballs"
+[tarball]
+type = "tarball"
+"#,
+        )
+        .unwrap();
+
+        let parsed = RepoConfig::from_toml("tar-defaults", &value).unwrap();
+
+        assert_eq!(
+            parsed.repo_type,
+            RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/usr/local".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn config_modes_use_expected_root_paths() {
+        let user = Config::with_mode(ConfigMode::User).unwrap();
+        assert_eq!(user.mode, ConfigMode::User);
+        assert!(user.root_dir.ends_with("ii"));
+        assert!(user.repos_dir.ends_with("repos.d"));
+        assert!(user.keyrings_dir.ends_with("keyrings"));
+        assert!(user.db_path.ends_with("ii.db"));
+
+        let system = Config::with_mode(ConfigMode::System).unwrap();
+        assert_eq!(system.mode, ConfigMode::System);
+        assert_eq!(system.root_dir, Path::new("/etc/ii"));
+        assert_eq!(system.cache_dir, Path::new("/var/cache/ii"));
+        assert_eq!(system.keyrings_dir, Path::new("/etc/ii/keyrings"));
+    }
+
+    #[test]
+    fn ensure_directories_creates_user_mode_structure() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = make_test_config(temp.path());
+
+        config.ensure_directories().unwrap();
+
+        assert!(config.root_dir.exists());
+        assert!(config.repos_dir.exists());
+        assert!(config.apps_dir.exists());
+        assert!(config.user_dir.exists());
+        assert!(config.keyrings_dir.exists());
+        assert!(config.build_root.exists());
+        assert!(config.journal_dir.exists());
+        assert!(config.db_path.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn spinner_options_reflect_runtime_config_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.set_loading_animation(LoadingAnimation::Typing);
+        config.set_spinner_theme(SpinnerTheme::Ember);
+        config.set_spinner_min_message_interval_ms(275);
+
+        let options = config.spinner_options();
+
+        assert!(matches!(options.spinner_type, SpinnerType::Typing));
+        assert!(matches!(options.theme, SpinnerTheme::Ember));
+        assert_eq!(
+            options.min_message_interval,
+            std::time::Duration::from_millis(275)
+        );
+    }
+
+    #[test]
+    fn save_and_load_main_config_round_trips_runtime_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.ensure_directories().unwrap();
+        config.set_loading_animation(LoadingAnimation::Typing);
+        config.set_spinner_theme(SpinnerTheme::Mono);
+        config.set_spinner_min_message_interval_ms(900);
+        config.set_dry_run(true);
+        config.worker_user = "ii-worker".to_string();
+
+        config.save_main_config().unwrap();
+
+        let mut loaded = make_test_config(temp.path());
+        loaded.load_main_config().unwrap();
+
+        assert_eq!(loaded.loading_animation(), LoadingAnimation::Typing);
+        assert!(matches!(loaded.spinner_theme(), SpinnerTheme::Mono));
+        assert_eq!(loaded.spinner_min_message_interval_ms(), 900);
+        assert!(loaded.dry_run());
+        assert_eq!(loaded.worker_user, "ii-worker");
+    }
+
+    #[test]
+    fn load_main_config_ignores_invalid_runtime_values_and_clamps_interval() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.ensure_directories().unwrap();
+
+        std::fs::write(
+            config.root_dir.join("ii.conf"),
+            r#"
+loading_animation = "not-real"
+dry_run = true
+worker_user = "worker-a"
+
+[spinner]
+theme = "also-invalid"
+min_message_interval_ms = 5
+"#,
+        )
+        .unwrap();
+
+        config.load_main_config().unwrap();
+
+        assert_eq!(config.loading_animation(), LoadingAnimation::Moon);
+        assert!(matches!(config.spinner_theme(), SpinnerTheme::Ocean));
+        assert_eq!(config.spinner_min_message_interval_ms(), 50);
+        assert!(config.dry_run());
+        assert_eq!(config.worker_user, "worker-a");
     }
 }

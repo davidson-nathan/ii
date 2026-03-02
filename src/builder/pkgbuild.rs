@@ -8,25 +8,29 @@ use crate::core::errors::{IiError, Result};
 fn validate_pkgbuild_name(name: &str) -> Result<()> {
     if name.is_empty() {
         return Err(IiError::InvalidPackageName(
-            "Name cannot be empty for PKGBUILD".to_string()
+            "Name cannot be empty for PKGBUILD".to_string(),
         ));
     }
-    
+
     // Stricter validation for PKGBUILD generation
     // Only allow alphanumeric, hyphens, underscores, and periods
-    if !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.') {
+    if !name
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
         return Err(IiError::InvalidPackageName(
             format!("Name '{}' contains invalid characters for PKGBUILD (only alphanumeric, '-', '_', '.' allowed)", name)
         ));
     }
-    
+
     // Check for path traversal sequences
     if name.contains("..") || name.starts_with('/') {
-        return Err(IiError::InvalidPackageName(
-            format!("Name '{}' contains path traversal pattern", name)
-        ));
+        return Err(IiError::InvalidPackageName(format!(
+            "Name '{}' contains path traversal pattern",
+            name
+        )));
     }
-    
+
     Ok(())
 }
 
@@ -79,16 +83,16 @@ impl PkgBuildGenerator {
         pkg_info: &crate::backends::cross::manager::PackageInfo,
         deb_path: &Path,
     ) -> Result<String> {
-        let mut options = PkgBuildOptions::default();
-        options.pkgname = format!("{}-deb", pkg_name);
-        options.pkgver = extract_version(&pkg_info.version);
-        options.pkgdesc = format!("DEB package: {} (converted from DEB)", pkg_name);
-        options.url = pkg_info.url.clone();
-        options.source = vec![format!("file://{}", deb_path.display())];
-        options.sha256sums = vec!["SKIP".to_string()]; // Will be computed by makepkg
-
-        // Use dependencies extracted from DEB metadata
-        options.depends = pkg_info.dependencies.clone();
+        let options = PkgBuildOptions {
+            pkgname: format!("{}-deb", pkg_name),
+            pkgver: extract_version(&pkg_info.version),
+            pkgdesc: format!("DEB package: {} (converted from DEB)", pkg_name),
+            url: pkg_info.url.clone(),
+            source: vec![format!("file://{}", deb_path.display())],
+            sha256sums: vec!["SKIP".to_string()],
+            depends: pkg_info.dependencies.clone(),
+            ..PkgBuildOptions::default()
+        };
 
         // Warn if no dependencies are specified
         if options.depends.is_empty() {
@@ -109,16 +113,16 @@ impl PkgBuildGenerator {
         pkg_info: &crate::backends::cross::manager::PackageInfo,
         rpm_path: &Path,
     ) -> Result<String> {
-        let mut options = PkgBuildOptions::default();
-        options.pkgname = format!("{}-rpm", pkg_name);
-        options.pkgver = extract_version(&pkg_info.version);
-        options.pkgdesc = format!("RPM package: {} (converted from RPM)", pkg_name);
-        options.url = pkg_info.url.clone();
-        options.source = vec![format!("file://{}", rpm_path.display())];
-        options.sha256sums = vec!["SKIP".to_string()];
-        
-        // Use dependencies extracted from RPM metadata
-        options.depends = pkg_info.dependencies.clone();
+        let options = PkgBuildOptions {
+            pkgname: format!("{}-rpm", pkg_name),
+            pkgver: extract_version(&pkg_info.version),
+            pkgdesc: format!("RPM package: {} (converted from RPM)", pkg_name),
+            url: pkg_info.url.clone(),
+            source: vec![format!("file://{}", rpm_path.display())],
+            sha256sums: vec!["SKIP".to_string()],
+            depends: pkg_info.dependencies.clone(),
+            ..PkgBuildOptions::default()
+        };
 
         // Warn if no dependencies are specified
         if options.depends.is_empty() {
@@ -139,13 +143,15 @@ impl PkgBuildGenerator {
         pkg_info: &crate::backends::cross::manager::PackageInfo,
         tarball_path: &Path,
     ) -> Result<String> {
-        let mut options = PkgBuildOptions::default();
-        options.pkgname = pkg_name.to_string();
-        options.pkgver = pkg_info.version.clone();
-        options.pkgdesc = format!("Package: {} (built from tarball)", pkg_name);
-        options.url = pkg_info.url.clone();
-        options.source = vec![format!("file://{}", tarball_path.display())];
-        options.sha256sums = vec!["SKIP".to_string()];
+        let options = PkgBuildOptions {
+            pkgname: pkg_name.to_string(),
+            pkgver: pkg_info.version.clone(),
+            pkgdesc: format!("Package: {} (built from tarball)", pkg_name),
+            url: pkg_info.url.clone(),
+            source: vec![format!("file://{}", tarball_path.display())],
+            sha256sums: vec!["SKIP".to_string()],
+            ..PkgBuildOptions::default()
+        };
 
         // Warn if no dependencies are specified
         if options.depends.is_empty() {
@@ -160,18 +166,16 @@ impl PkgBuildGenerator {
     }
 
     /// Generate a generic PKGBUILD from source URL
-    pub fn generate_from_source(
-        pkg_name: &str,
-        source_url: &str,
-        version: &str,
-    ) -> Result<String> {
-        let mut options = PkgBuildOptions::default();
-        options.pkgname = pkg_name.to_string();
-        options.pkgver = version.to_string();
-        options.pkgdesc = format!("Package: {} (built from source)", pkg_name);
-        options.url = source_url.to_string();
-        options.source = vec![source_url.to_string()];
-        options.sha256sums = vec!["SKIP".to_string()];
+    pub fn generate_from_source(pkg_name: &str, source_url: &str, version: &str) -> Result<String> {
+        let options = PkgBuildOptions {
+            pkgname: pkg_name.to_string(),
+            pkgver: version.to_string(),
+            pkgdesc: format!("Package: {} (built from source)", pkg_name),
+            url: source_url.to_string(),
+            source: vec![source_url.to_string()],
+            sha256sums: vec!["SKIP".to_string()],
+            ..PkgBuildOptions::default()
+        };
 
         // Warn if no dependencies are specified
         if options.depends.is_empty() {
@@ -197,15 +201,18 @@ impl PkgBuildGenerator {
         // Validate package name before PKGBUILD generation
         validate_pkgbuild_name(pkg_name)?;
         validate_pkgbuild_name(&repo.name)?;
-        
+
         let mut options = PkgBuildOptions::default();
-        
+
         // Standardize package name with distro origin and repo name prefix
         // Format: ii-{distro}-{repo_name}-{pkg_name}
         let distro_origin = get_distro_origin(&repo.repo_type);
         options.pkgname = format!("ii-{}-{}-{}", distro_origin, repo.name, pkg_name);
         options.pkgver = version.to_string();
-        options.pkgdesc = format!("Foreign package: {} (converted for Arch from {})", pkg_name, distro_origin);
+        options.pkgdesc = format!(
+            "Foreign package: {} (converted for Arch from {})",
+            pkg_name, distro_origin
+        );
         options.url = source_url.to_string();
         options.source = vec![format!("file://{}", pkg_path.display())];
         options.sha256sums = vec!["SKIP".to_string()];
@@ -217,8 +224,7 @@ impl PkgBuildGenerator {
         // Add package source info to pkgdesc
         options.pkgdesc = format!(
             "{} - converted from {:?} repository",
-            options.pkgdesc,
-            repo.name
+            options.pkgdesc, repo.name
         );
 
         // Use provided dependencies
@@ -310,11 +316,15 @@ impl PkgBuildOptions {
         pkgbuild.push_str("                ;;\n");
         pkgbuild.push_str("            *.rpm)\n");
         pkgbuild.push_str("                # Extract RPM contents to pkgdir\n");
-        pkgbuild.push_str("                bsdtar -xf \"$srcdir\"/$(basename \"$source\") -C \"$pkgdir\"\n");
+        pkgbuild.push_str(
+            "                bsdtar -xf \"$srcdir\"/$(basename \"$source\") -C \"$pkgdir\"\n",
+        );
         pkgbuild.push_str("                ;;\n");
         pkgbuild.push_str("            *.tar.*|*.tgz)\n");
         pkgbuild.push_str("                # Extract tarball contents to pkgdir\n");
-        pkgbuild.push_str("                bsdtar -xf \"$srcdir\"/$(basename \"$source\") -C \"$pkgdir\"\n");
+        pkgbuild.push_str(
+            "                bsdtar -xf \"$srcdir\"/$(basename \"$source\") -C \"$pkgdir\"\n",
+        );
         pkgbuild.push_str("                ;;\n");
         pkgbuild.push_str("        esac\n");
         pkgbuild.push_str("    done\n");
@@ -337,7 +347,11 @@ fn format_array(arr: &[String]) -> String {
 fn extract_version(full_version: &str) -> String {
     // Remove epoch and release if present
     // e.g., "1.2.3-4" -> "1.2.3"
-    full_version.split('-').next().unwrap_or(full_version).to_string()
+    full_version
+        .split('-')
+        .next()
+        .unwrap_or(full_version)
+        .to_string()
 }
 
 /// Get distro origin from repo type
@@ -349,29 +363,29 @@ fn get_distro_origin(repo_type: &crate::config::RepoType) -> &'static str {
     }
 }
 
-/// Infer dependencies from DEB package name
-///
-/// NOTE: This function returns an empty list. Dependency inference from package names
-/// is unreliable and can lead to missing dependencies or incorrect package installations.
-///
-/// For accurate dependency information, users should:
-/// 1. Manually specify dependencies in the PKGBUILD
-/// 2. Use tools like `dpkg -I package.deb` to extract real dependencies from DEB files
-/// 3. Consider using `debtap` or similar tools for proper DEB to Arch conversion
-
-/// Infer dependencies from RPM package name
-///
-/// NOTE: This function returns an empty list. Dependency inference from package names
-/// is unreliable and can lead to missing dependencies or incorrect package installations.
-///
-/// For accurate dependency information, users should:
-/// 1. Manually specify dependencies in the PKGBUILD
-/// 2. Use tools like `rpm -qpR package.rpm` to extract real dependencies from RPM files
-/// 3. Consider using `rpm2cpio` or similar tools for proper RPM to Arch conversion
+// Dependency inference from foreign package names is intentionally unsupported.
+// Accurate dependencies should come from package metadata or explicit PKGBUILD input.
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backends::cross::manager::PackageInfo;
+    use std::path::Path;
+
+    fn sample_package_info(name: &str, version: &str, filename: &str, url: &str) -> PackageInfo {
+        PackageInfo {
+            name: name.to_string(),
+            version: version.to_string(),
+            filename: filename.to_string(),
+            sha256: None,
+            url: url.to_string(),
+            repo_name: "test-repo".to_string(),
+            dependencies: vec!["dep1".to_string(), "dep2".to_string()],
+            install_dir: None,
+            launcher_path: None,
+            desktop_entry_path: None,
+        }
+    }
 
     #[test]
     fn test_pkgbuild_options_render() {
@@ -404,5 +418,86 @@ mod tests {
         assert_eq!(extract_version("1.2.3-4"), "1.2.3");
         assert_eq!(extract_version("1.2.3"), "1.2.3");
         assert_eq!(extract_version("1.0.0-beta-1"), "1.0.0");
+    }
+
+    #[test]
+    fn test_generate_deb_pkgbuild() {
+        let pkg_info = sample_package_info(
+            "test-package",
+            "1.2.3-1",
+            "test-package_1.2.3-1_amd64.deb",
+            "https://example.com/test-package.deb",
+        );
+
+        let pkgbuild = PkgBuildGenerator::generate_deb_pkgbuild(
+            "test-package",
+            &pkg_info,
+            Path::new("/tmp/test.deb"),
+        )
+        .unwrap();
+
+        assert!(pkgbuild.contains("pkgname=test-package-deb"));
+        assert!(pkgbuild.contains("pkgver=1.2.3"));
+        assert!(pkgbuild.contains("DEB package: test-package"));
+        assert!(pkgbuild.contains("file:///tmp/test.deb"));
+        assert!(pkgbuild.contains("depends=(dep1 dep2)"));
+    }
+
+    #[test]
+    fn test_generate_rpm_pkgbuild() {
+        let pkg_info = sample_package_info(
+            "test-rpm",
+            "2.0.0-5",
+            "test-rpm-2.0.0-5.x86_64.rpm",
+            "https://example.com/test-rpm.rpm",
+        );
+
+        let pkgbuild = PkgBuildGenerator::generate_rpm_pkgbuild(
+            "test-rpm",
+            &pkg_info,
+            Path::new("/tmp/test.rpm"),
+        )
+        .unwrap();
+
+        assert!(pkgbuild.contains("pkgname=test-rpm-rpm"));
+        assert!(pkgbuild.contains("pkgver=2.0.0"));
+        assert!(pkgbuild.contains("RPM package: test-rpm"));
+        assert!(pkgbuild.contains("file:///tmp/test.rpm"));
+    }
+
+    #[test]
+    fn test_generate_tarball_pkgbuild() {
+        let pkg_info = sample_package_info(
+            "test-tarball",
+            "3.1.4",
+            "test-tarball-3.1.4.tar.gz",
+            "https://example.com/test-tarball.tar.gz",
+        );
+
+        let pkgbuild = PkgBuildGenerator::generate_tarball_pkgbuild(
+            "test-tarball",
+            &pkg_info,
+            Path::new("/tmp/test.tar.gz"),
+        )
+        .unwrap();
+
+        assert!(pkgbuild.contains("pkgname=test-tarball"));
+        assert!(pkgbuild.contains("pkgver=3.1.4"));
+        assert!(pkgbuild.contains("built from tarball"));
+        assert!(pkgbuild.contains("file:///tmp/test.tar.gz"));
+    }
+
+    #[test]
+    fn test_generate_from_source() {
+        let pkgbuild = PkgBuildGenerator::generate_from_source(
+            "my-package",
+            "https://example.com/source.tar.gz",
+            "1.0.0",
+        )
+        .unwrap();
+
+        assert!(pkgbuild.contains("pkgname=my-package"));
+        assert!(pkgbuild.contains("pkgver=1.0.0"));
+        assert!(pkgbuild.contains("https://example.com/source.tar.gz"));
     }
 }

@@ -1,14 +1,14 @@
 //! Repository management command handler
 
-use crate::cli::{RepoAction, RepoTypeArg};
-use crate::config::{Config, RepoConfig, RepoType};
-use crate::core::errors::{IiError, Result};
-use crate::infra::gpg;
 use crate::backends::cross::{
     extract_repo_info_from_url_sync, has_deb_signature, has_repomd_signature, try_find_deb_key,
     try_find_rpm_key,
 };
-use indicatif::ProgressBar;
+use crate::cli::{RepoAction, RepoTypeArg};
+use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::errors::{IiError, Result};
+use crate::infra::gpg;
+use crate::infra::progress::Spinner;
 use std::io::{self, Write};
 
 /// Repository management
@@ -41,12 +41,12 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
                 eprintln!("Existing repository will be overwritten with the new configuration.");
                 eprintln!();
                 eprint!("Do you want to continue? [y/N]: ");
-                io::stdout().flush().map_err(|e| IiError::IoError(e))?;
+                io::stdout().flush().map_err(IiError::IoError)?;
 
                 let mut input = String::new();
                 io::stdin()
                     .read_line(&mut input)
-                    .map_err(|e| IiError::IoError(e))?;
+                    .map_err(IiError::IoError)?;
                 let input = input.trim().to_lowercase();
                 if input != "y" && input != "yes" {
                     eprintln!("Repository addition cancelled by user.");
@@ -55,18 +55,17 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
             }
 
             // Create spinner for network operations
-            let spinner = ProgressBar::new_spinner();
-            spinner.set_style(indicatif::ProgressStyle::default_spinner()
-                .template("{spinner} {msg}")
-                .unwrap());
-            spinner.enable_steady_tick(std::time::Duration::from_millis(100));
+            let spinner =
+                Spinner::start_with_options("Configuring repository...", config.spinner_options());
 
             // Auto-detect .repo file for RPM repos
             let mut auto_detected_key = None;
             if repo_type == RepoTypeArg::Rpm && url.ends_with(".repo") {
                 spinner.set_message("Detecting .repo file...");
                 if verbose {
-                    println!("Detected .repo file URL, attempting to extract repository information...");
+                    println!(
+                        "Detected .repo file URL, attempting to extract repository information..."
+                    );
                 }
                 match extract_repo_info_from_url_sync(&url) {
                     Ok((baseurl, gpgkey)) => {
@@ -97,11 +96,12 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
                 match repo_type {
                     RepoTypeArg::Deb => {
                         // First extra arg is dist, second is component
-                        if extra_args.len() >= 1 {
+                        if !extra_args.is_empty() {
                             if dist.is_some() {
-                                return Err(IiError::ConfigParseError(
-                                    format!("Cannot specify both positional dist ('{}') and --dist flag", extra_args[0])
-                                ));
+                                return Err(IiError::ConfigParseError(format!(
+                                    "Cannot specify both positional dist ('{}') and --dist flag",
+                                    extra_args[0]
+                                )));
                             }
                             dist = Some(extra_args[0].clone());
                         }
@@ -135,18 +135,25 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
                     if key_url.is_none() {
                         spinner.set_message("Auto-detecting GPG key...");
                         if verbose {
-                            println!("Attempting to auto-detect GPG key from DEB repository metadata...");
+                            println!(
+                                "Attempting to auto-detect GPG key from DEB repository metadata..."
+                            );
                         }
 
                         // Check for InRelease or Release.gpg signature
                         if has_deb_signature(&url, &dist_value).await {
                             if verbose {
-                                println!("Found signed Release/InRelease file, searching for GPG key...");
+                                println!(
+                                    "Found signed Release/InRelease file, searching for GPG key..."
+                                );
                             }
                             if let Some(detected_key) = try_find_deb_key(&url, &dist_value).await {
                                 key_url = Some(detected_key);
                                 if verbose {
-                                    println!("Auto-detected GPG key: {}", key_url.as_ref().unwrap());
+                                    println!(
+                                        "Auto-detected GPG key: {}",
+                                        key_url.as_ref().unwrap()
+                                    );
                                 }
                             }
                         }
@@ -170,7 +177,8 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
 
                     // Download GPG key if key_url is provided (manual or auto-detected)
                     if let Some(key_url_value) = &key_url {
-                        spinner.set_message(format!("Downloading GPG key from {}...", key_url_value));
+                        spinner
+                            .set_message(format!("Downloading GPG key from {}...", key_url_value));
                         match gpg::download_key(key_url_value, &name).await {
                             Ok(key_path) => {
                                 println!("GPG key saved to: {:?}", key_path);
@@ -193,7 +201,9 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
                     if key_url.is_none() {
                         spinner.set_message("Auto-detecting GPG key...");
                         if verbose {
-                            println!("Attempting to auto-detect GPG key from repository metadata...");
+                            println!(
+                                "Attempting to auto-detect GPG key from repository metadata..."
+                            );
                         }
 
                         // Check for repomd.xml signature
@@ -203,18 +213,25 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
 
                         if has_sig {
                             if verbose {
-                                println!("Found repomd.xml.asc signature, searching for GPG key...");
+                                println!(
+                                    "Found repomd.xml.asc signature, searching for GPG key..."
+                                );
                             }
                             if let Some(detected_key) = try_find_rpm_key(&url).await {
                                 key_url = Some(detected_key);
                                 if verbose {
-                                    println!("Auto-detected GPG key: {}", key_url.as_ref().unwrap());
+                                    println!(
+                                        "Auto-detected GPG key: {}",
+                                        key_url.as_ref().unwrap()
+                                    );
                                 }
                             } else {
                                 tracing::warn!("repomd.xml.asc signature found, but no GPG key could be located");
                             }
                         } else {
-                            tracing::warn!("No repomd.xml.asc signature found - will not search for GPG key");
+                            tracing::warn!(
+                                "No repomd.xml.asc signature found - will not search for GPG key"
+                            );
                         }
                     }
 
@@ -236,7 +253,8 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
 
                     // Download GPG key if key_url is provided (manual or auto-detected)
                     if let Some(key_url_value) = &key_url {
-                        spinner.set_message(format!("Downloading GPG key from {}...", key_url_value));
+                        spinner
+                            .set_message(format!("Downloading GPG key from {}...", key_url_value));
                         match gpg::download_key(key_url_value, &name).await {
                             Ok(key_path) => {
                                 println!("GPG key saved to: {:?}", key_path);
@@ -257,7 +275,7 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
             };
 
             // Finish spinner
-            spinner.finish_with_message("Repository configured successfully");
+            spinner.success("Repository configured successfully");
 
             let repo = RepoConfig::new(name.clone(), repo_type, url)?;
 

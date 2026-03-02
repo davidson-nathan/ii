@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader};
 use crate::core::errors::{IiError, Result};
 
 /// Supported Linux distributions
+#[allow(clippy::upper_case_acronyms)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Distro {
     Debian,
@@ -44,8 +45,7 @@ impl Distro {
             return Err(IiError::DistroDetectionFailed);
         }
 
-        let content = fs::read_to_string(os_release)
-            .map_err(|_| IiError::DistroDetectionFailed)?;
+        let content = fs::read_to_string(os_release).map_err(|_| IiError::DistroDetectionFailed)?;
 
         let mut pretty_name = None;
         let mut name = None;
@@ -65,33 +65,23 @@ impl Distro {
         let distro_str = pretty_name.or(name).ok_or(IiError::DistroDetectionFailed)?;
 
         // Check for specific distributions
-        if distro_str.contains("Ubuntu")
-            || name == Some("Ubuntu")
-        {
+        if distro_str.contains("Ubuntu") || name == Some("Ubuntu") {
             return Ok(Distro::Ubuntu);
         }
 
-        if distro_str.contains("Linux Mint")
-            || name == Some("Linux Mint")
-        {
+        if distro_str.contains("Linux Mint") || name == Some("Linux Mint") {
             return Ok(Distro::LinuxMint);
         }
 
-        if distro_str.contains("Pop!_OS")
-            || name == Some("Pop")
-        {
+        if distro_str.contains("Pop!_OS") || name == Some("Pop") {
             return Ok(Distro::Pop);
         }
 
-        if distro_str.contains("Debian")
-            || name == Some("Debian")
-        {
+        if distro_str.contains("Debian") || name == Some("Debian") {
             return Ok(Distro::Debian);
         }
 
-        if distro_str.contains("Fedora")
-            || name == Some("Fedora")
-        {
+        if distro_str.contains("Fedora") || name == Some("Fedora") {
             return Ok(Distro::Fedora);
         }
 
@@ -102,69 +92,47 @@ impl Distro {
             return Ok(Distro::RHEL);
         }
 
-        if distro_str.contains("CentOS")
-            || name == Some("CentOS")
-        {
+        if distro_str.contains("CentOS") || name == Some("CentOS") {
             return Ok(Distro::CentOS);
         }
 
-        if distro_str.contains("Rocky")
-            || name == Some("Rocky")
-        {
+        if distro_str.contains("Rocky") || name == Some("Rocky") {
             return Ok(Distro::Rocky);
         }
 
-        if distro_str.contains("AlmaLinux")
-            || name == Some("AlmaLinux")
-        {
+        if distro_str.contains("AlmaLinux") || name == Some("AlmaLinux") {
             return Ok(Distro::Alma);
         }
 
-        if distro_str.contains("Arch")
-            || name == Some("Arch")
-        {
+        if distro_str.contains("Arch") || name == Some("Arch") {
             return Ok(Distro::Arch);
         }
 
-        if distro_str.contains("Manjaro")
-            || name == Some("Manjaro")
-        {
+        if distro_str.contains("Manjaro") || name == Some("Manjaro") {
             return Ok(Distro::Manjaro);
         }
 
-        if distro_str.contains("EndeavourOS")
-            || name == Some("EndeavourOS")
-        {
+        if distro_str.contains("EndeavourOS") || name == Some("EndeavourOS") {
             return Ok(Distro::EndeavourOS);
         }
 
-        if distro_str.contains("openSUSE Leap")
-            || distro_str.contains("openSUSE")
-        {
+        if distro_str.contains("openSUSE Leap") || distro_str.contains("openSUSE") {
             return Ok(Distro::OpenSUSE);
         }
 
-        if distro_str.contains("SUSE")
-            || name == Some("suse")
-        {
+        if distro_str.contains("SUSE") || name == Some("suse") {
             return Ok(Distro::SUSE);
         }
 
-        if distro_str.contains("SLED")
-            || name == Some("SLED")
-        {
+        if distro_str.contains("SLED") || name == Some("SLED") {
             return Ok(Distro::SLED);
         }
 
-        if distro_str.contains("SLES")
-            || name == Some("SLES")
-        {
+        if distro_str.contains("SLES") || name == Some("SLES") {
             return Ok(Distro::SLES);
         }
 
-        if distro_str.contains("Alpine")
-            || name == Some("Alpine")
-        {
+        if distro_str.contains("Alpine") || name == Some("Alpine") {
             return Ok(Distro::Alpine);
         }
 
@@ -199,9 +167,9 @@ impl Distro {
         let file = fs::File::open(os_release);
         if let Ok(file) = file {
             let reader = BufReader::new(file);
-            for line in reader.lines().flatten() {
-                if line.starts_with("ID=") {
-                    return line[3..].trim_matches('"').to_string();
+            for line in reader.lines().map_while(|line| line.ok()) {
+                if let Some(value) = line.strip_prefix("ID=") {
+                    return value.trim_matches('"').to_string();
                 }
             }
         }
@@ -211,15 +179,12 @@ impl Distro {
     /// Get the package manager for this distribution
     pub fn package_manager(&self) -> PackageManager {
         match self {
-            Distro::Debian
-            | Distro::Ubuntu
-            | Distro::LinuxMint
-            | Distro::Pop => PackageManager::Apt,
-            Distro::Fedora
-            | Distro::RHEL
-            | Distro::CentOS
-            | Distro::Rocky
-            | Distro::Alma => PackageManager::Dnf,
+            Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop => {
+                PackageManager::Apt
+            }
+            Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma => {
+                PackageManager::Dnf
+            }
             Distro::Arch | Distro::Manjaro | Distro::EndeavourOS => PackageManager::Pacman,
             Distro::OpenSUSE | Distro::SUSE | Distro::SLED | Distro::SLES => PackageManager::Zypper,
             Distro::Alpine => PackageManager::Apk,
@@ -232,7 +197,11 @@ impl PackageManager {
     pub fn install_command(&self, packages: &[&str]) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec!["apt-get".to_string(), "install".to_string(), "-y".to_string()];
+                let mut cmd = vec![
+                    "apt-get".to_string(),
+                    "install".to_string(),
+                    "-y".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -242,12 +211,20 @@ impl PackageManager {
                 cmd
             }
             PackageManager::Pacman => {
-                let mut cmd = vec!["pacman".to_string(), "-S".to_string(), "--noconfirm".to_string()];
+                let mut cmd = vec![
+                    "pacman".to_string(),
+                    "-S".to_string(),
+                    "--noconfirm".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec!["zypper".to_string(), "install".to_string(), "-y".to_string()];
+                let mut cmd = vec![
+                    "zypper".to_string(),
+                    "install".to_string(),
+                    "-y".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -263,7 +240,11 @@ impl PackageManager {
     pub fn remove_command(&self, packages: &[&str]) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec!["apt-get".to_string(), "remove".to_string(), "-y".to_string()];
+                let mut cmd = vec![
+                    "apt-get".to_string(),
+                    "remove".to_string(),
+                    "-y".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -273,7 +254,11 @@ impl PackageManager {
                 cmd
             }
             PackageManager::Pacman => {
-                let mut cmd = vec!["pacman".to_string(), "-R".to_string(), "--noconfirm".to_string()];
+                let mut cmd = vec![
+                    "pacman".to_string(),
+                    "-R".to_string(),
+                    "--noconfirm".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -326,7 +311,11 @@ impl PackageManager {
                 vec!["dnf".to_string(), "upgrade".to_string(), "-y".to_string()]
             }
             PackageManager::Pacman => {
-                vec!["pacman".to_string(), "-Su".to_string(), "--noconfirm".to_string()]
+                vec![
+                    "pacman".to_string(),
+                    "-Su".to_string(),
+                    "--noconfirm".to_string(),
+                ]
             }
             PackageManager::Zypper => {
                 vec!["zypper".to_string(), "update".to_string()]
@@ -353,7 +342,12 @@ impl PackageManager {
                 vec!["rpm".to_string(), "-q".to_string(), package.to_string()]
             }
             PackageManager::Apk => {
-                vec!["apk".to_string(), "info".to_string(), "-e".to_string(), package.to_string()]
+                vec![
+                    "apk".to_string(),
+                    "info".to_string(),
+                    "-e".to_string(),
+                    package.to_string(),
+                ]
             }
         }
     }
@@ -372,12 +366,20 @@ impl PackageManager {
                 cmd
             }
             PackageManager::Pacman => {
-                let mut cmd = vec!["pacman".to_string(), "-Rns".to_string(), "--noconfirm".to_string()];
+                let mut cmd = vec![
+                    "pacman".to_string(),
+                    "-Rns".to_string(),
+                    "--noconfirm".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec!["zypper".to_string(), "remove".to_string(), "--clean-deps".to_string()];
+                let mut cmd = vec![
+                    "zypper".to_string(),
+                    "remove".to_string(),
+                    "--clean-deps".to_string(),
+                ];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }

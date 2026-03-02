@@ -154,6 +154,97 @@ ii cross update [package]
 
 ---
 
+## App Configuration Commands
+
+### app-config list
+
+List all packages with customizations.
+
+```bash
+ii app-config list
+```
+
+### app-config show
+
+Show configuration for a specific package.
+
+```bash
+ii app-config show <package>
+# Example: ii app-config show vscode
+```
+
+### app-config set
+
+Set configuration for a package.
+
+```bash
+ii app-config set <package> [options]
+```
+
+**Options:**
+
+| Option             | Description                   |
+| ------------------ | ----------------------------- |
+| `--custom-name`    | Custom display name           |
+| `--custom-desktop` | Custom desktop file path      |
+| `--post-hook`      | Post-installation hook script |
+
+**Examples:**
+
+```bash
+# Set custom name
+ii app-config set vscode --custom-name "Visual Studio Code"
+
+# Set custom desktop file
+ii app-config set vscode --custom-desktop /path/to/custom.desktop
+
+# Set post hook
+ii app-config set vscode --post-hook /path/to/post-install.sh
+
+# Set multiple options
+ii app-config set vscode --custom-name "VS Code" --post-hook /path/to/hook.sh
+```
+
+**Workflow Example:**
+
+```bash
+# 1. Add a tarball repository
+ii repo add tarball vscode https://code.visualstudio.com/sha/download?build=stable&os=linux-x64
+
+# 2. Set up app configuration with hooks BEFORE installing
+ii app-config set vscode --custom-name "Visual Studio Code" --post-hook ~/.config/ii/hooks/vscode-post.sh
+
+# 3. Install the package (hooks will run automatically)
+ii cross install tar:vscode
+```
+
+### app-config edit
+
+Edit configuration for a package using the default editor.
+
+```bash
+ii app-config edit <package>
+# Example: ii app-config edit vscode
+```
+
+### app-config delete
+
+Delete configuration for a package.
+
+```bash
+ii app-config delete <package>
+# Example: ii app-config delete vscode
+```
+
+**Note:** App configuration is currently only supported for tarball packages. DEB and RPM packages have scaffolds in place but are not fully implemented yet.
+
+**Hook Execution:** Hooks are executed on both initial installation and subsequent updates. You can set up hooks before installing a package by:
+1. Adding the repository first
+2. Setting up the app configuration with hooks
+3. Installing the package (hooks will run automatically)
+
+---
+
 ## History Commands
 
 ### history

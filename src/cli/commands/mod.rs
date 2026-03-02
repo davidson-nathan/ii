@@ -2,6 +2,7 @@
 //!
 //! This module contains all command handlers for the CLI, organized by functionality.
 
+pub mod app_config;
 pub mod build;
 pub mod cross;
 pub mod history;
@@ -15,6 +16,7 @@ pub mod undo;
 pub mod update;
 pub mod version;
 
+pub use app_config::cmd_app_config;
 pub use build::cmd_build;
 pub use cross::cmd_cross;
 pub use history::cmd_history;

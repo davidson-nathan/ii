@@ -19,24 +19,27 @@ impl MakepkgBuilder {
 
         // Determine execution mode (Root vs User)
         let is_root = crate::security::Security::is_root();
-        
+
         // Initialize sandbox for makepkg
         let mut sandbox = crate::sandbox::Sandbox::new("makepkg");
-        
+
         if is_root {
-             // We are root. We must drop privileges.
-             let sudo_user = crate::security::Security::get_sudo_user()
+            // We are root. We must drop privileges.
+            let sudo_user = crate::security::Security::get_sudo_user()
                 .ok_or_else(|| IiError::PrivilegeError("Running as root without sudo context (SUDO_USER). Cannot drop privileges safely.".to_string()))?;
-             
-             tracing::info!("Running as root, dropping privileges to user '{}' for build (sandboxed)", sudo_user);
 
-             // CRITICAL: Fix permissions so the dropped user can write to the build dir
-             // The build dir was likely created by us (root) just now.
-             crate::security::Security::fix_dir_ownership(build_dir, &sudo_user)?;
+            tracing::info!(
+                "Running as root, dropping privileges to user '{}' for build (sandboxed)",
+                sudo_user
+            );
 
-             // Get UID/GID for sandbox
-             let (uid, gid) = crate::security::Security::get_user_ids(&sudo_user)?;
-             sandbox = sandbox.uid(uid).gid(gid);
+            // CRITICAL: Fix permissions so the dropped user can write to the build dir
+            // The build dir was likely created by us (root) just now.
+            crate::security::Security::fix_dir_ownership(build_dir, &sudo_user)?;
+
+            // Get UID/GID for sandbox
+            let (uid, gid) = crate::security::Security::get_user_ids(&sudo_user)?;
+            sandbox = sandbox.uid(uid).gid(gid);
         }
 
         if noconfirm {
@@ -48,13 +51,15 @@ impl MakepkgBuilder {
 
         // Run the command and let it inherit stdout/stderr so the user sees progress
         let mut cmd = sandbox.into_command();
-        
+
         let status = cmd
             .status()
             .map_err(|e: std::io::Error| IiError::MakepkgFailed(e.to_string()))?;
 
         if !status.success() {
-            return Err(IiError::MakepkgFailed("Build failed (check output above)".to_string()));
+            return Err(IiError::MakepkgFailed(
+                "Build failed (check output above)".to_string(),
+            ));
         }
 
         // Find the built package
