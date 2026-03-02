@@ -3,17 +3,18 @@
 //! This module handles all user interaction, ensuring consistent formatting
 //! and behavior across the application.
 
-use std::io::{self, Write};
-use crate::core::errors::{IiError, Result};
 use crate::cli::theme::Theme;
+use crate::core::errors::Result;
+use crate::core::IoResultExt;
+use std::io::{self, Write};
 
 /// Prompt the user for confirmation (y/N)
 pub fn confirm(message: &str) -> Result<bool> {
     print!("{} [y/N]: ", Theme::info(message));
-    io::stdout().flush().map_err(IiError::IoError)?;
+    io::stdout().flush().to_io_result()?;
 
     let mut input = String::new();
-    io::stdin().read_line(&mut input).map_err(IiError::IoError)?;
+    io::stdin().read_line(&mut input).to_io_result()?;
 
     let input = input.trim().to_lowercase();
     Ok(input == "y" || input == "yes")
@@ -26,10 +27,10 @@ pub fn input(message: &str, default: Option<&str>) -> Result<String> {
     } else {
         print!("{}: ", Theme::info(message));
     }
-    io::stdout().flush().map_err(IiError::IoError)?;
+    io::stdout().flush().to_io_result()?;
 
     let mut input = String::new();
-    io::stdin().read_line(&mut input).map_err(IiError::IoError)?;
+    io::stdin().read_line(&mut input).to_io_result()?;
 
     let trimmed = input.trim();
     if trimmed.is_empty() {
@@ -46,10 +47,17 @@ pub fn password(message: &str) -> Result<String> {
     // In a real implementation we would use rpassword or similar crate
     // For now, just warn and take input
     print!("{} (input visible): ", Theme::warning(message));
-    io::stdout().flush().map_err(IiError::IoError)?;
+    io::stdout().flush().to_io_result()?;
 
     let mut input = String::new();
-    io::stdin().read_line(&mut input).map_err(IiError::IoError)?;
+    io::stdin().read_line(&mut input).to_io_result()?;
 
+    Ok(input.trim().to_string())
+}
+
+/// Read a single line of input from stdin
+pub fn read_line() -> Result<String> {
+    let mut input = String::new();
+    io::stdin().read_line(&mut input).to_io_result()?;
     Ok(input.trim().to_string())
 }

@@ -1,9 +1,9 @@
 //! Install command handler
 
+use crate::backends::native::PackageManagerExecutor;
 use crate::config::Config;
 use crate::core::errors::Result;
 use crate::core::history::History;
-use crate::backends::native::PackageManagerExecutor;
 
 /// Install packages with Smart User Mode
 pub async fn cmd_install(
@@ -27,6 +27,10 @@ pub fn cmd_install_sync(
     cli_system: bool,
 ) -> Result<()> {
     tokio::runtime::Handle::try_current()
-        .map_err(|e| crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e)))?
-        .block_on(cmd_install(config, history, packages, pm, cli_user, cli_system))
+        .map_err(|e| {
+            crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
+        })?
+        .block_on(cmd_install(
+            config, history, packages, pm, cli_user, cli_system,
+        ))
 }

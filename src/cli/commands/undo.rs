@@ -1,9 +1,9 @@
 //! Undo command handler
 
+use crate::backends::native::PackageManagerExecutor;
 use crate::config::Config;
 use crate::core::errors::Result;
 use crate::core::history::{Action, History};
-use crate::backends::native::PackageManagerExecutor;
 
 /// Undo an operation
 pub async fn cmd_undo(config: &Config, history: &mut History, id: i64) -> Result<()> {

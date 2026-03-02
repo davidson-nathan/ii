@@ -74,7 +74,11 @@ impl PackageType {
         if package.starts_with("flatpak:") {
             return Ok(PackageType::Flatpak);
         }
-        if package.starts_with("deb:") || package.starts_with("rpm:") || package.starts_with("tar:") {
+        if package.starts_with("deb:")
+            || package.starts_with("rpm:")
+            || package.starts_with("tar:")
+            || package.starts_with("tarball:")
+        {
             return Ok(PackageType::CrossDistro);
         }
 
@@ -119,8 +123,8 @@ impl PackageType {
             PackageType::Native => InstallMode::System,
             PackageType::Flatpak => InstallMode::User,
             PackageType::AppImage => InstallMode::User,
-            PackageType::Tarball => InstallMode::User,  // Default to User for safety
-            PackageType::Build => InstallMode::User,    // Default to User for safety
+            PackageType::Tarball => InstallMode::User, // Default to User for safety
+            PackageType::Build => InstallMode::User,   // Default to User for safety
             PackageType::CrossDistro => InstallMode::System,
             PackageType::DebFile => InstallMode::System,
             PackageType::RpmFile => InstallMode::System,
@@ -129,21 +133,71 @@ impl PackageType {
 
     /// Check if this package type requires sudo for installation
     pub fn requires_sudo(&self) -> bool {
-        matches!(self, PackageType::Native | PackageType::CrossDistro | PackageType::DebFile | PackageType::RpmFile)
+        matches!(
+            self,
+            PackageType::Native
+                | PackageType::CrossDistro
+                | PackageType::DebFile
+                | PackageType::RpmFile
+        )
     }
 
     /// Check if this package type prefers user-local installation
     pub fn prefers_user_local(&self) -> bool {
-        matches!(self, PackageType::Flatpak | PackageType::AppImage | PackageType::Tarball | PackageType::Build)
+        matches!(
+            self,
+            PackageType::Flatpak
+                | PackageType::AppImage
+                | PackageType::Tarball
+                | PackageType::Build
+        )
     }
 
     /// Check if this package type supports auto-detection based on sudo
     pub fn supports_auto_detect(&self) -> bool {
         // Technically all support detection, but this method was used to see if we CAN switch modes.
-        matches!(
-            self,
-            PackageType::Tarball | PackageType::Build
-        )
+        matches!(self, PackageType::Tarball | PackageType::Build)
+    }
+    /// Extract the actual package name from a prefixed package string
+    ///
+    /// # Arguments
+    ///
+    /// * `package` - The package name or identifier (e.g., "tar:vscode", "deb:package")
+    ///
+    /// # Returns
+    ///
+    /// The actual package name without the prefix (e.g., "vscode", "package")
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ii::package_type::PackageType;
+    ///
+    /// assert_eq!(PackageType::extract_package_name("tar:vscode"), "vscode");
+    /// assert_eq!(PackageType::extract_package_name("deb:package"), "package");
+    /// assert_eq!(PackageType::extract_package_name("flatpak:app.id"), "app.id");
+    /// assert_eq!(PackageType::extract_package_name("vim"), "vim");
+    /// ```
+    pub fn extract_package_name(package: &str) -> &str {
+        // Check for known prefixes and strip them
+        if let Some(rest) = package.strip_prefix("flatpak:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("deb:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("rpm:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("tar:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("tarball:") {
+            return rest;
+        }
+
+        // No prefix found, return as-is
+        package
     }
 }
 
@@ -232,6 +286,10 @@ mod tests {
         );
         assert_eq!(
             PackageType::detect("rpm:vscode").unwrap(),
+            PackageType::CrossDistro
+        );
+        assert_eq!(
+            PackageType::detect("tarball:vscode").unwrap(),
             PackageType::CrossDistro
         );
     }

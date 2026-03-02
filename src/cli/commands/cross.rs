@@ -1,9 +1,9 @@
 //! Cross-distro package management command handler
 
-use crate::cli::CrossAction;
-use crate::config::Config;
 use crate::app::refresher::CrossRefresher;
 use crate::app::updater::CrossUpdater;
+use crate::cli::CrossAction;
+use crate::config::Config;
 use crate::core::errors::Result;
 use crate::core::history::History;
 
@@ -24,6 +24,9 @@ pub async fn cmd_cross(config: &Config, history: &mut History, action: CrossActi
         }
         CrossAction::Install { packages } => {
             cmd_cross_install(config, history, packages).await?;
+        }
+        CrossAction::Remove { packages } => {
+            cmd_cross_remove(config, history, packages).await?;
         }
     }
     Ok(())
@@ -78,7 +81,12 @@ pub async fn cmd_cross_list(config: &Config, history: &History) -> Result<()> {
             };
             println!(
                 "  {} v{} [{}] from {}{}{}",
-                pkg.name, pkg.version, pkg.repo_type, pkg.repo_name, pkg.install_date, update_status
+                pkg.name,
+                pkg.version,
+                pkg.repo_type,
+                pkg.repo_name,
+                pkg.install_date,
+                update_status
             );
         }
 
@@ -103,7 +111,8 @@ pub async fn cmd_cross_refresh(config: &Config, history: &History) -> Result<()>
 
     println!("Refreshing metadata from {} repositories...", repos.len());
 
-    let refresher = CrossRefresher::new(config.clone())?;
+    let config = std::sync::Arc::new(config.clone());
+    let refresher = CrossRefresher::new(std::sync::Arc::clone(&config))?;
     let result = refresher.refresh_all(history).await?;
 
     println!();
@@ -154,21 +163,28 @@ pub async fn cmd_cross_update(
 }
 
 /// Update a single cross-distro package
-pub async fn cmd_cross_update_single(config: &Config, history: &mut History, pkg_name: &str) -> Result<()> {
-    let updater = CrossUpdater::new(config.clone());
+pub async fn cmd_cross_update_single(
+    config: &Config,
+    history: &mut History,
+    pkg_name: &str,
+) -> Result<()> {
+    let config = std::sync::Arc::new(config.clone());
+    let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
 
     // Check if package is installed
     let installed = history.get_cross_package(pkg_name)?;
-    if installed.is_none() {
-        println!(
-            "Package '{}' is not installed as a cross-distro package.",
-            pkg_name
-        );
-        println!("Use 'ii install {}' to install it first.", pkg_name);
-        return Ok(());
-    }
+    let installed_pkg = match installed {
+        Some(pkg) => pkg,
+        None => {
+            println!(
+                "Package '{}' is not installed as a cross-distro package.",
+                pkg_name
+            );
+            println!("Use 'ii install {}' to install it first.", pkg_name);
+            return Ok(());
+        }
+    };
 
-    let installed_pkg = installed.unwrap();
     println!(
         "Checking for updates to '{}' (current: {})...",
         pkg_name, installed_pkg.version
@@ -203,7 +219,8 @@ pub async fn cmd_cross_update_single(config: &Config, history: &mut History, pkg
 
 /// Update all cross-distro packages with available updates
 pub async fn cmd_cross_update_all(config: &Config, history: &mut History) -> Result<()> {
-    let updater = CrossUpdater::new(config.clone());
+    let config = std::sync::Arc::new(config.clone());
+    let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
     let packages = history.list_cross_packages()?;
 
     if packages.is_empty() {
@@ -269,7 +286,8 @@ pub async fn cmd_cross_update_all(config: &Config, history: &mut History) -> Res
 pub async fn cmd_cross_search(config: &Config, package: &str) -> Result<()> {
     tracing::info!("Searching for package: {}", package);
 
-    let repo_manager = crate::backends::cross::RepoManager::new(config.clone());
+    let config = std::sync::Arc::new(config.clone());
+    let repo_manager = crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
     let repos = config.list_repos()?;
 
     println!(
@@ -326,13 +344,121 @@ pub async fn cmd_cross_search(config: &Config, package: &str) -> Result<()> {
 /// - deb:package-name  - Search only DEB repositories
 /// - tar:package-name  - Search only tarball repositories
 /// - package-name      - Search all repository types
-pub async fn cmd_cross_install(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+pub async fn cmd_cross_install(
+    config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+) -> Result<()> {
     crate::app::cross_install::install_cross_packages(config, history, &packages).await
+}
+
+/// Remove cross-distro packages
+pub async fn cmd_cross_remove(
+    _config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+) -> Result<()> {
+    tracing::info!("Removing cross-distro packages: {:?}", packages);
+
+    // Initialize formatter
+    let formatter = crate::infra::progress::formatter::TerminalFormatter::with_colors(true);
+
+    // Print initial message
+    println!(
+        "{}",
+        formatter.format_info(&format!(
+            "Removing {} cross-distro package(s)",
+            packages.len()
+        ))
+    );
+
+    let mut successfully_removed = 0;
+    let mut not_found = Vec::new();
+
+    for package in &packages {
+        // Check if package is installed as a cross-distro package
+        let installed = history.get_cross_package(package)?;
+
+        match installed {
+            Some(_pkg_info) => {
+                // Remove the launcher from ~/.local/bin/
+                let launcher_path = std::path::PathBuf::from(format!(
+                    "{}/.local/bin/{}",
+                    std::env::var("HOME").unwrap_or_else(|_| ".".to_string()),
+                    package
+                ));
+
+                if launcher_path.exists() {
+                    std::fs::remove_file(&launcher_path).map_err(|e| {
+                        crate::core::errors::IiError::Unknown(format!(
+                            "Failed to remove launcher {}: {}",
+                            launcher_path.display(),
+                            e
+                        ))
+                    })?;
+                    tracing::info!("Removed launcher: {}", launcher_path.display());
+                }
+
+                // Remove the installation directory
+                let install_dir = std::path::PathBuf::from(format!(
+                    "{}/.local/share/ii/apps/{}",
+                    std::env::var("HOME").unwrap_or_else(|_| ".".to_string()),
+                    package
+                ));
+
+                if install_dir.exists() {
+                    std::fs::remove_dir_all(&install_dir).map_err(|e| {
+                        crate::core::errors::IiError::Unknown(format!(
+                            "Failed to remove installation directory {}: {}",
+                            install_dir.display(),
+                            e
+                        ))
+                    })?;
+                    tracing::info!("Removed installation directory: {}", install_dir.display());
+                }
+
+                // Remove the record from the database
+                history.remove_cross_package(package)?;
+                tracing::info!("Successfully removed cross-distro package: {}", package);
+                successfully_removed += 1;
+            }
+            None => {
+                tracing::warn!("Cross-distro package '{}' not found", package);
+                not_found.push(package.clone());
+            }
+        }
+    }
+
+    // Print results
+    if successfully_removed > 0 {
+        println!(
+            "{}",
+            formatter.format_removed(&format!(
+                "Successfully removed {} cross-distro package(s)",
+                successfully_removed
+            ))
+        );
+    }
+
+    if !not_found.is_empty() {
+        println!();
+        println!(
+            "{}",
+            formatter.format_warning(&format!(
+                "The following cross-distro package(s) were not found: {}",
+                not_found.join(", ")
+            ))
+        );
+    }
+
+    Ok(())
 }
 
 /// Synchronous wrapper for cmd_cross
 pub fn cmd_cross_sync(config: &Config, history: &mut History, action: CrossAction) -> Result<()> {
     tokio::runtime::Handle::try_current()
-        .map_err(|e| crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e)))?
+        .map_err(|e| {
+            crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
+        })?
         .block_on(cmd_cross(config, history, action))
 }

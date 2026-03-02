@@ -5,12 +5,12 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use termion::{color, style};
 
 use super::download_bar::DownloadProgressBar;
+use super::{apply_spinner_style, SpinnerOptions};
 
 /// Multi-progress bar manager for concurrent operations
 pub struct MultiProgressManager {
@@ -44,17 +44,15 @@ impl MultiProgressManager {
     /// * `total_bytes` - Total size in bytes
     pub fn add_download_bar(&self, id: &str, name: &str, total_bytes: u64) -> DownloadProgressBar {
         let bar = self.multi.add(ProgressBar::new(total_bytes));
-        
+
         // Set style
-        let style = ProgressStyle::default_bar()
-            .template("{msg}")
-            .unwrap();
+        let style = ProgressStyle::default_bar().template("{msg}").unwrap();
         bar.set_style(style);
-        
+
         // Store reference
         let mut bars = self.bars.lock().unwrap();
         bars.insert(id.to_string(), bar.clone());
-        
+
         DownloadProgressBar::with_style(name, total_bytes, self.use_colors)
     }
 
@@ -65,18 +63,13 @@ impl MultiProgressManager {
     /// * `message` - Initial message to display
     pub fn add_operation_bar(&self, id: &str, message: &str) -> ProgressBar {
         let bar = self.multi.add(ProgressBar::new_spinner());
-        
-        let style = ProgressStyle::default_spinner()
-            .template("{spinner} {msg}")
-            .unwrap();
-        bar.set_style(style);
+        apply_spinner_style(&bar, SpinnerOptions::default());
         bar.set_message(message.to_string());
-        bar.enable_steady_tick(Duration::from_millis(100));
-        
+
         // Store reference
         let mut bars = self.bars.lock().unwrap();
         bars.insert(id.to_string(), bar.clone());
-        
+
         bar
     }
 
@@ -88,17 +81,15 @@ impl MultiProgressManager {
     /// * `message` - Initial message to display
     pub fn add_bar(&self, id: &str, total: u64, message: &str) -> ProgressBar {
         let bar = self.multi.add(ProgressBar::new(total));
-        
-        let style = ProgressStyle::default_bar()
-            .template("{msg}")
-            .unwrap();
+
+        let style = ProgressStyle::default_bar().template("{msg}").unwrap();
         bar.set_style(style);
         bar.set_message(message.to_string());
-        
+
         // Store reference
         let mut bars = self.bars.lock().unwrap();
         bars.insert(id.to_string(), bar.clone());
-        
+
         bar
     }
 
@@ -204,23 +195,18 @@ impl Clone for MultiProgressManager {
 }
 
 /// Helper to create a styled progress bar message
-pub fn format_progress_message(
-    name: &str,
-    current: u64,
-    total: u64,
-    use_colors: bool,
-) -> String {
+pub fn format_progress_message(name: &str, current: u64, total: u64, use_colors: bool) -> String {
     let progress = if total > 0 {
         (current as f64 / total as f64 * 100.0) as u8
     } else {
         0
     };
-    
+
     let bar_width = 40;
     let filled = (progress as f64 / 100.0 * bar_width as f64) as usize;
     let filled = filled.min(bar_width);
     let bar = "█".repeat(filled) + &" ".repeat(bar_width - filled);
-    
+
     if use_colors {
         format!(
             "{}{}{} ({}/{}) [{}{}{}] {}{}{}%",
@@ -237,21 +223,21 @@ pub fn format_progress_message(
             progress,
         )
     } else {
-        format!(
-            "{} ({}/{}) [{}] {}%",
-            name,
-            current,
-            total,
-            bar,
-            progress
-        )
+        format!("{} ({}/{}) [{}] {}%", name, current, total, bar, progress)
     }
 }
 
 /// Helper to create a spinner message
 pub fn format_spinner_message(message: &str, use_colors: bool) -> String {
     if use_colors {
-        format!("{}{}{}{}{}", color::Fg(color::Cyan), style::Bold, message, style::Reset, color::Fg(color::Reset))
+        format!(
+            "{}{}{}{}{}",
+            color::Fg(color::Cyan),
+            style::Bold,
+            message,
+            style::Reset,
+            color::Fg(color::Reset)
+        )
     } else {
         message.to_string()
     }
@@ -264,14 +250,14 @@ mod tests {
     #[test]
     fn test_multi_progress_manager() {
         let manager = MultiProgressManager::new();
-        
+
         assert!(manager.is_empty());
         assert_eq!(manager.len(), 0);
-        
-        let bar = manager.add_bar("test1", 100, "Test 1");
+
+        let _bar = manager.add_bar("test1", 100, "Test 1");
         assert_eq!(manager.len(), 1);
         assert!(!manager.is_empty());
-        
+
         manager.set_position("test1", 50);
         manager.finish_with_message("test1", "Done");
         assert!(manager.is_empty());

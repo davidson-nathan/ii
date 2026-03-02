@@ -1,5 +1,6 @@
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
+use std::sync::Arc;
 
 use super::deb::DebParser;
 use super::rpm::RpmParser;
@@ -17,17 +18,21 @@ pub struct PackageInfo {
     pub url: String,
     pub repo_name: String,
     pub dependencies: Vec<String>,
+    // Installation paths (populated after installation)
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
 }
 
 /// Repository manager for handling package operations
 #[derive(Debug, Clone)]
 pub struct RepoManager {
-    config: Config,
+    config: Arc<Config>,
 }
 
 impl RepoManager {
     /// Create a new repository manager
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Arc<Config>) -> Self {
         Self { config }
     }
 
@@ -261,41 +266,51 @@ impl RepoManager {
 }
 
 /// Synchronous wrapper for RepoManager::find_package
-pub fn repo_manager_find_package_sync(manager: &RepoManager, package: &str) -> Result<(RepoConfig, PackageInfo)> {
+pub fn repo_manager_find_package_sync(
+    manager: &RepoManager,
+    package: &str,
+) -> Result<(RepoConfig, PackageInfo)> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            manager.find_package(package).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { manager.find_package(package).await })
 }
 
 /// Synchronous wrapper for RepoManager::search_repo
-pub fn repo_manager_search_repo_sync(manager: &RepoManager, repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+pub fn repo_manager_search_repo_sync(
+    manager: &RepoManager,
+    repo: &RepoConfig,
+    package: &str,
+) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            manager.search_repo(repo, package).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { manager.search_repo(repo, package).await })
 }
 
 /// Synchronous wrapper for RepoManager::list_packages
-pub fn repo_manager_list_packages_sync(manager: &RepoManager, repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
+pub fn repo_manager_list_packages_sync(
+    manager: &RepoManager,
+    repo: &RepoConfig,
+) -> Result<Vec<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            manager.list_packages(repo).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { manager.list_packages(repo).await })
 }
 
 /// Synchronous wrapper for RepoManager::refresh_repo
 pub fn repo_manager_refresh_repo_sync(manager: &RepoManager, repo: &RepoConfig) -> Result<()> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            manager.refresh_repo(repo).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { manager.refresh_repo(repo).await })
 }

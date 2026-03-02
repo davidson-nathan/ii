@@ -75,7 +75,7 @@ pub fn parse_repo_file(content: &str) -> Result<Vec<RepoFileEntry>> {
                 display_name: None,
                 baseurl: String::new(),
                 gpgkey: None,
-                enabled: true, // Default to enabled
+                enabled: true,  // Default to enabled
                 gpgcheck: true, // Default to gpgcheck=1
                 metadata_expire: None,
             });
@@ -180,11 +180,10 @@ fn expand_variables(url: &str) -> String {
 /// A tuple of (base_url, gpg_key_url) from the first entry
 pub async fn extract_repo_info_from_url(repo_url: &str) -> Result<(String, Option<String>)> {
     let client = reqwest::Client::new();
-    let response = client
-        .get(repo_url)
-        .send()
-        .await
-        .map_err(|e| IiError::DownloadFailed(format!("Failed to download .repo file: {}", e)))?;
+    let response =
+        client.get(repo_url).send().await.map_err(|e| {
+            IiError::DownloadFailed(format!("Failed to download .repo file: {}", e))
+        })?;
 
     if !response.status().is_success() {
         return Err(IiError::DownloadFailed(format!(
@@ -237,9 +236,11 @@ gpgkey=https://repository.mullvad.net/rpm/mullvad-keyring.asc
             "Mullvad VPN repository"
         );
         assert!(!entries[0].baseurl.contains("$basearch"));
-        assert!(entries[0].baseurl.contains("https://repository.mullvad.net/rpm/stable/"));
-        assert_eq!(entries[0].enabled, true);
-        assert_eq!(entries[0].gpgcheck, true);
+        assert!(entries[0]
+            .baseurl
+            .contains("https://repository.mullvad.net/rpm/stable/"));
+        assert!(entries[0].enabled);
+        assert!(entries[0].gpgcheck);
         assert_eq!(
             entries[0].gpgkey.as_ref().unwrap(),
             "https://repository.mullvad.net/rpm/mullvad-keyring.asc"
@@ -265,8 +266,8 @@ gpgkey=https://example.com/repo2/key.asc
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].name, "repo1");
         assert_eq!(entries[1].name, "repo2");
-        assert_eq!(entries[0].enabled, true);
-        assert_eq!(entries[1].enabled, false);
+        assert!(entries[0].enabled);
+        assert!(!entries[1].enabled);
         assert!(entries[0].gpgkey.is_none());
         assert!(entries[1].gpgkey.is_some());
     }
