@@ -64,13 +64,13 @@ impl TerminalFormatter {
         let total_str = format_size(total);
         let speed_str = format_speed(speed);
         let eta_str = format_eta(eta);
-        
+
         // Format progress bar
         let bar_width = 40;
         let filled = (progress as f64 / 100.0 * bar_width as f64) as usize;
         let filled = filled.min(bar_width);
         let bar = "█".repeat(filled) + &" ".repeat(bar_width - filled);
-        
+
         if self.use_colors {
             format!(
                 "{} {:>15} {:>15} {:>8} {} [{}{}{}] {}{}{}%",
@@ -89,13 +89,7 @@ impl TerminalFormatter {
         } else {
             format!(
                 "{} {:>15} {:>15} {:>8} {} [{}] {}%",
-                name_str,
-                size_str,
-                total_str,
-                speed_str,
-                eta_str,
-                bar,
-                progress
+                name_str, size_str, total_str, speed_str, eta_str, bar, progress
             )
         }
     }
@@ -305,17 +299,13 @@ pub fn format_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = bytes as f64;
     let mut unit_idx = 0;
-    
+
     while size >= 1024.0 && unit_idx < UNITS.len() - 1 {
         size /= 1024.0;
         unit_idx += 1;
     }
-    
-    if unit_idx == 0 {
-        format!("{:.1} {}", size, UNITS[unit_idx])
-    } else {
-        format!("{:.1} {}", size, UNITS[unit_idx])
-    }
+
+    format!("{:.1} {}", size, UNITS[unit_idx])
 }
 
 /// Format speed as human-readable bytes per second
@@ -323,23 +313,23 @@ pub fn format_speed(bytes_per_sec: f64) -> String {
     const UNITS: &[&str] = &["B/s", "KiB/s", "MiB/s", "GiB/s"];
     let mut speed = bytes_per_sec;
     let mut unit_idx = 0;
-    
+
     while speed >= 1024.0 && unit_idx < UNITS.len() - 1 {
         speed /= 1024.0;
         unit_idx += 1;
     }
-    
-    if unit_idx == 0 {
-        format!("{:.2} {}", speed, UNITS[unit_idx])
-    } else {
-        format!("{:.2} {}", speed, UNITS[unit_idx])
-    }
+
+    format!("{:.2} {}", speed, UNITS[unit_idx])
 }
 
 /// Format duration as MM:SS or HH:MM:SS
 pub fn format_eta(duration: Duration) -> String {
+    if duration == Duration::MAX {
+        return "--:--".to_string();
+    }
+
     let secs = duration.as_secs();
-    
+
     if secs >= 3600 {
         let hours = secs / 3600;
         let minutes = (secs % 3600) / 60;
@@ -349,7 +339,7 @@ pub fn format_eta(duration: Duration) -> String {
         let minutes = secs / 60;
         let seconds = secs % 60;
         format!("{:02}:{:02}", minutes, seconds)
-    } else if secs == 0 || duration == Duration::MAX {
+    } else if secs == 0 {
         "--:--".to_string()
     } else {
         format!("00:{:02}", secs)
@@ -387,7 +377,7 @@ mod tests {
     #[test]
     fn test_terminal_formatter() {
         let formatter = TerminalFormatter::new();
-        
+
         let line = formatter.format_download_line(
             "test-package-1.0-1-x86_64",
             1024 * 1024,
@@ -396,7 +386,7 @@ mod tests {
             Duration::from_secs(60),
             50,
         );
-        
+
         assert!(line.contains("test-package"));
         assert!(line.contains("1.0 MiB"));
         assert!(line.contains("2.0 MiB"));

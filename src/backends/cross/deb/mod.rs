@@ -95,7 +95,7 @@ fn scan_for_keys_in_html(html: &str) -> Vec<String> {
 /// Check if a URL is a valid DEB repository by looking for InRelease or Release.gpg
 async fn is_valid_deb_repo(client: &reqwest::Client, url: &str, dist: &str) -> bool {
     let base_url = url.trim_end_matches('/');
-    
+
     // Try InRelease first (embedded signature)
     let inrelease_url = format!("{}/dists/{}/InRelease", base_url, dist);
     tracing::debug!("Checking for InRelease at: {}", inrelease_url);
@@ -106,10 +106,18 @@ async fn is_valid_deb_repo(client: &reqwest::Client, url: &str, dist: &str) -> b
             return true;
         }
         Ok(response) => {
-            tracing::trace!("InRelease not found at {} (HTTP {})", inrelease_url, response.status());
+            tracing::trace!(
+                "InRelease not found at {} (HTTP {})",
+                inrelease_url,
+                response.status()
+            );
         }
         Err(e) => {
-            tracing::trace!("Failed to check InRelease at {} (Error: {})", inrelease_url, e);
+            tracing::trace!(
+                "Failed to check InRelease at {} (Error: {})",
+                inrelease_url,
+                e
+            );
         }
     }
 
@@ -123,10 +131,18 @@ async fn is_valid_deb_repo(client: &reqwest::Client, url: &str, dist: &str) -> b
             return true;
         }
         Ok(response) => {
-            tracing::trace!("Release.gpg not found at {} (HTTP {})", release_gpg_url, response.status());
+            tracing::trace!(
+                "Release.gpg not found at {} (HTTP {})",
+                release_gpg_url,
+                response.status()
+            );
         }
         Err(e) => {
-            tracing::trace!("Failed to check Release.gpg at {} (Error: {})", release_gpg_url, e);
+            tracing::trace!(
+                "Failed to check Release.gpg at {} (Error: {})",
+                release_gpg_url,
+                e
+            );
         }
     }
 
@@ -153,18 +169,21 @@ async fn is_valid_deb_repo(client: &reqwest::Client, url: &str, dist: &str) -> b
 /// # Returns
 /// Some(key_url) if a key is found, None otherwise
 pub async fn try_find_deb_key(base_url: &str, dist: &str) -> Option<String> {
-    tracing::info!("Starting GPG key detection for DEB repository: {}", base_url);
+    tracing::info!(
+        "Starting GPG key detection for DEB repository: {}",
+        base_url
+    );
     let client = build_key_detection_client();
 
     // Standard locations and names for DEB keys
     // PRIORITIZED: Most common paths first for faster detection
     let standard_names = vec![
         // Most common patterns (based on real-world usage)
-        "doc/repo-signing-key.gpg",      // Google Cloud APT repos, many cloud providers
-        "doc/repository-key.asc",        // Common documentation subdirectory pattern
-        "repository-key.asc",            // Direct root - very common
-        "RPM-GPG-KEY",                   // DNF/YUM compatible repos
-        "gpgkey",                        // Common key filename
+        "doc/repo-signing-key.gpg", // Google Cloud APT repos, many cloud providers
+        "doc/repository-key.asc",   // Common documentation subdirectory pattern
+        "repository-key.asc",       // Direct root - very common
+        "RPM-GPG-KEY",              // DNF/YUM compatible repos
+        "gpgkey",                   // Common key filename
         // All other paths (kept for compatibility)
         "archive-key.asc",
         "gpg-key",
@@ -196,14 +215,18 @@ pub async fn try_find_deb_key(base_url: &str, dist: &str) -> Option<String> {
     search_urls.push(base_url.trim_end_matches('/').to_string());
 
     let mut current = base_url.to_string();
-    for _ in 0..4 {  // Reduced from 5 to 4
+    for _ in 0..4 {
+        // Reduced from 5 to 4
         if let Some(parent) = get_parent_url(&current) {
             let p = parent.trim_end_matches('/').to_string();
             if !search_urls.contains(&p) {
                 // EARLY EXIT: Check if this parent is a valid DEB repo
                 // If we find a valid repo, stop adding more parents
                 if is_valid_deb_repo(&client, &p, dist).await {
-                    tracing::info!("Found valid DEB repo at parent level {}, stopping parent traversal", search_urls.len());
+                    tracing::info!(
+                        "Found valid DEB repo at parent level {}, stopping parent traversal",
+                        search_urls.len()
+                    );
                     search_urls.push(p.clone());
                     break;
                 }
@@ -215,10 +238,17 @@ pub async fn try_find_deb_key(base_url: &str, dist: &str) -> Option<String> {
         }
     }
 
-    tracing::debug!("Will search for keys at {} URLs: {:?}", search_urls.len(), search_urls);
+    tracing::debug!(
+        "Will search for keys at {} URLs: {:?}",
+        search_urls.len(),
+        search_urls
+    );
 
     // Phase 1: Fast check for standard keys
-    tracing::info!("Phase 1: Checking {} standard key names", standard_names.len());
+    tracing::info!(
+        "Phase 1: Checking {} standard key names",
+        standard_names.len()
+    );
     for url in &search_urls {
         for name in &standard_names {
             let key_url = if url.ends_with('/') {
@@ -279,7 +309,11 @@ pub async fn try_find_deb_key(base_url: &str, dist: &str) -> Option<String> {
                                 tracing::info!("Successfully verified key at: {}", key_url);
                                 return Some(key_url);
                             } else {
-                                tracing::trace!("Candidate key verification failed at {} (HTTP {})", key_url, check.status());
+                                tracing::trace!(
+                                    "Candidate key verification failed at {} (HTTP {})",
+                                    key_url,
+                                    check.status()
+                                );
                             }
                         }
                     }
@@ -310,14 +344,14 @@ pub async fn try_find_deb_key(base_url: &str, dist: &str) -> Option<String> {
 /// true if the repository is signed, false otherwise
 pub async fn has_deb_signature(base_url: &str, dist: &str) -> bool {
     let client = reqwest::Client::new();
-    
+
     // Try InRelease first (embedded signature)
     let inrelease_url = if base_url.ends_with('/') {
         format!("{}dists/{}/InRelease", base_url.trim_end_matches('/'), dist)
     } else {
         format!("{}/dists/{}/InRelease", base_url, dist)
     };
-    
+
     match client.head(&inrelease_url).send().await {
         Ok(response) if response.status().is_success() => {
             tracing::debug!("Found InRelease file at: {}", inrelease_url);
@@ -325,14 +359,18 @@ pub async fn has_deb_signature(base_url: &str, dist: &str) -> bool {
         }
         _ => {}
     }
-    
+
     // Try Release.gpg (detached signature)
     let release_gpg_url = if base_url.ends_with('/') {
-        format!("{}dists/{}/Release.gpg", base_url.trim_end_matches('/'), dist)
+        format!(
+            "{}dists/{}/Release.gpg",
+            base_url.trim_end_matches('/'),
+            dist
+        )
     } else {
         format!("{}/dists/{}/Release.gpg", base_url, dist)
     };
-    
+
     match client.head(&release_gpg_url).send().await {
         Ok(response) if response.status().is_success() => {
             tracing::debug!("Found Release.gpg file at: {}", release_gpg_url);
@@ -362,12 +400,16 @@ impl DebParser {
     pub async fn find_package(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
         package: &str,
     ) -> Result<Option<PackageInfo>> {
-        let metadata = self.fetch_metadata(repo).await?;
+        // Suppress GPG warnings during search operations to avoid noise
+        // when searching through multiple repos for a package
+        let metadata = self.fetch_metadata_with_options(repo, true).await?;
 
         // Parse Packages.gz content
-        if let Some(pkg) = self.parse_packages(&metadata, package, &repo.url) {
+        if let Some(mut pkg) = self.parse_packages(&metadata, package, &repo.url) {
+            pkg.repo_name = repo_name.to_string();
             return Ok(Some(pkg));
         }
 
@@ -378,15 +420,39 @@ impl DebParser {
     pub async fn list_packages(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
     ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
-        let metadata = self.fetch_metadata(repo).await?;
-        self.parse_all_packages(&metadata, &repo.url)
+        // Also suppress GPG warnings during list operations
+        let metadata = self.fetch_metadata_with_options(repo, true).await?;
+        let (mut packages, skipped) = self.parse_all_packages(&metadata, &repo.url)?;
+        // Set repo_name for all packages
+        for pkg in &mut packages {
+            pkg.repo_name = repo_name.to_string();
+        }
+        Ok((packages, skipped))
     }
 
-    /// Fetch and verify repository metadata
+    /// Fetch and verify repository metadata (with full warnings)
     pub async fn fetch_metadata(&self, repo: &RepoConfig) -> Result<String> {
+        self.fetch_metadata_with_options(repo, false).await
+    }
+
+    /// Fetch and verify repository metadata with options
+    ///
+    /// # Arguments
+    /// * `repo` - The repository configuration
+    /// * `suppress_warnings` - If true, suppress GPG verification warnings (useful for search operations)
+    pub async fn fetch_metadata_with_options(
+        &self,
+        repo: &RepoConfig,
+        suppress_warnings: bool,
+    ) -> Result<String> {
         let (dist, component) = match &repo.repo_type {
-            crate::config::RepoType::Deb { dist, component, key_url: _ } => (dist, component),
+            crate::config::RepoType::Deb {
+                dist,
+                component,
+                key_url: _,
+            } => (dist, component),
             _ => return Err(IiError::RepoParseError("Not a DEB repository".to_string())),
         };
 
@@ -396,11 +462,14 @@ impl DebParser {
         // The path inside Release file is usually "component/binary-arch/Packages.gz" (checking standard debian repo layout)
         // e.g. "main/binary-amd64/Packages.gz" or "main/binary-amd64/Packages"
         let packages_rel_path = format!("{}/{}/Packages.gz", component, arch);
-        
+
         // We will download metadata to a temporary directory for verification
-        let temp_dir = tempfile::Builder::new().prefix("ii-metadata-").tempdir().map_err(|e| IiError::IoError(e))?;
+        let temp_dir = tempfile::Builder::new()
+            .prefix("ii-metadata-")
+            .tempdir()
+            .map_err(IiError::IoError)?;
         let temp_path = temp_dir.path();
-        
+
         let client = build_client();
         let mut verified_meta_checksum: Option<String> = None;
         let mut verification_active = false;
@@ -408,36 +477,46 @@ impl DebParser {
         // --- GPG VERIFICATION ---
         // Check if we have a key for this repo
         if crate::infra::gpg::key_exists(&repo.name) {
-            tracing::info!("Verifying signatures for repo '{}'...", repo.name);
+            if !suppress_warnings {
+                tracing::info!("Verifying signatures for repo '{}'...", repo.name);
+            }
             verification_active = true;
-            let key_path = crate::infra::gpg::get_key_path(&repo.name).unwrap();
+            let key_path = crate::infra::gpg::get_key_path(&repo.name).ok_or_else(|| {
+                IiError::RepoNotFound(format!("GPG key for repo '{}'", repo.name))
+            })?;
 
             // Try InRelease (Signed inline)
             let inrelease_url = format!("{}/dists/{}/InRelease", base_url, dist);
             let inrelease_path = temp_path.join("InRelease");
-            
+
             let mut inrelease_ok = false;
-            
+
             // Download InRelease
             tracing::debug!("Attempting InRelease verification from: {}", inrelease_url);
             if let Ok(resp) = client.get(&inrelease_url).send().await {
-                 if resp.status().is_success() {
-                    match resp.bytes().await {
-                        Ok(content) => {
-                            if let Ok(_) = std::fs::write(&inrelease_path, &content) {
-                                if crate::infra::gpg::verify_signature(&inrelease_path, &key_path).unwrap_or(false) {
+                if resp.status().is_success() {
+                    if let Ok(content) = resp.bytes().await {
+                        if std::fs::write(&inrelease_path, &content).is_ok() {
+                            if crate::infra::gpg::verify_signature(&inrelease_path, &key_path)
+                                .unwrap_or(false)
+                            {
+                                if !suppress_warnings {
                                     tracing::info!("InRelease signature verified successfully.");
-                                    let content_str = String::from_utf8_lossy(&content);
-                                    verified_meta_checksum = Self::parse_release_file_checksum(&content_str, &packages_rel_path);
-                                    inrelease_ok = true;
-                                } else {
-                                    tracing::warn!("InRelease signature verification FAILED.");
                                 }
+                                let content_str = String::from_utf8_lossy(&content);
+                                verified_meta_checksum = Self::parse_release_file_checksum(
+                                    &content_str,
+                                    &packages_rel_path,
+                                );
+                                inrelease_ok = true;
+                            } else if suppress_warnings {
+                                tracing::debug!("InRelease signature verification FAILED.");
+                            } else {
+                                tracing::warn!("InRelease signature verification FAILED.");
                             }
-                        },
-                        Err(_) => {}
+                        }
                     }
-                 }
+                }
             }
 
             // If InRelease failed, try legacy Release + Release.gpg
@@ -451,37 +530,70 @@ impl DebParser {
                 // Download Release
                 let release_content = match client.get(&release_url).send().await {
                     Ok(resp) if resp.status().is_success() => {
-                         let content = resp.bytes().await.map_err(|e| IiError::HttpError(e))?;
-                         std::fs::write(&release_path, &content).map_err(|e| IiError::IoError(e))?;
-                         content
-                    },
+                        let content = resp.bytes().await.map_err(IiError::HttpError)?;
+                        std::fs::write(&release_path, &content).map_err(IiError::IoError)?;
+                        content
+                    }
                     _ => {
-                         return Err(IiError::MetadataDownloadFailed("Could not download Release file (and InRelease missing/invalid)".to_string()));
+                        return Err(IiError::MetadataDownloadFailed(
+                            "Could not download Release file (and InRelease missing/invalid)"
+                                .to_string(),
+                        ));
                     }
                 };
 
                 // Download Release.gpg
                 match client.get(&release_gpg_url).send().await {
                     Ok(resp) if resp.status().is_success() => {
-                        let content = resp.bytes().await.map_err(|e| IiError::HttpError(e))?;
-                        std::fs::write(&release_gpg_path, &content).map_err(|e| IiError::IoError(e))?;
-                        
+                        let content = resp.bytes().await.map_err(IiError::HttpError)?;
+                        std::fs::write(&release_gpg_path, &content).map_err(IiError::IoError)?;
+
                         // Verify
-                        if crate::infra::gpg::verify_detached_signature(&release_path, &release_gpg_path, &key_path).unwrap_or(false) {
-                            tracing::info!("Release.gpg signature verified successfully.");
+                        if crate::infra::gpg::verify_detached_signature(
+                            &release_path,
+                            &release_gpg_path,
+                            &key_path,
+                        )
+                        .unwrap_or(false)
+                        {
+                            if !suppress_warnings {
+                                tracing::info!("Release.gpg signature verified successfully.");
+                            }
                             let content_str = String::from_utf8_lossy(&release_content);
-                            verified_meta_checksum = Self::parse_release_file_checksum(&content_str, &packages_rel_path);
+                            verified_meta_checksum =
+                                Self::parse_release_file_checksum(&content_str, &packages_rel_path);
+                        } else if suppress_warnings {
+                            tracing::debug!(
+                                "Release.gpg signature verification FAILED for repo {}",
+                                repo.name
+                            );
+                            return Err(IiError::MetadataDownloadFailed(
+                                "Signature verification failed (suppressed)".to_string(),
+                            ));
                         } else {
-                            return Err(IiError::IntegrityError(format!("Signature verification failed for repo {}", repo.name)));
+                            return Err(IiError::IntegrityError(format!(
+                                "Signature verification failed for repo {}",
+                                repo.name
+                            )));
                         }
-                    },
-                     _ => {
-                         return Err(IiError::MetadataDownloadFailed("Could not download Release.gpg for verification".to_string()));
+                    }
+                    _ => {
+                        return Err(IiError::MetadataDownloadFailed(
+                            "Could not download Release.gpg for verification".to_string(),
+                        ));
                     }
                 }
             }
+        } else if !suppress_warnings {
+            tracing::warn!(
+                "No GPG key found for repo '{}'. SKIPPING VERIFICATION.",
+                repo.name
+            );
         } else {
-            tracing::warn!("No GPG key found for repo '{}'. SKIPPING VERIFICATION.", repo.name);
+            tracing::debug!(
+                "No GPG key found for repo '{}'. SKIPPING VERIFICATION.",
+                repo.name
+            );
         }
 
         // --- FETCH PACKAGES ---
@@ -491,35 +603,47 @@ impl DebParser {
         // Note: packages_rel_path is e.g. "main/binary-amd64/Packages.gz"
         // base_url/dists/dist/main/binary-amd64/Packages.gz
         let real_gz_url = format!("{}/dists/{}/{}", base_url, dist, packages_rel_path);
-        
+
         tracing::debug!("Fetching Packages metadata from: {}", real_gz_url);
 
-        let response = client.get(&real_gz_url).send().await.map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
-        
+        let response = client
+            .get(&real_gz_url)
+            .send()
+            .await
+            .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+
         if !response.status().is_success() {
-             return Err(IiError::MetadataDownloadFailed(format!("Failed to fetch Packages.gz: HTTP {}", response.status())));
+            return Err(IiError::MetadataDownloadFailed(format!(
+                "Failed to fetch Packages.gz: HTTP {}",
+                response.status()
+            )));
         }
-        
-        let bytes = response.bytes().await.map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
 
         // --- VERIFY CHECKSUM ---
         if verification_active {
             if let Some(expected_sha) = verified_meta_checksum {
-                use sha2::{Sha256, Digest};
+                use sha2::{Digest, Sha256};
                 let mut hasher = Sha256::new();
                 hasher.update(&bytes);
                 let result = hasher.finalize();
                 let actual_sha = hex::encode(result);
-                
+
                 if actual_sha != expected_sha {
-                     return Err(IiError::IntegrityError(format!(
-                         "Checksum mismatch for Packages.gz!\nExpected: {}\nActual:   {}", 
-                         expected_sha, actual_sha
-                     )));
+                    return Err(IiError::IntegrityError(format!(
+                        "Checksum mismatch for Packages.gz!\nExpected: {}\nActual:   {}",
+                        expected_sha, actual_sha
+                    )));
                 }
-                tracing::info!("Packages.gz checksum verified against signed metadata.");
+                if !suppress_warnings {
+                    tracing::info!("Packages.gz checksum verified against signed metadata.");
+                }
             } else {
-                 return Err(IiError::IntegrityError("Could not find checksum for Packages.gz in signed Release file. Repository structure might be unusual.".to_string()));
+                return Err(IiError::IntegrityError("Could not find checksum for Packages.gz in signed Release file. Repository structure might be unusual.".to_string()));
             }
         }
 
@@ -530,40 +654,40 @@ impl DebParser {
             tracing::error!("Failed to decompress DEB metadata: {}", e);
             IiError::MetadataDownloadFailed(e.to_string())
         })?;
-        
+
         Ok(decompressed)
     }
 
-/// Helper to extract checksum from Release file content
-fn parse_release_file_checksum(release_content: &str, target_path: &str) -> Option<String> {
-    let mut current_section = "";
-    
-    for line in release_content.lines() {
-        let line = line.trim_end(); // Remove only trailing newlines/spaces
-        
-        if line.starts_with("SHA256:") {
-            current_section = "SHA256";
-            continue;
-        } else if line.starts_with("MD5Sum:") || line.starts_with("SHA1:") {
-            current_section = "OTHER";
-            continue;
-        }
-        
-        // Lines starting with space are part of the current section
-        if (line.starts_with(' ') || line.starts_with('\t')) && current_section == "SHA256" {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            // Format: checksum size filename
-            if parts.len() >= 3 {
-                let checksum = parts[0];
-                let filename = parts[2];
-                if filename == target_path {
-                    return Some(checksum.to_string());
+    /// Helper to extract checksum from Release file content
+    fn parse_release_file_checksum(release_content: &str, target_path: &str) -> Option<String> {
+        let mut current_section = "";
+
+        for line in release_content.lines() {
+            let line = line.trim_end(); // Remove only trailing newlines/spaces
+
+            if line.starts_with("SHA256:") {
+                current_section = "SHA256";
+                continue;
+            } else if line.starts_with("MD5Sum:") || line.starts_with("SHA1:") {
+                current_section = "OTHER";
+                continue;
+            }
+
+            // Lines starting with space are part of the current section
+            if (line.starts_with(' ') || line.starts_with('\t')) && current_section == "SHA256" {
+                let parts: Vec<&str> = line.split_whitespace().collect();
+                // Format: checksum size filename
+                if parts.len() >= 3 {
+                    let checksum = parts[0];
+                    let filename = parts[2];
+                    if filename == target_path {
+                        return Some(checksum.to_string());
+                    }
                 }
             }
         }
+        None
     }
-    None
-}
 
     /// Parse Packages file and find a specific package
     fn parse_packages(&self, content: &str, target: &str, base_url: &str) -> Option<PackageInfo> {
@@ -619,8 +743,11 @@ fn parse_release_file_checksum(release_content: &str, target_path: &str) -> Opti
                             filename: String::new(),
                             sha256: None,
                             url: String::new(),
-                            repo_name: String::new(),
+                            repo_name: String::new(), // Will be set by caller
                             dependencies: Vec::new(),
+                            install_dir: None,
+                            launcher_path: None,
+                            desktop_entry_path: None,
                         });
                     }
                     "Version" => {
@@ -704,24 +831,35 @@ pub fn parse_deb_depends(depends_str: &str) -> Vec<String> {
 }
 
 /// Synchronous wrapper for DebParser::find_package
-pub fn deb_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+pub fn deb_find_package_sync(
+    repo: &RepoConfig,
+    repo_name: &str,
+    package: &str,
+) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let parser = DebParser;
-            parser.find_package(repo, package).await
+            parser.find_package(repo, repo_name, package).await
         })
 }
 
 /// Synchronous wrapper for DebParser::list_packages
-pub fn deb_list_packages_sync(repo: &RepoConfig) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
+pub fn deb_list_packages_sync(
+    repo: &RepoConfig,
+    repo_name: &str,
+) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let parser = DebParser;
-            parser.list_packages(repo).await
+            parser.list_packages(repo, repo_name).await
         })
 }
 
@@ -761,6 +899,71 @@ SHA256: def456
         assert_eq!(packages[0].version, "8.2.1234-1");
         assert_eq!(packages[1].name, "curl");
         assert_eq!(skipped.len(), 0);
+    }
+
+    #[test]
+    fn test_parse_packages_supports_case_insensitive_lookup() {
+        let content = r#"Package: Vim
+Version: 8.2.1234-1
+Filename: pool/main/v/vim/vim_8.2.1234-1_amd64.deb
+SHA256: abc123
+"#;
+
+        let parser = DebParser;
+        let pkg = parser.parse_packages(content, "vim", "").unwrap();
+
+        assert_eq!(pkg.name, "Vim");
+    }
+
+    #[test]
+    fn test_parse_packages_returns_none_for_missing_package() {
+        let content = r#"Package: vim
+Version: 8.2.1234-1
+Filename: pool/main/v/vim/vim_8.2.1234-1_amd64.deb
+SHA256: abc123
+"#;
+
+        let parser = DebParser;
+        assert!(parser.parse_packages(content, "curl", "").is_none());
+    }
+
+    #[test]
+    fn test_parse_packages_handles_missing_sha256() {
+        let content = r#"Package: vim
+Version: 8.2.1234-1
+Filename: pool/main/v/vim/vim_8.2.1234-1_amd64.deb
+"#;
+
+        let parser = DebParser;
+        let (packages, skipped) = parser.parse_all_packages(content, "").unwrap();
+
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].sha256, None);
+        assert!(skipped.is_empty());
+    }
+
+    #[test]
+    fn test_scan_for_keys_in_html_finds_common_deb_key_names() {
+        let html = r#"
+            <a href="repository-key.asc">repo key</a>
+            <a href="keys/repo-signing-key.gpg">signing key</a>
+            <a href="notes.txt">notes</a>
+        "#;
+
+        let candidates = scan_for_keys_in_html(html);
+
+        assert!(candidates.contains(&"repository-key.asc".to_string()));
+        assert!(candidates.contains(&"keys/repo-signing-key.gpg".to_string()));
+        assert_eq!(candidates.len(), 2);
+    }
+
+    #[test]
+    fn test_get_parent_url_trims_last_path_component() {
+        assert_eq!(
+            get_parent_url("https://example.com/repo/projects/"),
+            Some("https://example.com/repo/".to_string())
+        );
+        assert_eq!(get_parent_url("https://example.com/"), None);
     }
 
     #[test]

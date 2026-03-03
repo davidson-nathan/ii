@@ -92,6 +92,12 @@ pub struct RateLimiter {
     semaphore: Arc<tokio::sync::Semaphore>,
 }
 
+impl Default for RateLimiter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RateLimiter {
     /// Create a new rate limiter with default configuration
     pub fn new() -> Self {

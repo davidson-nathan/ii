@@ -3,9 +3,11 @@
 //! This module provides functionality for downloading and managing GPG keys
 //! used to verify signatures of DEB repositories.
 
-use crate::infra::download::Downloader;
 use crate::core::errors::{IiError, Result};
+use crate::core::IoResultExt;
+use crate::infra::download::Downloader;
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 /// Get the keyring directory for storing GPG keys
@@ -21,7 +23,7 @@ pub fn get_keyring_dir() -> PathBuf {
 /// Ensure the keyring directory exists
 pub fn ensure_keyring_dir() -> Result<PathBuf> {
     let keyring_dir = get_keyring_dir();
-    fs::create_dir_all(&keyring_dir).map_err(|e| IiError::IoError(e))?;
+    fs::create_dir_all(&keyring_dir).map_err(IiError::IoError)?;
     Ok(keyring_dir)
 }
 
@@ -57,16 +59,50 @@ pub async fn download_key(url: &str, name: &str) -> Result<PathBuf> {
     // Create a safe filename from repository name
     let safe_name = sanitize_filename(name);
     let key_path = keyring_dir.join(format!("{}.gpg", safe_name));
+    let raw_key_path = keyring_dir.join(format!("{}.raw", safe_name));
 
     tracing::info!("Downloading GPG key from {} to {:?}", url, key_path);
 
     // Download key using Downloader
     let mut downloader = Downloader::new();
-    downloader.download(url, &key_path).await?;
+    downloader.download(url, &raw_key_path).await?;
+    normalize_key_for_gpgv(&raw_key_path, &key_path)?;
+    let _ = fs::remove_file(&raw_key_path);
 
     tracing::info!("GPG key downloaded successfully");
 
     Ok(key_path)
+}
+
+fn normalize_key_for_gpgv(
+    raw_key_path: &std::path::Path,
+    key_path: &std::path::Path,
+) -> Result<()> {
+    let raw_bytes = fs::read(raw_key_path).to_io_result()?;
+    let is_armored = raw_bytes.starts_with(b"-----BEGIN PGP PUBLIC KEY BLOCK-----");
+
+    if is_armored {
+        let output = std::process::Command::new("gpg")
+            .arg("--dearmor")
+            .arg("--yes")
+            .arg("--output")
+            .arg(key_path.as_os_str())
+            .arg(raw_key_path.as_os_str())
+            .output()
+            .to_io_result()?;
+
+        if !output.status.success() {
+            return Err(IiError::CommandFailed(format!(
+                "failed to dearmor GPG key: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )));
+        }
+        return Ok(());
+    }
+
+    let mut file = fs::File::create(key_path).to_io_result()?;
+    file.write_all(&raw_bytes).to_io_result()?;
+    Ok(())
 }
 
 /// Get the path to a GPG key for a repository
@@ -108,7 +144,7 @@ pub fn key_exists(name: &str) -> bool {
 /// Ok(()) if the key was removed or didn't exist, Err otherwise
 pub fn remove_key(name: &str) -> Result<()> {
     if let Some(key_path) = get_key_path(name) {
-        fs::remove_file(&key_path).map_err(|e| IiError::IoError(e))?;
+        fs::remove_file(&key_path).map_err(IiError::IoError)?;
         tracing::info!("Removed GPG key for repository: {}", name);
     }
     Ok(())
@@ -127,8 +163,8 @@ pub fn list_keys() -> Result<Vec<String>> {
 
     let mut keys = Vec::new();
 
-    for entry in fs::read_dir(&keyring_dir).map_err(|e| IiError::IoError(e))? {
-        let entry = entry.map_err(|e| IiError::IoError(e))?;
+    for entry in fs::read_dir(&keyring_dir).map_err(IiError::IoError)? {
+        let entry = entry.map_err(IiError::IoError)?;
         let path = entry.path();
 
         // Only process .gpg files
@@ -152,7 +188,7 @@ pub fn list_keys() -> Result<Vec<String>> {
 /// A sanitized filename safe for use as a file path
 fn sanitize_filename(name: &str) -> String {
     // Remove any directory separators
-    let sanitized = name.replace('/', "").replace('\\', "");
+    let sanitized = name.replace(['/', '\\'], "");
 
     // Remove any path traversal attempts
     let sanitized = sanitized.replace("..", "");
@@ -169,7 +205,7 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 /// Verify a file signature using GPG (gpgv)
-/// 
+///
 /// # Arguments
 /// * `signed_file` - Path to the signed file (e.g. InRelease)
 /// * `key_path` - Path to the public key to use for verification
@@ -184,12 +220,17 @@ pub fn verify_signature(signed_file: &std::path::Path, key_path: &std::path::Pat
         .arg("--ignore-time-conflict") // Avoid issues with clock skew
         .arg(signed_file.as_os_str())
         .output()
-        .map_err(|e| IiError::IoError(e))?;
+        .map_err(IiError::IoError)?;
 
     if output.status.success() {
         Ok(true)
     } else {
-        tracing::warn!("GPG verification failed for {:?}: {}", signed_file, String::from_utf8_lossy(&output.stderr));
+        tracing::debug!(
+            "GPG verification stderr for {:?}: {}",
+            signed_file,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        tracing::warn!("GPG verification failed for {:?}", signed_file);
         Ok(false)
     }
 }
@@ -204,9 +245,9 @@ pub fn verify_signature(signed_file: &std::path::Path, key_path: &std::path::Pat
 /// # Returns
 /// Ok(true) if valid, Ok(false) if invalid, Err if gpgv execution fails
 pub fn verify_detached_signature(
-    data_file: &std::path::Path, 
-    signature_file: &std::path::Path, 
-    key_path: &std::path::Path
+    data_file: &std::path::Path,
+    signature_file: &std::path::Path,
+    key_path: &std::path::Path,
 ) -> Result<bool> {
     // Usage: gpgv --keyring <key> <sig_file> <data_file>
     let output = std::process::Command::new("gpgv")
@@ -216,12 +257,17 @@ pub fn verify_detached_signature(
         .arg(signature_file.as_os_str())
         .arg(data_file.as_os_str())
         .output()
-        .map_err(|e| IiError::IoError(e))?;
+        .map_err(IiError::IoError)?;
 
     if output.status.success() {
         Ok(true)
     } else {
-        tracing::warn!("GPG detached verification failed for {:?}: {}", data_file, String::from_utf8_lossy(&output.stderr));
+        tracing::debug!(
+            "GPG detached verification stderr for {:?}: {}",
+            data_file,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        tracing::warn!("GPG detached verification failed for {:?}", data_file);
         Ok(false)
     }
 }

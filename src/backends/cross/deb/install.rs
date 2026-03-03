@@ -5,61 +5,72 @@
 
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
+use crate::infra::command::{find_package_file, run_command_with_status};
 use crate::infra::download::Downloader;
+use crate::infra::progress::Spinner;
+use crate::infra::temp::create_temp_dir;
 use std::path::{Path, PathBuf};
-use tempfile::TempDir;
+use std::process::Command;
 
 /// Install a .deb file
 ///
 /// This function handles both local .deb files and URLs to .deb files.
 /// It extracts repository information from the .deb file if present.
-pub async fn install_deb_file(
-    config: &Config,
-    package_path: &str,
-) -> Result<()> {
-    let local_path = if package_path.starts_with("http://") || package_path.starts_with("https://") {
-        // Download to temp location
-        let temp_dir = TempDir::new()?;
-        let filename = Path::new(package_path)
-            .file_name()
-            .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
-        let local_path = temp_dir.path().join(filename);
-        
-        tracing::info!("Downloading .deb file from: {}", package_path);
-        let mut downloader = Downloader::new();
-        downloader.download(package_path, &local_path).await?;
-        local_path
-    } else {
-        // Use local file
-        PathBuf::from(package_path)
-    };
+pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()> {
+    let spinner =
+        Spinner::start_with_options("Preparing .deb installation...", config.spinner_options());
+    let download_temp =
+        if package_path.starts_with("http://") || package_path.starts_with("https://") {
+            // Download to temp location
+            let temp_dir = create_temp_dir()?;
+            let filename = Path::new(package_path)
+                .file_name()
+                .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
+            let local_path = temp_dir.path().join(filename);
+
+            tracing::info!("Downloading .deb file from: {}", package_path);
+            spinner.set_message("Downloading .deb package...");
+            let mut downloader = Downloader::new();
+            downloader.download(package_path, &local_path).await?;
+            Some((temp_dir, local_path))
+        } else {
+            // Use local file
+            None
+        };
+    let local_path = download_temp
+        .as_ref()
+        .map(|(_, path)| path.clone())
+        .unwrap_or_else(|| PathBuf::from(package_path));
 
     // Extract repository info from .deb file
+    spinner.set_message("Inspecting package metadata...");
     if let Some(repo_info) = extract_repo_info_from_deb(&local_path).await? {
         // Check if repo already exists
         let repos = config.list_repos()?;
         let repo_exists = repos.iter().any(|r| r.url == repo_info.url);
-        
+
         if !repo_exists {
             tracing::info!("Found repository in .deb file: {}", repo_info.name);
             tracing::info!("Adding repository: {}", repo_info.url);
-            
+
             // Create and save the repository configuration
             let repo_type = RepoType::Deb {
                 dist: repo_info.dist.unwrap_or_else(|| "stable".to_string()),
                 component: repo_info.component.unwrap_or_else(|| "main".to_string()),
                 key_url: repo_info.key_url,
             };
-            
+
             let repo = RepoConfig::new(repo_info.name.clone(), repo_type, repo_info.url.clone())?;
             config.save_repo(&repo)?;
-            
+
             println!("Added repository: {} ({})", repo.name, repo_info.url);
         }
     }
 
     // Install the .deb file using the native package manager
+    spinner.set_message("Installing package...");
     install_deb_native(&local_path).await?;
+    spinner.success(".deb installation completed");
 
     Ok(())
 }
@@ -83,10 +94,10 @@ async fn extract_repo_info_from_deb(deb_path: &Path) -> Result<Option<DebRepoInf
     // - debian-binary (control file format version)
     // - control.tar.gz (control files)
     // - data.tar.* (actual package data)
-    
+
     // For now, we'll use a simpler approach: try to extract and parse control.tar.gz
     // This requires the 'ar' command to be available
-    
+
     let output = std::process::Command::new("ar")
         .arg("t")
         .arg(deb_path)
@@ -102,7 +113,7 @@ async fn extract_repo_info_from_deb(deb_path: &Path) -> Result<Option<DebRepoInf
     }
 
     let contents = String::from_utf8_lossy(&output.stdout);
-    
+
     // Look for control.tar.gz or control.tar.xz
     let control_file = contents
         .lines()
@@ -110,9 +121,9 @@ async fn extract_repo_info_from_deb(deb_path: &Path) -> Result<Option<DebRepoInf
         .ok_or_else(|| IiError::InvalidDebFile("No control.tar found".to_string()))?;
 
     // Extract control archive to temp directory
-    let temp_dir = TempDir::new()?;
+    let temp_dir = create_temp_dir()?;
     let control_archive = temp_dir.path().join("control.tar");
-    
+
     let output = std::process::Command::new("ar")
         .arg("x")
         .arg(deb_path)
@@ -132,7 +143,7 @@ async fn extract_repo_info_from_deb(deb_path: &Path) -> Result<Option<DebRepoInf
     // Extract control archive
     let extract_dir = temp_dir.path().join("extract");
     std::fs::create_dir_all(&extract_dir)?;
-    
+
     let output = std::process::Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
@@ -203,7 +214,7 @@ fn parse_postinst_script(content: &str) -> Option<DebRepoInfo> {
     // - echo "deb http://..." /etc/apt/sources.list.d/...
     // - apt-add-repository ...
     // - wget -qO- https://.../archive.key | apt-key add -
-    
+
     let mut repo_url = None;
     let mut key_url = None;
     let mut name = None;
@@ -212,7 +223,7 @@ fn parse_postinst_script(content: &str) -> Option<DebRepoInfo> {
 
     for line in content.lines() {
         let line = line.trim();
-        
+
         // Look for echo "deb http://..."
         if let Some(rest) = line.strip_prefix("echo \"deb ") {
             if let Some(url_end) = rest.find('"') {
@@ -230,16 +241,21 @@ fn parse_postinst_script(content: &str) -> Option<DebRepoInfo> {
                 }
             }
         }
-        
+
         // Look for wget/curl for key download
         if line.contains("wget") || line.contains("curl") {
             // Look for URLs ending in .asc, .gpg, .key
             let words: Vec<&str> = line.split_whitespace().collect();
             for word in words {
-                if word.starts_with("http://") || word.starts_with("https://") {
-                    if word.ends_with(".asc") || word.ends_with(".gpg") || word.ends_with(".key") {
-                        key_url = Some(word.trim_matches(|c| c == '"' || c == '\'' || c == ')' || c == ';' || c == '\\').to_string());
-                    }
+                if (word.starts_with("http://") || word.starts_with("https://"))
+                    && (word.ends_with(".asc") || word.ends_with(".gpg") || word.ends_with(".key"))
+                {
+                    key_url = Some(
+                        word.trim_matches(|c| {
+                            c == '"' || c == '\'' || c == ')' || c == ';' || c == '\\'
+                        })
+                        .to_string(),
+                    );
                 }
             }
         }
@@ -261,9 +277,9 @@ fn parse_postinst_script(content: &str) -> Option<DebRepoInfo> {
 /// Install a .deb file using the native package manager
 async fn install_deb_native(deb_path: &Path) -> Result<()> {
     tracing::info!("Installing .deb file: {:?}", deb_path);
-    
+
     let distro = crate::backends::native::detect::Distro::detect()?;
-    
+
     let result = match distro {
         crate::backends::native::detect::Distro::Debian
         | crate::backends::native::detect::Distro::Ubuntu
@@ -283,72 +299,74 @@ async fn install_deb_native(deb_path: &Path) -> Result<()> {
         | crate::backends::native::detect::Distro::CentOS
         | crate::backends::native::detect::Distro::Rocky
         | crate::backends::native::detect::Distro::Alma => {
-            // Use alien to convert .deb to .rpm first
+            // Use alien to convert .deb to .rpm first, then install with dnf.
             tracing::info!("Converting .deb to .rpm using alien");
-            std::process::Command::new("sudo")
-                .arg("alien")
-                .arg("--to-rpm")
-                .arg(deb_path)
-                .status()
-                .map_err(|e| IiError::CommandFailed(format!("alien command failed: {}", e)))?;
-            
-            // Find the generated .rpm file
-            let rpm_path = deb_path.with_extension("rpm");
-            if rpm_path.exists() {
-                std::process::Command::new("sudo")
+            let convert_dir = create_temp_dir()?;
+            run_command_with_status(
+                Command::new("sudo")
+                    .arg("alien")
+                    .arg("--to-rpm")
+                    .arg(deb_path)
+                    .current_dir(convert_dir.path()),
+                "alien --to-rpm",
+            )?;
+
+            let rpm_path = find_package_file(convert_dir.path(), "rpm")?;
+            return run_command_with_status(
+                Command::new("sudo")
                     .arg("dnf")
                     .arg("install")
                     .arg("-y")
-                    .arg(&rpm_path)
-                    .status()
-                    .map_err(|e| IiError::CommandFailed(format!("dnf command failed: {}", e)))?;
-            }
-            return Ok(());
+                    .arg(&rpm_path),
+                "dnf install converted .rpm",
+            );
         }
         crate::backends::native::detect::Distro::Arch
         | crate::backends::native::detect::Distro::Manjaro
         | crate::backends::native::detect::Distro::EndeavourOS => {
-            // Use debtap to convert .deb to Arch package
+            // Use debtap to convert .deb to Arch package.
             tracing::info!("Converting .deb to Arch package using debtap");
-            std::process::Command::new("sudo")
-                .arg("debtap")
-                .arg(deb_path)
-                .status()
-                .map_err(|e| IiError::CommandFailed(format!("debtap command failed: {}", e)))?;
-            
-            // Find the generated .pkg.tar.zst file
-            let pkg_path = deb_path.with_extension("pkg.tar.zst");
-            if pkg_path.exists() {
-                std::process::Command::new("sudo")
+            let convert_dir = create_temp_dir()?;
+            run_command_with_status(
+                Command::new("sudo")
+                    .arg("debtap")
+                    .arg("-q")
+                    .arg(deb_path)
+                    .current_dir(convert_dir.path()),
+                "debtap",
+            )?;
+
+            let pkg_path = find_package_file(convert_dir.path(), "pkg.tar")?;
+            return run_command_with_status(
+                Command::new("sudo")
                     .arg("pacman")
                     .arg("-U")
                     .arg("--noconfirm")
-                    .arg(&pkg_path)
-                    .status()
-                    .map_err(|e| IiError::CommandFailed(format!("pacman command failed: {}", e)))?;
-            }
-            return Ok(());
+                    .arg(&pkg_path),
+                "pacman -U converted package",
+            );
         }
         crate::backends::native::detect::Distro::OpenSUSE => {
             // Use alien to convert .deb to .rpm first
-            std::process::Command::new("sudo")
-                .arg("alien")
-                .arg("--to-rpm")
-                .arg(deb_path)
-                .status()
-                .map_err(|e| IiError::CommandFailed(format!("alien command failed: {}", e)))?;
-            
-            let rpm_path = deb_path.with_extension("rpm");
-            if rpm_path.exists() {
-                std::process::Command::new("sudo")
+            let convert_dir = create_temp_dir()?;
+            run_command_with_status(
+                Command::new("sudo")
+                    .arg("alien")
+                    .arg("--to-rpm")
+                    .arg(deb_path)
+                    .current_dir(convert_dir.path()),
+                "alien --to-rpm",
+            )?;
+
+            let rpm_path = find_package_file(convert_dir.path(), "rpm")?;
+            return run_command_with_status(
+                Command::new("sudo")
                     .arg("zypper")
                     .arg("install")
                     .arg("-y")
-                    .arg(&rpm_path)
-                    .status()
-                    .map_err(|e| IiError::CommandFailed(format!("zypper command failed: {}", e)))?;
-            }
-            return Ok(());
+                    .arg(&rpm_path),
+                "zypper install converted .rpm",
+            );
         }
         _ => {
             return Err(IiError::UnsupportedOperation(
@@ -364,4 +382,26 @@ async fn install_deb_native(deb_path: &Path) -> Result<()> {
             "package manager installation failed".to_string(),
         ))
     }
+}
+
+/// Apply app customizations for DEB packages (scaffold)
+///
+/// This function is a scaffold for applying customizations to DEB packages.
+/// Currently not implemented, but the structure is in place for future implementation.
+///
+/// # Arguments
+/// * `config` - The configuration
+/// * `package_name` - The package name
+/// * `install_dir` - The installation directory (if applicable)
+///
+/// # Note
+/// This is a scaffold function. DEB packages are installed using the native
+/// package manager (apt/dpkg), so customizations like custom desktop files
+/// and hooks would need to be applied differently than for tarball packages.
+pub fn apply_deb_customizations(
+    config: &Config,
+    package_name: &str,
+    install_dir: Option<&Path>,
+) -> Result<()> {
+    crate::backends::cross::apply_package_customizations(config, "DEB", package_name, install_dir)
 }
