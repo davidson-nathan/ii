@@ -1,6 +1,8 @@
 use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
-use std::sync::Arc;
+use crate::core::repository_service::RepositoryService;
+use std::sync::{Arc, Mutex};
 
 use super::deb::DebParser;
 use super::rpm::RpmParser;
@@ -28,22 +30,38 @@ pub struct PackageInfo {
 #[derive(Debug, Clone)]
 pub struct RepoManager {
     config: Arc<Config>,
+    repo_service: RepositoryService,
 }
 
 impl RepoManager {
     /// Create a new repository manager
     pub fn new(config: Arc<Config>) -> Self {
-        Self { config }
+        let db_conn = rusqlite::Connection::open(&config.db_path)
+            .expect("Failed to open database connection");
+        let repo_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+        Self {
+            config,
+            repo_service,
+        }
     }
 
     /// Add a new repository
     pub fn add(&self, repo: RepoConfig) -> Result<()> {
         // Check if repo already exists
-        if self.config.load_repo(&repo.name).is_ok() {
+        if self.repo_service.exists(&repo.name)? {
             return Err(IiError::RepoAlreadyExists(repo.name));
         }
 
-        self.config.save_repo(&repo)?;
+        // Convert RepoConfig to database repository
+        let repo_type_str = match &repo.repo_type {
+            RepoType::Deb { .. } => "deb",
+            RepoType::Rpm { .. } => "rpm",
+            RepoType::Tarball { .. } => "tarball",
+        };
+
+        self.repo_service
+            .upsert(&repo.name, &repo.url, repo_type_str, 100, None)?;
+
         tracing::info!("Added repository: {}", repo.name);
 
         Ok(())
@@ -51,25 +69,35 @@ impl RepoManager {
 
     /// List all configured repositories
     pub fn list(&self) -> Result<Vec<RepoConfig>> {
-        self.config.list_repos()
+        let repos = self.repo_service.list()?;
+        self.repo_service.to_repo_configs(&repos)
     }
 
-    /// Get a specific repository
+    /// Get a specific repository by name
     pub fn get(&self, name: &str) -> Result<RepoConfig> {
-        self.config.load_repo(name)
+        let repo = self
+            .repo_service
+            .get_by_name(name)?
+            .ok_or_else(|| IiError::RepoNotFound(name.to_string()))?;
+        self.repo_service.to_repo_config(&repo)
+    }
+
+    /// Get a specific repository by ID
+    pub fn get_by_id(&self, id: i64) -> Result<Option<Repository>> {
+        self.repo_service.get_by_id(id)
     }
 
     /// Remove a repository
     pub fn remove(&self, name: &str) -> Result<()> {
-        self.config.remove_repo(name)?;
+        self.repo_service.remove(name)?;
         tracing::info!("Removed repository: {}", name);
 
         Ok(())
     }
 
     /// Find a package in all configured repositories
-    pub async fn find_package(&self, package: &str) -> Result<(RepoConfig, PackageInfo)> {
-        let repos = self.list_repos()?;
+    pub async fn find_package(&self, package: &str) -> Result<(Repository, PackageInfo)> {
+        let repos = self.repo_service.list_enabled()?;
         let mut errors: Vec<(String, IiError)> = Vec::new();
 
         for repo in repos {
@@ -111,30 +139,45 @@ impl RepoManager {
     /// Search a specific repository for a package
     pub async fn search_repo(
         &self,
-        repo: &RepoConfig,
+        repo: &Repository,
         package: &str,
     ) -> Result<Option<PackageInfo>> {
-        match &repo.repo_type {
+        // Convert Repository to RepoConfig for the parsers
+        let repo_config = self.repo_service.to_repo_config(repo)?;
+
+        match &repo_config.repo_type {
             RepoType::Deb { .. } => {
                 let parser = DebParser;
-                match parser.find_package(repo, package).await {
-                    Ok(Some(pkg)) => Ok(Some(pkg)),
+                match parser.find_package(&repo_config, &repo.name, package).await {
+                    Ok(Some(mut pkg)) => {
+                        pkg.repo_name = repo.name.clone();
+                        Ok(Some(pkg))
+                    }
                     Ok(None) => Ok(None),
                     Err(e) => Err(e),
                 }
             }
             RepoType::Rpm { .. } => {
                 let parser = RpmParser;
-                match parser.find_package(repo, package).await {
-                    Ok(Some(pkg)) => Ok(Some(pkg)),
+                match parser.find_package(&repo_config, &repo.name, package).await {
+                    Ok(Some(mut pkg)) => {
+                        pkg.repo_name = repo.name.clone();
+                        Ok(Some(pkg))
+                    }
                     Ok(None) => Ok(None),
                     Err(e) => Err(e),
                 }
             }
             RepoType::Tarball { .. } => {
                 let handler = TarballHandler;
-                match handler.find_package(repo, package).await {
-                    Ok(Some(pkg)) => Ok(Some(pkg)),
+                match handler
+                    .find_package(&repo_config, &repo.name, package)
+                    .await
+                {
+                    Ok(Some(mut pkg)) => {
+                        pkg.repo_name = repo.name.clone();
+                        Ok(Some(pkg))
+                    }
                     Ok(None) => Ok(None),
                     Err(e) => Err(e),
                 }
@@ -143,23 +186,34 @@ impl RepoManager {
     }
 
     /// List all packages in a repository
-    pub async fn list_packages(&self, repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
-        let (packages, skipped): (Vec<PackageInfo>, Vec<SkippedPackage>) = match &repo.repo_type {
-            RepoType::Deb { .. } => {
-                let parser = DebParser;
-                parser.list_packages(repo).await?
-            }
-            RepoType::Rpm { .. } => {
-                let parser = RpmParser;
-                parser.list_packages(repo).await?
-            }
-            RepoType::Tarball { .. } => {
-                let handler = TarballHandler;
-                // Tarball handler doesn't return skipped packages yet
-                let packages = handler.list_packages(repo).await?;
-                (packages, Vec::new())
-            }
-        };
+    pub async fn list_packages(&self, repo: &Repository) -> Result<Vec<PackageInfo>> {
+        let repo_config = self.repo_service.to_repo_config(repo)?;
+        let (mut packages, skipped): (Vec<PackageInfo>, Vec<SkippedPackage>) =
+            match &repo_config.repo_type {
+                RepoType::Deb { .. } => {
+                    let parser = DebParser;
+                    parser.list_packages(&repo_config, &repo.name).await?
+                }
+                RepoType::Rpm { .. } => {
+                    let parser = RpmParser;
+                    parser.list_packages(&repo_config, &repo.name).await?
+                }
+                RepoType::Tarball { .. } => {
+                    let handler = TarballHandler;
+                    // Tarball handler doesn't return skipped packages yet
+                    let mut packages = handler.list_packages(&repo_config, &repo.name).await?;
+                    // Set repo_name for all packages
+                    for pkg in &mut packages {
+                        pkg.repo_name = repo.name.clone();
+                    }
+                    (packages, Vec::new())
+                }
+            };
+
+        // Set repo_name for all packages
+        for pkg in &mut packages {
+            pkg.repo_name = repo.name.clone();
+        }
 
         // Report skipped packages to the user
         if !skipped.is_empty() {
@@ -202,51 +256,51 @@ impl RepoManager {
     }
 
     /// Get enabled repositories
-    pub fn list_repos(&self) -> Result<Vec<RepoConfig>> {
-        let repos = self.config.list_repos()?;
-        Ok(repos.into_iter().filter(|r| r.enabled).collect())
+    pub fn list_repos(&self) -> Result<Vec<Repository>> {
+        self.repo_service.list_enabled()
     }
 
     /// Enable a repository
     pub fn enable(&self, name: &str) -> Result<()> {
-        let mut repo = self.config.load_repo(name)?;
-        repo.enabled = true;
-        self.config.save_repo(&repo)?;
+        self.repo_service.enable(name)?;
         tracing::info!("Enabled repository: {}", name);
-
         Ok(())
     }
 
     /// Disable a repository
     pub fn disable(&self, name: &str) -> Result<()> {
-        let mut repo = self.config.load_repo(name)?;
-        repo.enabled = false;
-        self.config.save_repo(&repo)?;
+        self.repo_service.disable(name)?;
         tracing::info!("Disabled repository: {}", name);
-
         Ok(())
     }
 
     /// Refresh repository metadata (download Packages.gz for DEB, repodata for RPM, check tarball latest)
-    pub async fn refresh_repo(&self, repo: &RepoConfig) -> Result<()> {
-        match &repo.repo_type {
+    pub async fn refresh_repo(&self, repo: &Repository) -> Result<()> {
+        let repo_config = self.repo_service.to_repo_config(repo)?;
+        match &repo_config.repo_type {
             RepoType::Deb { .. } => {
                 let parser = DebParser;
                 // Fetch metadata to cache
-                parser.fetch_metadata(repo).await?;
+                parser.fetch_metadata(&repo_config).await?;
+                self.repo_service
+                    .update_refresh_status(&repo.name, Some("success"))?;
                 Ok(())
             }
             RepoType::Rpm { .. } => {
                 let parser = RpmParser;
                 // Fetch metadata to cache
-                parser.fetch_metadata(repo).await?;
+                parser.fetch_metadata(&repo_config).await?;
+                self.repo_service
+                    .update_refresh_status(&repo.name, Some("success"))?;
                 Ok(())
             }
             RepoType::Tarball { .. } => {
                 let handler = TarballHandler;
                 // For tarballs, just verify the latest version is accessible
                 // This uses HEAD requests only, no full download
-                handler.check_latest_version(repo).await?;
+                handler.check_latest_version(&repo_config).await?;
+                self.repo_service
+                    .update_refresh_status(&repo.name, Some("success"))?;
                 Ok(())
             }
         }
@@ -269,7 +323,7 @@ impl RepoManager {
 pub fn repo_manager_find_package_sync(
     manager: &RepoManager,
     package: &str,
-) -> Result<(RepoConfig, PackageInfo)> {
+) -> Result<(Repository, PackageInfo)> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| {
@@ -281,7 +335,7 @@ pub fn repo_manager_find_package_sync(
 /// Synchronous wrapper for RepoManager::search_repo
 pub fn repo_manager_search_repo_sync(
     manager: &RepoManager,
-    repo: &RepoConfig,
+    repo: &Repository,
     package: &str,
 ) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
@@ -295,7 +349,7 @@ pub fn repo_manager_search_repo_sync(
 /// Synchronous wrapper for RepoManager::list_packages
 pub fn repo_manager_list_packages_sync(
     manager: &RepoManager,
-    repo: &RepoConfig,
+    repo: &Repository,
 ) -> Result<Vec<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
@@ -306,7 +360,7 @@ pub fn repo_manager_list_packages_sync(
 }
 
 /// Synchronous wrapper for RepoManager::refresh_repo
-pub fn repo_manager_refresh_repo_sync(manager: &RepoManager, repo: &RepoConfig) -> Result<()> {
+pub fn repo_manager_refresh_repo_sync(manager: &RepoManager, repo: &Repository) -> Result<()> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| {
