@@ -1,0 +1,537 @@
+//! Unified Output API
+//!
+//! This module provides a centralized API for all terminal output in the project.
+//! All output (print, error, warning, success, info, debug, verbose) should go through
+//! this API to ensure consistent formatting and verbosity control.
+//!
+//! No direct println!, eprintln!, or print! macros should be used in the codebase.
+//! Instead, use the Output struct and its methods.
+
+use std::fmt;
+
+/// Verbosity levels for output control
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Verbosity {
+    Quiet,
+    #[default]
+    Normal,
+    Verbose,
+    Debug,
+}
+
+/// Output style types
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum OutputStyle {
+    #[default]
+    Default, // Uses colors and styling
+    Simple, // Minimal styling
+    Plain,  // No colors or styling
+}
+
+/// Main output handler for the entire application
+#[derive(Debug)]
+pub struct Output {
+    verbosity: Verbosity,
+    style: OutputStyle,
+    use_colors: bool,
+}
+
+impl Output {
+    /// Create a new Output with default settings
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create with specific verbosity level
+    pub fn with_verbosity(verbosity: Verbosity) -> Self {
+        Self {
+            verbosity,
+            ..Default::default()
+        }
+    }
+
+    /// Create with specific style
+    pub fn with_style(style: OutputStyle) -> Self {
+        Self {
+            style,
+            ..Default::default()
+        }
+    }
+
+    /// Create with colors enabled/disabled
+    pub fn with_colors(use_colors: bool) -> Self {
+        Self {
+            use_colors,
+            ..Default::default()
+        }
+    }
+
+    /// Set verbosity level
+    pub fn set_verbosity(&mut self, verbosity: Verbosity) {
+        self.verbosity = verbosity;
+    }
+
+    /// Get current verbosity
+    pub fn verbosity(&self) -> Verbosity {
+        self.verbosity
+    }
+
+    /// Set output style
+    pub fn set_style(&mut self, style: OutputStyle) {
+        self.style = style;
+    }
+
+    /// Enable or disable colors
+    pub fn set_colors(&mut self, use_colors: bool) {
+        self.use_colors = use_colors;
+    }
+
+    // ============================================================
+    // Output Methods
+    // ============================================================
+
+    /// Print a blank line
+    pub fn blank(&self) {
+        println!();
+    }
+
+    /// Print a blank line if not in quiet mode
+    pub fn blank_if_normal(&self) {
+        if self.verbosity >= Verbosity::Normal {
+            println!();
+        }
+    }
+
+    /// Print a message (always, regardless of verbosity)
+    pub fn print(&self, msg: impl AsRef<str>) {
+        println!("{}", msg.as_ref());
+    }
+
+    /// Print a message with newline (always)
+    pub fn printn(&self, msg: impl AsRef<str>) {
+        println!("{}", msg.as_ref());
+    }
+
+    /// Print a formatted message (always)
+    pub fn print_fmt(&self, fmt: fmt::Arguments<'_>) {
+        println!("{}", fmt);
+    }
+
+    /// Print a message only in normal or higher verbosity
+    pub fn normal(&self, msg: impl AsRef<str>) {
+        if self.verbosity >= Verbosity::Normal {
+            println!("{}", msg.as_ref());
+        }
+    }
+
+    /// Print a formatted message in normal mode
+    pub fn normal_fmt(&self, fmt: fmt::Arguments<'_>) {
+        if self.verbosity >= Verbosity::Normal {
+            println!("{}", fmt);
+        }
+    }
+
+    /// Print a message only in verbose mode
+    pub fn verbose(&self, msg: impl AsRef<str>) {
+        if self.verbosity >= Verbosity::Verbose {
+            println!("[VERBOSE] {}", msg.as_ref());
+        }
+    }
+
+    /// Print a formatted message in verbose mode
+    pub fn verbose_fmt(&self, fmt: fmt::Arguments<'_>) {
+        if self.verbosity >= Verbosity::Verbose {
+            println!("[VERBOSE] {}", fmt);
+        }
+    }
+
+    /// Print a message only in debug mode
+    pub fn debug(&self, msg: impl AsRef<str>) {
+        if self.verbosity >= Verbosity::Debug {
+            println!("[DEBUG] {}", msg.as_ref());
+        }
+    }
+
+    /// Print a formatted message in debug mode
+    pub fn debug_fmt(&self, fmt: fmt::Arguments<'_>) {
+        if self.verbosity >= Verbosity::Debug {
+            println!("[DEBUG] {}", fmt);
+        }
+    }
+
+    // ============================================================
+    // Styled Output Methods (no emojis)
+    // ============================================================
+
+    /// Print an error message (to stderr)
+    pub fn error(&self, msg: impl AsRef<str>) {
+        let formatted = self.format_error(msg.as_ref());
+        eprintln!("{}", formatted);
+    }
+
+    /// Print a formatted error message
+    pub fn error_fmt(&self, fmt: fmt::Arguments<'_>) {
+        let msg = fmt.to_string();
+        let formatted = self.format_error(&msg);
+        eprintln!("{}", formatted);
+    }
+
+    /// Print an error with context (error + message)
+    pub fn error_with(&self, context: impl AsRef<str>, msg: impl AsRef<str>) {
+        let formatted = self.format_error_with(context.as_ref(), msg.as_ref());
+        eprintln!("{}", formatted);
+    }
+
+    /// Print a warning message
+    pub fn warning(&self, msg: impl AsRef<str>) {
+        let formatted = self.format_warning(msg.as_ref());
+        println!("{}", formatted);
+    }
+
+    /// Print a formatted warning message
+    pub fn warning_fmt(&self, fmt: fmt::Arguments<'_>) {
+        let msg = fmt.to_string();
+        let formatted = self.format_warning(&msg);
+        println!("{}", formatted);
+    }
+
+    /// Print a success message
+    pub fn success(&self, msg: impl AsRef<str>) {
+        let formatted = self.format_success(msg.as_ref());
+        println!("{}", formatted);
+    }
+
+    /// Print a formatted success message
+    pub fn success_fmt(&self, fmt: fmt::Arguments<'_>) {
+        let msg = fmt.to_string();
+        let formatted = self.format_success(&msg);
+        println!("{}", formatted);
+    }
+
+    /// Print an info message
+    pub fn info(&self, msg: impl AsRef<str>) {
+        let formatted = self.format_info(msg.as_ref());
+        println!("{}", formatted);
+    }
+
+    /// Print a formatted info message
+    pub fn info_fmt(&self, fmt: fmt::Arguments<'_>) {
+        let msg = fmt.to_string();
+        let formatted = self.format_info(&msg);
+        println!("{}", formatted);
+    }
+
+    /// Print a header/title
+    pub fn header(&self, title: impl AsRef<str>) {
+        let formatted = self.format_header(title.as_ref());
+        println!("{}", formatted);
+    }
+
+    /// Print a subheader
+    pub fn subheader(&self, title: impl AsRef<str>) {
+        let formatted = self.format_subheader(title.as_ref());
+        println!("{}", formatted);
+    }
+
+    /// Print a list item
+    pub fn list_item(&self, item: impl AsRef<str>) {
+        println!(" - {}", item.as_ref());
+    }
+
+    /// Print a list item with bullet
+    pub fn bullet(&self, item: impl AsRef<str>) {
+        println!(" * {}", item.as_ref());
+    }
+
+    /// Print a key-value pair
+    pub fn key_value(&self, key: impl AsRef<str>, value: impl AsRef<str>) {
+        println!("{}: {}", key.as_ref(), value.as_ref());
+    }
+
+    // ============================================================
+    // Formatting Helpers (no emojis)
+    // ============================================================
+
+    /// Format an error message
+    pub fn format_error(&self, msg: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;31merror:\x1b[0m {}", msg)
+        } else {
+            format!("error: {}", msg)
+        }
+    }
+
+    /// Format an error with context
+    pub fn format_error_with(&self, context: &str, msg: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;31merror:\x1b[0m {}: {}", context, msg)
+        } else {
+            format!("error: {}: {}", context, msg)
+        }
+    }
+
+    /// Format a warning message
+    pub fn format_warning(&self, msg: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;33mwarning:\x1b[0m {}", msg)
+        } else {
+            format!("warning: {}", msg)
+        }
+    }
+
+    /// Format a success message
+    pub fn format_success(&self, msg: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;32msuccess:\x1b[0m {}", msg)
+        } else {
+            format!("success: {}", msg)
+        }
+    }
+
+    /// Format an info message
+    pub fn format_info(&self, msg: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;36minfo:\x1b[0m {}", msg)
+        } else {
+            format!("info: {}", msg)
+        }
+    }
+
+    /// Format a header/title
+    pub fn format_header(&self, title: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;36m{}\x1b[0m\n{}", title, "=".repeat(title.len()))
+        } else {
+            format!("{}\n{}", title, "=".repeat(title.len()))
+        }
+    }
+
+    /// Format a subheader
+    pub fn format_subheader(&self, title: &str) -> String {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            format!("\x1b[1;37m{}\x1b[0m", title)
+        } else {
+            title.to_string()
+        }
+    }
+
+    /// Format a separator line
+    pub fn separator(&self) {
+        println!("{}", "-".repeat(60));
+    }
+
+    /// Format a separator line with custom character
+    pub fn separator_with(&self, char: char, len: usize) {
+        println!("{}", char.to_string().repeat(len));
+    }
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            verbosity: Verbosity::Normal,
+            style: OutputStyle::Default,
+            use_colors: true,
+        }
+    }
+}
+
+use once_cell::sync::Lazy;
+/// Global output instance
+use std::sync::Mutex;
+
+static GLOBAL_OUTPUT: Lazy<Mutex<Output>> = Lazy::new(|| Mutex::new(Output::new()));
+
+/// Get a reference to the global Output instance
+pub fn output() -> std::sync::MutexGuard<'static, Output> {
+    GLOBAL_OUTPUT.lock().expect("failed to lock output")
+}
+
+/// Initialize global output with verbosity
+pub fn init(verbosity: Verbosity) {
+    if let Ok(mut out) = GLOBAL_OUTPUT.lock() {
+        out.set_verbosity(verbosity);
+    }
+}
+
+/// Initialize global output with custom settings
+pub fn configure(verbosity: Verbosity, use_colors: bool, style: OutputStyle) {
+    if let Ok(mut out) = GLOBAL_OUTPUT.lock() {
+        out.set_verbosity(verbosity);
+        out.set_colors(use_colors);
+        out.set_style(style);
+    }
+}
+
+// ============================================================
+// Convenience functions that use global output
+// ============================================================
+
+/// Print to stdout (use Output::print instead)
+pub fn print(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.print(msg);
+    }
+}
+
+/// Print to stdout with newline (use Output::printn instead)
+pub fn printn(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.printn(msg);
+    }
+}
+
+/// Print a blank line
+pub fn blank() {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.blank();
+    }
+}
+
+/// Print an error to stderr
+pub fn error(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.error(msg);
+    }
+}
+
+/// Print a warning
+pub fn warning(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.warning(msg);
+    }
+}
+
+/// Print a success message
+pub fn success(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.success(msg);
+    }
+}
+
+/// Print an info message
+pub fn info(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.info(msg);
+    }
+}
+
+/// Print a verbose message
+pub fn verbose(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.verbose(msg);
+    }
+}
+
+/// Print a debug message
+pub fn debug(msg: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.debug(msg);
+    }
+}
+
+/// Print a header
+pub fn header(title: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.header(title);
+    }
+}
+
+/// Print a list item
+pub fn list_item(item: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.list_item(item);
+    }
+}
+
+/// Print a key-value pair
+pub fn key_value(key: impl AsRef<str>, value: impl AsRef<str>) {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.key_value(key, value);
+    }
+}
+
+/// Print a separator
+pub fn separator() {
+    if let Ok(out) = GLOBAL_OUTPUT.lock() {
+        out.separator();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_output_creation() {
+        let out = Output::new();
+        assert_eq!(out.verbosity(), Verbosity::Normal);
+    }
+
+    #[test]
+    fn test_output_verbosity() {
+        let mut out = Output::new();
+        out.set_verbosity(Verbosity::Quiet);
+        assert_eq!(out.verbosity(), Verbosity::Quiet);
+    }
+
+    #[test]
+    fn test_format_error() {
+        let out = Output::new();
+        let formatted = out.format_error("something failed");
+        assert!(formatted.contains("error:"));
+        assert!(formatted.contains("something failed"));
+    }
+
+    #[test]
+    fn test_format_warning() {
+        let out = Output::new();
+        let formatted = out.format_warning("be careful");
+        assert!(formatted.contains("warning:"));
+        assert!(formatted.contains("be careful"));
+    }
+
+    #[test]
+    fn test_format_success() {
+        let out = Output::new();
+        let formatted = out.format_success("it worked");
+        assert!(formatted.contains("success:"));
+        assert!(formatted.contains("it worked"));
+    }
+
+    #[test]
+    fn test_format_info() {
+        let out = Output::new();
+        let formatted = out.format_info("some info");
+        assert!(formatted.contains("info:"));
+        assert!(formatted.contains("some info"));
+    }
+
+    #[test]
+    fn test_format_header() {
+        let out = Output::new();
+        let formatted = out.format_header("Test Title");
+        assert!(formatted.contains("Test Title"));
+        assert!(formatted.contains("=========="));
+    }
+
+    #[test]
+    fn test_no_colors() {
+        let out = Output::with_colors(false);
+        let formatted = out.format_error("test");
+        assert!(!formatted.contains("\x1b["));
+    }
+
+    #[test]
+    fn test_verbosity_filtering() {
+        let quiet = Output::with_verbosity(Verbosity::Quiet);
+        let verbose = Output::with_verbosity(Verbosity::Verbose);
+
+        // These should not print anything in quiet mode
+        quiet.verbose("verbose msg");
+        quiet.debug("debug msg");
+
+        // These should print
+        verbose.verbose("verbose msg");
+    }
+}

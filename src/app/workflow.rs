@@ -91,7 +91,7 @@ pub async fn install(
     let formatter = TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_info(&format!("Installing {} package(s)", packages.len()))
     );
@@ -152,8 +152,8 @@ pub async fn install(
         // Show warning if needed
         if let Some(warning) = context.should_warn() {
             spinner.clear();
-            eprintln!("{}", formatter.format_warning(warning));
-            eprintln!(
+            tracing::warn!("{}", formatter.format_warning(warning));
+            tracing::warn!(
                 "{}",
                 formatter.format_info(&format!(
                     "Installing to {} (system-wide)",
@@ -174,7 +174,7 @@ pub async fn install(
             }
             let input = input.trim().to_lowercase();
             if input != "y" && input != "yes" {
-                eprintln!(
+                tracing::warn!(
                     "{}",
                     formatter.format_warning("Installation cancelled by user.")
                 );
@@ -186,7 +186,7 @@ pub async fn install(
         // Show installation info
         if package_type != PackageType::CrossDistro {
             spinner.clear();
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_info(&format!(
                     "Installing {} to {} ({})",
@@ -345,7 +345,7 @@ pub async fn install(
             .map(|(pkg, msg)| format!("{} (failed to install via {})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        eprintln!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", formatter.format_error(&error_msg));
         return Err(IiError::PackageNotFoundInRepo(
             failed_packages[0].0.clone(),
             error_msg,
@@ -353,7 +353,7 @@ pub async fn install(
     }
 
     // Show success message
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_success(&format!(
             "Successfully installed {} package(s)",
@@ -372,7 +372,7 @@ pub async fn remove(config: &Config, history: &mut History, packages: Vec<String
     let formatter = TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_info(&format!("Removing {} package(s)", packages.len()))
     );
@@ -435,7 +435,7 @@ pub async fn remove(config: &Config, history: &mut History, packages: Vec<String
 
     // Print success message with appropriate color for removal
     if successfully_removed > 0 {
-        println!(
+        tracing::info!(
             "{}",
             formatter.format_removed(&format!(
                 "Successfully removed {} package(s)",
@@ -450,7 +450,7 @@ pub async fn remove(config: &Config, history: &mut History, packages: Vec<String
             .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        eprintln!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", formatter.format_error(&error_msg));
     }
 
     Ok(())
@@ -495,20 +495,20 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
     let formatter = TerminalFormatter::with_colors(true);
 
     tracing::info!("Updating all packages");
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_info("Starting full system upgrade...")
     );
 
     match pm.update().await {
         Ok(_) => {
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_info("Package lists updated successfully")
             );
         }
         Err(e) => {
-            eprintln!(
+            tracing::error!(
                 "{}",
                 formatter.format_error(&format!("Failed to update: {}", e))
             );
@@ -524,13 +524,13 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
                 true,
                 None,
             )?;
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_success("Successfully upgraded all packages")
             );
         }
         Err(e) => {
-            eprintln!(
+            tracing::error!(
                 "{}",
                 formatter.format_error(&format!("Failed to upgrade: {}", e))
             );
@@ -548,11 +548,11 @@ pub async fn refresh(config: &Config) -> Result<()> {
 
     // Check if running as root and warn user
     if is_root {
-        eprintln!(
+        tracing::warn!(
             "{}",
             formatter.format_warning("The 'refresh' command should NOT be run as root/sudo.")
         );
-        eprintln!(
+        tracing::warn!(
             "{}",
             formatter
                 .format_warning("Running refresh as root is unnecessary and may cause issues.")
@@ -572,7 +572,7 @@ pub async fn refresh(config: &Config) -> Result<()> {
         }
         let input = input.trim().to_lowercase();
         if input != "y" && input != "yes" {
-            eprintln!("{}", formatter.format_warning("Refresh cancelled by user."));
+            tracing::warn!("{}", formatter.format_warning("Refresh cancelled by user."));
             return Err(IiError::PrivilegeError(
                 "Refresh cancelled: Running as root is not recommended for refresh command"
                     .to_string(),
@@ -586,17 +586,17 @@ pub async fn refresh(config: &Config) -> Result<()> {
     }
 
     tracing::info!("Refreshing package cache");
-    println!("{}", formatter.format_info("Refreshing package cache..."));
+    tracing::info!("{}", formatter.format_info("Refreshing package cache..."));
 
     match pm.refresh().await {
         Ok(_) => {
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_success("Successfully refreshed package cache")
             );
         }
         Err(e) => {
-            eprintln!(
+            tracing::error!(
                 "{}",
                 formatter.format_error(&format!("Failed to refresh: {}", e))
             );

@@ -2,6 +2,7 @@
 
 use crate::app::AppState;
 use crate::backends::cross::manager::RepoManager;
+use crate::cli::output::Output;
 use crate::core::errors::Result;
 
 /// Search for a package
@@ -9,18 +10,20 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
     tracing::info!("Searching for package: {}", package);
     let config = &app_state.config;
 
+    let out = Output::new();
+
     // Use repository service from AppState - get Repository objects directly
     let repos = app_state.repository_service.list()?;
 
     let config_arc = std::sync::Arc::new(config.clone());
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config_arc));
 
-    println!(
+    out.print(format!(
         "Searching for '{}' in {} configured repositories:",
         package,
         repos.len()
-    );
-    println!("----------------------------------------------------------------");
+    ));
+    out.separator();
 
     let mut found = false;
 
@@ -31,15 +34,15 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
 
         match repo_manager.search_repo(repo, package).await {
             Ok(Some(pkg_info)) => {
-                println!(
+                out.print(format!(
                     "[{}] {} v{} ({})",
                     repo.name, pkg_info.name, pkg_info.version, pkg_info.filename
-                );
-                println!(" URL: {}", pkg_info.url);
+                ));
+                out.print(format!(" URL: {}", pkg_info.url));
                 if let Some(sha) = &pkg_info.sha256 {
-                    println!(" SHA256: {}", sha);
+                    out.print(format!(" SHA256: {}", sha));
                 }
-                println!();
+                out.blank();
                 found = true;
             }
             Ok(None) => {
@@ -59,16 +62,17 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
     }
 
     if pm.search(package).await? {
-        println!("Found in native package manager.");
+        out.print("Found in native package manager.");
         found = true;
     }
 
     if !found {
-        println!(
+        out.print(format!(
             "Package '{}' not found in any configured repository or native package manager.",
             package
-        );
-        println!("\nTip: Add a repository using 'ii repo add <type> <name> <url>'");
+        ));
+        out.print("");
+        out.print("Tip: Add a repository using 'ii repo add <type> <name> <url>'");
     }
 
     Ok(())

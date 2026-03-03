@@ -148,10 +148,7 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            println!(
-                "[DRY RUN] Would install tarball '{}' to '{}'",
-                package, expanded_path
-            );
+            tracing::info!("[DRY RUN] Would install tarball '{}' to '{}'", package, expanded_path);
             return Ok(());
         }
 
@@ -371,7 +368,7 @@ impl PackageManagerExecutor {
         // Check for dry run mode
         if self.dry_run {
             let cmd_str = cmd_args.join(" ");
-            println!("Dry run: {}", cmd_str);
+            tracing::info!("Dry run: {}", cmd_str);
             return Ok(());
         }
 
@@ -559,7 +556,7 @@ impl PackageManagerExecutor {
         match output_res {
             Ok(_) => {
                 if self.dry_run {
-                    println!("[DRY RUN] Checked installed: {}", package);
+                    tracing::info!("[DRY RUN] Checked installed: {}", package);
                 }
                 Ok(true)
             }
@@ -592,7 +589,7 @@ impl PackageManagerExecutor {
         };
 
         if self.dry_run {
-            println!("[DRY RUN] Search {}", package);
+            tracing::info!("[DRY RUN] Search {}", package);
             return Ok(true);
         }
 
@@ -643,10 +640,7 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            println!(
-                "[DRY RUN] Would install AppImage '{}' to '{}'",
-                package, expanded_path
-            );
+            tracing::info!("[DRY RUN] Would install AppImage '{}' to '{}'", package, expanded_path);
             return Ok(());
         }
 
@@ -676,10 +670,7 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            println!(
-                "[DRY RUN] Would install cross-distro package '{}' to '{}'",
-                package, expanded_path
-            );
+            tracing::info!("[DRY RUN] Would install cross-distro package '{}' to '{}'", package, expanded_path);
             return Ok(());
         }
 

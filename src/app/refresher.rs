@@ -119,7 +119,6 @@ impl VersionCache {
 /// Cross-distro repository refresher
 #[derive(Debug)]
 pub struct CrossRefresher {
-    config: Arc<Config>,
     repo_manager: RepoManager,
     rate_limiter: RateLimiter,
     version_cache: VersionCache,
@@ -135,7 +134,6 @@ impl CrossRefresher {
             repo_manager: RepoManager::new(Arc::clone(&config)),
             rate_limiter: RateLimiter::new(),
             version_cache,
-            config,
         })
     }
 

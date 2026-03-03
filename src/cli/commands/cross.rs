@@ -4,6 +4,7 @@ use crate::app::refresher::CrossRefresher;
 use crate::app::updater::CrossUpdater;
 use crate::app::AppState;
 use crate::cli::CrossAction;
+use crate::cli::output::Output;
 use crate::core::errors::Result;
 use crate::core::history::History;
 
@@ -41,41 +42,42 @@ pub async fn cmd_cross(
 pub async fn cmd_cross_list(app_state: &AppState, history: &History) -> Result<()> {
     tracing::info!("Listing cross-distro packages");
 
+    let out = Output::new();
+
     // Use repository service from AppState for database-backed repository listing
     let repos = app_state.repository_service.list()?;
     let repo_configs = app_state.repository_service.to_repo_configs(&repos)?;
 
     if repos.is_empty() {
-        println!("No repositories configured.");
-        println!("Add a repository with: ii repo add <type> <name> <url>");
+        out.print("No repositories configured.");
+        out.print("Add a repository with: ii repo add <type> <name> <url>");
         return Ok(());
     }
 
-    println!("Cross-Distro Packages");
-    println!("=====================");
-    println!();
+    out.header("Cross-Distro Packages");
+    out.blank();
 
     // Get installed packages
     let installed_packages = history.list_packages()?;
 
     if installed_packages.is_empty() {
-        println!("No cross-distro packages installed.");
-        println!();
-        println!("Configured repositories:");
-        println!();
+        out.print("No cross-distro packages installed.");
+        out.blank();
+        out.subheader("Configured repositories:");
+        out.blank();
 
         for repo in &repo_configs {
-            println!(" - {} ({:?})", repo.name, repo.repo_type);
-            println!(" URL: {}", repo.url);
+            out.print(format!(" - {} ({:?})", repo.name, repo.repo_type));
+            out.print(format!(" URL: {}", repo.url));
         }
 
-        println!();
-        println!("Use 'ii cross refresh' to check for available packages.");
-        println!("Use 'ii cross update' to install packages from repositories.");
+        out.blank();
+        out.print("Use 'ii cross refresh' to check for available packages.");
+        out.print("Use 'ii cross update' to install packages from repositories.");
     } else {
-        println!("Installed Packages:");
-        println!("------------------");
-        println!();
+        out.subheader("Installed Packages:");
+        out.separator();
+        out.blank();
 
         for pkg in &installed_packages {
             let update_status = if pkg.has_update() {
@@ -89,16 +91,16 @@ pub async fn cmd_cross_list(app_state: &AppState, history: &History) -> Result<(
             };
             // Get repository name directly from the package (repo_name is the natural identifier)
             let repo_name = &pkg.repo_name;
-            println!(
+            out.print(format!(
                 " {} v{} [{}] from {}{}{}",
                 pkg.name, pkg.version, pkg.install_mode, repo_name, pkg.install_date, update_status
-            );
+            ));
         }
 
-        println!();
-        println!("Use 'ii cross refresh' to check for updates.");
-        println!("Use 'ii cross update <package>' to update a specific package.");
-        println!("Use 'ii cross update' to update all packages.");
+        out.blank();
+        out.print("Use 'ii cross refresh' to check for updates.");
+        out.print("Use 'ii cross update <package>' to update a specific package.");
+        out.print("Use 'ii cross update' to update all packages.");
     }
 
     Ok(())
@@ -109,44 +111,46 @@ pub async fn cmd_cross_refresh(app_state: &AppState, history: &History) -> Resul
     tracing::info!("Refreshing cross-distro repository metadata");
     let config = &app_state.config;
 
+    let out = Output::new();
+
     // Use repository service from AppState
     let repos = app_state.repository_service.list()?;
 
     if repos.is_empty() {
-        println!("No repositories configured.");
+        out.print("No repositories configured.");
         return Ok(());
     }
 
-    println!("Refreshing metadata from {} repositories...", repos.len());
+    out.print(format!("Refreshing metadata from {} repositories...", repos.len()));
 
     let config_arc = std::sync::Arc::new(config.clone());
     let refresher = CrossRefresher::new(std::sync::Arc::clone(&config_arc))?;
     let result = refresher.refresh_all(history).await?;
 
-    println!();
+    out.blank();
     for detail in &result.details {
         if let Some(error) = &detail.error {
-            println!(" {} ... FAILED: {}", detail.repo_name, error);
+            out.print(format!(" {} ... FAILED: {}", detail.repo_name, error));
         } else if detail.cached {
-            println!(
+            out.print(format!(
                 " {} ... CACHED (version: {})",
                 detail.repo_name,
                 detail.version.as_deref().unwrap_or("N/A")
-            );
+            ));
         } else {
-            println!(
+            out.print(format!(
                 " {} ... OK (version: {})",
                 detail.repo_name,
                 detail.version.as_deref().unwrap_or("N/A")
-            );
+            ));
         }
     }
 
-    println!();
-    println!(
+    out.blank();
+    out.print(format!(
         "Refreshed: {}, Cached: {}, Errors: {}",
         result.refreshed, result.cached, result.errors
-    );
+    ));
 
     Ok(())
 }
@@ -176,6 +180,7 @@ pub async fn cmd_cross_update_single(
     history: &mut History,
     pkg_name: &str,
 ) -> Result<()> {
+    let out = Output::new();
     let config = std::sync::Arc::new(app_state.config.clone());
     let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
 
@@ -184,42 +189,42 @@ pub async fn cmd_cross_update_single(
     let installed_pkg = match installed {
         Some(pkg) => pkg,
         None => {
-            println!(
+            out.print(format!(
                 "Package '{}' is not installed as a cross-distro package.",
                 pkg_name
-            );
-            println!("Use 'ii install {}' to install it first.", pkg_name);
+            ));
+            out.print(format!("Use 'ii install {}' to install it first.", pkg_name));
             return Ok(());
         }
     };
 
-    println!(
+    out.print(format!(
         "Checking for updates to '{}' (current: {})...",
         pkg_name, installed_pkg.version
-    );
+    ));
 
     // Check for updates
     let update_info = match updater.check_update_for_package(history, pkg_name).await? {
         Some(info) => info,
         None => {
-            println!(
+            out.print(format!(
                 "Package '{}' is already up to date ({}).",
                 pkg_name, installed_pkg.version
-            );
+            ));
             return Ok(());
         }
     };
 
-    println!(
+    out.print(format!(
         "Update available: {} -> {}",
         update_info.current_version, update_info.latest_version
-    );
+    ));
 
     let result = updater.update_package(history, pkg_name).await?;
     if result.success {
-        println!("{}", result.message);
+        out.print(result.message);
     } else {
-        eprintln!("Error: {}", result.message);
+        out.error(result.message);
     }
 
     Ok(())
@@ -227,65 +232,66 @@ pub async fn cmd_cross_update_single(
 
 /// Update all cross-distro packages with available updates
 pub async fn cmd_cross_update_all(app_state: &AppState, history: &mut History) -> Result<()> {
+    let out = Output::new();
     let config = std::sync::Arc::new(app_state.config.clone());
     let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
     let packages = history.list_packages()?;
 
     if packages.is_empty() {
-        println!("No cross-distro packages installed.");
+        out.print("No cross-distro packages installed.");
         return Ok(());
     }
 
-    println!(
+    out.print(format!(
         "Checking {} installed cross-distro packages for updates...",
         packages.len()
-    );
-    println!();
+    ));
+    out.blank();
 
     let updates = updater.check_updates(history).await?;
 
     if updates.is_empty() {
-        println!("All packages are up to date.");
+        out.print("All packages are up to date.");
         return Ok(());
     }
 
-    println!("{} update(s) available:", updates.len());
+    out.print(format!("{} update(s) available:", updates.len()));
     for update in &updates {
-        println!(
+        out.print(format!(
             " - {}: {} -> {}",
             update.name, update.current_version, update.latest_version
-        );
+        ));
     }
-    println!();
+    out.blank();
 
     // Update each package
     let mut success_count = 0;
     let mut error_count = 0;
 
     for update in updates {
-        println!("Updating {} ...", update.name);
+        out.print(format!("Updating {} ...", update.name));
         match updater.update_package(history, &update.name).await {
             Ok(result) => {
                 if result.success {
                     success_count += 1;
-                    println!(" {}", result.message);
+                    out.print(format!(" {}", result.message));
                 } else {
                     error_count += 1;
-                    eprintln!(" Error: {}", result.message);
+                    out.error(format!(" {}", result.message));
                 }
             }
             Err(e) => {
                 error_count += 1;
-                eprintln!(" Error: {}", e);
+                out.error(format!(" {}", e));
             }
         }
     }
 
-    println!();
-    println!(
+    out.blank();
+    out.print(format!(
         "Update complete: {} succeeded, {} failed",
         success_count, error_count
-    );
+    ));
 
     Ok(())
 }
@@ -295,18 +301,20 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
     tracing::info!("Searching for package: {}", package);
     let config = &app_state.config;
 
+    let out = Output::new();
+
     // Use repository service from AppState - get Repository objects directly
     let repos = app_state.repository_service.list()?;
 
     let config_arc = std::sync::Arc::new(config.clone());
     let repo_manager = crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config_arc));
 
-    println!(
+    out.print(format!(
         "Searching for '{}' in {} configured repositories:",
         package,
         repos.len()
-    );
-    println!("----------------------------------------------------------------");
+    ));
+    out.separator();
 
     let mut found = false;
 
@@ -317,15 +325,15 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
 
         match repo_manager.search_repo(repo, package).await {
             Ok(Some(pkg_info)) => {
-                println!(
+                out.print(format!(
                     "[{}] {} v{} ({})",
                     repo.name, pkg_info.name, pkg_info.version, pkg_info.filename
-                );
-                println!(" URL: {}", pkg_info.url);
+                ));
+                out.print(format!(" URL: {}", pkg_info.url));
                 if let Some(sha) = &pkg_info.sha256 {
-                    println!(" SHA256: {}", sha);
+                    out.print(format!(" SHA256: {}", sha));
                 }
-                println!();
+                out.blank();
                 found = true;
             }
             Ok(None) => {
@@ -338,11 +346,12 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
     }
 
     if !found {
-        println!(
+        out.print(format!(
             "Package '{}' not found in any configured repository.",
             package
-        );
-        println!("\nTip: Add a repository using 'ii repo add <type> <name> <url>'");
+        ));
+        out.print("");
+        out.print("Tip: Add a repository using 'ii repo add <type> <name> <url>'");
     }
 
     Ok(())
@@ -378,17 +387,16 @@ pub async fn cmd_cross_remove(
 ) -> Result<()> {
     tracing::info!("Removing cross-distro packages: {:?}", packages);
 
+    let out = Output::new();
+
     // Initialize formatter
     let formatter = crate::infra::progress::formatter::TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!(
-        "{}",
-        formatter.format_info(&format!(
-            "Removing {} cross-distro package(s)",
-            packages.len()
-        ))
-    );
+    out.print(formatter.format_info(&format!(
+        "Removing {} cross-distro package(s)",
+        packages.len()
+    )));
 
     let mut successfully_removed = 0;
     let mut not_found = Vec::new();
@@ -449,24 +457,18 @@ pub async fn cmd_cross_remove(
 
     // Print results
     if successfully_removed > 0 {
-        println!(
-            "{}",
-            formatter.format_removed(&format!(
-                "Successfully removed {} cross-distro package(s)",
-                successfully_removed
-            ))
-        );
+        out.print(formatter.format_removed(&format!(
+            "Successfully removed {} cross-distro package(s)",
+            successfully_removed
+        )));
     }
 
     if !not_found.is_empty() {
-        println!();
-        println!(
-            "{}",
-            formatter.format_warning(&format!(
-                "The following cross-distro package(s) were not found: {}",
-                not_found.join(", ")
-            ))
-        );
+        out.blank();
+        out.print(formatter.format_warning(&format!(
+            "The following cross-distro package(s) were not found: {}",
+            not_found.join(", ")
+        )));
     }
 
     Ok(())
