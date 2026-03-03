@@ -383,12 +383,14 @@ impl RpmParser {
     pub async fn find_package(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
         package: &str,
     ) -> Result<Option<PackageInfo>> {
         let metadata = self.fetch_metadata(repo).await?;
 
         // Parse primary.xml content
-        if let Some(pkg) = self.parse_primary_xml(&metadata, package, &repo.url) {
+        if let Some(mut pkg) = self.parse_primary_xml(&metadata, package, &repo.url) {
+            pkg.repo_name = repo_name.to_string();
             return Ok(Some(pkg));
         }
 
@@ -399,9 +401,15 @@ impl RpmParser {
     pub async fn list_packages(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
     ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
         let metadata = self.fetch_metadata(repo).await?;
-        self.parse_all_packages(&metadata, &repo.url)
+        let (mut packages, skipped) = self.parse_all_packages(&metadata, &repo.url)?;
+        // Set repo_name for all packages
+        for pkg in &mut packages {
+            pkg.repo_name = repo_name.to_string();
+        }
+        Ok((packages, skipped))
     }
 
     /// Fetch and decompress repository metadata
@@ -612,7 +620,7 @@ impl RpmParser {
                             filename: String::new(),
                             sha256: None,
                             url: String::new(),
-                            repo_name: String::new(),
+                            repo_name: String::new(), // Will be set by caller
                             dependencies: Vec::new(),
                             install_dir: None,
                             launcher_path: None,
@@ -727,7 +735,11 @@ impl RpmParser {
 }
 
 /// Synchronous wrapper for RpmParser::find_package
-pub fn rpm_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+pub fn rpm_find_package_sync(
+    repo: &RepoConfig,
+    repo_name: &str,
+    package: &str,
+) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| {
@@ -735,13 +747,14 @@ pub fn rpm_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<
         })?
         .block_on(async {
             let parser = RpmParser;
-            parser.find_package(repo, package).await
+            parser.find_package(repo, repo_name, package).await
         })
 }
 
 /// Synchronous wrapper for RpmParser::list_packages
 pub fn rpm_list_packages_sync(
     repo: &RepoConfig,
+    repo_name: &str,
 ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
     tokio::runtime::Handle::try_current()
         .ok()
@@ -750,7 +763,7 @@ pub fn rpm_list_packages_sync(
         })?
         .block_on(async {
             let parser = RpmParser;
-            parser.list_packages(repo).await
+            parser.list_packages(repo, repo_name).await
         })
 }
 

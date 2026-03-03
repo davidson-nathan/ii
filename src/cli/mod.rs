@@ -165,8 +165,8 @@ pub enum RepoAction {
     ///
     /// For DEB repos, you can specify dist and component either as positional arguments
     /// after the URL, or using --dist and --component flags:
-    ///   ii repo add deb my-repo https://example.com/repo jammy main
-    ///   ii repo add deb my-repo https://example.com/repo --dist jammy --component main
+    /// ii repo add deb my-repo https://example.com/repo jammy main
+    /// ii repo add deb my-repo https://example.com/repo --dist jammy --component main
     Add {
         #[arg(value_enum)]
         repo_type: RepoTypeArg,
@@ -225,6 +225,18 @@ pub enum RepoAction {
 
     /// Search for a package in repositories
     Search { package: String },
+
+    /// Synchronize repositories between config and database
+    ///
+    /// This command syncs the repository configuration files with the database state.
+    /// It will add new repos, update changed repos, and remove orphaned repos.
+    Sync,
+
+    /// Show drift status between config and database
+    ///
+    /// This command displays any differences between the repository configuration
+    /// files and the database state without making any changes.
+    Status,
 }
 
 /// Cross-distro subcommands

@@ -5,6 +5,9 @@ use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
+use crate::core::repository_service::RepositoryService;
+use std::sync::{Arc, Mutex};
+
 use crate::infra::progress::formatter::TerminalFormatter;
 use crate::infra::progress::Spinner;
 use crate::infra::progress::StageTracker;
@@ -75,6 +78,11 @@ pub async fn install(
 
     tracing::info!("Installing packages: {:?}", packages);
 
+    // Create repository service with a new connection to the same database
+    let db_conn =
+        rusqlite::Connection::open(&config.db_path).map_err(|e| IiError::DatabaseError(e))?;
+    let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+
     let distro = Distro::detect()?;
     let _can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
 
@@ -98,7 +106,11 @@ pub async fn install(
         if let Some(pkg_type) = prefix {
             // Direct cross package operation - bypass the install system
             match crate::app::cross_install::install_cross_package_direct(
-                config, history, package, pkg_type,
+                config,
+                history,
+                package,
+                pkg_type,
+                &repository_service,
             )
             .await
             {
@@ -269,6 +281,7 @@ pub async fn install(
                     config,
                     history,
                     std::slice::from_ref(package),
+                    &repository_service,
                 )
                 .await
                 {

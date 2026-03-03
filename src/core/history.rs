@@ -52,6 +52,32 @@ pub struct Operation {
     pub output: Option<String>,
 }
 
+/// Package information from installed_packages table
+#[derive(Debug, Clone)]
+pub struct PackageInfo {
+    pub id: i64,
+    pub name: String,
+    pub version: String,
+    pub repo_name: String,
+    pub install_mode: String,
+    pub install_date: String,
+    pub last_checked: Option<String>,
+    pub latest_available: Option<String>,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+}
+
+impl PackageInfo {
+    /// Check if an update is available
+    pub fn has_update(&self) -> bool {
+        match &self.latest_available {
+            Some(latest) => latest != &self.version,
+            None => false,
+        }
+    }
+}
+
 /// History manager for SQLite operations
 #[derive(Debug)]
 pub struct History {
@@ -293,52 +319,14 @@ impl History {
         Ok(())
     }
 
-    /// Initialize cross-distro package tracking table
-    pub fn init_cross_packages(&self) -> Result<(), IiError> {
-        self.db
-            .execute(
-                "CREATE TABLE IF NOT EXISTS installed_cross_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                repo_name TEXT NOT NULL,
-                repo_type TEXT NOT NULL,
-                install_date TEXT NOT NULL,
-                last_checked TEXT,
-                latest_available TEXT,
-                install_dir TEXT,
-                launcher_path TEXT,
-                desktop_entry_path TEXT
-            )",
-                [],
-            )
-            .to_db_result()?;
-
-        self.db
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_cross_packages_name ON installed_cross_packages(name)",
-                [],
-            )
-            .to_db_result()?;
-
-        self.db
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_cross_packages_repo ON installed_cross_packages(repo_name)",
-                [],
-            )
-            .to_db_result()?;
-
-        Ok(())
-    }
-
-    /// Record an installed cross-distro package
+    /// Record an installed package with repo_name FK
     #[allow(clippy::too_many_arguments)]
-    pub fn record_cross_package(
+    pub fn record_package(
         &self,
+        repo_name: &str,
         name: &str,
         version: &str,
-        repo_name: &str,
-        repo_type: &str,
+        install_mode: &str,
         install_dir: Option<&str>,
         launcher_path: Option<&str>,
         desktop_entry_path: Option<&str>,
@@ -346,15 +334,15 @@ impl History {
         let install_date = Utc::now().to_rfc3339();
 
         let mut stmt = self.db.prepare(
-            "INSERT INTO installed_cross_packages (name, version, repo_name, repo_type, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-        ).to_db_result()?;
+        "INSERT INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).to_db_result()?;
 
         stmt.execute(rusqlite::params![
             name,
             version,
             repo_name,
-            repo_type,
+            install_mode,
             install_date,
             None::<String>,
             None::<String>,
@@ -367,15 +355,11 @@ impl History {
         Ok(self.db.last_insert_rowid())
     }
 
-    /// Update cross-package version after update
-    pub fn update_cross_package_version(
-        &self,
-        name: &str,
-        new_version: &str,
-    ) -> Result<(), IiError> {
+    /// Update package version after update
+    pub fn update_package_version(&self, name: &str, new_version: &str) -> Result<(), IiError> {
         self.db
             .execute(
-                "UPDATE installed_cross_packages SET version = ?, last_checked = ? WHERE name = ?",
+                "UPDATE installed_packages SET version = ?, last_checked = ? WHERE name = ?",
                 rusqlite::params![new_version, Utc::now().to_rfc3339(), name],
             )
             .to_db_result()?;
@@ -383,35 +367,31 @@ impl History {
     }
 
     /// Update latest available version for a package
-    pub fn update_cross_package_latest(
-        &self,
-        name: &str,
-        latest_version: &str,
-    ) -> Result<(), IiError> {
+    pub fn update_package_latest(&self, name: &str, latest_version: &str) -> Result<(), IiError> {
         self.db
             .execute(
-                "UPDATE installed_cross_packages SET latest_available = ?, last_checked = ? WHERE name = ?",
+                "UPDATE installed_packages SET latest_available = ?, last_checked = ? WHERE name = ?",
                 rusqlite::params![latest_version, Utc::now().to_rfc3339(), name],
             )
             .to_db_result()?;
         Ok(())
     }
 
-    /// Get all installed cross-distro packages
-    pub fn list_cross_packages(&self) -> Result<Vec<CrossPackageInfo>, IiError> {
+    /// Get all installed packages
+    pub fn list_packages(&self) -> Result<Vec<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, name, version, repo_name, repo_type, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
-             FROM installed_cross_packages ORDER BY name"
-        ).to_db_result()?;
+        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
+        FROM installed_packages ORDER BY name"
+    ).to_db_result()?;
 
         let rows = stmt
             .query_map([], |row| {
-                Ok(CrossPackageInfo {
+                Ok(PackageInfo {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     version: row.get(2)?,
                     repo_name: row.get(3)?,
-                    repo_type: row.get(4)?,
+                    install_mode: row.get(4)?,
                     install_date: row.get(5)?,
                     last_checked: row.get(6)?,
                     latest_available: row.get(7)?,
@@ -430,20 +410,20 @@ impl History {
         Ok(packages)
     }
 
-    /// Get a specific cross-distro package
-    pub fn get_cross_package(&self, name: &str) -> Result<Option<CrossPackageInfo>, IiError> {
+    /// Get a specific package by name
+    pub fn get_package(&self, name: &str) -> Result<Option<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, name, version, repo_name, repo_type, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
-             FROM installed_cross_packages WHERE name = ?"
-        ).to_db_result()?;
+        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
+        FROM installed_packages WHERE name = ?"
+    ).to_db_result()?;
 
         let result = stmt.query_row([name], |row| {
-            Ok(CrossPackageInfo {
+            Ok(PackageInfo {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 version: row.get(2)?,
                 repo_name: row.get(3)?,
-                repo_type: row.get(4)?,
+                install_mode: row.get(4)?,
                 install_date: row.get(5)?,
                 last_checked: row.get(6)?,
                 latest_available: row.get(7)?,
@@ -460,41 +440,12 @@ impl History {
         }
     }
 
-    /// Remove a cross-distro package record
-    pub fn remove_cross_package(&self, name: &str) -> Result<(), IiError> {
+    /// Remove a package record
+    pub fn remove_package(&self, name: &str) -> Result<(), IiError> {
         self.db
-            .execute(
-                "DELETE FROM installed_cross_packages WHERE name = ?",
-                [name],
-            )
+            .execute("DELETE FROM installed_packages WHERE name = ?", [name])
             .to_db_result()?;
         Ok(())
-    }
-}
-
-/// Cross-distro package information
-#[derive(Debug, Clone)]
-pub struct CrossPackageInfo {
-    pub id: i64,
-    pub name: String,
-    pub version: String,
-    pub repo_name: String,
-    pub repo_type: String,
-    pub install_date: String,
-    pub last_checked: Option<String>,
-    pub latest_available: Option<String>,
-    pub install_dir: Option<String>,
-    pub launcher_path: Option<String>,
-    pub desktop_entry_path: Option<String>,
-}
-
-impl CrossPackageInfo {
-    /// Check if an update is available
-    pub fn has_update(&self) -> bool {
-        match &self.latest_available {
-            Some(latest) => latest != &self.version,
-            None => false,
-        }
     }
 }
 
@@ -869,41 +820,133 @@ mod tests {
     }
 
     #[test]
-    fn test_cross_package_tracking_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_package_info_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
         let db_path = dir.path().join("test.db");
 
         let history = History::new(&db_path)?;
-        history.init_cross_packages()?;
 
-        history.record_cross_package(
+        // Create the installed_packages table (normally done by SchemaManager)
+        history.db.execute(
+            "CREATE TABLE IF NOT EXISTS installed_packages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        repo_name TEXT NOT NULL,
+        install_mode TEXT NOT NULL,
+        install_date TEXT NOT NULL,
+        last_checked TEXT,
+        latest_available TEXT,
+        install_dir TEXT,
+        launcher_path TEXT,
+        desktop_entry_path TEXT
+        )",
+            [],
+        )?;
+
+        // Record a package
+        let id = history.record_package(
+            "test-repo", // repo_name
             "vscode",
             "1.95.0",
-            "vscode-repo",
-            "tarball",
+            "user",
             Some("/opt/ii/apps/vscode"),
             Some("/usr/local/bin/code"),
             Some("/usr/local/share/applications/code.desktop"),
         )?;
+        assert!(id > 0);
 
-        let pkg = history.get_cross_package("vscode")?.unwrap();
+        // Get the package
+        let pkg = history.get_package("vscode")?.unwrap();
         assert_eq!(pkg.name, "vscode");
         assert_eq!(pkg.version, "1.95.0");
-        assert_eq!(pkg.repo_name, "vscode-repo");
+        assert_eq!(pkg.repo_name, "test-repo");
+        assert_eq!(pkg.install_mode, "user");
         assert_eq!(pkg.install_dir.as_deref(), Some("/opt/ii/apps/vscode"));
         assert!(!pkg.has_update());
 
-        history.update_cross_package_latest("vscode", "1.96.0")?;
-        let pkg = history.get_cross_package("vscode")?.unwrap();
+        // Update latest available
+        history.update_package_latest("vscode", "1.96.0")?;
+        let pkg = history.get_package("vscode")?.unwrap();
         assert_eq!(pkg.latest_available.as_deref(), Some("1.96.0"));
         assert!(pkg.has_update());
 
-        history.update_cross_package_version("vscode", "1.96.0")?;
-        let pkg = history.get_cross_package("vscode")?.unwrap();
+        // Update version
+        history.update_package_version("vscode", "1.96.0")?;
+        let pkg = history.get_package("vscode")?.unwrap();
         assert_eq!(pkg.version, "1.96.0");
+        assert!(!pkg.has_update());
 
-        history.remove_cross_package("vscode")?;
-        assert!(history.get_cross_package("vscode")?.is_none());
+        // List packages
+        let packages = history.list_packages()?;
+        assert_eq!(packages.len(), 1);
+        assert_eq!(packages[0].name, "vscode");
+
+        // Remove package
+        history.remove_package("vscode")?;
+        assert!(history.get_package("vscode")?.is_none());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_package_info_multiple_repos() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+
+        // Create the installed_packages table
+        history.db.execute(
+            "CREATE TABLE IF NOT EXISTS installed_packages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        repo_name TEXT NOT NULL,
+        install_mode TEXT NOT NULL,
+        install_date TEXT NOT NULL,
+        last_checked TEXT,
+        latest_available TEXT,
+        install_dir TEXT,
+        launcher_path TEXT,
+        desktop_entry_path TEXT
+        )",
+            [],
+        )?;
+
+        // Record packages from different repositories
+        history.record_package(
+            "repo1", // repo 1
+            "app1",
+            "1.0.0",
+            "user",
+            Some("/opt/app1"),
+            None,
+            None,
+        )?;
+
+        history.record_package(
+            "repo2", // repo 2
+            "app2",
+            "2.0.0",
+            "system",
+            Some("/opt/app2"),
+            None,
+            None,
+        )?;
+
+        // List all packages
+        let packages = history.list_packages()?;
+        assert_eq!(packages.len(), 2);
+
+        // Verify each package has correct repo_name
+        let app1 = history.get_package("app1")?.unwrap();
+        assert_eq!(app1.repo_name, "repo1");
+        assert_eq!(app1.install_mode, "user");
+
+        let app2 = history.get_package("app2")?.unwrap();
+        assert_eq!(app2.repo_name, "repo2");
+        assert_eq!(app2.install_mode, "system");
 
         Ok(())
     }

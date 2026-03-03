@@ -49,8 +49,7 @@ impl std::str::FromStr for SnapshotType {
 pub struct PackageState {
     pub name: String,
     pub version: String,
-    pub repository_id: i64,
-    pub repository_name: String,
+    pub repo_name: String,
     pub install_mode: String,
     pub install_date: String,
 }
@@ -158,22 +157,23 @@ impl<'a> SnapshotManager<'a> {
 
     /// Capture current package state
     fn capture_package_state(&self) -> Result<Vec<PackageState>, IiError> {
-        let mut stmt = self.db.prepare(
-            "SELECT ip.name, ip.version, ip.repository_id, r.name, ip.install_mode, ip.install_date
-             FROM installed_packages ip
-             JOIN repositories r ON ip.repository_id = r.id
-             ORDER BY ip.name"
-        ).to_db_result()?;
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT name, version, repo_name, install_mode, install_date
+                FROM installed_packages
+                ORDER BY name",
+            )
+            .to_db_result()?;
 
         let rows = stmt
             .query_map([], |row| {
                 Ok(PackageState {
                     name: row.get(0)?,
                     version: row.get(1)?,
-                    repository_id: row.get(2)?,
-                    repository_name: row.get(3)?,
-                    install_mode: row.get(4)?,
-                    install_date: row.get(5)?,
+                    repo_name: row.get(2)?,
+                    install_mode: row.get(3)?,
+                    install_date: row.get(4)?,
                 })
             })
             .to_db_result()?;
@@ -374,7 +374,7 @@ impl<'a> SnapshotManager<'a> {
                 install_packages.push(RestorePackage {
                     name: name.to_string(),
                     version: pkg.version.clone(),
-                    repository_id: pkg.repository_id,
+                    repo_name: pkg.repo_name.clone(),
                 });
             }
         }
@@ -385,7 +385,7 @@ impl<'a> SnapshotManager<'a> {
                 remove_packages.push(RestorePackage {
                     name: name.to_string(),
                     version: pkg.version.clone(),
-                    repository_id: pkg.repository_id,
+                    repo_name: pkg.repo_name.clone(),
                 });
             }
         }
@@ -398,7 +398,7 @@ impl<'a> SnapshotManager<'a> {
                         name: name.to_string(),
                         old_version: current_pkg.version.clone(),
                         new_version: snapshot_pkg.version.clone(),
-                        repository_id: snapshot_pkg.repository_id,
+                        repo_name: snapshot_pkg.repo_name.clone(),
                     });
                 }
             }
@@ -489,7 +489,7 @@ pub struct RestorePlan {
 pub struct RestorePackage {
     pub name: String,
     pub version: String,
-    pub repository_id: i64,
+    pub repo_name: String,
 }
 
 /// Package to update during restore
@@ -498,7 +498,7 @@ pub struct RestoreUpdate {
     pub name: String,
     pub old_version: String,
     pub new_version: String,
-    pub repository_id: i64,
+    pub repo_name: String,
 }
 
 /// Helper function to parse datetime strings

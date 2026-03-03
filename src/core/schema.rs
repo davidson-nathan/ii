@@ -9,7 +9,7 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Current schema version
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Schema manager for database initialization and migrations
 pub struct SchemaManager;
@@ -39,7 +39,15 @@ impl SchemaManager {
             if version == SCHEMA_VERSION {
                 return Ok(());
             }
-            // Migration would go here
+            // Handle migrations
+            if version == 1 && SCHEMA_VERSION >= 2 {
+                Self::migrate_v1_to_v2(db)?;
+                // Continue to check for further migrations
+            }
+            if version == 2 && SCHEMA_VERSION >= 3 {
+                Self::migrate_v2_to_v3(db)?;
+                return Ok(());
+            }
             return Err(IiError::DatabaseError(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
                 Some(format!(
@@ -131,6 +139,9 @@ impl SchemaManager {
                 last_refreshed_at TEXT,
                 last_refresh_status TEXT,
                 metadata TEXT,
+                config_path TEXT,
+                last_synced_at TEXT,
+                sync_status TEXT NOT NULL DEFAULT 'synced',
                 FOREIGN KEY (gpg_key_id) REFERENCES keys(id) ON DELETE SET NULL
             )",
             [],
@@ -189,20 +200,20 @@ impl SchemaManager {
     fn create_installed_packages_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS installed_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                repository_id INTEGER NOT NULL,
-                install_mode TEXT NOT NULL,
-                install_date TEXT NOT NULL,
-                last_checked TEXT,
-                latest_available TEXT,
-                install_dir TEXT,
-                launcher_path TEXT,
-                desktop_entry_path TEXT,
-                UNIQUE(name, repository_id),
-                FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE RESTRICT
-            )",
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL,
+        repo_name TEXT NOT NULL,
+        install_mode TEXT NOT NULL,
+        install_date TEXT NOT NULL,
+        last_checked TEXT,
+        latest_available TEXT,
+        install_dir TEXT,
+        launcher_path TEXT,
+        desktop_entry_path TEXT,
+        UNIQUE(name, repo_name),
+        FOREIGN KEY (repo_name) REFERENCES repositories(name) ON DELETE RESTRICT
+        )",
             [],
         )
         .to_db_result()?;
@@ -215,16 +226,16 @@ impl SchemaManager {
         .to_db_result()?;
 
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_repository ON installed_packages(repository_id)",
-            [],
-        )
-        .to_db_result()?;
+        "CREATE INDEX IF NOT EXISTS idx_installed_packages_repo_name ON installed_packages(repo_name)",
+        [],
+    )
+    .to_db_result()?;
 
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_install_mode ON installed_packages(install_mode)",
-            [],
-        )
-        .to_db_result()?;
+        "CREATE INDEX IF NOT EXISTS idx_installed_packages_install_mode ON installed_packages(install_mode)",
+        [],
+    )
+    .to_db_result()?;
 
         Ok(())
     }
@@ -492,18 +503,65 @@ impl SchemaManager {
         let current_version = Self::get_version(db)?;
         Ok(current_version.is_none_or(|v| v < SCHEMA_VERSION))
     }
+
+    /// Migrate from schema version 1 to version 2
+    fn migrate_v1_to_v2(db: &Connection) -> Result<(), IiError> {
+        // Add new columns to repositories table
+        db.execute("ALTER TABLE repositories ADD COLUMN config_path TEXT", [])
+            .to_db_result()?;
+
+        db.execute(
+            "ALTER TABLE repositories ADD COLUMN last_synced_at TEXT",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "ALTER TABLE repositories ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'synced'",
+            [],
+        )
+        .to_db_result()?;
+
+        // Update schema version to 2 (will be updated to 3 by caller if needed)
+        db.execute(
+            "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
+            rusqlite::params![2_i64, chrono::Utc::now().to_rfc3339()],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
+
+    /// Migrate from schema version 2 to version 3
+    /// Breaking change: removed installed_cross_packages table
+    fn migrate_v2_to_v3(db: &Connection) -> Result<(), IiError> {
+        // Drop the legacy installed_cross_packages table if it exists
+        // Data is not migrated - this is a breaking change
+        db.execute("DROP TABLE IF EXISTS installed_cross_packages", [])
+            .to_db_result()?;
+
+        // Update schema version
+        db.execute(
+            "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
+            rusqlite::params![SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
 }
 
 /// Migration from legacy schema to new schema
 pub struct Migration;
 
 impl Migration {
-    /// Migrate from legacy schema (operations + installed_cross_packages)
-    /// to new schema with referential integrity
+    /// Migrate from legacy schema to new schema with referential integrity.
+    /// Note: installed_cross_packages table was removed in v3 - this is now
+    /// a simplified migration that only handles basic legacy operations table.
     pub fn migrate_from_legacy(db: &mut Connection) -> Result<(), IiError> {
         let tx = db.transaction()?;
 
-        // Check if legacy tables exist
+        // Check if legacy operations table exists
         let has_legacy_ops = tx
             .query_row(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='operations'",
@@ -513,68 +571,14 @@ impl Migration {
             .unwrap_or(0)
             > 0;
 
-        let has_legacy_packages = tx
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='installed_cross_packages'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(0) > 0;
-
-        if !has_legacy_ops && !has_legacy_packages {
+        if !has_legacy_ops {
             // No legacy data to migrate
             tx.commit().to_db_result()?;
             return Ok(());
         }
 
-        // Migrate operations table (keep as-is for audit trail)
-        if has_legacy_ops {
-            // Operations table structure is compatible, no migration needed
-        }
-
-        // Migrate installed_cross_packages to installed_packages
-        if has_legacy_packages {
-            // Create a temporary mapping for repo_name -> repository_id
-            // This requires repositories to be added first
-            // For now, we'll create placeholder repositories
-
-            tx.execute(
-                "INSERT INTO repositories (name, url, repo_type, added_at)
-                 SELECT DISTINCT repo_name, 'unknown', repo_type, datetime('now')
-                 FROM installed_cross_packages
-                 WHERE repo_name NOT IN (SELECT name FROM repositories)",
-                [],
-            )
-            .to_db_result()?;
-
-            // Migrate packages with repository_id FK
-            tx.execute(
-                "INSERT INTO installed_packages (
-                    name, version, repository_id, install_mode,
-                    install_date, last_checked, latest_available,
-                    install_dir, launcher_path, desktop_entry_path
-                )
-                SELECT
-                    icp.name,
-                    icp.version,
-                    r.id,
-                    'user',
-                    icp.install_date,
-                    icp.last_checked,
-                    icp.latest_available,
-                    icp.install_dir,
-                    icp.launcher_path,
-                    icp.desktop_entry_path
-                FROM installed_cross_packages icp
-                JOIN repositories r ON icp.repo_name = r.name",
-                [],
-            )
-            .to_db_result()?;
-
-            // Drop legacy table after successful migration
-            tx.execute("DROP TABLE IF EXISTS installed_cross_packages", [])
-                .to_db_result()?;
-        }
+        // Operations table structure is compatible, no migration needed
+        // The table will be used as-is for audit trail
 
         // Update schema version
         tx.execute(
@@ -589,50 +593,9 @@ impl Migration {
     }
 
     /// Rollback migration (for testing purposes)
+    /// Note: installed_cross_packages table is no longer recreated as of v3
     pub fn rollback_migration(db: &mut Connection) -> Result<(), IiError> {
         let tx = db.transaction()?;
-
-        // Recreate legacy table
-        tx.execute(
-            "CREATE TABLE IF NOT EXISTS installed_cross_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                repo_name TEXT NOT NULL,
-                repo_type TEXT NOT NULL,
-                install_date TEXT NOT NULL,
-                last_checked TEXT,
-                latest_available TEXT,
-                install_dir TEXT,
-                launcher_path TEXT,
-                desktop_entry_path TEXT
-            )",
-            [],
-        )
-        .to_db_result()?;
-
-        // Migrate back from installed_packages
-        tx.execute(
-            "INSERT INTO installed_cross_packages (
-                name, version, repo_name, repo_type, install_date,
-                last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
-            )
-            SELECT
-                ip.name,
-                ip.version,
-                r.name,
-                r.repo_type,
-                ip.install_date,
-                ip.last_checked,
-                ip.latest_available,
-                ip.install_dir,
-                ip.launcher_path,
-                ip.desktop_entry_path
-            FROM installed_packages ip
-            JOIN repositories r ON ip.repository_id = r.id",
-            [],
-        )
-        .to_db_result()?;
 
         // Drop new tables
         tx.execute("DROP TABLE IF EXISTS installed_packages", [])

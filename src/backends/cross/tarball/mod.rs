@@ -33,6 +33,7 @@ impl TarballHandler {
     pub async fn find_package(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
         package: &str,
     ) -> Result<Option<PackageInfo>> {
         // For tarball repos, match by repository name to avoid false positives.
@@ -40,18 +41,28 @@ impl TarballHandler {
             return Ok(None);
         }
 
-        let info = self.get_package_info(repo).await?;
+        let mut info = self.get_package_info(repo, repo_name).await?;
+        info.repo_name = repo_name.to_string();
         Ok(Some(info))
     }
 
     /// List packages in the tarball repository
-    pub async fn list_packages(&self, repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
-        let info = self.get_package_info(repo).await?;
+    pub async fn list_packages(
+        &self,
+        repo: &RepoConfig,
+        repo_name: &str,
+    ) -> Result<Vec<PackageInfo>> {
+        let mut info = self.get_package_info(repo, repo_name).await?;
+        info.repo_name = repo_name.to_string();
         Ok(vec![info])
     }
 
     /// Get package info for a tarball repository
-    pub async fn get_package_info(&self, repo: &RepoConfig) -> Result<PackageInfo> {
+    pub async fn get_package_info(
+        &self,
+        repo: &RepoConfig,
+        repo_name: &str,
+    ) -> Result<PackageInfo> {
         let (archive_type, _install_path) = match &repo.repo_type {
             crate::config::RepoType::Tarball {
                 archive_type,
@@ -98,7 +109,7 @@ impl TarballHandler {
             filename,
             sha256: None,
             url: download_url,
-            repo_name: repo.name.clone(),
+            repo_name: repo_name.to_string(),
             dependencies: Vec::new(),
             install_dir: None,
             launcher_path: None,
@@ -581,7 +592,11 @@ fn package_matches_repo_name(package: &str, repo_name: &str) -> bool {
 }
 
 /// Synchronous wrapper for TarballHandler::find_package
-pub fn tarball_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+pub fn tarball_find_package_sync(
+    repo: &RepoConfig,
+    repo_name: &str,
+    package: &str,
+) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| {
@@ -589,12 +604,12 @@ pub fn tarball_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Opt
         })?
         .block_on(async {
             let handler = TarballHandler;
-            handler.find_package(repo, package).await
+            handler.find_package(repo, repo_name, package).await
         })
 }
 
 /// Synchronous wrapper for TarballHandler::list_packages
-pub fn tarball_list_packages_sync(repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
+pub fn tarball_list_packages_sync(repo: &RepoConfig, repo_name: &str) -> Result<Vec<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| {
@@ -602,7 +617,7 @@ pub fn tarball_list_packages_sync(repo: &RepoConfig) -> Result<Vec<PackageInfo>>
         })?
         .block_on(async {
             let handler = TarballHandler;
-            handler.list_packages(repo).await
+            handler.list_packages(repo, repo_name).await
         })
 }
 

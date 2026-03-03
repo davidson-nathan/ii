@@ -400,6 +400,7 @@ impl DebParser {
     pub async fn find_package(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
         package: &str,
     ) -> Result<Option<PackageInfo>> {
         // Suppress GPG warnings during search operations to avoid noise
@@ -407,7 +408,8 @@ impl DebParser {
         let metadata = self.fetch_metadata_with_options(repo, true).await?;
 
         // Parse Packages.gz content
-        if let Some(pkg) = self.parse_packages(&metadata, package, &repo.url) {
+        if let Some(mut pkg) = self.parse_packages(&metadata, package, &repo.url) {
+            pkg.repo_name = repo_name.to_string();
             return Ok(Some(pkg));
         }
 
@@ -418,10 +420,16 @@ impl DebParser {
     pub async fn list_packages(
         &self,
         repo: &RepoConfig,
+        repo_name: &str,
     ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
         // Also suppress GPG warnings during list operations
         let metadata = self.fetch_metadata_with_options(repo, true).await?;
-        self.parse_all_packages(&metadata, &repo.url)
+        let (mut packages, skipped) = self.parse_all_packages(&metadata, &repo.url)?;
+        // Set repo_name for all packages
+        for pkg in &mut packages {
+            pkg.repo_name = repo_name.to_string();
+        }
+        Ok((packages, skipped))
     }
 
     /// Fetch and verify repository metadata (with full warnings)
@@ -735,7 +743,7 @@ impl DebParser {
                             filename: String::new(),
                             sha256: None,
                             url: String::new(),
-                            repo_name: String::new(),
+                            repo_name: String::new(), // Will be set by caller
                             dependencies: Vec::new(),
                             install_dir: None,
                             launcher_path: None,
@@ -823,7 +831,11 @@ pub fn parse_deb_depends(depends_str: &str) -> Vec<String> {
 }
 
 /// Synchronous wrapper for DebParser::find_package
-pub fn deb_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+pub fn deb_find_package_sync(
+    repo: &RepoConfig,
+    repo_name: &str,
+    package: &str,
+) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
         .ok_or_else(|| {
@@ -831,13 +843,14 @@ pub fn deb_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<
         })?
         .block_on(async {
             let parser = DebParser;
-            parser.find_package(repo, package).await
+            parser.find_package(repo, repo_name, package).await
         })
 }
 
 /// Synchronous wrapper for DebParser::list_packages
 pub fn deb_list_packages_sync(
     repo: &RepoConfig,
+    repo_name: &str,
 ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
     tokio::runtime::Handle::try_current()
         .ok()
@@ -846,7 +859,7 @@ pub fn deb_list_packages_sync(
         })?
         .block_on(async {
             let parser = DebParser;
-            parser.list_packages(repo).await
+            parser.list_packages(repo, repo_name).await
         })
 }
 

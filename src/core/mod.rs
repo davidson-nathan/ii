@@ -4,6 +4,7 @@ pub mod errors;
 pub mod events;
 pub mod history;
 pub mod models;
+pub mod repository_service;
 pub mod schema;
 pub mod snapshot_manager;
 pub mod transaction;

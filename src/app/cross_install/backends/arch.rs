@@ -3,7 +3,9 @@ use crate::app::updater::UpdateInfo;
 use crate::backends::cross::manager::PackageInfo;
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
+use crate::core::repository_service::RepositoryService;
 use crate::infra::command::run_command_with_status;
+use std::sync::{Arc, Mutex};
 
 pub struct ArchBackend;
 
@@ -32,8 +34,17 @@ impl CrossRepoBackend for ArchBackend {
             package_info: pkg_info.clone(),
         };
 
-        let pkgbuild_content =
-            super::super::generate_pkgbuild_for_cross(config, pkg_info, &update_info)?;
+        // Create RepositoryService for generate_pkgbuild_for_cross
+        let db_conn = rusqlite::Connection::open(&config.db_path)
+            .map_err(|e| crate::core::errors::IiError::DatabaseError(e))?;
+        let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+
+        let pkgbuild_content = super::super::generate_pkgbuild_for_cross(
+            config,
+            pkg_info,
+            &update_info,
+            &repository_service,
+        )?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
 
         let existing_pkg = std::fs::read_dir(&build_dir)?
