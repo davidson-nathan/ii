@@ -2,9 +2,11 @@ use crate::app::updater::UpdateInfo;
 use crate::backends::cross::manager::PackageInfo;
 use crate::backends::cross::RepoManager;
 use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 use crate::core::models::app_config::{execute_hook, AppConfigManager};
+use crate::core::repository_service::RepositoryService;
 use crate::core::IoResultExt;
 use crate::infra::progress::{format_size, Spinner, SpinnerOptions, SpinnerType};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -30,12 +32,16 @@ pub async fn install_cross_packages(
     config: &Config,
     history: &mut History,
     packages: &[String],
+    repository_service: &RepositoryService,
 ) -> Result<()> {
     tracing::info!("Installing cross-distro packages: {:?}", packages);
 
     let config = std::sync::Arc::new(config.clone());
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
-    let repos = config.list_repos()?;
+    let repos = repository_service.list()?;
+
+    // Convert Repository models to RepoConfig for the repo manager
+    let repo_configs = repository_service.to_repo_configs(&repos)?;
 
     if repos.is_empty() {
         println!("No repositories configured.");
@@ -71,13 +77,17 @@ pub async fn install_cross_packages(
                     package_name, repo.name, pkg_info.version
                 ));
 
-                match install_cross_package(&config, &repo, &pkg_info).await {
+                // Convert Repository to RepoConfig for install_cross_package
+                let repo_config = repository_service.to_repo_config(&repo)?;
+
+                match install_cross_package(&config, &repo_config, &pkg_info).await {
                     Ok(final_info) => {
-                        history.record_cross_package(
+                        // Use the repository name as the natural identifier
+                        history.record_package(
+                            &repo.name,
                             &final_info.name,
                             &final_info.version,
-                            &repo.name,
-                            repo_type_for_history(&repo.repo_type),
+                            "user",
                             final_info.install_dir.as_deref(),
                             final_info.launcher_path.as_deref(),
                             final_info.desktop_entry_path.as_deref(),
@@ -136,6 +146,7 @@ pub async fn install_cross_package_direct(
     history: &mut History,
     package_spec: &str,
     pkg_type: &str,
+    repository_service: &RepositoryService,
 ) -> Result<()> {
     tracing::info!(
         "Installing cross package directly: {} (type: {})",
@@ -145,7 +156,10 @@ pub async fn install_cross_package_direct(
 
     let config = std::sync::Arc::new(config.clone());
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
-    let repos = config.list_repos()?;
+    let repos = repository_service.list()?;
+
+    // Convert Repository models to RepoConfig for the repo manager
+    let repo_configs = repository_service.to_repo_configs(&repos)?;
 
     if repos.is_empty() {
         return Err(IiError::PackageNotFoundInRepo(
@@ -176,13 +190,19 @@ pub async fn install_cross_package_direct(
                 package_name, repo.name, pkg_info.version
             ));
 
-            match install_cross_package_direct_internal(&config, &repo, &pkg_info, pkg_type).await {
+            // Convert Repository to RepoConfig for the install function
+            let repo_config = repository_service.to_repo_config(&repo)?;
+
+            match install_cross_package_direct_internal(&config, &repo_config, &pkg_info, pkg_type)
+                .await
+            {
                 Ok(final_info) => {
-                    history.record_cross_package(
+                    // Use the repository name as the natural identifier
+                    history.record_package(
+                        &repo.name,
                         &final_info.name,
                         &final_info.version,
-                        &repo.name,
-                        pkg_type,
+                        "user",
                         final_info.install_dir.as_deref(),
                         final_info.launcher_path.as_deref(),
                         final_info.desktop_entry_path.as_deref(),
@@ -442,11 +462,11 @@ pub async fn remove_cross_package_direct(
 
     // Check if package is installed as a cross-distro package
     // Try exact match first, then case-insensitive search
-    let installed = history.get_cross_package(&package_name)?;
+    let installed = history.get_package(&package_name)?;
 
     // If not found, try case-insensitive search through all packages
     let pkg_info = if installed.is_none() {
-        let all_pkgs = history.list_cross_packages()?;
+        let all_pkgs = history.list_packages()?;
         all_pkgs
             .into_iter()
             .find(|p| p.name.to_lowercase() == package_name.to_lowercase())
@@ -534,7 +554,7 @@ pub async fn remove_cross_package_direct(
                     }
 
                     // Remove the record from the database
-                    history.remove_cross_package(actual_name)?;
+                    history.remove_package(actual_name)?;
                     tracing::info!("Successfully removed cross-distro package: {}", actual_name);
 
                     println!("Successfully removed tarball package '{}'", actual_name);
@@ -558,7 +578,7 @@ pub async fn remove_cross_package_direct(
                     match pm.remove(&[package_name.to_string()]).await {
                         Ok(_) => {
                             // Remove the record from the database
-                            history.remove_cross_package(&package_name)?;
+                            history.remove_package(&package_name)?;
                             tracing::info!(
                                 "Successfully removed {} package: {}",
                                 pkg_type.to_uppercase(),
@@ -618,10 +638,10 @@ fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
 /// Find a package in repositories, optionally filtering by repository type.
 async fn find_package_in_repos(
     repo_manager: &RepoManager,
-    repos: &[RepoConfig],
+    repos: &[Repository],
     package: &str,
     repo_type_filter: Option<&str>,
-) -> Result<(RepoConfig, PackageInfo)> {
+) -> Result<(Repository, PackageInfo)> {
     let mut errors: Vec<(String, IiError)> = Vec::new();
 
     for repo in repos {
@@ -630,12 +650,7 @@ async fn find_package_in_repos(
         }
 
         if let Some(filter) = repo_type_filter {
-            let repo_type_str = match &repo.repo_type {
-                RepoType::Deb { .. } => "deb",
-                RepoType::Rpm { .. } => "rpm",
-                RepoType::Tarball { .. } => "tar",
-            };
-            if repo_type_str != filter {
+            if repo.repo_type != filter {
                 continue;
             }
         }
@@ -1599,6 +1614,7 @@ pub(crate) fn generate_pkgbuild_for_cross(
     config: &Config,
     pkg_info: &PackageInfo,
     update_info: &UpdateInfo,
+    repository_service: &RepositoryService,
 ) -> Result<String> {
     let pkgname = pkg_info.name.clone();
     let pkgver = pkg_info.version.replace('-', "_");
@@ -1616,8 +1632,9 @@ pub(crate) fn generate_pkgbuild_for_cross(
             generate_rpm_package_func(pkg_info),
         ),
         "tarball" => {
-            let repos = config.list_repos()?;
-            let repo = repos
+            let repos = repository_service.list()?;
+            let repo_configs = repository_service.to_repo_configs(&repos)?;
+            let repo = repo_configs
                 .iter()
                 .find(|r| r.name == update_info.repo_name)
                 .ok_or_else(|| IiError::RepoNotFound(update_info.repo_name.clone()))?;

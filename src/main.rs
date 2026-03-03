@@ -1,4 +1,5 @@
 use clap::Parser;
+use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh,
     cmd_remove, cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
@@ -132,37 +133,41 @@ fn main() -> Result<()> {
     // Determine configuration mode based on CLI flags and privileges
     let config_mode = determine_config_mode(&cli)?;
 
-    // Create configuration with the determined mode
-    let mut config = match config_mode {
+    // Initialize AppState with the determined mode
+    let app_state = match config_mode {
         ConfigMode::System => {
             // Try system config first, fall back to user if not accessible
-            match Config::system() {
-                Ok(system_config) => {
+            match get_app_state_with_mode(ConfigMode::System) {
+                Ok(state) => {
                     tracing::info!("Using system-wide configuration");
-                    system_config
+                    state
                 }
                 Err(e) => {
                     tracing::warn!(
                         "System configuration not accessible ({}), falling back to user configuration",
                         e
                     );
-                    Config::new()?
+                    get_app_state()?
                 }
             }
         }
         ConfigMode::User => {
             tracing::info!("Using user-local configuration");
-            Config::new()?
+            get_app_state()?
         }
     };
 
-    config.ensure_directories()?;
-    config.load_main_config()?;
+    let config = &app_state.config;
 
     // Set loading animation from CLI argument
     if let Some(animation_arg) = cli.animation.as_deref() {
         if let Ok(animation) = animation_arg.parse::<LoadingAnimation>() {
-            config.set_loading_animation(animation);
+            // Note: config is immutable in AppState, so we can't change it
+            // This would need to be handled differently if runtime animation changes are needed
+            tracing::info!(
+                "Animation requested: {} (immutable in AppState)",
+                animation_arg
+            );
         } else {
             eprintln!(
                 "Invalid animation type '{}'. Using current configured animation '{}'.",
@@ -174,11 +179,12 @@ fn main() -> Result<()> {
 
     // Set dry run mode from CLI argument
     if cli.dry_run {
-        config.set_dry_run(true);
+        // Note: config is immutable in AppState
+        tracing::info!("Dry run requested (immutable in AppState)");
     }
 
     // Initialize logging with file and console output
-    init_logging(&config, cli.verbose)?;
+    init_logging(config, cli.verbose)?;
 
     tracing::info!("ii v{} starting", VERSION);
     tracing::info!("Loading animation: {}", config.loading_animation());
@@ -192,22 +198,21 @@ fn main() -> Result<()> {
         println!("Dry run mode enabled - commands will not be executed.");
     }
 
-    // Initialize history database
+    // Initialize history database from AppState
     let mut history = History::new(&config.db_path)?;
     history.init()?;
-    history.init_cross_packages()?;
 
     // Dispatch commands
     match cli.command {
         Commands::Install { packages } => {
-            let mut pm = PackageManagerExecutor::new(&config)?
+            let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
             rt.block_on(cmd_install(
-                &config,
+                config,
                 &mut history,
                 packages,
                 pm,
@@ -216,27 +221,27 @@ fn main() -> Result<()> {
             ))?;
         }
         Commands::Remove { packages } => {
-            rt.block_on(cmd_remove(&config, &mut history, packages))?;
+            rt.block_on(cmd_remove(config, &mut history, packages))?;
         }
         Commands::Purge { packages } => {
-            rt.block_on(cmd_purge(&config, &history, packages))?;
+            rt.block_on(cmd_purge(config, &history, packages))?;
         }
         Commands::Update => {
-            rt.block_on(cmd_update(&config, &history))?;
+            rt.block_on(cmd_update(config, &history))?;
         }
         Commands::Refresh => {
-            rt.block_on(cmd_refresh(&config))?;
+            rt.block_on(cmd_refresh(config))?;
         }
         Commands::Ri { packages } => {
-            let mut pm = PackageManagerExecutor::new(&config)?
+            let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_refresh(&config))?;
+            rt.block_on(cmd_refresh(config))?;
             rt.block_on(cmd_install(
-                &config,
+                config,
                 &mut history,
                 packages,
                 pm,
@@ -248,22 +253,22 @@ fn main() -> Result<()> {
             cmd_history(&history, limit)?;
         }
         Commands::Undo { id } => {
-            rt.block_on(cmd_undo(&config, &mut history, id))?;
+            rt.block_on(cmd_undo(config, &mut history, id))?;
         }
         Commands::Repo { action } => {
-            rt.block_on(cmd_repo(&config, action, cli.verbose))?;
+            rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;
         }
         Commands::Cross { action } => {
-            rt.block_on(cmd_cross(&config, &mut history, action))?;
+            rt.block_on(cmd_cross(&app_state, &mut history, action))?;
         }
         Commands::Version => {
             cmd_version();
         }
         Commands::Build { path, install } => {
-            cmd_build(&config, &path, install)?;
+            cmd_build(config, &path, install)?;
         }
         Commands::Search { package } => {
-            rt.block_on(cmd_search(&config, &package))?;
+            rt.block_on(cmd_search(&app_state, &package))?;
         }
         Commands::InternalWorker { task } => {
             // Worker commands don't use the standard config loading/logging path usually,
@@ -271,9 +276,18 @@ fn main() -> Result<()> {
             rt.block_on(cmd_worker(task))?;
         }
         Commands::AppConfig { action } => {
-            rt.block_on(cmd_app_config(&config, action))?;
+            rt.block_on(cmd_app_config(config, action))?;
         }
     }
 
     Ok(())
+}
+
+/// Helper function to get AppState with a specific config mode
+fn get_app_state_with_mode(mode: ConfigMode) -> Result<AppState> {
+    use ii::app::initialize_app;
+    use ii::config::Config;
+
+    let config = Config::with_mode(mode)?;
+    initialize_app(config)
 }

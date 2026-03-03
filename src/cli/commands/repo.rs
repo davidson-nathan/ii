@@ -1,18 +1,21 @@
 //! Repository management command handler
 
+use crate::app::AppState;
 use crate::backends::cross::{
     extract_repo_info_from_url_sync, has_deb_signature, has_repomd_signature, try_find_deb_key,
     try_find_rpm_key,
 };
 use crate::cli::{RepoAction, RepoTypeArg};
-use crate::config::{Config, RepoConfig, RepoType};
+use crate::config::{RepoConfig, RepoType};
+use crate::core::dal::sync::{ConfigSync, DriftReport, SyncReport};
 use crate::core::errors::{IiError, Result};
 use crate::infra::gpg;
 use crate::infra::progress::Spinner;
 use std::io::{self, Write};
 
 /// Repository management
-pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Result<()> {
+pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -> Result<()> {
+    let config = &app_state.config;
     match action {
         RepoAction::Add {
             repo_type,
@@ -303,7 +306,114 @@ pub async fn cmd_repo(config: &Config, action: RepoAction, verbose: bool) -> Res
             tracing::info!("Searching for {} in configured repositories", package);
             // TODO: Implement repository search
         }
+        RepoAction::Sync => {
+            return cmd_repo_sync(app_state).await;
+        }
+        RepoAction::Status => {
+            return cmd_repo_status(app_state).await;
+        }
     }
 
     Ok(())
+}
+
+/// Synchronize repositories between config and database
+async fn cmd_repo_sync(app_state: &AppState) -> Result<()> {
+    let config = &app_state.config;
+
+    // Use the database connection from AppState
+    let report = app_state.with_db(|db| ConfigSync::sync_all(config, db))?;
+
+    // Print report
+    print_sync_report(&report);
+
+    Ok(())
+}
+
+/// Show drift status between config and database
+async fn cmd_repo_status(app_state: &AppState) -> Result<()> {
+    let config = &app_state.config;
+
+    // Use the database connection from AppState
+    let report = app_state.with_db(|db| ConfigSync::detect_drift(config, db))?;
+
+    // Print report
+    print_drift_report(&report);
+
+    Ok(())
+}
+
+/// Print a sync report to the console
+fn print_sync_report(report: &SyncReport) {
+    if report.is_empty() {
+        println!("No changes needed. Repositories are in sync.");
+        return;
+    }
+
+    println!("Repository Synchronization Report");
+    println!("==================================");
+
+    if !report.added.is_empty() {
+        println!("\nAdded repositories:");
+        for name in &report.added {
+            println!("  + {}", name);
+        }
+    }
+
+    if !report.updated.is_empty() {
+        println!("\nUpdated repositories:");
+        for name in &report.updated {
+            println!("  ~ {}", name);
+        }
+    }
+
+    if !report.removed.is_empty() {
+        println!("\nRemoved repositories:");
+        for name in &report.removed {
+            println!("  - {}", name);
+        }
+    }
+
+    if !report.orphaned.is_empty() {
+        println!("\nOrphaned repositories (marked for cleanup):");
+        for name in &report.orphaned {
+            println!("  ! {} (has installed packages)", name);
+        }
+    }
+
+    println!();
+}
+
+/// Print a drift report to the console
+fn print_drift_report(report: &DriftReport) {
+    if !report.has_drift() {
+        println!("No drift detected. Config and database are in sync.");
+        return;
+    }
+
+    println!("Configuration Drift Detected");
+    println!("============================");
+
+    if !report.config_only.is_empty() {
+        println!("\nRepositories in config but not in database:");
+        for name in &report.config_only {
+            println!("  + {} (will be added on sync)", name);
+        }
+    }
+
+    if !report.db_only.is_empty() {
+        println!("\nRepositories in database but not in config:");
+        for name in &report.db_only {
+            println!("  - {} (will be removed/marked orphaned on sync)", name);
+        }
+    }
+
+    if !report.modified.is_empty() {
+        println!("\nRepositories with different fields:");
+        for (name, fields) in &report.modified {
+            println!("  ~ {} (changed: {})", name, fields.join(", "));
+        }
+    }
+
+    println!("\nRun 'ii repo sync' to synchronize.");
 }
