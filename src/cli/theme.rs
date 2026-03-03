@@ -26,12 +26,12 @@ impl Theme {
     pub fn step(step: usize, total: usize, msg: &str) -> String {
         format!("[{}/{}] {}", step, total, msg.bold())
     }
-    
+
     pub fn package(name: &str) -> String {
-    	name.cyan().to_string()
+        name.cyan().to_string()
     }
-    
+
     pub fn version(ver: &str) -> String {
-    	ver.dimmed().to_string()
+        ver.dimmed().to_string()
     }
 }

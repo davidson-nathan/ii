@@ -1,11 +1,14 @@
 use std::io;
 
 pub mod detect;
-use detect::{Distro, PackageManager};
 use crate::core::errors::{IiError, Result};
+use crate::core::IoResultExt;
 use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
-use crate::traits::{CommandExecutor, RealCommandExecutor};
+use crate::infra::path::expand_tilde;
+use crate::infra::temp::create_temp_dir;
 use crate::security::Security;
+use crate::traits::{CommandExecutor, RealCommandExecutor};
+use detect::{Distro, PackageManager};
 
 /// Hardcoded list of supported package managers
 const SUPPORTED_PACKAGE_MANAGERS: &[&str] = &[
@@ -31,14 +34,14 @@ pub struct PackageManagerExecutor {
     config: crate::config::Config,
 }
 
-// Implement Clone manually because Arc<dyn Trait> works fine with Clone, 
+// Implement Clone manually because Arc<dyn Trait> works fine with Clone,
 // but the struct derivation might be confused or we just want explicit control.
 impl Clone for PackageManagerExecutor {
     fn clone(&self) -> Self {
         Self {
             pm: self.pm.clone(),
             sudo: self.sudo,
-            animation: self.animation.clone(),
+            animation: self.animation,
             dry_run: self.dry_run,
             silent: self.silent,
             allowed_commands: self.allowed_commands.clone(),
@@ -120,7 +123,7 @@ impl PackageManagerExecutor {
             config: config.clone(),
         }
     }
-    
+
     // ... enable sudo/dry-run ...
 
     // ... execute_command ...
@@ -128,29 +131,17 @@ impl PackageManagerExecutor {
     /// Install tarball to specified path using Transaction
     pub async fn install_tarball(&self, package: &str, install_path: &str) -> Result<()> {
         use crate::core::transaction::{Transaction, TransactionStep};
-        use std::path::PathBuf;
         use crate::worker::Worker;
-        
+        use std::path::PathBuf;
+
         // Validate package name
         validate_package_name(package)?;
 
         // Expand ~ to home directory
-        let expanded_path = if install_path.starts_with("~/") {
-             if let Some(home) = std::env::var_os("HOME") {
-                let home_path = std::path::PathBuf::from(home);
-                home_path
-                    .join(&install_path[2..])
-                    .to_string_lossy()
-                    .to_string()
-            } else {
-                install_path.to_string()
-            }
-        } else {
-            install_path.to_string()
-        };
-        
+        let expanded_path = expand_tilde(install_path);
+
         let target_dir = PathBuf::from(&expanded_path);
-        
+
         self.show_loading(
             &format!("Installing tarball {} to {}...", package, expanded_path),
             2,
@@ -167,30 +158,41 @@ impl PackageManagerExecutor {
         // Initialize transaction
         let tx_id = format!("install-tarball-{}", uuid::Uuid::new_v4());
         let mut tx = Transaction::new(&tx_id, &self.config.journal_dir)?;
-        
+
         // Create install directory if it doesn't exist (and log it)
         if !target_dir.exists() {
-             std::fs::create_dir_all(&target_dir).map_err(|e| IiError::IoError(e))?;
-             tx.add_step(TransactionStep::CreateDir { path: target_dir.clone() })?;
+            std::fs::create_dir_all(&target_dir).map_err(IiError::IoError)?;
+            tx.add_step(TransactionStep::CreateDir {
+                path: target_dir.clone(),
+            })?;
         }
 
         // Determine if package is a URL or local file
         let tarball_path = if package.starts_with("http://") || package.starts_with("https://") {
             // Download the tarball to a temporary location
-            let temp_dir = tempfile::TempDir::new().map_err(|e| IiError::IoError(e))?;
-            let filename = package.split('/').last().unwrap_or("package.tar.gz");
+            let temp_dir = create_temp_dir()?;
+            let filename = package.split('/').next_back().unwrap_or("package.tar.gz");
             let tarball_file = temp_dir.path().join(filename);
 
             // Use async download
             let url = package.to_string();
             let dest = tarball_file.clone();
-            
+
             // Log download step BEFORE downloading
-            tx.add_step(TransactionStep::Download { url: url.clone(), target: dest.clone() })?;
-            
+            tx.add_step(TransactionStep::Download {
+                url: url.clone(),
+                target: dest.clone(),
+            })?;
+
             if Security::is_root() {
                 // Privilege Separation: Delegate download to unprivileged worker
-                Worker::spawn_download(&url, &dest, None, &self.config.worker_user, temp_dir.path())?;
+                Worker::spawn_download(
+                    &url,
+                    &dest,
+                    None,
+                    &self.config.worker_user,
+                    temp_dir.path(),
+                )?;
             } else {
                 // Run directly if not root
                 let mut downloader = crate::infra::download::Downloader::new()
@@ -208,29 +210,31 @@ impl PackageManagerExecutor {
 
         // Extraction
         let tar_path_str = tarball_path.clone();
-        
-        let extract_temp = tempfile::TempDir::new().map_err(|e| IiError::IoError(e))?;
+
+        let extract_temp = create_temp_dir()?;
         let extract_temp_path = extract_temp.path().to_path_buf();
         let extract_temp_path_str = extract_temp_path.to_string_lossy().to_string();
-        
+
         if Security::is_root() {
             // Privilege Separation: Delegate extract to unprivileged worker
             Worker::spawn_extract(
-                &PathBuf::from(&tar_path_str), 
-                &extract_temp_path, 
-                &self.config.worker_user, 
-                extract_temp.path()
+                &PathBuf::from(&tar_path_str),
+                &extract_temp_path,
+                &self.config.worker_user,
+                extract_temp.path(),
             )?;
         } else {
             // Extract the tarball using native Rust libraries (safer, cross-platform)
             // This is CPU bound/blocking io, so we spawn blocking
             let tar_path_str_clone = tar_path_str.clone();
-            
-            let _extraction_result = tokio::task::spawn_blocking(move || {
+
+            tokio::task::spawn_blocking(move || {
                 let tar_path = std::path::Path::new(&tar_path_str_clone);
-                let file = std::fs::File::open(tar_path).map_err(|e| IiError::IoError(e))?;
-                
-                let decoder: Box<dyn std::io::Read> = if tar_path_str_clone.ends_with(".gz") || tar_path_str_clone.ends_with(".tgz") {
+                let file = std::fs::File::open(tar_path).map_err(IiError::IoError)?;
+
+                let decoder: Box<dyn std::io::Read> = if tar_path_str_clone.ends_with(".gz")
+                    || tar_path_str_clone.ends_with(".tgz")
+                {
                     Box::new(flate2::read::GzDecoder::new(file))
                 } else if tar_path_str_clone.ends_with(".xz") {
                     Box::new(xz2::read::XzDecoder::new(file))
@@ -241,13 +245,17 @@ impl PackageManagerExecutor {
                 };
 
                 let mut archive = tar::Archive::new(decoder);
-                archive.unpack(&extract_temp_path_str).map_err(|e| IiError::PackageOperationFailed(format!(
-                    "Failed to extract tarball via native library: {}",
-                    e
-                )))
-            }).await.map_err(|e| IiError::Unknown(e.to_string()))??;
+                archive.unpack(&extract_temp_path_str).map_err(|e| {
+                    IiError::PackageOperationFailed(format!(
+                        "Failed to extract tarball via native library: {}",
+                        e
+                    ))
+                })
+            })
+            .await
+            .map_err(|e| IiError::Unknown(e.to_string()))??;
         }
-        
+
         // Step 2: Atomic Move (Dir to Dir merge is tricky atomically, but we can iterate)
         // Heuristic: If we dropped privileges, the extracted files are owned by 'nobody'.
         // We are root. We might want to chown them to root or the intended user?
@@ -255,34 +263,36 @@ impl PackageManagerExecutor {
         // We should chown them back to root if we are root.
         if Security::is_root() {
             // fix_dir_ownership to "root"
-             // But Wait! Security::fix_dir_ownership takes a username.
-             // We can use "root".
-             Security::fix_dir_ownership(&extract_temp_path, "root")?;
+            // But Wait! Security::fix_dir_ownership takes a username.
+            // We can use "root".
+            Security::fix_dir_ownership(&extract_temp_path, "root")?;
         }
 
-        let read_dir_opts = std::fs::read_dir(&extract_temp_path).map_err(IiError::IoError)?;
-        
+        let read_dir_opts = std::fs::read_dir(&extract_temp_path).to_io_result()?;
+
         for entry in read_dir_opts {
-            let entry = entry.map_err(IiError::IoError)?;
+            let entry = entry.to_io_result()?;
             let src_path = entry.path();
             let file_name = entry.file_name();
             let dest_path = target_dir.join(&file_name);
-            
+
             if dest_path.exists() {
-                 // Overwrite? Backup? For now overwrite.
+                // Overwrite? Backup? For now overwrite.
             }
-            
+
             // Move/Rename
-            std::fs::rename(&src_path, &dest_path).map_err(IiError::IoError)?;
-            tx.add_step(TransactionStep::Move { source: src_path, target: dest_path })?;
+            std::fs::rename(&src_path, &dest_path).to_io_result()?;
+            tx.add_step(TransactionStep::Move {
+                source: src_path,
+                target: dest_path,
+            })?;
         }
 
         // Commit transaction
         tx.commit()?;
-        
+
         Ok(())
     }
-
 
     /// Enable sudo for operations
     pub fn with_sudo(mut self) -> Self {
@@ -320,7 +330,7 @@ impl PackageManagerExecutor {
         self.allowed_commands = commands;
         self
     }
-    
+
     /// Inject a custom executor for testing
     pub fn with_executor(mut self, executor: std::sync::Arc<dyn CommandExecutor>) -> Self {
         self.executor = executor;
@@ -378,7 +388,7 @@ impl PackageManagerExecutor {
 
         // Validate that the command binary is an expected package manager
         const VALID_PACKAGE_MANAGERS: &[&str] = &[
-            "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo"
+            "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo",
         ];
 
         // NOTE: If using sudo, the first arg is sudo, but validate_package_arg will filter args.
@@ -389,12 +399,12 @@ impl PackageManagerExecutor {
         for (i, arg) in cmd_args.iter().enumerate() {
             // Skip the command binary itself (index 0) if it's in our allowlist
             if i == 0 {
-                 if !VALID_PACKAGE_MANAGERS.contains(&arg) {
-                      return Err(IiError::CommandFailed(format!(
+                if !VALID_PACKAGE_MANAGERS.contains(arg) {
+                    return Err(IiError::CommandFailed(format!(
                         "Invalid command binary: '{}'. Only package manager commands are allowed.",
                         arg
                     )));
-                 }
+                }
                 continue;
             }
             // Validate each argument
@@ -422,7 +432,9 @@ impl PackageManagerExecutor {
         } else {
             // Execute without sudo - if it fails due to permissions, show helpful error
             let result = if self.silent {
-                self.executor.execute_silent(cmd_args[0], &cmd_args[1..]).await
+                self.executor
+                    .execute_silent(cmd_args[0], &cmd_args[1..])
+                    .await
             } else {
                 self.executor.execute(cmd_args[0], &cmd_args[1..]).await
             };
@@ -431,14 +443,17 @@ impl PackageManagerExecutor {
             if let Err(e) = &result {
                 let error_msg = e.to_string().to_lowercase();
                 // Common permission error patterns
-                if error_msg.contains("permission") || error_msg.contains("denied") ||
-                   error_msg.contains("you cannot perform this operation") ||
-                   error_msg.contains("insufficient permissions") ||
-                   error_msg.contains("must be root") ||
-                   error_msg.contains("need root") ||
-                   error_msg.contains("access denied") {
+                if error_msg.contains("permission")
+                    || error_msg.contains("denied")
+                    || error_msg.contains("you cannot perform this operation")
+                    || error_msg.contains("insufficient permissions")
+                    || error_msg.contains("must be root")
+                    || error_msg.contains("need root")
+                    || error_msg.contains("access denied")
+                {
                     return Err(IiError::PrivilegeError(
-                        format!("This operation requires root privileges. Please run this command with sudo.")
+                        "This operation requires root privileges. Please run this command with sudo."
+                            .to_string()
                     ));
                 }
             }
@@ -532,11 +547,13 @@ impl PackageManagerExecutor {
 
         // Never use sudo for query operations
         let args_str: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-        
+
         let output_res = if self.dry_run {
-             Ok("DRY RUN".to_string())
+            Ok("DRY RUN".to_string())
         } else {
-             self.executor.execute_capture(args_str[0], &args_str[1..]).await
+            self.executor
+                .execute_capture(args_str[0], &args_str[1..])
+                .await
         };
 
         match output_res {
@@ -546,7 +563,7 @@ impl PackageManagerExecutor {
                 }
                 Ok(true)
             }
-            Err(_) => Ok(false) // Assuming error means not found/failed
+            Err(_) => Ok(false), // Assuming error means not found/failed
         }
     }
 
@@ -580,11 +597,14 @@ impl PackageManagerExecutor {
         }
 
         let args_str: Vec<&str> = search_cmd.iter().map(|s| s.as_str()).collect();
-        let output = self.executor.execute_capture(args_str[0], &args_str[1..]).await;
-        
+        let output = self
+            .executor
+            .execute_capture(args_str[0], &args_str[1..])
+            .await;
+
         match output {
-             Ok(out) => Ok(!out.is_empty()),
-             Err(_) => Ok(false)
+            Ok(out) => Ok(!out.is_empty()),
+            Err(_) => Ok(false),
         }
     }
 
@@ -612,22 +632,10 @@ impl PackageManagerExecutor {
         validate_package_name(package)?;
 
         // Expand ~ to home directory
-        let expanded_path = if install_path.starts_with("~/") {
-            if let Some(home) = std::env::var_os("HOME") {
-                let home_path = std::path::PathBuf::from(home);
-                home_path
-                    .join(&install_path[2..])
-                    .to_string_lossy()
-                    .to_string()
-            } else {
-                install_path.to_string()
-            }
-        } else {
-            install_path.to_string()
-        };
+        let expanded_path = expand_tilde(install_path);
 
         // Create install directory if it doesn't exist
-        std::fs::create_dir_all(&expanded_path).map_err(|e| IiError::IoError(e))?;
+        std::fs::create_dir_all(&expanded_path).map_err(IiError::IoError)?;
 
         self.show_loading(
             &format!("Installing AppImage {} to {}...", package, expanded_path),
@@ -648,30 +656,16 @@ impl PackageManagerExecutor {
         ))
     }
 
-
-
     /// Install cross-distro package to specified path
     pub async fn install_cross_distro(&self, package: &str, install_path: &str) -> Result<()> {
         // Validate package name
         validate_package_name(package)?;
 
-         // Expand ~ to home directory
-        let expanded_path = if install_path.starts_with("~/") {
-             if let Some(home) = std::env::var_os("HOME") {
-                let home_path = std::path::PathBuf::from(home);
-                home_path
-                    .join(&install_path[2..])
-                    .to_string_lossy()
-                    .to_string()
-             } else {
-                install_path.to_string()
-             }
-        } else {
-            install_path.to_string()
-        };
+        // Expand ~ to home directory
+        let expanded_path = expand_tilde(install_path);
 
         // Create install directory if it doesn't exist
-        std::fs::create_dir_all(&expanded_path).map_err(|e| IiError::IoError(e))?;
+        std::fs::create_dir_all(&expanded_path).map_err(IiError::IoError)?;
 
         self.show_loading(
             &format!(
@@ -693,9 +687,6 @@ impl PackageManagerExecutor {
             "Cross-distro package installation is not fully implemented yet".to_string(),
         ))
     }
-
-
-
 }
 
 #[cfg(test)]
@@ -719,9 +710,69 @@ mod tests {
 
     #[test]
     fn test_validate_package_name_delegation() {
-         // This confirms the delegation works by checking one invalid case
-         // The main validation logic is tested in src/validation.rs
-         assert!(validate_package_name("invalid name").is_err());
-         assert!(validate_package_name("valid-name").is_ok());
+        // This confirms the delegation works by checking one invalid case
+        // The main validation logic is tested in src/validation.rs
+        assert!(validate_package_name("invalid name").is_err());
+        assert!(validate_package_name("valid-name").is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_allowed_commands_none_allows_execute_command() {
+        let config = crate::config::Config::default();
+        let executor = PackageManagerExecutor::with_pm(PackageManager::Apt, &config).with_dry_run();
+
+        let result = executor
+            .execute_command(&[
+                "apt".to_string(),
+                "install".to_string(),
+                "test-package".to_string(),
+            ])
+            .await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_allowed_commands_empty_allows_execute_command() {
+        let config = crate::config::Config::default();
+        let executor = PackageManagerExecutor::with_pm(PackageManager::Apt, &config)
+            .with_allowed_commands(Some(vec![]))
+            .with_dry_run();
+
+        let result = executor
+            .execute_command(&[
+                "apt".to_string(),
+                "install".to_string(),
+                "test-package".to_string(),
+            ])
+            .await;
+
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_allowed_commands_reject_unlisted_package_manager() {
+        let config = crate::config::Config::default();
+        let executor = PackageManagerExecutor::with_pm(PackageManager::Dnf, &config)
+            .with_allowed_commands(Some(vec!["apt".to_string()]));
+
+        let err = executor
+            .execute_command(&[
+                "dnf".to_string(),
+                "install".to_string(),
+                "test-package".to_string(),
+            ])
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, IiError::CommandNotAllowed(cmd) if cmd == "dnf"));
+    }
+
+    #[tokio::test]
+    async fn test_check_installed_returns_true_in_dry_run() {
+        let config = crate::config::Config::default();
+        let executor = PackageManagerExecutor::with_pm(PackageManager::Apt, &config).with_dry_run();
+
+        assert!(executor.check_installed("test-package").await.unwrap());
     }
 }

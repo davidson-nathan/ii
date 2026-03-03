@@ -1,5 +1,5 @@
-use indicatif::{ProgressBar, ProgressStyle};
 use futures_util::stream::StreamExt;
+use indicatif::{ProgressBar, ProgressStyle};
 use reqwest;
 use sha2::Digest;
 use std::fs::File;
@@ -8,7 +8,9 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use crate::core::errors::{IiError, Result};
+use crate::infra::progress::{apply_spinner_style, SpinnerOptions};
 use crate::infra::rate_limit::RateLimiter;
+use crate::infra::temp::create_temp_dir;
 use std::sync::Arc;
 
 /// Default timeout values for downloads
@@ -22,6 +24,12 @@ pub struct Downloader {
     connect_timeout_secs: u64,
     client: Option<reqwest::Client>,
     rate_limiter: Option<Arc<RateLimiter>>,
+}
+
+impl Default for Downloader {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Downloader {
@@ -77,14 +85,10 @@ impl Downloader {
         self.rate_limiter = Some(limiter);
         self
     }
-    
+
     /// Download a file with progress bar (async)
     /// Download a file with progress bar (async)
-    pub async fn download_with_progress(
-        &mut self,
-        url: &str,
-        dest: &Path,
-    ) -> Result<()> {
+    pub async fn download_with_progress(&mut self, url: &str, dest: &Path) -> Result<()> {
         self.download_internal(url, dest, true, None).await
     }
 
@@ -178,20 +182,43 @@ impl Downloader {
             )));
         }
 
-        let total_size = response
-            .content_length()
-            .unwrap_or(0);
+        let total_size = response.content_length().unwrap_or(0);
 
         let progress_bar = if show_progress {
             if total_size > 0 {
                 let pb = ProgressBar::new(total_size);
-                pb.set_style(ProgressStyle::default_bar()
-                    .template("{msg}\n{bar:40.cyan/blue} {bytes}/{total_bytes} ({bytes_per_sec}, {eta})")
-                    .unwrap());
-                pb.set_message(format!("Downloading {}", dest.file_name().unwrap_or_default().to_string_lossy()));
+                // Professional template: single-line layout to prevent terminal flooding
+                // Uses calmer progress characters and cleaner formatting
+                let filename = dest
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+
+                pb.set_style(
+                    ProgressStyle::default_bar()
+                        .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}")
+                        .expect("invalid progress template")
+                        .progress_chars("▓░"),
+                );
+                pb.set_prefix("Downloading");
+                pb.set_message(filename);
                 Some(pb)
             } else {
-                Some(ProgressBar::new_spinner())
+                let pb = ProgressBar::new_spinner();
+                apply_spinner_style(
+                    &pb,
+                    SpinnerOptions::for_loading_animation(
+                        crate::infra::loading_animations::LoadingAnimation::Moon,
+                    ),
+                );
+                pb.set_message(format!(
+                    "Downloading {}",
+                    dest.file_name().unwrap_or_default().to_string_lossy()
+                ));
+                // Only update spinner occasionally to prevent flashing
+                pb.enable_steady_tick(std::time::Duration::from_millis(300));
+                Some(pb)
             }
         } else {
             None
@@ -206,7 +233,7 @@ impl Downloader {
 
         let parent_dir = dest.parent().unwrap_or_else(|| Path::new("."));
         if !parent_dir.exists() {
-             std::fs::create_dir_all(parent_dir).map_err(|e| IiError::IoError(e))?;
+            std::fs::create_dir_all(parent_dir).map_err(IiError::IoError)?;
         }
 
         let temp_filename = format!(".tmp_download_{}", uuid::Uuid::new_v4());
@@ -214,8 +241,8 @@ impl Downloader {
 
         // Scope for file writing to ensure it's closed before rename
         {
-            let mut dest_file = File::create(&temp_path)
-                .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
+            let mut dest_file =
+                File::create(&temp_path).map_err(|e| IiError::DownloadFailed(e.to_string()))?;
 
             let mut hasher = if expected_sha256.is_some() {
                 Some(sha2::Sha256::new())
@@ -226,16 +253,15 @@ impl Downloader {
             let mut stream = response.bytes_stream();
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.map_err(|e| {
-                   let _ = std::fs::remove_file(&temp_path);
-                   IiError::DownloadFailed(e.to_string())
+                    let _ = std::fs::remove_file(&temp_path);
+                    IiError::DownloadFailed(e.to_string())
                 })?;
 
-                dest_file.write_all(&chunk)
-                    .map_err(|e| {
-                        let _ = std::fs::remove_file(&temp_path);
-                        IiError::DownloadFailed(e.to_string())
-                    })?;
-                
+                dest_file.write_all(&chunk).map_err(|e| {
+                    let _ = std::fs::remove_file(&temp_path);
+                    IiError::DownloadFailed(e.to_string())
+                })?;
+
                 if let Some(h) = &mut hasher {
                     h.update(&chunk);
                 }
@@ -244,13 +270,13 @@ impl Downloader {
                     pb.inc(chunk.len() as u64);
                 }
             }
-            
+
             // Sync to disk
-            dest_file.flush().map_err(|e| IiError::IoError(e))?;
-            dest_file.sync_all().map_err(|e| IiError::IoError(e))?;
+            dest_file.flush().map_err(IiError::IoError)?;
+            dest_file.sync_all().map_err(IiError::IoError)?;
 
             if let Some(pb) = &progress_bar {
-                pb.finish_with_message("Download complete");
+                pb.finish_with_message("✓ Download complete");
             }
 
             // Verify
@@ -258,16 +284,16 @@ impl Downloader {
                 let result = hasher.unwrap().finalize();
                 let computed_hash = hex::encode(result);
                 let expected_normalized = expected.trim_start_matches("sha256:").to_lowercase();
-                
+
                 if computed_hash.to_lowercase() != expected_normalized {
                     // Fail!
                     drop(dest_file); // Close handle
                     let _ = std::fs::remove_file(&temp_path);
-                    
+
                     tracing::error!("SHA256 verification failed");
                     tracing::error!("Expected: {}", expected);
                     tracing::error!("Computed: {}", computed_hash);
-                    
+
                     return Err(IiError::VerificationFailed(dest.display().to_string()));
                 } else {
                     tracing::info!("SHA256 verification passed");
@@ -312,15 +338,13 @@ impl Downloader {
     pub fn compute_sha256(&self, file: &Path) -> Result<String> {
         tracing::info!("Computing SHA256: {}", file.display());
 
-        let mut file = File::open(file)
-            .map_err(|e| IiError::IoError(e))?;
+        let mut file = File::open(file).map_err(IiError::IoError)?;
 
         let mut hasher = sha2::Sha256::new();
         let mut buffer = [0u8; 8192];
 
         loop {
-            let bytes_read = file.read(&mut buffer)
-                .map_err(|e| IiError::IoError(e))?;
+            let bytes_read = file.read(&mut buffer).map_err(IiError::IoError)?;
 
             if bytes_read == 0 {
                 break;
@@ -340,7 +364,8 @@ impl Downloader {
         dest: &Path,
         expected_sha256: &str,
     ) -> Result<()> {
-        self.download_internal(url, dest, false, Some(expected_sha256)).await
+        self.download_internal(url, dest, false, Some(expected_sha256))
+            .await
     }
 
     /// Download a file to a temporary location (async)
@@ -351,8 +376,7 @@ impl Downloader {
         url: &str,
         filename: &str,
     ) -> Result<(TempDir, std::path::PathBuf)> {
-        let temp_dir = TempDir::new()
-            .map_err(|e| IiError::IoError(e))?;
+        let temp_dir = create_temp_dir()?;
 
         let dest = temp_dir.path().join(filename);
         self.download(url, &dest).await?;
@@ -400,7 +424,9 @@ pub fn download_and_verify_sync(url: &str, dest: &Path, expected_sha256: &str) -
         .ok_or_else(|| IiError::Unknown("No tokio runtime available".to_string()))?
         .block_on(async {
             let mut downloader = Downloader::new();
-            downloader.download_and_verify(url, dest, expected_sha256).await
+            downloader
+                .download_and_verify(url, dest, expected_sha256)
+                .await
         })
 }
 
@@ -429,7 +455,10 @@ mod tests {
         let sha256 = downloader.compute_sha256(&test_file).unwrap();
 
         // SHA256 of "hello world"
-        assert_eq!(sha256, "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9");
+        assert_eq!(
+            sha256,
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
 
         // Cleanup
         std::fs::remove_dir_all(&temp_dir).unwrap();

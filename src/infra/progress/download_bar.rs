@@ -6,7 +6,6 @@
 use std::time::{Duration, Instant};
 
 use indicatif::{ProgressBar, ProgressStyle};
-use termion::{color, style};
 
 use super::{DownloadState, SpeedCalculator};
 
@@ -28,10 +27,17 @@ impl DownloadProgressBar {
     /// * `total_bytes` - Total size in bytes
     pub fn new(name: &str, total_bytes: u64) -> Self {
         let bar = ProgressBar::new(total_bytes);
-        bar.set_style(ProgressStyle::default_bar()
-            .template("{msg}")
-            .unwrap());
-        
+        // Professional template: single-line layout prevents flashing
+        // Uses calmer progress characters for better visual experience
+        bar.set_style(
+            ProgressStyle::default_bar()
+                .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}")
+                .expect("invalid progress template")
+                .progress_chars("▓░"),
+        );
+        bar.set_prefix("Downloading");
+        bar.set_message(name.to_string());
+
         Self {
             bar,
             state: DownloadState::new(total_bytes),
@@ -82,84 +88,26 @@ impl DownloadProgressBar {
     }
 
     /// Render the progress bar
-    fn render(&self, speed: f64, eta: Duration) {
-        let progress = self.state.progress();
-        let downloaded = self.state.downloaded();
-        let total = self.state.total();
-        
-        // Format sizes
-        let downloaded_str = format_size(downloaded);
-        let total_str = format_size(total);
-        let speed_str = format_speed(speed);
-        let eta_str = format_eta(eta);
-        
-        // Format progress bar
-        let bar_width = 40;
-        let filled = (progress as f64 / 100.0 * bar_width as f64) as usize;
-        let filled = filled.min(bar_width);
-        let bar = "█".repeat(filled) + &" ".repeat(bar_width - filled);
-        
-        // Build message
-        let msg = if self.use_colors {
-            format!(
-                "{}{}{} {:>15} {:>15} {:>8} {} [{}{}{}] {}{}{}{}{}",
-                color::Fg(color::Reset),
-                self.name,
-                color::Fg(color::Reset),
-                downloaded_str,
-                total_str,
-                speed_str,
-                eta_str,
-                color::Fg(color::Cyan),
-                bar,
-                color::Fg(color::Blue),
-                color::Fg(color::Green),
-                style::Bold,
-                progress,
-                "%",
-                style::Reset,
-            )
-        } else {
-            format!(
-                "{} {:>15} {:>15} {:>8} {} [{}] {}%",
-                self.name,
-                downloaded_str,
-                total_str,
-                speed_str,
-                eta_str,
-                bar,
-                progress
-            )
-        };
-        
-        self.bar.set_message(msg);
-        self.bar.set_position(downloaded);
+    /// The template handles all rendering, we just update the position
+    fn render(&self, _speed: f64, _eta: Duration) {
+        // The template in new() handles all formatting
+        // We only need to update the position to trigger a re-render
+        self.bar.set_position(self.state.downloaded());
     }
 
     /// Mark the download as complete
     pub fn finish(&mut self) {
         self.bar.finish_with_message(format!(
-            "{} {:>15} {:>15} {:>8} {} [████████████████████████████████████████████████] {}{}{}",
+            "✓ {} complete ({})",
             self.name,
-            format_size(self.state.total()),
-            format_size(self.state.total()),
-            format_speed(self.speed_calculator.current_speed()),
-            format_eta(Duration::from_secs(0)),
-            color::Fg(color::Green),
-            style::Bold,
-            100,
+            format_size(self.state.total())
         ));
     }
 
     /// Mark the download as failed
     pub fn fail(&mut self, error: &str) {
-        self.bar.abandon_with_message(format!(
-            "{}{}{} - Failed: {}",
-            color::Fg(color::Red),
-            style::Bold,
-            self.name,
-            error,
-        ));
+        self.bar
+            .abandon_with_message(format!("✗ {} - Failed: {}", self.name, error,));
     }
 
     /// Get the download state
@@ -188,17 +136,13 @@ pub fn format_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = bytes as f64;
     let mut unit_idx = 0;
-    
+
     while size >= 1024.0 && unit_idx < UNITS.len() - 1 {
         size /= 1024.0;
         unit_idx += 1;
     }
-    
-    if unit_idx == 0 {
-        format!("{:.1} {}", size, UNITS[unit_idx])
-    } else {
-        format!("{:.1} {}", size, UNITS[unit_idx])
-    }
+
+    format!("{:.1} {}", size, UNITS[unit_idx])
 }
 
 /// Format speed as human-readable bytes per second
@@ -206,23 +150,23 @@ pub fn format_speed(bytes_per_sec: f64) -> String {
     const UNITS: &[&str] = &["B/s", "KiB/s", "MiB/s", "GiB/s"];
     let mut speed = bytes_per_sec;
     let mut unit_idx = 0;
-    
+
     while speed >= 1024.0 && unit_idx < UNITS.len() - 1 {
         speed /= 1024.0;
         unit_idx += 1;
     }
-    
-    if unit_idx == 0 {
-        format!("{:.2} {}", speed, UNITS[unit_idx])
-    } else {
-        format!("{:.2} {}", speed, UNITS[unit_idx])
-    }
+
+    format!("{:.2} {}", speed, UNITS[unit_idx])
 }
 
 /// Format duration as MM:SS or HH:MM:SS
 pub fn format_eta(duration: Duration) -> String {
+    if duration == Duration::MAX {
+        return "--:--".to_string();
+    }
+
     let secs = duration.as_secs();
-    
+
     if secs >= 3600 {
         let hours = secs / 3600;
         let minutes = (secs % 3600) / 60;
@@ -232,7 +176,7 @@ pub fn format_eta(duration: Duration) -> String {
         let minutes = secs / 60;
         let seconds = secs % 60;
         format!("{:02}:{:02}", minutes, seconds)
-    } else if secs == 0 || duration == Duration::MAX {
+    } else if secs == 0 {
         "--:--".to_string()
     } else {
         format!("00:{:02}", secs)
@@ -269,15 +213,15 @@ mod tests {
 
     #[test]
     fn test_download_progress_bar() {
-        let bar = DownloadProgressBar::new("test-package", 1000);
-        
+        let mut bar = DownloadProgressBar::new("test-package", 1000);
+
         assert_eq!(bar.state().total(), 1000);
         assert_eq!(bar.state().downloaded(), 0);
-        
+
         bar.update(500);
         assert_eq!(bar.state().downloaded(), 500);
         assert_eq!(bar.state().progress(), 50);
-        
+
         bar.update(500);
         assert!(bar.state().is_complete());
     }

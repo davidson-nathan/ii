@@ -10,11 +10,15 @@ pub fn cmd_build(_config: &Config, path: &Path, install: bool) -> Result<()> {
     tracing::info!("Building package from {}", path.display());
 
     if !path.exists() {
-        return Err(crate::core::errors::IiError::FileNotFound(path.to_path_buf()));
+        return Err(crate::core::errors::IiError::FileNotFound(
+            path.to_path_buf(),
+        ));
     }
 
     // Canonicalize to resolve any symlinks or ../
-    let canonical_path = path.canonicalize().map_err(|e| crate::core::errors::IiError::IoError(e))?;
+    let canonical_path = path
+        .canonicalize()
+        .map_err(crate::core::errors::IiError::IoError)?;
 
     // Verify PKGBUILD exists
     let pkgbuild_path = canonical_path.join("PKGBUILD");

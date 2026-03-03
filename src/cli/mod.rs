@@ -1,11 +1,10 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
-pub mod render;
 pub mod commands;
 pub mod prompts;
+pub mod render;
 pub mod theme;
-
 
 /// CLI argument parser for ii
 #[derive(Parser, Debug)]
@@ -13,8 +12,8 @@ pub mod theme;
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
     /// Loading animation type (dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random)
-    #[arg(short, long, value_name = "ANIMATION", default_value = "bar")]
-    pub animation: String,
+    #[arg(short, long, value_name = "ANIMATION")]
+    pub animation: Option<String>,
 
     /// Run loading animation demo
     #[arg(long)]
@@ -126,6 +125,15 @@ pub enum Commands {
         #[command(subcommand)]
         task: WorkerTask,
     },
+
+    /// App configuration management for cross-distro packages
+    ///
+    /// Manage customizations for installed cross-distro packages including
+    /// custom names, desktop files, and hooks.
+    AppConfig {
+        #[command(subcommand)]
+        action: AppConfigAction,
+    },
 }
 
 /// Worker tasks
@@ -157,8 +165,8 @@ pub enum RepoAction {
     ///
     /// For DEB repos, you can specify dist and component either as positional arguments
     /// after the URL, or using --dist and --component flags:
-    ///   ii repo add deb my-repo https://example.com/repo jammy main
-    ///   ii repo add deb my-repo https://example.com/repo --dist jammy --component main
+    /// ii repo add deb my-repo https://example.com/repo jammy main
+    /// ii repo add deb my-repo https://example.com/repo --dist jammy --component main
     Add {
         #[arg(value_enum)]
         repo_type: RepoTypeArg,
@@ -217,6 +225,18 @@ pub enum RepoAction {
 
     /// Search for a package in repositories
     Search { package: String },
+
+    /// Synchronize repositories between config and database
+    ///
+    /// This command syncs the repository configuration files with the database state.
+    /// It will add new repos, update changed repos, and remove orphaned repos.
+    Sync,
+
+    /// Show drift status between config and database
+    ///
+    /// This command displays any differences between the repository configuration
+    /// files and the database state without making any changes.
+    Status,
 }
 
 /// Cross-distro subcommands
@@ -256,6 +276,57 @@ pub enum CrossAction {
         /// Package(s) to install (with optional rpm:/deb:/tar: prefix)
         packages: Vec<String>,
     },
+
+    /// Remove one or more installed cross-distro packages
+    ///
+    /// You can pass either the installed package name or the repository name.
+    Remove {
+        /// Cross package(s) to remove
+        packages: Vec<String>,
+    },
+}
+
+/// App configuration subcommands
+#[derive(Subcommand, Debug)]
+pub enum AppConfigAction {
+    /// List all packages with customizations
+    List,
+
+    /// Show configuration for a specific package
+    Show {
+        /// Package name
+        package: String,
+    },
+
+    /// Set configuration for a package
+    Set {
+        /// Package name
+        package: String,
+
+        /// Custom display name
+        #[arg(long)]
+        custom_name: Option<String>,
+
+        /// Custom desktop file path
+        #[arg(long)]
+        custom_desktop: Option<String>,
+
+        /// Post-installation hook script path
+        #[arg(long)]
+        post_hook: Option<String>,
+    },
+
+    /// Edit configuration for a package
+    Edit {
+        /// Package name
+        package: String,
+    },
+
+    /// Delete configuration for a package
+    Delete {
+        /// Package name
+        package: String,
+    },
 }
 
 /// Repository type argument
@@ -287,7 +358,7 @@ mod tests {
 
     #[test]
     fn test_cli_parsing() {
-        let cli = Cli::parse_from(&["ii", "install", "vim", "curl"]);
+        let cli = Cli::parse_from(["ii", "install", "vim", "curl"]);
         match cli.command {
             Commands::Install { packages } => {
                 assert_eq!(packages, vec!["vim", "curl"]);
@@ -298,7 +369,7 @@ mod tests {
 
     #[test]
     fn test_repo_add_parsing() {
-        let cli = Cli::parse_from(&[
+        let cli = Cli::parse_from([
             "ii",
             "repo",
             "add",
@@ -336,7 +407,7 @@ mod tests {
 
     #[test]
     fn test_repo_add_parsing_positional() {
-        let cli = Cli::parse_from(&[
+        let cli = Cli::parse_from([
             "ii",
             "repo",
             "add",
@@ -371,8 +442,82 @@ mod tests {
     }
 
     #[test]
+    fn test_repo_add_parsing_with_key_url_and_no_key_flag() {
+        let cli = Cli::parse_from([
+            "ii",
+            "repo",
+            "add",
+            "rpm",
+            "signed-rpm",
+            "https://example.com/rpm",
+            "--key-url",
+            "https://example.com/keys/rpm.asc",
+            "--no-key",
+        ]);
+        match cli.command {
+            Commands::Repo { action } => match action {
+                RepoAction::Add {
+                    repo_type,
+                    name,
+                    url,
+                    key_url,
+                    no_key,
+                    ..
+                } => {
+                    assert_eq!(repo_type, RepoTypeArg::Rpm);
+                    assert_eq!(name, "signed-rpm");
+                    assert_eq!(url, "https://example.com/rpm");
+                    assert_eq!(
+                        key_url,
+                        Some("https://example.com/keys/rpm.asc".to_string())
+                    );
+                    assert!(no_key);
+                }
+                _ => panic!("Expected Add action"),
+            },
+            _ => panic!("Expected Repo command"),
+        }
+    }
+
+    #[test]
+    fn test_repo_add_tarball_parsing_with_install_path_and_archive_type() {
+        let cli = Cli::parse_from([
+            "ii",
+            "repo",
+            "add",
+            "tarball",
+            "tools",
+            "https://example.com/tarballs",
+            "--archive-type",
+            "tar.xz",
+            "--install-path",
+            "/opt/ii/apps",
+        ]);
+        match cli.command {
+            Commands::Repo { action } => match action {
+                RepoAction::Add {
+                    repo_type,
+                    name,
+                    url,
+                    archive_type,
+                    install_path,
+                    ..
+                } => {
+                    assert_eq!(repo_type, RepoTypeArg::Tarball);
+                    assert_eq!(name, "tools");
+                    assert_eq!(url, "https://example.com/tarballs");
+                    assert_eq!(archive_type, Some("tar.xz".to_string()));
+                    assert_eq!(install_path, Some("/opt/ii/apps".to_string()));
+                }
+                _ => panic!("Expected Add action"),
+            },
+            _ => panic!("Expected Repo command"),
+        }
+    }
+
+    #[test]
     fn test_history_parsing() {
-        let cli = Cli::parse_from(&["ii", "history", "--limit", "20"]);
+        let cli = Cli::parse_from(["ii", "history", "--limit", "20"]);
         match cli.command {
             Commands::History { limit } => {
                 assert_eq!(limit, Some(20));
@@ -382,8 +527,47 @@ mod tests {
     }
 
     #[test]
+    fn test_cross_remove_parsing() {
+        let cli = Cli::parse_from(["ii", "cross", "remove", "vscode"]);
+        match cli.command {
+            Commands::Cross { action } => match action {
+                CrossAction::Remove { packages } => {
+                    assert_eq!(packages, vec!["vscode"]);
+                }
+                _ => panic!("Expected Cross remove action"),
+            },
+            _ => panic!("Expected Cross command"),
+        }
+    }
+
+    #[test]
+    fn test_cross_install_parsing_preserves_all_cross_package_prefixes() {
+        let cli = Cli::parse_from([
+            "ii",
+            "cross",
+            "install",
+            "deb:curl",
+            "rpm:nginx",
+            "tar:vscode",
+            "tarball:zed",
+        ]);
+        match cli.command {
+            Commands::Cross { action } => match action {
+                CrossAction::Install { packages } => {
+                    assert_eq!(
+                        packages,
+                        vec!["deb:curl", "rpm:nginx", "tar:vscode", "tarball:zed"]
+                    );
+                }
+                _ => panic!("Expected Cross install action"),
+            },
+            _ => panic!("Expected Cross command"),
+        }
+    }
+
+    #[test]
     fn test_undo_parsing() {
-        let cli = Cli::parse_from(&["ii", "undo", "5"]);
+        let cli = Cli::parse_from(["ii", "undo", "5"]);
         match cli.command {
             Commands::Undo { id } => {
                 assert_eq!(id, 5);

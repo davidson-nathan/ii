@@ -6,13 +6,10 @@ use thiserror::Error;
 #[derive(Error, Debug)]
 pub enum IiError {
     // --- NEW ARCHITECTURE ERRORS (Strict & Structured) ---
-    
+
     // Security Actionable Errors
     #[error("Security Violation: {reason} (Context: {context})")]
-    SecurityError {
-        reason: String,
-        context: String, 
-    },
+    SecurityError { reason: String, context: String },
 
     #[error("Privilege Violation: {0}")]
     PrivilegeError(String),
@@ -74,13 +71,15 @@ pub enum IiError {
     #[error("Repository already exists: {0}")]
     RepoAlreadyExists(String),
 
-    #[error("Could not automatically detect GPG key for repository '{name}'.\n\n\
+    #[error(
+        "Could not automatically detect GPG key for repository '{name}'.\n\n\
            To fix this, re-add the repository with the --key-url flag:\n\
            \n  ii repo add {repo_type} {name} <url> --key-url <key-url>\n\n\
            Common key locations for this repository:\n\
            - {base_url}/repository-key.asc\n\
            - {base_url}/gpg-key\n\
-           - {base_url}/archive-key.asc")]
+           - {base_url}/archive-key.asc"
+    )]
     KeyDetectionFailed {
         name: String,
         repo_type: String,
@@ -98,6 +97,9 @@ pub enum IiError {
 
     #[error("Invalid package path: {0}")]
     InvalidPackagePath(String),
+
+    #[error("Invalid path (non-UTF8): {0}")]
+    InvalidPath(PathBuf),
 
     #[error("Unsupported operation: {0}")]
     UnsupportedOperation(String),
@@ -188,3 +190,38 @@ impl IiError {
 
 /// Result type alias for ii operations
 pub type Result<T> = std::result::Result<T, IiError>;
+
+#[cfg(test)]
+mod tests {
+    use super::IiError;
+    use std::path::PathBuf;
+
+    #[test]
+    fn error_messages_cover_common_project_contracts() {
+        assert_eq!(
+            IiError::ConfigNotFound(PathBuf::from("/nonexistent/config")).to_string(),
+            "Configuration not found at /nonexistent/config"
+        );
+        assert_eq!(
+            IiError::UnsupportedDistro("UnknownOS".to_string()).to_string(),
+            "Unsupported distribution: UnknownOS"
+        );
+        assert_eq!(
+            IiError::PackageNotFoundInRepo("test-pkg".to_string(), "test-repo".to_string())
+                .to_string(),
+            "Package test-pkg not found in repository test-repo"
+        );
+    }
+
+    #[test]
+    fn error_messages_cover_file_and_verification_failures() {
+        assert_eq!(
+            IiError::FileNotFound(PathBuf::from("/nonexistent/file")).to_string(),
+            "File not found: /nonexistent/file"
+        );
+        assert_eq!(
+            IiError::VerificationFailed("checksum mismatch".to_string()).to_string(),
+            "SHA256 verification failed for checksum mismatch"
+        );
+    }
+}
