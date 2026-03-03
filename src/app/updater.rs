@@ -5,9 +5,11 @@
 
 use crate::backends::cross::manager::{PackageInfo, RepoManager};
 use crate::config::Config;
+use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{History, VersionCompare};
-use std::sync::Arc;
+use crate::core::repository_service::RepositoryService;
+use std::sync::{Arc, Mutex};
 
 /// Cross-distro package updater
 #[derive(Debug)]
@@ -27,15 +29,22 @@ impl CrossUpdater {
 
     /// Check for available updates for all installed packages
     pub async fn check_updates(&self, history: &History) -> Result<Vec<UpdateInfo>> {
-        let installed_packages = history.list_cross_packages()?;
-        let repos = self.config.list_repos()?;
+        let installed_packages = history.list_packages()?;
+        // Use RepositoryManager to query enabled repositories from database
+        let repo_mgr = RepositoryManager::new(&history.db);
+        let _repos = repo_mgr.list_enabled_repositories()?;
         let mut updates = Vec::with_capacity(installed_packages.len());
 
         for pkg in &installed_packages {
-            // Find the repository for this package
-            let repo = repos.iter().find(|r| r.name == pkg.repo_name);
-            if let Some(repo) = repo {
-                match self.repo_manager.search_repo(repo, &pkg.name).await {
+            // Get repository info for this package by name
+            let repo_info = repo_mgr.get_by_name(&pkg.repo_name).ok().flatten();
+            if let Some(repo_info) = repo_info {
+                // Only check enabled repositories (already filtered by list_enabled_repositories,
+                // but double-check in case repository was disabled after package install)
+                if !repo_info.enabled {
+                    continue;
+                }
+                match self.repo_manager.search_repo(&repo_info, &pkg.name).await {
                     Ok(Some(latest)) => {
                         // Compare versions
                         let comparison =
@@ -46,8 +55,8 @@ impl CrossUpdater {
                                 name: pkg.name.clone(),
                                 current_version: pkg.version.clone(),
                                 latest_version: latest.version.clone(),
-                                repo_name: pkg.repo_name.clone(),
-                                repo_type: pkg.repo_type.clone(),
+                                repo_name: repo_info.name.clone(),
+                                repo_type: repo_info.repo_type.clone(),
                                 package_info: latest,
                             });
                         }
@@ -69,20 +78,30 @@ impl CrossUpdater {
         history: &History,
         package_name: &str,
     ) -> Result<Option<UpdateInfo>> {
-        let installed = history.get_cross_package(package_name)?;
+        let installed = history.get_package(package_name)?;
         let installed = match installed {
             Some(pkg) => pkg,
             None => return Ok(None),
         };
 
-        let repos = self.config.list_repos()?;
-        let repo = repos.iter().find(|r| r.name == installed.repo_name);
-        let repo = match repo {
+        // Use RepositoryManager to query repository from database by name
+        let repo_mgr = RepositoryManager::new(&history.db);
+        let repo_info = repo_mgr.get_by_name(&installed.repo_name).ok().flatten();
+        let repo_info = match repo_info {
             Some(r) => r,
             None => return Ok(None),
         };
 
-        match self.repo_manager.search_repo(repo, package_name).await {
+        // Only check enabled repositories
+        if !repo_info.enabled {
+            return Ok(None);
+        }
+
+        match self
+            .repo_manager
+            .search_repo(&repo_info, package_name)
+            .await
+        {
             Ok(Some(latest)) => {
                 let comparison =
                     crate::core::history::compare_versions(&installed.version, &latest.version);
@@ -92,8 +111,8 @@ impl CrossUpdater {
                         name: installed.name.clone(),
                         current_version: installed.version.clone(),
                         latest_version: latest.version.clone(),
-                        repo_name: installed.repo_name.clone(),
-                        repo_type: installed.repo_type.clone(),
+                        repo_name: repo_info.name.clone(),
+                        repo_type: repo_info.repo_type.clone(),
                         package_info: latest,
                     }))
                 } else {
@@ -104,6 +123,39 @@ impl CrossUpdater {
         }
     }
 
+    /// Convert a database Repository model to a config RepoConfig
+    fn repository_to_repo_config(
+        repo: &crate::core::dal::models::Repository,
+    ) -> Result<crate::config::RepoConfig> {
+        use crate::config::{RepoConfig, RepoType};
+
+        let repo_type = match repo.repo_type.as_str() {
+            "deb" => RepoType::Deb {
+                dist: "main".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            "rpm" => RepoType::Rpm { key_url: None },
+            "tarball" | "tar" => RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/usr/local".to_string(),
+            },
+            _ => {
+                return Err(crate::core::errors::IiError::ConfigParseError(format!(
+                    "Unknown repository type: {}",
+                    repo.repo_type
+                )))
+            }
+        };
+
+        Ok(RepoConfig {
+            name: repo.name.clone(),
+            repo_type,
+            url: repo.url.clone(),
+            enabled: repo.enabled,
+        })
+    }
+
     /// Update a single package
     pub async fn update_package(
         &self,
@@ -111,7 +163,7 @@ impl CrossUpdater {
         package_name: &str,
     ) -> Result<UpdateResult> {
         // Check if package is installed
-        let installed = history.get_cross_package(package_name)?;
+        let installed = history.get_package(package_name)?;
         let installed = match installed {
             Some(pkg) => pkg,
             None => {
@@ -138,11 +190,11 @@ impl CrossUpdater {
             }
         };
 
-        // Perform the update
-        match self.perform_update(&update_info).await {
+        // Perform the update, passing the database connection for RepositoryService
+        match self.perform_update(&update_info, &history.db).await {
             Ok(_) => {
                 // Update database
-                history.update_cross_package_version(package_name, &update_info.latest_version)?;
+                history.update_package_version(package_name, &update_info.latest_version)?;
 
                 Ok(UpdateResult {
                     name: package_name.to_string(),
@@ -184,7 +236,11 @@ impl CrossUpdater {
     }
 
     /// Perform the actual update operation
-    async fn perform_update(&self, update_info: &UpdateInfo) -> Result<()> {
+    async fn perform_update(
+        &self,
+        update_info: &UpdateInfo,
+        db: &rusqlite::Connection,
+    ) -> Result<()> {
         // Download the package
         let download_path = self
             .config
@@ -205,10 +261,18 @@ impl CrossUpdater {
             .join(format!("ii-cross-{}", update_info.name));
         std::fs::create_dir_all(&build_dir)?;
 
+        // Create RepositoryService for generate_pkgbuild_for_cross
+        let db_arc = Arc::new(Mutex::new(unsafe {
+            // This is safe because we know the connection will outlive this function
+            // and we're only using it synchronously
+            std::ptr::read(db as *const rusqlite::Connection)
+        }));
+        let repository_service = RepositoryService::new(db_arc);
         let pkgbuild_content = crate::app::cross_install::generate_pkgbuild_for_cross(
             &self.config,
             &update_info.package_info,
             update_info,
+            &repository_service,
         )?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
 

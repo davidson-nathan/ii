@@ -254,106 +254,6 @@ impl Config {
         Ok(())
     }
 
-    /// Load a repository configuration by name
-    pub fn load_repo(&self, name: &str) -> Result<RepoConfig> {
-        let repo_file = self.repos_dir.join(format!("{}.conf", name));
-        tracing::info!("load_repo: loading '{}' from {:?}", name, repo_file);
-
-        if !repo_file.exists() {
-            tracing::warn!("load_repo: file does not exist");
-            return Err(IiError::RepoNotFound(name.to_string()));
-        }
-
-        let content = fs::read_to_string(&repo_file).map_err(|e| {
-            tracing::error!("load_repo: failed to read file: {}", e);
-            IiError::ConfigParseError(e.to_string())
-        })?;
-
-        tracing::info!("load_repo: file content length: {} bytes", content.len());
-        if content.trim().is_empty() {
-            tracing::error!("load_repo: file is empty");
-            return Err(IiError::ConfigParseError("File is empty".to_string()));
-        }
-
-        let table: toml::Table = toml::from_str(&content).map_err(|e| {
-            tracing::error!("load_repo: failed to parse config: {}", e);
-            IiError::ConfigParseError(e.to_string())
-        })?;
-        let value = Value::Table(table);
-
-        tracing::info!("load_repo: successfully parsed config");
-        RepoConfig::from_toml(name, &value)
-    }
-
-    /// List all configured repositories
-    pub fn list_repos(&self) -> Result<Vec<RepoConfig>> {
-        tracing::info!("list_repos: checking repos_dir at {:?}", self.repos_dir);
-
-        if !self.repos_dir.exists() {
-            tracing::warn!("list_repos: repos_dir does not exist");
-            return Ok(vec![]);
-        }
-
-        let mut repos = Vec::new();
-
-        for entry in fs::read_dir(&self.repos_dir).map_err(IiError::IoError)? {
-            let entry = entry.map_err(IiError::IoError)?;
-            let path = entry.path();
-
-            tracing::info!("list_repos: found file {:?}", path);
-
-            if path.extension().map(|ext| ext.to_str()) == Some(Some("conf")) {
-                if let Some(name) = path.file_stem().and_then(|n| n.to_str()) {
-                    tracing::info!("list_repos: attempting to load repo '{}'", name);
-                    match self.load_repo(name) {
-                        Ok(repo) => {
-                            tracing::info!("list_repos: successfully loaded repo '{}'", name);
-                            repos.push(repo);
-                        }
-                        Err(e) => {
-                            tracing::error!("list_repos: failed to load repo '{}': {}", name, e);
-                            continue;
-                        }
-                    }
-                }
-            }
-        }
-
-        tracing::info!("list_repos: returning {} repos", repos.len());
-        Ok(repos)
-    }
-
-    /// Save a repository configuration (uses .conf extension)
-    pub fn save_repo(&self, repo: &RepoConfig) -> Result<()> {
-        let repo_file = self.repos_dir.join(format!("{}.conf", repo.name));
-
-        let value = repo.to_toml();
-        let content =
-            toml::to_string(&value).map_err(|e| IiError::ConfigSaveError(e.to_string()))?;
-
-        fs::write(&repo_file, content).map_err(IiError::IoError)
-    }
-
-    /// Remove a repository configuration
-    pub fn remove_repo(&self, name: &str) -> Result<()> {
-        let repo_file = self.repos_dir.join(format!("{}.conf", name));
-
-        if !repo_file.exists() {
-            return Err(IiError::RepoNotFound(name.to_string()));
-        }
-
-        fs::remove_file(&repo_file).map_err(IiError::IoError)
-    }
-
-    /// Check if a repository configuration already exists
-    pub fn repo_exists(&self, name: &str) -> bool {
-        let repo_file = self.repos_dir.join(format!("{}.conf", name));
-        tracing::info!("repo_exists: checking for '{}' at {:?}", name, repo_file);
-        let exists = repo_file.exists();
-        tracing::info!("repo_exists: '{}' exists: {}", name, exists);
-        exists
-    }
-
     /// Set the loading animation type
     pub fn set_loading_animation(&mut self, animation: LoadingAnimation) {
         self.loading_animation = animation;
@@ -514,6 +414,89 @@ impl Config {
     pub fn native_install_path(&self) -> &'static str {
         "/usr/bin"
     }
+
+    /// List all repositories from config files
+    pub fn list_repos(&self) -> Result<Vec<RepoConfig>> {
+        let mut repos = Vec::new();
+
+        if !self.repos_dir.exists() {
+            return Ok(repos);
+        }
+
+        for entry in std::fs::read_dir(&self.repos_dir).map_err(IiError::IoError)? {
+            let entry = entry.map_err(IiError::IoError)?;
+            let path = entry.path();
+
+            if path.extension().and_then(|s| s.to_str()) == Some("conf") {
+                if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+                    match self.load_repo(name) {
+                        Ok(repo) => repos.push(repo),
+                        Err(e) => {
+                            tracing::warn!("Failed to load repo config from {:?}: {}", path, e);
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(repos)
+    }
+
+    /// Load a repository config by name
+    pub fn load_repo(&self, name: &str) -> Result<RepoConfig> {
+        let path = self.repos_dir.join(format!("{}.conf", name));
+
+        if !path.exists() {
+            return Err(IiError::ConfigParseError(format!(
+                "Repository '{}' not found",
+                name
+            )));
+        }
+
+        let content = std::fs::read_to_string(&path).map_err(IiError::IoError)?;
+        let value: toml::Value = toml::from_str(&content).map_err(|e| {
+            IiError::ConfigParseError(format!("Invalid TOML in {}: {}", path.display(), e))
+        })?;
+
+        RepoConfig::from_toml(name, &value)
+    }
+
+    /// Save a repository config
+    pub fn save_repo(&self, repo: &RepoConfig) -> Result<()> {
+        std::fs::create_dir_all(&self.repos_dir).map_err(IiError::IoError)?;
+
+        let path = self.repos_dir.join(format!("{}.conf", repo.name));
+        // Use custom TOML formatting to produce table headers like [rpm] instead of inline tables
+        let content = repo.to_toml_string();
+
+        std::fs::write(&path, content).map_err(IiError::IoError)?;
+        tracing::info!("Saved repository config to {:?}", path);
+
+        Ok(())
+    }
+
+    /// Remove a repository config
+    pub fn remove_repo(&self, name: &str) -> Result<()> {
+        let path = self.repos_dir.join(format!("{}.conf", name));
+
+        if !path.exists() {
+            return Err(IiError::ConfigParseError(format!(
+                "Repository '{}' not found",
+                name
+            )));
+        }
+
+        std::fs::remove_file(&path).map_err(IiError::IoError)?;
+        tracing::info!("Removed repository config at {:?}", path);
+
+        Ok(())
+    }
+
+    /// Check if a repository exists
+    pub fn repo_exists(&self, name: &str) -> bool {
+        let path = self.repos_dir.join(format!("{}.conf", name));
+        path.exists()
+    }
 }
 
 impl Default for Config {
@@ -637,6 +620,8 @@ impl RepoConfig {
     /// Convert to TOML value
     pub fn to_toml(&self) -> Value {
         let mut map = toml::map::Map::new();
+
+        // Add name first (as top-level field)
         map.insert("name".to_string(), Value::String(self.name.to_string()));
 
         match &self.repo_type {
@@ -645,6 +630,7 @@ impl RepoConfig {
                 component,
                 key_url,
             } => {
+                // Create [deb] section
                 let mut deb_map = toml::map::Map::new();
                 deb_map.insert("type".to_string(), Value::String("deb".to_string()));
                 deb_map.insert("dist".to_string(), Value::String(dist.to_string()));
@@ -655,20 +641,24 @@ impl RepoConfig {
                 if let Some(key) = key_url {
                     deb_map.insert("key_url".to_string(), Value::String(key.to_string()));
                 }
+                // Insert as table so it gets [deb] header
                 map.insert("deb".to_string(), Value::Table(deb_map));
             }
             RepoType::Rpm { key_url } => {
+                // Create [rpm] section
                 let mut rpm_map = toml::map::Map::new();
                 rpm_map.insert("type".to_string(), Value::String("rpm".to_string()));
                 if let Some(key) = key_url {
                     rpm_map.insert("key_url".to_string(), Value::String(key.to_string()));
                 }
+                // Insert as table so it gets [rpm] header
                 map.insert("rpm".to_string(), Value::Table(rpm_map));
             }
             RepoType::Tarball {
                 archive_type,
                 install_path,
             } => {
+                // Create [tarball] section
                 let mut tb_map = toml::map::Map::new();
                 tb_map.insert("type".to_string(), Value::String("tarball".to_string()));
                 tb_map.insert(
@@ -679,6 +669,7 @@ impl RepoConfig {
                     "install_path".to_string(),
                     Value::String(install_path.to_string()),
                 );
+                // Insert as table so it gets [tarball] header
                 map.insert("tarball".to_string(), Value::Table(tb_map));
             }
         }
@@ -687,6 +678,53 @@ impl RepoConfig {
         map.insert("enabled".to_string(), Value::Boolean(self.enabled));
 
         Value::Table(map)
+    }
+
+    /// Convert to TOML string with proper table headers (e.g., [rpm] instead of rpm = {...})
+    pub fn to_toml_string(&self) -> String {
+        let mut output = String::new();
+
+        // Add name
+        output.push_str(&format!("name = \"{}\"\n\n", self.name));
+
+        // Add repository type section
+        match &self.repo_type {
+            RepoType::Deb {
+                dist,
+                component,
+                key_url,
+            } => {
+                output.push_str("[deb]\n");
+                output.push_str("type = \"deb\"\n");
+                output.push_str(&format!("dist = \"{}\"\n", dist));
+                output.push_str(&format!("component = \"{}\"\n", component));
+                if let Some(key) = key_url {
+                    output.push_str(&format!("key_url = \"{}\"\n", key));
+                }
+            }
+            RepoType::Rpm { key_url } => {
+                output.push_str("[rpm]\n");
+                output.push_str("type = \"rpm\"\n");
+                if let Some(key) = key_url {
+                    output.push_str(&format!("key_url = \"{}\"\n", key));
+                }
+            }
+            RepoType::Tarball {
+                archive_type,
+                install_path,
+            } => {
+                output.push_str("[tarball]\n");
+                output.push_str("type = \"tarball\"\n");
+                output.push_str(&format!("archive_type = \"{}\"\n", archive_type));
+                output.push_str(&format!("install_path = \"{}\"\n", install_path));
+            }
+        }
+
+        // Add common fields
+        output.push_str(&format!("url = \"{}\"\n", self.url));
+        output.push_str(&format!("enabled = {}\n", self.enabled));
+
+        output
     }
 
     /// Parse from TOML value

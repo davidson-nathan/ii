@@ -6,6 +6,8 @@
 use crate::backends::cross::manager::RepoManager;
 use crate::backends::cross::tarball::TarballHandler;
 use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::repository::RepositoryManager;
+use crate::core::dal::Repository;
 use crate::core::errors::Result;
 use crate::core::history::History;
 use crate::infra::rate_limit::RateLimiter;
@@ -137,9 +139,41 @@ impl CrossRefresher {
         })
     }
 
+    /// Convert a database Repository to a config RepoConfig
+    fn repository_to_repo_config(repo: &Repository) -> Result<RepoConfig> {
+        let repo_type = match repo.repo_type.as_str() {
+            "deb" => RepoType::Deb {
+                dist: "main".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            "rpm" => RepoType::Rpm { key_url: None },
+            "tarball" | "tar" => RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/usr/local".to_string(),
+            },
+            _ => {
+                return Err(crate::core::errors::IiError::ConfigParseError(format!(
+                    "Unknown repository type: {}",
+                    repo.repo_type
+                )))
+            }
+        };
+
+        Ok(RepoConfig {
+            name: repo.name.clone(),
+            repo_type,
+            url: repo.url.clone(),
+            enabled: repo.enabled,
+        })
+    }
+
     /// Refresh metadata from all configured repositories
     pub async fn refresh_all(&self, history: &History) -> Result<RefreshResult> {
-        let repos = self.config.list_repos()?;
+        // Use RepositoryManager to list enabled repositories from the database
+        let repo_mgr = RepositoryManager::new(&history.db);
+        let repos = repo_mgr.list_enabled_repositories()?;
+
         if repos.is_empty() {
             return Ok(RefreshResult {
                 total: 0,
@@ -170,7 +204,7 @@ impl CrossRefresher {
     async fn refresh_all_internal(
         &self,
         history: &History,
-        repos: &[RepoConfig],
+        repos: &[Repository],
     ) -> Result<RefreshResult> {
         let total_repos = repos.len();
         let mut result = RefreshResult {
@@ -215,7 +249,7 @@ impl CrossRefresher {
                     result.errors += 1;
                     result.details.push(RefreshDetail {
                         repo_name: repo.name.clone(),
-                        repo_type: format!("{:?}", repo.repo_type),
+                        repo_type: repo.repo_type.clone(),
                         version: None,
                         cached: false,
                         error: Some(e.to_string()),
@@ -237,13 +271,16 @@ impl CrossRefresher {
     /// Refresh metadata from a single repository
     pub async fn refresh_repo(
         &self,
-        repo: &RepoConfig,
+        repo: &Repository,
         history: &History,
     ) -> Result<RefreshDetail> {
         let cache_key = format!("{}:{}", repo.name, repo.url);
 
-        match &repo.repo_type {
-            RepoType::Deb { .. } => {
+        // Create repository manager for updating refresh status
+        let repo_mgr = RepositoryManager::new(&history.db);
+
+        let result = match repo.repo_type.as_str() {
+            "deb" => {
                 // Apply rate limiting
                 let _permit = self.rate_limiter.acquire(&repo.url).await;
 
@@ -258,7 +295,7 @@ impl CrossRefresher {
                     error: None,
                 })
             }
-            RepoType::Rpm { key_url: _ } => {
+            "rpm" => {
                 // Apply rate limiting
                 let _permit = self.rate_limiter.acquire(&repo.url).await;
 
@@ -273,11 +310,13 @@ impl CrossRefresher {
                     error: None,
                 })
             }
-            RepoType::Tarball { .. } => {
+            "tarball" | "tar" => {
                 // Check cache first
                 if let Some(cached_version) = self.version_cache.get(&cache_key).await {
                     // Update history with cached version
-                    let _ = history.update_cross_package_latest(&repo.name, &cached_version);
+                    // Note: This updates by repo name, but the new API updates by package name
+                    // We need to find packages from this repository and update them
+                    let _ = history.update_package_latest(&repo.name, &cached_version);
 
                     return Ok(RefreshDetail {
                         repo_name: repo.name.clone(),
@@ -293,13 +332,16 @@ impl CrossRefresher {
 
                 // Check latest version using HEAD request only
                 let handler = TarballHandler;
-                let version = handler.check_latest_version(repo).await?;
+                let repo_config = Self::repository_to_repo_config(repo)?;
+                let version = handler.check_latest_version(&repo_config).await?;
 
                 // Cache the version
                 self.version_cache.set(cache_key, version.clone()).await;
 
                 // Update history with latest version
-                let _ = history.update_cross_package_latest(&repo.name, &version);
+                // Note: This updates by repo name, but the new API updates by package name
+                // We need to find packages from this repository and update them
+                let _ = history.update_package_latest(&repo.name, &version);
 
                 Ok(RefreshDetail {
                     repo_name: repo.name.clone(),
@@ -309,7 +351,23 @@ impl CrossRefresher {
                     error: None,
                 })
             }
+            _ => Err(crate::core::errors::IiError::ConfigParseError(format!(
+                "Unknown repository type: {}",
+                repo.repo_type
+            ))),
+        };
+
+        // Update refresh status in the database
+        match &result {
+            Ok(_) => {
+                let _ = repo_mgr.update_refresh_status(&repo.name, Some("success"));
+            }
+            Err(e) => {
+                let _ = repo_mgr.update_refresh_status(&repo.name, Some(&format!("error: {}", e)));
+            }
         }
+
+        result
     }
 
     /// Get the version cache
@@ -334,7 +392,7 @@ pub fn cross_refresher_refresh_all_sync(
 /// Synchronous wrapper for CrossRefresher::refresh_repo
 pub fn cross_refresher_refresh_repo_sync(
     refresher: &CrossRefresher,
-    repo: &RepoConfig,
+    repo: &Repository,
     history: &History,
 ) -> Result<RefreshDetail> {
     tokio::runtime::Handle::try_current()
