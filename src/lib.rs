@@ -26,13 +26,23 @@ pub mod backends;
 pub mod core;
 pub mod infra;
 
+// Re-export CLI types
+pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
+
+// Re-export output API
+pub use crate::cli::output::{Output, OutputStyle, Verbosity};
+pub use crate::cli::output::{
+    blank, debug, error, header, info, key_value, list_item, print, printn, separator,
+    success, verbose, warning,
+};
+
+// Re-export core types
 pub use crate::app::refresher::{CrossRefresher, RefreshDetail, RefreshResult, VersionCache};
 pub use crate::app::updater::{CrossUpdater, UpdateInfo, UpdateResult};
 pub use backends::cross::manager::{PackageInfo, RepoManager};
 pub use backends::native::detect::Distro;
 pub use backends::native::PackageManagerExecutor;
 pub use builder::MakepkgBuilder;
-pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
 pub use config::{Config, ConfigMode, RepoConfig, RepoType};
 pub use core::errors::{IiError, Result};
 pub use core::history::{Action, History, VersionCompare};
