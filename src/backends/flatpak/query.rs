@@ -1,4 +1,5 @@
 use crate::core::errors::{IiError, Result};
+use crate::core::IoResultExt;
 use tokio::process::Command;
 
 /// Search for Flatpak packages
@@ -9,7 +10,7 @@ pub async fn search(query: &str) -> Result<Vec<String>> {
         .arg(query)
         .output()
         .await
-        .map_err(IiError::IoError)?;
+        .to_io_result()?;
 
     if !output.status.success() {
         return Err(IiError::ThirdPartyToolError(

@@ -1,15 +1,19 @@
 //! Search command handler
 
-use crate::config::Config;
-use crate::core::errors::Result;
+use crate::app::AppState;
 use crate::backends::cross::manager::RepoManager;
+use crate::core::errors::Result;
 
 /// Search for a package
-pub async fn cmd_search(config: &Config, package: &str) -> Result<()> {
+pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
     tracing::info!("Searching for package: {}", package);
+    let config = &app_state.config;
 
-    let repo_manager = RepoManager::new(config.clone());
-    let repos = config.list_repos()?;
+    // Use repository service from AppState - get Repository objects directly
+    let repos = app_state.repository_service.list()?;
+
+    let config_arc = std::sync::Arc::new(config.clone());
+    let repo_manager = RepoManager::new(std::sync::Arc::clone(&config_arc));
 
     println!(
         "Searching for '{}' in {} configured repositories:",
@@ -21,15 +25,19 @@ pub async fn cmd_search(config: &Config, package: &str) -> Result<()> {
     let mut found = false;
 
     for repo in &repos {
+        if !repo.enabled {
+            continue;
+        }
+
         match repo_manager.search_repo(repo, package).await {
             Ok(Some(pkg_info)) => {
                 println!(
                     "[{}] {} v{} ({})",
                     repo.name, pkg_info.name, pkg_info.version, pkg_info.filename
                 );
-                println!("    URL: {}", pkg_info.url);
+                println!(" URL: {}", pkg_info.url);
                 if let Some(sha) = &pkg_info.sha256 {
-                    println!("    SHA256: {}", sha);
+                    println!(" SHA256: {}", sha);
                 }
                 println!();
                 found = true;
@@ -44,14 +52,15 @@ pub async fn cmd_search(config: &Config, package: &str) -> Result<()> {
     }
 
     // Also search via native package manager
-    let pm = crate::backends::native::PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+    let pm = crate::backends::native::PackageManagerExecutor::new(config)?
+        .with_animation(config.loading_animation());
     if config.dry_run() {
-         // dry run handle if needed
+        // dry run handle if needed
     }
-    
+
     if pm.search(package).await? {
-         println!("Found in native package manager.");
-         found = true;
+        println!("Found in native package manager.");
+        found = true;
     }
 
     if !found {
@@ -66,8 +75,10 @@ pub async fn cmd_search(config: &Config, package: &str) -> Result<()> {
 }
 
 /// Synchronous wrapper for cmd_search
-pub fn cmd_search_sync(config: &Config, package: &str) -> Result<()> {
+pub fn cmd_search_sync(app_state: &AppState, package: &str) -> Result<()> {
     tokio::runtime::Handle::try_current()
-        .map_err(|e| crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e)))?
-        .block_on(cmd_search(config, package))
+        .map_err(|e| {
+            crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
+        })?
+        .block_on(cmd_search(app_state, package))
 }

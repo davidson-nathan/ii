@@ -50,7 +50,11 @@ impl Sandbox {
 
     /// Bind mount a directory
     pub fn bind<P: AsRef<Path>>(mut self, src: P, dest: P, readonly: bool) -> Self {
-        self.bind_mounts.push((src.as_ref().to_path_buf(), dest.as_ref().to_path_buf(), readonly));
+        self.bind_mounts.push((
+            src.as_ref().to_path_buf(),
+            dest.as_ref().to_path_buf(),
+            readonly,
+        ));
         self
     }
 
@@ -91,12 +95,12 @@ impl Sandbox {
     /// Convert to a std::process::Command
     pub fn into_command(self) -> Command {
         // Detect available sandbox tools
-        if let Some(path) = which::which("bwrap").ok() {
+        if let Ok(path) = which::which("bwrap") {
             return self.build_bwrap(path);
         }
-        
+
         // Fallback to unshare if available
-        if let Some(path) = which::which("unshare").ok() {
+        if let Ok(path) = which::which("unshare") {
             return self.build_unshare(path);
         }
 
@@ -110,13 +114,13 @@ impl Sandbox {
 
         // Core isolation
         cmd.arg("--dev-bind").arg("/").arg("/"); // Start with full access (pragmatic for build tools)
-        // Note: Ideally we'd whitelist, but for makepkg we need a lot (gcc, pacman, libs, etc.)
-        // We rely on network isolation and user dropping for security primarily here.
+                                                 // Note: Ideally we'd whitelist, but for makepkg we need a lot (gcc, pacman, libs, etc.)
+                                                 // We rely on network isolation and user dropping for security primarily here.
 
         if !self.network {
             cmd.arg("--unshare-net");
         }
-        
+
         cmd.arg("--die-with-parent");
 
         // Environment
@@ -160,7 +164,7 @@ impl Sandbox {
     fn build_unshare(self, unshare_path: PathBuf) -> Command {
         // Construct the inner command (possibly wrapped in runuser if env requires it)
         let (prog, args) = self.wrap_in_runuser_if_needed();
-        
+
         let mut cmd = Command::new(unshare_path);
 
         if !self.network {
@@ -171,11 +175,11 @@ impl Sandbox {
         for (k, v) in &self.envs {
             cmd.env(k, v);
         }
-        
+
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
-        
+
         cmd.arg(prog);
         cmd.args(args);
 
@@ -184,14 +188,14 @@ impl Sandbox {
 
     fn build_direct(self) -> Command {
         let (prog, args) = self.wrap_in_runuser_if_needed();
-        
+
         let mut cmd = Command::new(prog);
         cmd.args(args);
-        
+
         for (k, v) in &self.envs {
             cmd.env(k, v);
         }
-        
+
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);
         }
@@ -206,10 +210,10 @@ impl Sandbox {
             // We need to resolve UID to username because `runuser` usually takes username.
             // Or we can use `setpriv`. `runuser` is common.
             // Getting username from UID in Rust requires generic mapping.
-            // For simplicity, let's assume if we are calling this, we might have the username available 
+            // For simplicity, let's assume if we are calling this, we might have the username available
             // or we use `setpriv --reuid=UID --regid=GID` which works with numeric IDs.
-            
-            // NOTE: The current Sandbox struct stores uid as u32. 
+
+            // NOTE: The current Sandbox struct stores uid as u32.
             // Using `setpriv` is robust for numeric IDs.
             if let Ok(setpriv) = which::which("setpriv") {
                 let mut args = Vec::new();
@@ -220,24 +224,24 @@ impl Sandbox {
                     args.push(gid.to_string());
                     args.push("--clear-groups".to_string());
                 }
-                
+
                 // Inherit envs? setpriv doesn't clear envs by default unless --reset-env
-                
+
                 args.push(self.program.clone());
                 args.extend(self.args.clone());
-                
+
                 return (setpriv.to_string_lossy().to_string(), args);
             }
-            
+
             // Fallback: This is risky as we can't easily map UID->Name here without extra deps/libc.
             // But MakepkgBuilder KNOWS the username.
             // Maybe we should allow passing username to Sandbox?
-            
-            // Improvised fallback: skip priv drop if setpriv missing? 
+
+            // Improvised fallback: skip priv drop if setpriv missing?
             // Or panic? Secure by default -> Panic or Warn.
             tracing::warn!("Cannot drop privileges (setpriv not found) for DIRECT/UNSHARE execution. Process will run as invoker!");
         }
-        
+
         (self.program.clone(), self.args.clone())
     }
 }
@@ -263,7 +267,7 @@ mod tests {
 
         assert_eq!(sb.uid, Some(1000));
         assert_eq!(sb.gid, Some(1001));
-        assert_eq!(sb.network, false);
+        assert!(!sb.network);
         assert_eq!(sb.envs, vec![("KEY".to_string(), "VALUE".to_string())]);
     }
 
@@ -271,7 +275,7 @@ mod tests {
     fn test_wrap_in_runuser_if_needed_no_priv_drop() {
         let sb = Sandbox::new("echo").arg("hello");
         let (prog, args) = sb.wrap_in_runuser_if_needed();
-        
+
         assert_eq!(prog, "echo");
         assert_eq!(args, vec!["hello"]);
     }
@@ -280,16 +284,13 @@ mod tests {
     #[test]
     fn test_wrap_in_runuser_if_needed_with_priv_drop() {
         if which::which("setpriv").is_ok() {
-            let sb = Sandbox::new("echo")
-                .arg("hello")
-                .uid(1000)
-                .gid(1001);
-            
+            let sb = Sandbox::new("echo").arg("hello").uid(1000).gid(1001);
+
             let (prog, args) = sb.wrap_in_runuser_if_needed();
-            
+
             // Should verify it returns setpriv path and args
             assert!(prog.contains("setpriv"));
-            
+
             // Args should contain --reuid 1000, --regid 1001, echo, hello
             // Note: args is Vec<String>
             let args_str = args.join(" ");

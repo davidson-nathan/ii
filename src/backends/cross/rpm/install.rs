@@ -5,59 +5,70 @@
 
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
+use crate::infra::command::{find_package_file, run_command_with_status};
 use crate::infra::download::Downloader;
+use crate::infra::progress::Spinner;
+use crate::infra::temp::create_temp_dir;
 use std::path::{Path, PathBuf};
-use tempfile::TempDir;
+use std::process::Command;
 
 /// Install an .rpm file
 ///
 /// This function handles both local .rpm files and URLs to .rpm files.
 /// It extracts repository information from the .rpm file if present.
-pub async fn install_rpm_file(
-    config: &Config,
-    package_path: &str,
-) -> Result<()> {
-    let local_path = if package_path.starts_with("http://") || package_path.starts_with("https://") {
-        // Download to temp location
-        let temp_dir = TempDir::new()?;
-        let filename = Path::new(package_path)
-            .file_name()
-            .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
-        let local_path = temp_dir.path().join(filename);
-        
-        tracing::info!("Downloading .rpm file from: {}", package_path);
-        let mut downloader = Downloader::new();
-        downloader.download(package_path, &local_path).await?;
-        local_path
-    } else {
-        // Use local file
-        PathBuf::from(package_path)
-    };
+pub async fn install_rpm_file(config: &Config, package_path: &str) -> Result<()> {
+    let spinner =
+        Spinner::start_with_options("Preparing .rpm installation...", config.spinner_options());
+    let download_temp =
+        if package_path.starts_with("http://") || package_path.starts_with("https://") {
+            // Download to temp location
+            let temp_dir = create_temp_dir()?;
+            let filename = Path::new(package_path)
+                .file_name()
+                .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
+            let local_path = temp_dir.path().join(filename);
+
+            tracing::info!("Downloading .rpm file from: {}", package_path);
+            spinner.set_message("Downloading .rpm package...");
+            let mut downloader = Downloader::new();
+            downloader.download(package_path, &local_path).await?;
+            Some((temp_dir, local_path))
+        } else {
+            // Use local file
+            None
+        };
+    let local_path = download_temp
+        .as_ref()
+        .map(|(_, path)| path.clone())
+        .unwrap_or_else(|| PathBuf::from(package_path));
 
     // Extract repository info from .rpm file
+    spinner.set_message("Inspecting package metadata...");
     if let Some(repo_info) = extract_repo_info_from_rpm(&local_path).await? {
         // Check if repo already exists
         let repos = config.list_repos()?;
         let repo_exists = repos.iter().any(|r| r.url == repo_info.url);
-        
+
         if !repo_exists {
             tracing::info!("Found repository in .rpm file: {}", repo_info.name);
             tracing::info!("Adding repository: {}", repo_info.url);
-            
+
             // Create and save the repository configuration
             let repo_type = RepoType::Rpm {
                 key_url: repo_info.key_url,
             };
-            
+
             let repo = RepoConfig::new(repo_info.name.clone(), repo_type, repo_info.url.clone())?;
             config.save_repo(&repo)?;
-            
+
             println!("Added repository: {} ({})", repo.name, repo_info.url);
         }
     }
 
     // Install the .rpm file using the native package manager
+    spinner.set_message("Installing package...");
     install_rpm_native(&local_path).await?;
+    spinner.success(".rpm installation completed");
 
     Ok(())
 }
@@ -91,7 +102,7 @@ async fn extract_repo_info_from_rpm(rpm_path: &Path) -> Result<Option<RpmRepoInf
     }
 
     let metadata = String::from_utf8_lossy(&output.stdout);
-    
+
     // Parse metadata for repository information
     if let Some(repo_info) = parse_rpm_metadata(&metadata) {
         return Ok(Some(repo_info));
@@ -164,41 +175,46 @@ fn parse_rpm_scripts(scripts: &str) -> Option<RpmRepoInfo> {
 
     for line in scripts.lines() {
         let line = line.trim();
-        
+
         // Look for yum-config-manager or dnf config-manager commands
         if line.contains("yum-config-manager") || line.contains("dnf config-manager") {
             // Parse: yum-config-manager --add-repo=http://...
             if let Some(url_start) = line.find("http://") {
                 let url_part = &line[url_start..];
-                if let Some(url_end) = url_part.find(|c| c == ' ' || c == '"' || c == '\'') {
+                if let Some(url_end) = url_part.find([' ', '"', '\'']) {
                     repo_url = Some(url_part[..url_end].to_string());
                 }
             } else if let Some(url_start) = line.find("https://") {
                 let url_part = &line[url_start..];
-                if let Some(url_end) = url_part.find(|c| c == ' ' || c == '"' || c == '\'') {
+                if let Some(url_end) = url_part.find([' ', '"', '\'']) {
                     repo_url = Some(url_part[..url_end].to_string());
                 }
             }
         }
-        
+
         // Look for rpm --import commands for key download
         if line.contains("rpm --import") {
             let words: Vec<&str> = line.split_whitespace().collect();
             for word in words {
-                if word.starts_with("http://") || word.starts_with("https://") {
-                    if word.ends_with(".asc") || word.ends_with(".gpg") || word.ends_with(".key") {
-                        key_url = Some(word.trim_matches(|c| c == '"' || c == '\'' || c == ')' || c == ';' || c == '\\').to_string());
-                    }
+                if (word.starts_with("http://") || word.starts_with("https://"))
+                    && (word.ends_with(".asc") || word.ends_with(".gpg") || word.ends_with(".key"))
+                {
+                    key_url = Some(
+                        word.trim_matches(|c| {
+                            c == '"' || c == '\'' || c == ')' || c == ';' || c == '\\'
+                        })
+                        .to_string(),
+                    );
                 }
             }
         }
-        
+
         // Look for repo file creation
         if line.contains("/etc/yum.repos.d/") {
             // Try to extract repo name from file path
             if let Some(file_start) = line.find("/etc/yum.repos.d/") {
                 let file_part = &line[file_start + 19..];
-                if let Some(file_end) = file_part.find(|c| c == ' ' || c == '"' || c == '\'') {
+                if let Some(file_end) = file_part.find([' ', '"', '\'']) {
                     let filename = &file_part[..file_end];
                     if let Some(repo_name) = filename.strip_suffix(".repo") {
                         name = Some(repo_name.to_string());
@@ -222,9 +238,9 @@ fn parse_rpm_scripts(scripts: &str) -> Option<RpmRepoInfo> {
 /// Install an .rpm file using the native package manager
 async fn install_rpm_native(rpm_path: &Path) -> Result<()> {
     tracing::info!("Installing .rpm file: {:?}", rpm_path);
-    
+
     let distro = crate::backends::native::detect::Distro::detect()?;
-    
+
     let result = match distro {
         crate::backends::native::detect::Distro::Fedora
         | crate::backends::native::detect::Distro::RHEL
@@ -256,49 +272,50 @@ async fn install_rpm_native(rpm_path: &Path) -> Result<()> {
         | crate::backends::native::detect::Distro::Pop => {
             // Use alien to convert .rpm to .deb first
             tracing::info!("Converting .rpm to .deb using alien");
-            std::process::Command::new("sudo")
-                .arg("alien")
-                .arg("--to-deb")
-                .arg(rpm_path)
-                .status()
-                .map_err(|e| IiError::CommandFailed(format!("alien command failed: {}", e)))?;
-            
-            // Find the generated .deb file
-            let deb_path = rpm_path.with_extension("deb");
-            if deb_path.exists() {
-                std::process::Command::new("sudo")
+            let convert_dir = create_temp_dir()?;
+            run_command_with_status(
+                Command::new("sudo")
+                    .arg("alien")
+                    .arg("--to-deb")
+                    .arg(rpm_path)
+                    .current_dir(convert_dir.path()),
+                "alien --to-deb",
+            )?;
+
+            let deb_path = find_package_file(convert_dir.path(), "deb")?;
+            return run_command_with_status(
+                Command::new("sudo")
                     .arg("apt")
                     .arg("install")
                     .arg("-y")
-                    .arg(&deb_path)
-                    .status()
-                    .map_err(|e| IiError::CommandFailed(format!("apt command failed: {}", e)))?;
-            }
-            return Ok(());
+                    .arg(&deb_path),
+                "apt install converted .deb",
+            );
         }
         crate::backends::native::detect::Distro::Arch
         | crate::backends::native::detect::Distro::Manjaro
         | crate::backends::native::detect::Distro::EndeavourOS => {
             // Use debtap to convert .rpm to Arch package
             tracing::info!("Converting .rpm to Arch package using debtap");
-            std::process::Command::new("sudo")
-                .arg("debtap")
-                .arg(rpm_path)
-                .status()
-                .map_err(|e| IiError::CommandFailed(format!("debtap command failed: {}", e)))?;
-            
-            // Find the generated .pkg.tar.zst file
-            let pkg_path = rpm_path.with_extension("pkg.tar.zst");
-            if pkg_path.exists() {
-                std::process::Command::new("sudo")
+            let convert_dir = create_temp_dir()?;
+            run_command_with_status(
+                Command::new("sudo")
+                    .arg("debtap")
+                    .arg("-q")
+                    .arg(rpm_path)
+                    .current_dir(convert_dir.path()),
+                "debtap",
+            )?;
+
+            let pkg_path = find_package_file(convert_dir.path(), "pkg.tar")?;
+            return run_command_with_status(
+                Command::new("sudo")
                     .arg("pacman")
                     .arg("-U")
                     .arg("--noconfirm")
-                    .arg(&pkg_path)
-                    .status()
-                    .map_err(|e| IiError::CommandFailed(format!("pacman command failed: {}", e)))?;
-            }
-            return Ok(());
+                    .arg(&pkg_path),
+                "pacman -U converted package",
+            );
         }
         _ => {
             return Err(IiError::UnsupportedOperation(
@@ -314,4 +331,26 @@ async fn install_rpm_native(rpm_path: &Path) -> Result<()> {
             "package manager installation failed".to_string(),
         ))
     }
+}
+
+/// Apply app customizations for RPM packages (scaffold)
+///
+/// This function is a scaffold for applying customizations to RPM packages.
+/// Currently not implemented, but the structure is in place for future implementation.
+///
+/// # Arguments
+/// * `config` - The configuration
+/// * `package_name` - The package name
+/// * `install_dir` - The installation directory (if applicable)
+///
+/// # Note
+/// This is a scaffold function. RPM packages are installed using the native
+/// package manager (dnf/yum/zypper), so customizations like custom desktop files
+/// and hooks would need to be applied differently than for tarball packages.
+pub fn apply_rpm_customizations(
+    config: &Config,
+    package_name: &str,
+    install_dir: Option<&Path>,
+) -> Result<()> {
+    crate::backends::cross::apply_package_customizations(config, "RPM", package_name, install_dir)
 }

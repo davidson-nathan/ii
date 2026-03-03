@@ -6,15 +6,15 @@
 pub mod download_bar;
 pub mod formatter;
 pub mod multi_bar;
+pub mod spinner;
 pub mod stage_tracker;
 
-pub use download_bar::DownloadProgressBar;
-pub use formatter::TerminalFormatter;
-pub use multi_bar::MultiProgressManager;
-pub use stage_tracker::{OperationStage, StageTracker};
+pub use formatter::format_size;
+pub use spinner::{apply_spinner_style, Spinner, SpinnerOptions, SpinnerTheme, SpinnerType};
+pub use stage_tracker::StageTracker;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// Speed calculator using exponential moving average for smooth display
 #[derive(Debug)]
@@ -43,11 +43,6 @@ impl SpeedCalculator {
         }
     }
 
-    /// Create with default settings
-    pub fn default() -> Self {
-        Self::new(0.2, 50, std::time::Duration::from_secs(5))
-    }
-
     /// Update with new bytes downloaded
     pub fn update(&mut self, bytes: u64) -> f64 {
         let now = std::time::Instant::now();
@@ -55,9 +50,8 @@ impl SpeedCalculator {
 
         // Remove old samples (older than max_age)
         let cutoff_duration = self.max_age;
-        self.samples.retain(|(t, _)| {
-            now.saturating_duration_since(*t) < cutoff_duration
-        });
+        self.samples
+            .retain(|(t, _)| now.saturating_duration_since(*t) < cutoff_duration);
 
         // Limit number of samples
         if self.samples.len() > self.max_samples {
@@ -70,7 +64,7 @@ impl SpeedCalculator {
             let last = &self.samples[self.samples.len() - 1];
             let bytes_diff = last.1.saturating_sub(first.1);
             let time_diff = last.0.saturating_duration_since(first.0);
-            
+
             if time_diff.as_secs_f64() > 0.0 {
                 bytes_diff as f64 / time_diff.as_secs_f64()
             } else {
@@ -99,7 +93,7 @@ impl SpeedCalculator {
 
 impl Default for SpeedCalculator {
     fn default() -> Self {
-        Self::default()
+        Self::new(0.2, 50, std::time::Duration::from_secs(5))
     }
 }
 
@@ -166,33 +160,35 @@ mod tests {
     #[test]
     fn test_speed_calculator() {
         let mut calc = SpeedCalculator::default();
-        
-        // Simulate downloading
-        let mut bytes = 0u64;
-        for _ in 0..10 {
-            bytes += 1_000_000; // 1 MB
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            let speed = calc.update(bytes);
-            assert!(speed > 0.0);
-        }
+
+        // The first sample has no elapsed interval to compare against yet.
+        assert_eq!(calc.update(1_000_000), 0.0);
+
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let speed = calc.update(2_000_000);
+        assert!(speed > 0.0);
+
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let next_speed = calc.update(3_000_000);
+        assert!(next_speed > 0.0);
     }
 
     #[test]
     fn test_download_state() {
         let state = DownloadState::new(1000);
-        
+
         assert_eq!(state.total(), 1000);
         assert_eq!(state.downloaded(), 0);
         assert_eq!(state.remaining(), 1000);
         assert_eq!(state.progress(), 0);
         assert!(!state.is_complete());
-        
+
         state.add(500);
         assert_eq!(state.downloaded(), 500);
         assert_eq!(state.remaining(), 500);
         assert_eq!(state.progress(), 50);
         assert!(!state.is_complete());
-        
+
         state.add(500);
         assert_eq!(state.downloaded(), 1000);
         assert_eq!(state.remaining(), 0);
