@@ -29,7 +29,6 @@ pub struct PackageInfo {
 /// Repository manager for handling package operations
 #[derive(Debug, Clone)]
 pub struct RepoManager {
-    config: Arc<Config>,
     repo_service: RepositoryService,
 }
 
@@ -40,7 +39,6 @@ impl RepoManager {
             .expect("Failed to open database connection");
         let repo_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
         Self {
-            config,
             repo_service,
         }
     }
@@ -228,12 +226,12 @@ impl RepoManager {
         let count = skipped.len();
         if count == 1 {
             let pkg = &skipped[0];
-            eprintln!(
+            tracing::warn!(
                 "Warning: Skipped 1 suspicious package: {} ({})",
                 pkg.name, pkg.reason
             );
             if let Some(details) = &pkg.details {
-                eprintln!("  Details: {}", details);
+                tracing::warn!("  Details: {}", details);
             }
         } else {
             let details: Vec<String> = skipped
@@ -246,13 +244,13 @@ impl RepoManager {
                     }
                 })
                 .collect();
-            eprintln!(
+            tracing::warn!(
                 "Warning: Skipped {} suspicious packages: {}",
                 count,
                 details.join(", ")
             );
         }
-        eprintln!("This could indicate a malicious repository.");
+        tracing::warn!("This could indicate a malicious repository.");
     }
 
     /// Get enabled repositories

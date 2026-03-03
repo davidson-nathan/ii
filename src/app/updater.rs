@@ -123,39 +123,6 @@ impl CrossUpdater {
         }
     }
 
-    /// Convert a database Repository model to a config RepoConfig
-    fn repository_to_repo_config(
-        repo: &crate::core::dal::models::Repository,
-    ) -> Result<crate::config::RepoConfig> {
-        use crate::config::{RepoConfig, RepoType};
-
-        let repo_type = match repo.repo_type.as_str() {
-            "deb" => RepoType::Deb {
-                dist: "main".to_string(),
-                component: "main".to_string(),
-                key_url: None,
-            },
-            "rpm" => RepoType::Rpm { key_url: None },
-            "tarball" | "tar" => RepoType::Tarball {
-                archive_type: "tar.gz".to_string(),
-                install_path: "/usr/local".to_string(),
-            },
-            _ => {
-                return Err(crate::core::errors::IiError::ConfigParseError(format!(
-                    "Unknown repository type: {}",
-                    repo.repo_type
-                )))
-            }
-        };
-
-        Ok(RepoConfig {
-            name: repo.name.clone(),
-            repo_type,
-            url: repo.url.clone(),
-            enabled: repo.enabled,
-        })
-    }
-
     /// Update a single package
     pub async fn update_package(
         &self,

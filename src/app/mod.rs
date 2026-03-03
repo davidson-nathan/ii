@@ -47,7 +47,7 @@ impl AppState {
     /// Get a reference to the database connection
     ///
     /// Returns a MutexGuard that must be dropped when done
-    pub fn db(&self) -> std::sync::MutexGuard<Connection> {
+    pub fn db(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.db.lock().unwrap()
     }
 

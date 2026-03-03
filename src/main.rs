@@ -4,6 +4,7 @@ use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh,
     cmd_remove, cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
+use ii::cli::output::{self, Output, Verbosity};
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
@@ -96,22 +97,22 @@ fn cmd_demo(cli: &Cli) {
     let animator = LoadingAnimator::new(animation);
     animator.show(&mut stdout, &format!("Demo: {} process", cli.process), 3);
 
-    // Print greeting
+    // Print greeting using Output API
+    let out = Output::new();
     if let Some(name) = &cli.name {
-        println!("Hello, {}!", name);
+        out.print(format!("Hello, {}!", name));
     } else {
-        println!("Hello, world!");
+        out.print("Hello, world!");
     }
 
     // Print verbose info if enabled
     if cli.verbose {
-        println!("Verbose mode enabled.");
-        println!(
+        out.normal("Verbose mode enabled.");
+        out.normal(format!(
             "Animation: {}",
             cli.animation.as_deref().unwrap_or("random")
-        );
-
-        println!("Process type: {}", cli.process);
+        ));
+        out.normal(format!("Process type: {}", cli.process));
     }
 }
 
@@ -161,7 +162,7 @@ fn main() -> Result<()> {
 
     // Set loading animation from CLI argument
     if let Some(animation_arg) = cli.animation.as_deref() {
-        if let Ok(animation) = animation_arg.parse::<LoadingAnimation>() {
+        if let Ok(_animation) = animation_arg.parse::<LoadingAnimation>() {
             // Note: config is immutable in AppState, so we can't change it
             // This would need to be handled differently if runtime animation changes are needed
             tracing::info!(
@@ -169,11 +170,11 @@ fn main() -> Result<()> {
                 animation_arg
             );
         } else {
-            eprintln!(
+            output::error(format!(
                 "Invalid animation type '{}'. Using current configured animation '{}'.",
                 animation_arg,
                 config.loading_animation()
-            );
+            ));
         }
     }
 
@@ -186,16 +187,26 @@ fn main() -> Result<()> {
     // Initialize logging with file and console output
     init_logging(config, cli.verbose)?;
 
+    // Initialize global output with verbosity
+    let verbosity = if cli.verbose {
+        Verbosity::Verbose
+    } else {
+        Verbosity::Normal
+    };
+    output::init(verbosity);
+
     tracing::info!("ii v{} starting", VERSION);
     tracing::info!("Loading animation: {}", config.loading_animation());
     tracing::info!("Configuration mode: {:?}", config.mode);
 
+    // Use Output API for user-facing messages
+    let out = Output::with_verbosity(verbosity);
     if cli.verbose {
-        println!("Verbose mode enabled.");
+        out.normal("Verbose mode enabled.");
     }
 
     if cli.dry_run {
-        println!("Dry run mode enabled - commands will not be executed.");
+        out.normal("Dry run mode enabled - commands will not be executed.");
     }
 
     // Initialize history database from AppState

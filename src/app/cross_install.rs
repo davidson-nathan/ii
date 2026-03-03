@@ -40,12 +40,11 @@ pub async fn install_cross_packages(
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
     let repos = repository_service.list()?;
 
-    // Convert Repository models to RepoConfig for the repo manager
-    let repo_configs = repository_service.to_repo_configs(&repos)?;
+    // Note: repo conversion to RepoConfig happens internally where needed
 
     if repos.is_empty() {
-        println!("No repositories configured.");
-        println!("Add a repository with: ii repo add <type> <name> <url>");
+        tracing::info!("No repositories configured.");
+        tracing::info!("Add a repository with: ii repo add <type> <name> <url>");
         return Ok(());
     }
 
@@ -92,15 +91,14 @@ pub async fn install_cross_packages(
                             final_info.launcher_path.as_deref(),
                             final_info.desktop_entry_path.as_deref(),
                         )?;
-                        println!(
+                        tracing::info!(
                             "Successfully installed '{}' from repository '{}'.",
                             final_info.name, repo.name
                         );
-                        println!("Installed '{}'", final_info.name);
+                        tracing::info!("Installed '{}'", final_info.name);
                     }
                     Err(e) => {
-                        eprintln!("Failed to install '{}': {}", package_name, e);
-                        tracing::error!("Failed to install package {}: {}", package_name, e);
+                        tracing::error!("Failed to install '{}': {}", package_name, e);
                         failed_packages.push((package_spec.clone(), e.to_string()));
                     }
                 }
@@ -158,8 +156,7 @@ pub async fn install_cross_package_direct(
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
     let repos = repository_service.list()?;
 
-    // Convert Repository models to RepoConfig for the repo manager
-    let repo_configs = repository_service.to_repo_configs(&repos)?;
+    // Note: repo conversion to RepoConfig happens internally where needed
 
     if repos.is_empty() {
         return Err(IiError::PackageNotFoundInRepo(
@@ -1611,7 +1608,7 @@ mod tests {
 
 /// Generate PKGBUILD content for a cross-distro package.
 pub(crate) fn generate_pkgbuild_for_cross(
-    config: &Config,
+    _config: &Config,
     pkg_info: &PackageInfo,
     update_info: &UpdateInfo,
     repository_service: &RepositoryService,

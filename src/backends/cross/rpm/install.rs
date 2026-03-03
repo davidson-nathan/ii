@@ -61,7 +61,7 @@ pub async fn install_rpm_file(config: &Config, package_path: &str) -> Result<()>
             let repo = RepoConfig::new(repo_info.name.clone(), repo_type, repo_info.url.clone())?;
             config.save_repo(&repo)?;
 
-            println!("Added repository: {} ({})", repo.name, repo_info.url);
+            tracing::info!("Added repository: {} ({})", repo.name, repo_info.url);
         }
     }
 

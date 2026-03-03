@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 pub mod commands;
+pub mod output;
 pub mod prompts;
 pub mod render;
 pub mod theme;
