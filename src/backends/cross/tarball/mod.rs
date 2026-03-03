@@ -33,21 +33,36 @@ impl TarballHandler {
     pub async fn find_package(
         &self,
         repo: &RepoConfig,
-        _package: &str,
+        repo_name: &str,
+        package: &str,
     ) -> Result<Option<PackageInfo>> {
-        // For tarball repos, we typically only have one package per repo
-        let info = self.get_package_info(repo).await?;
+        // For tarball repos, match by repository name to avoid false positives.
+        if !package_matches_repo_name(package, &repo.name) {
+            return Ok(None);
+        }
+
+        let mut info = self.get_package_info(repo, repo_name).await?;
+        info.repo_name = repo_name.to_string();
         Ok(Some(info))
     }
 
     /// List packages in the tarball repository
-    pub async fn list_packages(&self, repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
-        let info = self.get_package_info(repo).await?;
+    pub async fn list_packages(
+        &self,
+        repo: &RepoConfig,
+        repo_name: &str,
+    ) -> Result<Vec<PackageInfo>> {
+        let mut info = self.get_package_info(repo, repo_name).await?;
+        info.repo_name = repo_name.to_string();
         Ok(vec![info])
     }
 
     /// Get package info for a tarball repository
-    pub async fn get_package_info(&self, repo: &RepoConfig) -> Result<PackageInfo> {
+    pub async fn get_package_info(
+        &self,
+        repo: &RepoConfig,
+        repo_name: &str,
+    ) -> Result<PackageInfo> {
         let (archive_type, _install_path) = match &repo.repo_type {
             crate::config::RepoType::Tarball {
                 archive_type,
@@ -69,7 +84,7 @@ impl TarballHandler {
         // 1. A direct download link (e.g., https://example.com/latest)
         // 2. A directory (e.g., https://example.com/downloads/)
         // We need to handle both cases
-        
+
         // First, try to get the final URL after redirects (for direct links)
         let download_url = match self.get_final_download_url(&repo.url).await {
             Ok(url) => url,
@@ -77,20 +92,14 @@ impl TarballHandler {
                 // Fallback: construct URL from repo name, version, and archive type
                 // This handles the directory case
                 let base_url = repo.url.trim_end_matches('/');
-                format!(
-                    "{}/{}-{}.{}",
-                    base_url,
-                    repo.name,
-                    version,
-                    archive_type
-                )
+                format!("{}/{}-{}.{}", base_url, repo.name, version, archive_type)
             }
         };
 
         // Extract filename from URL
         let filename = download_url
             .split('/')
-            .last()
+            .next_back()
             .unwrap_or(&format!("{}-{}.{}", repo.name, version, archive_type))
             .to_string();
 
@@ -100,8 +109,11 @@ impl TarballHandler {
             filename,
             sha256: None,
             url: download_url,
-            repo_name: repo.name.clone(),
+            repo_name: repo_name.to_string(),
             dependencies: Vec::new(),
+            install_dir: None,
+            launcher_path: None,
+            desktop_entry_path: None,
         })
     }
 
@@ -199,7 +211,7 @@ impl TarballHandler {
                 if let Some(version) = extract_version_from_url(&filename) {
                     return Ok(version);
                 }
-                
+
                 // If no version pattern found, use the filename itself as version identifier
                 // For VSCode, this might be a build number like "1707999370"
                 if let Some(build_number) = extract_build_number_from_filename(&filename) {
@@ -269,7 +281,7 @@ impl TarballHandler {
                 if let Some(version) = extract_version_from_url(&filename) {
                     return Ok(version);
                 }
-                
+
                 // If no version pattern found, use the build number from filename
                 if let Some(build_number) = extract_build_number_from_filename(&filename) {
                     return Ok(build_number);
@@ -285,12 +297,12 @@ impl TarballHandler {
     /// Check version by scraping the HTML page
     async fn check_version_scraping(&self, url: &str) -> Result<String> {
         const MAX_SIZE: usize = 1024 * 1024; // 1MB limit
-        
+
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(10))  // Reduced timeout
+            .timeout(std::time::Duration::from_secs(10)) // Reduced timeout
             .build()
             .map_err(|e| IiError::DownloadFailed(format!("Failed to build HTTP client: {}", e)))?;
-        
+
         // First, do a HEAD request to check content-length before downloading
         let head_response = client
             .head(url)
@@ -328,51 +340,55 @@ impl TarballHandler {
         let mut html = String::new();
         let mut byte_count = 0;
         let mut stream = response.bytes_stream();
-        
-        // Add timeout for the streaming operation to prevent hanging
-        let stream_timeout = tokio::time::timeout(
-            std::time::Duration::from_secs(15),
-            async {
-                use futures_util::StreamExt;
-                while let Some(chunk_result) = stream.next().await {
-                    let chunk = chunk_result.map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-                    byte_count += chunk.len();
-                    
-                    if byte_count > MAX_SIZE {
-                        return Err(IiError::DownloadFailed(
-                            "Page too large, stopping scrape".to_string(),
-                        ));
-                    }
-                    
-                    html.push_str(&String::from_utf8_lossy(&chunk));
-                    
-                    // Try to parse and find version as we go
-                    let document = Html::parse_document(&html);
-                    
-                    // Common patterns for version files
-                    let selectors = [
-                        Selector::parse(r#"a[href$=".tar.gz"]"#).unwrap(),
-                        Selector::parse(r#"a[href$=".tar.bz2"]"#).unwrap(),
-                        Selector::parse(r#"a[href$=".tar.xz"]"#).unwrap(),
-                        Selector::parse(r#"a[href$=".zip"]"#).unwrap(),
-                    ];
 
-                    for selector in &selectors {
-                        for element in document.select(selector) {
-                            if let Some(href) = element.value().attr("href") {
-                                if let Some(version) = extract_version_from_url(href) {
-                                    return Ok(version);
-                                }
+        // Add timeout for the streaming operation to prevent hanging
+        let stream_timeout = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            use futures_util::StreamExt;
+            while let Some(chunk_result) = stream.next().await {
+                let chunk = chunk_result.map_err(|e| IiError::DownloadFailed(e.to_string()))?;
+                byte_count += chunk.len();
+
+                if byte_count > MAX_SIZE {
+                    return Err(IiError::DownloadFailed(
+                        "Page too large, stopping scrape".to_string(),
+                    ));
+                }
+
+                html.push_str(&String::from_utf8_lossy(&chunk));
+
+                // Try to parse and find version as we go
+                let document = Html::parse_document(&html);
+
+                // Common patterns for version files
+                let selectors: Result<Vec<_>> = vec![
+                    Selector::parse(r#"a[href$=".tar.gz"]"#),
+                    Selector::parse(r#"a[href$=".tar.bz2"]"#),
+                    Selector::parse(r#"a[href$=".tar.xz"]"#),
+                    Selector::parse(r#"a[href$=".zip"]"#),
+                ]
+                .into_iter()
+                .map(|s| {
+                    s.map_err(|e| IiError::RepoParseError(format!("Invalid CSS selector: {}", e)))
+                })
+                .collect();
+                let selectors = selectors?;
+
+                for selector in &selectors {
+                    for element in document.select(selector) {
+                        if let Some(href) = element.value().attr("href") {
+                            if let Some(version) = extract_version_from_url(href) {
+                                return Ok(version);
                             }
                         }
                     }
                 }
-
-                Err(IiError::DownloadFailed(
-                    "Could not find version in page".to_string(),
-                ))
             }
-        ).await;
+
+            Err(IiError::DownloadFailed(
+                "Could not find version in page".to_string(),
+            ))
+        })
+        .await;
 
         match stream_timeout {
             Ok(result) => result,
@@ -404,10 +420,13 @@ impl TarballHandler {
     /// Only returns an error if all three approaches fail
     pub async fn check_latest_version(&self, repo: &RepoConfig) -> Result<String> {
         let url = &repo.url;
-        
+
         // Approach 1: URL-based extraction (fastest)
         // Try to extract version from the final URL after following redirects
-        tracing::debug!("Approach 1: Trying URL-based version extraction for {}", repo.name);
+        tracing::debug!(
+            "Approach 1: Trying URL-based version extraction for {}",
+            repo.name
+        );
         match self.try_url_based_extraction(url).await {
             Ok(version) => {
                 tracing::info!("✓ Approach 1 succeeded for {}: version from URL", repo.name);
@@ -417,33 +436,42 @@ impl TarballHandler {
                 tracing::debug!("✗ Approach 1 failed for {}: {}", repo.name, e);
             }
         }
-        
+
         // Approach 2: Header-based extraction (VSCode approach)
         // Try to extract version from Content-Disposition header with build number fallback
-        tracing::debug!("Approach 2: Trying header-based version extraction for {}", repo.name);
+        tracing::debug!(
+            "Approach 2: Trying header-based version extraction for {}",
+            repo.name
+        );
         match self.try_header_based_extraction(url).await {
             Ok(version) => {
-                tracing::info!("✓ Approach 2 succeeded for {}: version from headers", repo.name);
+                tracing::info!(
+                    "✓ Approach 2 succeeded for {}: version from headers",
+                    repo.name
+                );
                 return Ok(version);
             }
             Err(e) => {
                 tracing::debug!("✗ Approach 2 failed for {}: {}", repo.name, e);
             }
         }
-        
+
         // Approach 3: HTML scraping (most thorough but slowest)
         // Scrape the page to find version patterns in links
         tracing::debug!("Approach 3: Trying HTML scraping for {}", repo.name);
         match self.check_version_scraping(url).await {
             Ok(version) => {
-                tracing::info!("✓ Approach 3 succeeded for {}: version from scraping", repo.name);
+                tracing::info!(
+                    "✓ Approach 3 succeeded for {}: version from scraping",
+                    repo.name
+                );
                 return Ok(version);
             }
             Err(e) => {
                 tracing::debug!("✗ Approach 3 failed for {}: {}", repo.name, e);
             }
         }
-        
+
         // All three approaches failed
         let error_msg = format!(
             "Failed to determine version for {} using all approaches:\n\
@@ -455,7 +483,7 @@ impl TarballHandler {
         tracing::warn!("{}", error_msg);
         Err(IiError::VersionCheckFailed(error_msg))
     }
-    
+
     /// Approach 1: Extract version from final URL after redirects (HEAD request only)
     async fn try_url_based_extraction(&self, url: &str) -> Result<String> {
         let client = reqwest::Client::builder()
@@ -463,45 +491,45 @@ impl TarballHandler {
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
             .map_err(|e| IiError::DownloadFailed(format!("Failed to build HTTP client: {}", e)))?;
-        
+
         let response = client
             .head(url)
             .header("User-Agent", "ii-package-manager/1.0")
             .send()
             .await
             .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-        
+
         if !response.status().is_success() && response.status() != reqwest::StatusCode::FOUND {
             return Err(IiError::DownloadFailed(format!(
                 "HTTP {} from URL",
                 response.status()
             )));
         }
-        
+
         // Get the final URL after redirects
         let final_url = response.url().as_str();
-        
+
         // Try to extract version from the final URL
         if let Some(version) = extract_version_from_url(final_url) {
             return Ok(version);
         }
-        
+
         // Also check Location header if present (for intermediate redirects)
         if let Some(location) = response.headers().get("location") {
             let location = location.to_str().map_err(|e| {
                 IiError::DownloadFailed(format!("Invalid redirect location: {}", e))
             })?;
-            
+
             if let Some(version) = extract_version_from_url(location) {
                 return Ok(version);
             }
         }
-        
+
         Err(IiError::VersionCheckFailed(
             "No version found in URL or redirect chain".to_string(),
         ))
     }
-    
+
     /// Approach 2: Extract version from Content-Disposition header (VSCode approach)
     /// Falls back to build number extraction if no semantic version found
     async fn try_header_based_extraction(&self, url: &str) -> Result<String> {
@@ -510,66 +538,86 @@ impl TarballHandler {
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
             .map_err(|e| IiError::DownloadFailed(format!("Failed to build HTTP client: {}", e)))?;
-        
+
         let response = client
             .head(url)
             .header("User-Agent", "ii-package-manager/1.0")
             .send()
             .await
             .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-        
+
         if !response.status().is_success() {
             return Err(IiError::DownloadFailed(format!(
                 "HTTP {} from headers",
                 response.status()
             )));
         }
-        
+
         // Check Content-Disposition header for filename with version
         if let Some(content_disposition) = response.headers().get("content-disposition") {
             let content_disposition = content_disposition.to_str().map_err(|e| {
                 IiError::DownloadFailed(format!("Invalid content-disposition header: {}", e))
             })?;
-            
+
             // Extract filename from Content-Disposition header
             if let Some(filename) = extract_filename_from_content_disposition(content_disposition) {
                 // Try to extract semantic version from filename (e.g., package-1.2.3.tar.gz)
                 if let Some(version) = extract_version_from_url(&filename) {
                     return Ok(version);
                 }
-                
+
                 // Fallback: Extract build number from filename (e.g., code-stable-x64-1707999370.tar.gz)
                 if let Some(build_number) = extract_build_number_from_filename(&filename) {
                     return Ok(build_number);
                 }
             }
         }
-        
+
         Err(IiError::VersionCheckFailed(
             "No version found in Content-Disposition header".to_string(),
         ))
     }
 }
 
+fn package_matches_repo_name(package: &str, repo_name: &str) -> bool {
+    let normalize = |value: &str| -> String {
+        value
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .flat_map(|c| c.to_lowercase())
+            .collect::<String>()
+    };
+
+    normalize(package) == normalize(repo_name)
+}
+
 /// Synchronous wrapper for TarballHandler::find_package
-pub fn tarball_find_package_sync(repo: &RepoConfig, package: &str) -> Result<Option<PackageInfo>> {
+pub fn tarball_find_package_sync(
+    repo: &RepoConfig,
+    repo_name: &str,
+    package: &str,
+) -> Result<Option<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let handler = TarballHandler;
-            handler.find_package(repo, package).await
+            handler.find_package(repo, repo_name, package).await
         })
 }
 
 /// Synchronous wrapper for TarballHandler::list_packages
-pub fn tarball_list_packages_sync(repo: &RepoConfig) -> Result<Vec<PackageInfo>> {
+pub fn tarball_list_packages_sync(repo: &RepoConfig, repo_name: &str) -> Result<Vec<PackageInfo>> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let handler = TarballHandler;
-            handler.list_packages(repo).await
+            handler.list_packages(repo, repo_name).await
         })
 }
 
@@ -577,7 +625,9 @@ pub fn tarball_list_packages_sync(repo: &RepoConfig) -> Result<Vec<PackageInfo>>
 pub fn tarball_check_latest_version_sync(repo: &RepoConfig) -> Result<String> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
         .block_on(async {
             let handler = TarballHandler;
             handler.check_latest_version(repo).await
@@ -588,7 +638,7 @@ pub fn tarball_check_latest_version_sync(repo: &RepoConfig) -> Result<String> {
 fn extract_package_name(url: &str) -> String {
     // Simple extraction from URL path
     url.split('/')
-        .last()
+        .next_back()
         .unwrap_or(url)
         .split('-')
         .next()
@@ -615,12 +665,12 @@ fn extract_filename_from_content_disposition(content_disposition: &str) -> Optio
     // - attachment; filename="file.tar.gz"
     // - attachment; filename=file.tar.gz
     // - inline; filename="file.tar.gz"
-    
+
     let parts: Vec<&str> = content_disposition.split(';').collect();
     for part in parts {
         let part = part.trim();
-        if part.starts_with("filename=") {
-            let filename = part[9..].trim();
+        if let Some(filename) = part.strip_prefix("filename=") {
+            let filename = filename.trim();
             // Remove quotes if present
             let filename = filename.trim_matches('"');
             return Some(filename.to_string());

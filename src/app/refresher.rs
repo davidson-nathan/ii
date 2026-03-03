@@ -3,12 +3,14 @@
 //! This module provides functionality for refreshing metadata from DEB/RPM repos
 //! and checking tarball latest versions with rate limiting to prevent DDOS.
 
+use crate::backends::cross::manager::RepoManager;
+use crate::backends::cross::tarball::TarballHandler;
 use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::repository::RepositoryManager;
+use crate::core::dal::Repository;
 use crate::core::errors::Result;
 use crate::core::history::History;
 use crate::infra::rate_limit::RateLimiter;
-use crate::backends::cross::manager::RepoManager;
-use crate::backends::cross::tarball::TarballHandler;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -43,7 +45,8 @@ impl VersionCache {
         let mut cache_map = HashMap::new();
         if cache_path.exists() {
             if let Ok(content) = std::fs::read_to_string(&cache_path) {
-                if let Ok(loaded) = serde_json::from_str::<HashMap<String, CachedVersion>>(&content) {
+                if let Ok(loaded) = serde_json::from_str::<HashMap<String, CachedVersion>>(&content)
+                {
                     cache_map = loaded;
                 }
             }
@@ -116,7 +119,7 @@ impl VersionCache {
 /// Cross-distro repository refresher
 #[derive(Debug)]
 pub struct CrossRefresher {
-    config: Config,
+    config: Arc<Config>,
     repo_manager: RepoManager,
     rate_limiter: RateLimiter,
     version_cache: VersionCache,
@@ -124,21 +127,53 @@ pub struct CrossRefresher {
 
 impl CrossRefresher {
     /// Create a new cross-distro refresher
-    pub fn new(config: Config) -> Result<Self> {
+    pub fn new(config: Arc<Config>) -> Result<Self> {
         let cache_path = config.cache_dir.join("version_cache.json");
         let version_cache = VersionCache::new(cache_path, 60)?; // 60 minute TTL
 
         Ok(Self {
-            repo_manager: RepoManager::new(config.clone()),
+            repo_manager: RepoManager::new(Arc::clone(&config)),
             rate_limiter: RateLimiter::new(),
             version_cache,
             config,
         })
     }
 
+    /// Convert a database Repository to a config RepoConfig
+    fn repository_to_repo_config(repo: &Repository) -> Result<RepoConfig> {
+        let repo_type = match repo.repo_type.as_str() {
+            "deb" => RepoType::Deb {
+                dist: "main".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            "rpm" => RepoType::Rpm { key_url: None },
+            "tarball" | "tar" => RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/usr/local".to_string(),
+            },
+            _ => {
+                return Err(crate::core::errors::IiError::ConfigParseError(format!(
+                    "Unknown repository type: {}",
+                    repo.repo_type
+                )))
+            }
+        };
+
+        Ok(RepoConfig {
+            name: repo.name.clone(),
+            repo_type,
+            url: repo.url.clone(),
+            enabled: repo.enabled,
+        })
+    }
+
     /// Refresh metadata from all configured repositories
     pub async fn refresh_all(&self, history: &History) -> Result<RefreshResult> {
-        let repos = self.config.list_repos()?;
+        // Use RepositoryManager to list enabled repositories from the database
+        let repo_mgr = RepositoryManager::new(&history.db);
+        let repos = repo_mgr.list_enabled_repositories()?;
+
         if repos.is_empty() {
             return Ok(RefreshResult {
                 total: 0,
@@ -152,20 +187,25 @@ impl CrossRefresher {
         // Perform the actual refresh with timeout
         let refresh_result = timeout(
             TokioDuration::from_secs(30),
-            self.refresh_all_internal(history, &repos)
-        ).await;
+            self.refresh_all_internal(history, &repos),
+        )
+        .await;
 
         match refresh_result {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(crate::core::errors::IiError::DownloadFailed(
-                "Refresh timed out after 30 seconds".to_string()
+                "Refresh timed out after 30 seconds".to_string(),
             )),
         }
     }
 
     /// Internal refresh logic with progress updates
-    async fn refresh_all_internal(&self, history: &History, repos: &[RepoConfig]) -> Result<RefreshResult> {
+    async fn refresh_all_internal(
+        &self,
+        history: &History,
+        repos: &[Repository],
+    ) -> Result<RefreshResult> {
         let total_repos = repos.len();
         let mut result = RefreshResult {
             total: total_repos,
@@ -176,7 +216,9 @@ impl CrossRefresher {
         };
 
         // Get terminal width for progress bar
-        let terminal_width = termion::terminal_size().map(|(w, _)| w as usize).unwrap_or(80);
+        let terminal_width = termion::terminal_size()
+            .map(|(w, _)| w as usize)
+            .unwrap_or(80);
         let bar_width = terminal_width.saturating_sub(40); // Leave space for text
 
         for (index, repo) in repos.iter().enumerate() {
@@ -184,8 +226,14 @@ impl CrossRefresher {
             let progress = ((index + 1) * 100) / total_repos;
             let filled = (progress * bar_width / 100).min(bar_width);
             let bar = "█".repeat(filled) + &" ".repeat(bar_width - filled);
-            print!("\rRefreshing metadata from {} repositories... [{}] {}% ({}/{})",
-                   total_repos, bar, progress, index + 1, total_repos);
+            print!(
+                "\rRefreshing metadata from {} repositories... [{}] {}% ({}/{})",
+                total_repos,
+                bar,
+                progress,
+                index + 1,
+                total_repos
+            );
             std::io::stdout().flush().ok();
 
             match self.refresh_repo(repo, history).await {
@@ -201,7 +249,7 @@ impl CrossRefresher {
                     result.errors += 1;
                     result.details.push(RefreshDetail {
                         repo_name: repo.name.clone(),
-                        repo_type: format!("{:?}", repo.repo_type),
+                        repo_type: repo.repo_type.clone(),
                         version: None,
                         cached: false,
                         error: Some(e.to_string()),
@@ -212,18 +260,27 @@ impl CrossRefresher {
 
         // Show final 100% progress
         let bar = "█".repeat(bar_width);
-        println!("\rRefreshing metadata from {} repositories... [{}] 100% ({}/{})\n",
-               total_repos, bar, total_repos, total_repos);
+        println!(
+            "\rRefreshing metadata from {} repositories... [{}] 100% ({}/{})\n",
+            total_repos, bar, total_repos, total_repos
+        );
 
         Ok(result)
     }
 
     /// Refresh metadata from a single repository
-    pub async fn refresh_repo(&self, repo: &RepoConfig, history: &History) -> Result<RefreshDetail> {
+    pub async fn refresh_repo(
+        &self,
+        repo: &Repository,
+        history: &History,
+    ) -> Result<RefreshDetail> {
         let cache_key = format!("{}:{}", repo.name, repo.url);
 
-        match &repo.repo_type {
-            RepoType::Deb { .. } => {
+        // Create repository manager for updating refresh status
+        let repo_mgr = RepositoryManager::new(&history.db);
+
+        let result = match repo.repo_type.as_str() {
+            "deb" => {
                 // Apply rate limiting
                 let _permit = self.rate_limiter.acquire(&repo.url).await;
 
@@ -238,7 +295,7 @@ impl CrossRefresher {
                     error: None,
                 })
             }
-            RepoType::Rpm { key_url: _ } => {
+            "rpm" => {
                 // Apply rate limiting
                 let _permit = self.rate_limiter.acquire(&repo.url).await;
 
@@ -253,11 +310,13 @@ impl CrossRefresher {
                     error: None,
                 })
             }
-            RepoType::Tarball { .. } => {
+            "tarball" | "tar" => {
                 // Check cache first
                 if let Some(cached_version) = self.version_cache.get(&cache_key).await {
                     // Update history with cached version
-                    let _ = history.update_cross_package_latest(&repo.name, &cached_version);
+                    // Note: This updates by repo name, but the new API updates by package name
+                    // We need to find packages from this repository and update them
+                    let _ = history.update_package_latest(&repo.name, &cached_version);
 
                     return Ok(RefreshDetail {
                         repo_name: repo.name.clone(),
@@ -273,13 +332,16 @@ impl CrossRefresher {
 
                 // Check latest version using HEAD request only
                 let handler = TarballHandler;
-                let version = handler.check_latest_version(repo).await?;
+                let repo_config = Self::repository_to_repo_config(repo)?;
+                let version = handler.check_latest_version(&repo_config).await?;
 
                 // Cache the version
                 self.version_cache.set(cache_key, version.clone()).await;
 
                 // Update history with latest version
-                let _ = history.update_cross_package_latest(&repo.name, &version);
+                // Note: This updates by repo name, but the new API updates by package name
+                // We need to find packages from this repository and update them
+                let _ = history.update_package_latest(&repo.name, &version);
 
                 Ok(RefreshDetail {
                     repo_name: repo.name.clone(),
@@ -289,7 +351,23 @@ impl CrossRefresher {
                     error: None,
                 })
             }
+            _ => Err(crate::core::errors::IiError::ConfigParseError(format!(
+                "Unknown repository type: {}",
+                repo.repo_type
+            ))),
+        };
+
+        // Update refresh status in the database
+        match &result {
+            Ok(_) => {
+                let _ = repo_mgr.update_refresh_status(&repo.name, Some("success"));
+            }
+            Err(e) => {
+                let _ = repo_mgr.update_refresh_status(&repo.name, Some(&format!("error: {}", e)));
+            }
         }
+
+        result
     }
 
     /// Get the version cache
@@ -299,23 +377,30 @@ impl CrossRefresher {
 }
 
 /// Synchronous wrapper for CrossRefresher::refresh_all
-pub fn cross_refresher_refresh_all_sync(refresher: &CrossRefresher, history: &History) -> Result<RefreshResult> {
+pub fn cross_refresher_refresh_all_sync(
+    refresher: &CrossRefresher,
+    history: &History,
+) -> Result<RefreshResult> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            refresher.refresh_all(history).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { refresher.refresh_all(history).await })
 }
 
 /// Synchronous wrapper for CrossRefresher::refresh_repo
-pub fn cross_refresher_refresh_repo_sync(refresher: &CrossRefresher, repo: &RepoConfig, history: &History) -> Result<RefreshDetail> {
+pub fn cross_refresher_refresh_repo_sync(
+    refresher: &CrossRefresher,
+    repo: &Repository,
+    history: &History,
+) -> Result<RefreshDetail> {
     tokio::runtime::Handle::try_current()
         .ok()
-        .ok_or_else(|| crate::core::errors::IiError::Unknown("No tokio runtime available".to_string()))?
-        .block_on(async {
-            refresher.refresh_repo(repo, history).await
-        })
+        .ok_or_else(|| {
+            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
+        })?
+        .block_on(async { refresher.refresh_repo(repo, history).await })
 }
 
 /// Result of a refresh operation

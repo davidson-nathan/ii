@@ -57,7 +57,7 @@ impl InstallContext {
                         "Native packages require system-wide installation".to_string(),
                     ));
                 }
-                
+
                 // Strict check: Must be root
                 if !has_sudo {
                     return Err(IiError::PrivilegeError(
@@ -83,7 +83,8 @@ impl InstallContext {
                 // Security Check: System mode requires Root
                 if mode == InstallMode::System && !has_sudo {
                     return Err(IiError::PrivilegeError(
-                        "System-wide installation requires root privileges. Please run as root.".to_string(),
+                        "System-wide installation requires root privileges. Please run as root."
+                            .to_string(),
                     ));
                 }
 
@@ -93,12 +94,10 @@ impl InstallContext {
                     } else {
                         "/opt/appimages".to_string()
                     }
+                } else if matches!(package_type, PackageType::Flatpak) {
+                    "~/.local/share/flatpak".to_string()
                 } else {
-                    if matches!(package_type, PackageType::Flatpak) {
-                        "~/.local/share/flatpak".to_string()
-                    } else {
-                        "~/.local/applications".to_string()
-                    }
+                    "~/.local/applications".to_string()
                 };
 
                 Ok(Self {
@@ -125,7 +124,7 @@ impl InstallContext {
                     })
                 } else if cli_system {
                     if !has_sudo {
-                         return Err(IiError::PrivilegeError(
+                        return Err(IiError::PrivilegeError(
                             "System-wide installation requires root privileges.".to_string(),
                         ));
                     }
@@ -135,20 +134,20 @@ impl InstallContext {
                         has_sudo,
                         install_path: "/usr/bin".to_string(),
                     })
-                } else if has_sudo {
-                    Ok(Self {
-                        mode: InstallMode::System,
-                        package_type: package_type.clone(),
-                        has_sudo,
-                        install_path: "/usr/bin".to_string(),
-                    })
                 } else {
-                    // Default to User mode if not root
-                   Ok(Self {
-                        mode: InstallMode::User,
+                    Ok(Self {
+                        mode: if has_sudo {
+                            InstallMode::System
+                        } else {
+                            InstallMode::User
+                        },
                         package_type: package_type.clone(),
                         has_sudo,
-                        install_path: "~/.local".to_string(),
+                        install_path: if has_sudo {
+                            "/usr/bin".to_string()
+                        } else {
+                            "~/.local".to_string()
+                        },
                     })
                 }
             }
@@ -157,27 +156,25 @@ impl InstallContext {
                 // If user flag -> User
                 // If system flag -> System
                 // Else -> Detect based on current privileges (has_sudo)
-                
+
                 let mode = if cli_user {
                     InstallMode::User
-                } else if cli_system {
-                    InstallMode::System
-                } else if has_sudo {
+                } else if cli_system || has_sudo {
                     InstallMode::System
                 } else {
                     InstallMode::User
                 };
 
                 let install_path = if mode == InstallMode::System {
-                    "/usr/local/bin".to_string() 
+                    "/usr/local/bin".to_string()
                 } else {
                     "~/.local/bin".to_string()
                 };
 
                 // Security Check: Don't allow System mode without sudo (unless we are root)
                 if mode == InstallMode::System && !has_sudo {
-                     return Err(IiError::PrivilegeError(
-                        "System-wide installation requires sudo.".to_string()
+                    return Err(IiError::PrivilegeError(
+                        "System-wide installation requires sudo.".to_string(),
                     ));
                 }
 
@@ -267,12 +264,12 @@ mod tests {
         // Now errors if not root
         let result = InstallContext::determine(&PackageType::Flatpak, false, true, false);
         assert!(result.is_err());
-         match result.unwrap_err() {
+        match result.unwrap_err() {
             IiError::PrivilegeError(_) => {}
             _ => panic!("Expected PrivilegeError error"),
         }
     }
-    
+
     #[test]
     fn test_flatpak_with_system_flag_and_sudo() {
         // Succeeds if root
@@ -293,10 +290,10 @@ mod tests {
 
     #[test]
     fn test_appimage_with_system_flag() {
-         // Now errors if not root
+        // Now errors if not root
         let result = InstallContext::determine(&PackageType::AppImage, false, true, false);
         assert!(result.is_err());
-         match result.unwrap_err() {
+        match result.unwrap_err() {
             IiError::PrivilegeError(_) => {}
             _ => panic!("Expected PrivilegeError error"),
         }
@@ -330,7 +327,7 @@ mod tests {
     #[test]
     fn test_tarball_with_system_flag_fail_no_sudo() {
         // Should catch the warning or error if system flag is used without sudo capabilities,
-        // although determining context might SUCCEED if we assume user can escalate later, 
+        // although determining context might SUCCEED if we assume user can escalate later,
         // BUT our new logic blocks System mode if !has_sudo.
         let result = InstallContext::determine(&PackageType::Tarball, false, true, false);
         assert!(result.is_err());
@@ -373,8 +370,7 @@ mod tests {
     #[test]
     fn test_cross_distro_system_without_sudo() {
         // This should ERROR because we explicitly asked for --system without root
-        let result =
-            InstallContext::determine(&PackageType::CrossDistro, false, true, false);
+        let result = InstallContext::determine(&PackageType::CrossDistro, false, true, false);
         assert!(result.is_err());
         match result.unwrap_err() {
             IiError::PrivilegeError(_) => {}
