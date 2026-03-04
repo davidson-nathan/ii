@@ -1,5 +1,21 @@
 //! Native Package Manager Output Capture
 //!
+//! **DISABLED BY DEFAULT** - This module is not compiled unless the
+//! `output-capture` feature is explicitly enabled.
+//!
+//! This code is kept for reference and testing. The primary approach
+//! for native package manager integration is Phase 2B (Native Library Bindings).
+//!
+//! ## Enabling
+//!
+//! To enable for testing:
+//! ```bash
+//! cargo build --features output-capture
+//! cargo test --features output-capture
+//! ```
+//!
+//! ## Overview
+//!
 //! This module captures and parses output from native package managers
 //! (apt, dnf, pacman, zypper) and converts it to ii's unified format.
 
