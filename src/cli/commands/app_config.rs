@@ -1,7 +1,7 @@
 //! App configuration management command handler
 
-use crate::cli::AppConfigAction;
 use crate::cli::output::Output;
+use crate::cli::AppConfigAction;
 use crate::config::Config;
 use crate::core::errors::Result;
 use crate::core::models::app_config::{AppConfig, AppConfigManager, HookConfig, HookType};

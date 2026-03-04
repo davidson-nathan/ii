@@ -71,6 +71,11 @@ Only use `make install` or `make uninstall` when the user explicitly asks.
 - Use `crate::core::errors::{IiError, Result}`.
 - Return specific domain errors instead of generic failures when possible.
 
+### Code Quality
+
+- **FORBIDDEN**: Using `#[allow(dead_code)]` - All code must be used or removed.
+- **FORBIDDEN**: Using `.clone()` without explicit necessity - Prefer references, borrowing, or restructuring code to avoid unnecessary clones.
+
 ### Data access
 
 - Route DB changes through DAL types such as `RepositoryManager`.

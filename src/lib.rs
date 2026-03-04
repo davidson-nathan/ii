@@ -30,11 +30,11 @@ pub mod infra;
 pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
 
 // Re-export output API
-pub use crate::cli::output::{Output, OutputStyle, Verbosity};
 pub use crate::cli::output::{
-    blank, debug, error, header, info, key_value, list_item, print, printn, separator,
-    success, verbose, warning,
+    blank, debug, error, header, info, key_value, list_item, print, printn, separator, success,
+    verbose, warning,
 };
+pub use crate::cli::output::{Output, OutputStyle, Verbosity};
 
 // Re-export core types
 pub use crate::app::refresher::{CrossRefresher, RefreshDetail, RefreshResult, VersionCache};

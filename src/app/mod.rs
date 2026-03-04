@@ -14,6 +14,7 @@ use crate::core::repository_service::RepositoryService;
 use crate::core::schema::SchemaManager;
 
 pub mod cross_install;
+pub mod output;
 pub mod refresher;
 pub mod resolver;
 pub mod updater;
