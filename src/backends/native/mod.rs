@@ -1,9 +1,16 @@
 use std::io;
 
 pub mod detect;
+
+/// Output capture module - DISABLED by default
+/// Use Phase 2B native library bindings instead
+#[cfg(feature = "output-capture")]
 pub mod output_capture;
 
+#[cfg(feature = "output-capture")]
 use crate::app::output::{format_parsed_output, OutputFormatter};
+
+#[cfg(feature = "output-capture")]
 use crate::backends::native::output_capture::{get_parser, PackageOperation};
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
@@ -500,6 +507,8 @@ impl PackageManagerExecutor {
     }
 
     /// Install packages and return parsed output
+    /// Only available when `output-capture` feature is enabled
+    #[cfg(feature = "output-capture")]
     pub async fn install_with_output(&self, packages: &[String]) -> Result<String> {
         // Validate all package names before execution
         for pkg in packages {
