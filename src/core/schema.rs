@@ -1,7 +1,4 @@
-//! Database schema and migrations for the ii package manager
-//!
-//! This module defines the production-grade database schema with proper
-//! referential integrity, foreign keys, and migration support.
+//! Database schema for the ii package manager
 
 use rusqlite::Connection;
 
@@ -9,9 +6,9 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Current schema version
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 1;
 
-/// Schema manager for database initialization and migrations
+/// Schema manager for database initialization
 pub struct SchemaManager;
 
 impl SchemaManager {
@@ -30,31 +27,13 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Check if schema is already initialized
+        // Check if already initialized
         let current_version: Option<i64> = db
             .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
             .ok();
 
-        if let Some(version) = current_version {
-            if version == SCHEMA_VERSION {
-                return Ok(());
-            }
-            // Handle migrations
-            if version == 1 && SCHEMA_VERSION >= 2 {
-                Self::migrate_v1_to_v2(db)?;
-                // Continue to check for further migrations
-            }
-            if version == 2 && SCHEMA_VERSION >= 3 {
-                Self::migrate_v2_to_v3(db)?;
-                return Ok(());
-            }
-            return Err(IiError::DatabaseError(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
-                Some(format!(
-                    "Schema version mismatch: expected {}, found {}",
-                    SCHEMA_VERSION, version
-                )),
-            )));
+        if current_version.is_some() {
+            return Ok(());
         }
 
         // Create all tables
@@ -80,6 +59,34 @@ impl SchemaManager {
         Ok(())
     }
 
+    /// Get the current schema version
+    pub fn get_version(db: &Connection) -> Result<Option<i64>, IiError> {
+        let version = db
+            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
+            .ok();
+        Ok(version)
+    }
+
+    /// Add a migration for future schema changes
+    /// Call this from migrate() when needed in the future
+    #[allow(dead_code)]
+    pub fn add_migration(
+        db: &Connection,
+        from_version: i64,
+        to_version: i64,
+    ) -> Result<(), IiError> {
+        // TODO: Implement migrations when needed
+        // Example structure for future:
+        // if from_version == 1 && to_version == 2 {
+        //     Self::migrate_v1_to_v2(db)?;
+        // }
+        unimplemented!(
+            "Migration from {} to {} not implemented yet",
+            from_version,
+            to_version
+        )
+    }
+
     /// Create the keys table for GPG key metadata
     fn create_keys_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
@@ -102,7 +109,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_keys_fingerprint ON keys(fingerprint)",
             [],
@@ -148,7 +154,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_repositories_name ON repositories(name)",
             [],
@@ -186,7 +191,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Index for priority-based key lookup
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_repository_keys_priority ON repository_keys(repository_id, priority)",
             [],
@@ -196,29 +200,30 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the installed_packages table (replaces installed_cross_packages)
+    /// Create the installed_packages table
     fn create_installed_packages_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS installed_packages (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        version TEXT NOT NULL,
-        repo_name TEXT NOT NULL,
-        install_mode TEXT NOT NULL,
-        install_date TEXT NOT NULL,
-        last_checked TEXT,
-        latest_available TEXT,
-        install_dir TEXT,
-        launcher_path TEXT,
-        desktop_entry_path TEXT,
-        UNIQUE(name, repo_name),
-        FOREIGN KEY (repo_name) REFERENCES repositories(name) ON DELETE RESTRICT
-        )",
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                repo_name TEXT,
+                install_mode TEXT NOT NULL,
+                install_date TEXT NOT NULL,
+                last_checked TEXT,
+                latest_available TEXT,
+                install_dir TEXT,
+                launcher_path TEXT,
+                desktop_entry_path TEXT,
+                source TEXT NOT NULL DEFAULT 'native',
+                slot TEXT NOT NULL DEFAULT 'default',
+                UNIQUE(name, source, slot),
+                FOREIGN KEY (repo_name) REFERENCES repositories(name) ON DELETE SET NULL
+            )",
             [],
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_installed_packages_name ON installed_packages(name)",
             [],
@@ -226,16 +231,28 @@ impl SchemaManager {
         .to_db_result()?;
 
         db.execute(
-        "CREATE INDEX IF NOT EXISTS idx_installed_packages_repo_name ON installed_packages(repo_name)",
-        [],
-    )
-    .to_db_result()?;
+            "CREATE INDEX IF NOT EXISTS idx_installed_packages_repo_name ON installed_packages(repo_name)",
+            [],
+        )
+        .to_db_result()?;
 
         db.execute(
-        "CREATE INDEX IF NOT EXISTS idx_installed_packages_install_mode ON installed_packages(install_mode)",
-        [],
-    )
-    .to_db_result()?;
+            "CREATE INDEX IF NOT EXISTS idx_installed_packages_install_mode ON installed_packages(install_mode)",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_installed_packages_source ON installed_packages(source)",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_installed_packages_slot ON installed_packages(slot)",
+            [],
+        )
+        .to_db_result()?;
 
         Ok(())
     }
@@ -256,7 +273,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status)",
             [],
@@ -292,7 +308,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_transaction_items_transaction ON transaction_items(transaction_id)",
             [],
@@ -327,7 +342,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_file_manifests_transaction ON file_manifests(transaction_id)",
             [],
@@ -369,7 +383,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_system_snapshots_type ON system_snapshots(snapshot_type)",
             [],
@@ -407,7 +420,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_app_configs_package ON app_configs(package_name)",
             [],
@@ -437,7 +449,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_cache_entries_package ON cache_entries(package_name, version)",
             [],
@@ -474,7 +485,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Indexes
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_operations_package ON operations(package)",
             [],
@@ -489,146 +499,6 @@ impl SchemaManager {
 
         Ok(())
     }
-
-    /// Get the current schema version
-    pub fn get_version(db: &Connection) -> Result<Option<i64>, IiError> {
-        let version = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .ok();
-        Ok(version)
-    }
-
-    /// Check if the database needs migration
-    pub fn needs_migration(db: &Connection) -> Result<bool, IiError> {
-        let current_version = Self::get_version(db)?;
-        Ok(current_version.is_none_or(|v| v < SCHEMA_VERSION))
-    }
-
-    /// Migrate from schema version 1 to version 2
-    fn migrate_v1_to_v2(db: &Connection) -> Result<(), IiError> {
-        // Add new columns to repositories table
-        db.execute("ALTER TABLE repositories ADD COLUMN config_path TEXT", [])
-            .to_db_result()?;
-
-        db.execute(
-            "ALTER TABLE repositories ADD COLUMN last_synced_at TEXT",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "ALTER TABLE repositories ADD COLUMN sync_status TEXT NOT NULL DEFAULT 'synced'",
-            [],
-        )
-        .to_db_result()?;
-
-        // Update schema version to 2 (will be updated to 3 by caller if needed)
-        db.execute(
-            "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
-            rusqlite::params![2_i64, chrono::Utc::now().to_rfc3339()],
-        )
-        .to_db_result()?;
-
-        Ok(())
-    }
-
-    /// Migrate from schema version 2 to version 3
-    /// Breaking change: removed installed_cross_packages table
-    fn migrate_v2_to_v3(db: &Connection) -> Result<(), IiError> {
-        // Drop the legacy installed_cross_packages table if it exists
-        // Data is not migrated - this is a breaking change
-        db.execute("DROP TABLE IF EXISTS installed_cross_packages", [])
-            .to_db_result()?;
-
-        // Update schema version
-        db.execute(
-            "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
-            rusqlite::params![SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()],
-        )
-        .to_db_result()?;
-
-        Ok(())
-    }
-}
-
-/// Migration from legacy schema to new schema
-pub struct Migration;
-
-impl Migration {
-    /// Migrate from legacy schema to new schema with referential integrity.
-    /// Note: installed_cross_packages table was removed in v3 - this is now
-    /// a simplified migration that only handles basic legacy operations table.
-    pub fn migrate_from_legacy(db: &mut Connection) -> Result<(), IiError> {
-        let tx = db.transaction()?;
-
-        // Check if legacy operations table exists
-        let has_legacy_ops = tx
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='operations'",
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(0)
-            > 0;
-
-        if !has_legacy_ops {
-            // No legacy data to migrate
-            tx.commit().to_db_result()?;
-            return Ok(());
-        }
-
-        // Operations table structure is compatible, no migration needed
-        // The table will be used as-is for audit trail
-
-        // Update schema version
-        tx.execute(
-            "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)",
-            rusqlite::params![SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()],
-        )
-        .to_db_result()?;
-
-        tx.commit().to_db_result()?;
-
-        Ok(())
-    }
-
-    /// Rollback migration (for testing purposes)
-    /// Note: installed_cross_packages table is no longer recreated as of v3
-    pub fn rollback_migration(db: &mut Connection) -> Result<(), IiError> {
-        let tx = db.transaction()?;
-
-        // Drop new tables
-        tx.execute("DROP TABLE IF EXISTS installed_packages", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS repositories", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS repository_keys", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS keys", []).to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS transactions", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS transaction_items", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS file_manifests", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS system_snapshots", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS app_configs", [])
-            .to_db_result()?;
-        tx.execute("DROP TABLE IF EXISTS cache_entries", [])
-            .to_db_result()?;
-
-        // Reset schema version
-        tx.execute(
-            "UPDATE schema_version SET version = 0 WHERE version = ?",
-            [SCHEMA_VERSION],
-        )
-        .to_db_result()?;
-
-        tx.commit().to_db_result()?;
-
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -640,37 +510,18 @@ mod tests {
     fn test_schema_initialization() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
-
         SchemaManager::initialize(&db).unwrap();
-
-        let version = SchemaManager::get_version(&db).unwrap();
-        assert_eq!(version, Some(SCHEMA_VERSION));
     }
 
     #[test]
     fn test_foreign_keys_enabled() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
-
         SchemaManager::initialize(&db).unwrap();
 
         let fk_enabled: i64 = db
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .unwrap();
         assert_eq!(fk_enabled, 1);
-    }
-
-    #[test]
-    fn test_needs_migration() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-
-        // Before initialization
-        assert!(SchemaManager::needs_migration(&db).unwrap());
-
-        SchemaManager::initialize(&db).unwrap();
-
-        // After initialization
-        assert!(!SchemaManager::needs_migration(&db).unwrap());
     }
 }

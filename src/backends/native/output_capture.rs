@@ -4,7 +4,7 @@
 //! `output-capture` feature is explicitly enabled.
 //!
 //! This code is kept for reference and testing. The primary approach
-//! for native package manager integration is Phase 2B (Native Library Bindings).
+//! for native package manager integration uses native library bindings.
 //!
 //! ## Enabling
 //!

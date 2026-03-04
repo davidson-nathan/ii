@@ -72,6 +72,13 @@ pub struct Cli {
     #[arg(long)]
     pub no_parallel: bool,
 
+    /// Install to a specific slot (for multiple versions)
+    ///
+    /// Use this flag to install a specific version of a package in a named slot.
+    /// Example: ii install firefox --slot nightly
+    #[arg(long, value_name = "SLOT")]
+    pub slot: Option<String>,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -83,10 +90,28 @@ pub enum Commands {
     Install { packages: Vec<String> },
 
     /// Remove one or more packages
-    Remove { packages: Vec<String> },
+    Remove { 
+        packages: Vec<String>,
+        
+        /// Remove all slots for the package(s)
+        #[arg(long)]
+        all_slots: bool,
+    },
 
     /// Purge one or more packages (remove including configuration files)
     Purge { packages: Vec<String> },
+
+    /// Run an installed package
+    /// 
+    /// Usage: ii run <package> or ii run <package>@<slot>
+    Run { 
+        /// Package name, optionally with slot (e.g., firefox@nightly)
+        package: String,
+        
+        /// Slot to run (alternative to @syntax)
+        #[arg(long)]
+        slot: Option<String>,
+    },
 
     /// Update all packages
     Update,
@@ -264,7 +289,15 @@ pub enum RepoAction {
 #[derive(Subcommand, Debug)]
 pub enum CrossAction {
     /// List all installed cross-distro packages and their update status
-    List,
+    List {
+        /// Show slots for packages
+        #[arg(long)]
+        slots: bool,
+        
+        /// Filter by package name
+        #[arg(long)]
+        package: Option<String>,
+    },
 
     /// Refresh metadata from all configured repositories (DEB/RPM metadata, tarball latest versions)
     Refresh,
