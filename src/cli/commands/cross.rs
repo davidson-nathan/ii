@@ -3,8 +3,8 @@
 use crate::app::refresher::CrossRefresher;
 use crate::app::updater::CrossUpdater;
 use crate::app::AppState;
-use crate::cli::CrossAction;
 use crate::cli::output::Output;
+use crate::cli::CrossAction;
 use crate::core::errors::Result;
 use crate::core::history::History;
 
@@ -121,7 +121,10 @@ pub async fn cmd_cross_refresh(app_state: &AppState, history: &History) -> Resul
         return Ok(());
     }
 
-    out.print(format!("Refreshing metadata from {} repositories...", repos.len()));
+    out.print(format!(
+        "Refreshing metadata from {} repositories...",
+        repos.len()
+    ));
 
     let config_arc = std::sync::Arc::new(config.clone());
     let refresher = CrossRefresher::new(std::sync::Arc::clone(&config_arc))?;
@@ -193,7 +196,10 @@ pub async fn cmd_cross_update_single(
                 "Package '{}' is not installed as a cross-distro package.",
                 pkg_name
             ));
-            out.print(format!("Use 'ii install {}' to install it first.", pkg_name));
+            out.print(format!(
+                "Use 'ii install {}' to install it first.",
+                pkg_name
+            ));
             return Ok(());
         }
     };

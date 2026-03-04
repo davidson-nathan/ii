@@ -5,8 +5,8 @@ use crate::backends::cross::{
     extract_repo_info_from_url_sync, has_deb_signature, has_repomd_signature, try_find_deb_key,
     try_find_rpm_key,
 };
-use crate::cli::{RepoAction, RepoTypeArg};
 use crate::cli::output::Output;
+use crate::cli::{RepoAction, RepoTypeArg};
 use crate::config::{RepoConfig, RepoType};
 use crate::core::dal::sync::{ConfigSync, DriftReport, SyncReport};
 use crate::core::errors::{IiError, Result};
@@ -18,7 +18,7 @@ use std::io::{self, Write};
 pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -> Result<()> {
     let config = &app_state.config;
     let out = Output::new();
-    
+
     match action {
         RepoAction::Add {
             repo_type,
@@ -178,7 +178,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if no_key {
                         out.warning("Adding repository without GPG key verification!");
                         out.warning("   This is a SECURITY RISK - packages from this repository will not be verified.");
-                        out.warning("   Only use this for trusted repositories or testing purposes.");
+                        out.warning(
+                            "   Only use this for trusted repositories or testing purposes.",
+                        );
                     }
 
                     // Download GPG key if key_url is provided (manual or auto-detected)
@@ -254,7 +256,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if no_key {
                         out.warning("Adding repository without GPG key verification!");
                         out.warning("   This is a SECURITY RISK - packages from this repository will not be verified.");
-                        out.warning("   Only use this for trusted repositories or testing purposes.");
+                        out.warning(
+                            "   Only use this for trusted repositories or testing purposes.",
+                        );
                     }
 
                     // Download GPG key if key_url is provided (manual or auto-detected)
@@ -349,7 +353,7 @@ async fn cmd_repo_status(app_state: &AppState) -> Result<()> {
 /// Print a sync report to the console
 fn print_sync_report(report: &SyncReport) {
     let out = Output::new();
-    
+
     if report.is_empty() {
         out.print("No changes needed. Repositories are in sync.");
         return;
@@ -395,7 +399,7 @@ fn print_sync_report(report: &SyncReport) {
 /// Print a drift report to the console
 fn print_drift_report(report: &DriftReport) {
     let out = Output::new();
-    
+
     if !report.has_drift() {
         out.print("No drift detected. Config and database are in sync.");
         return;
@@ -415,7 +419,10 @@ fn print_drift_report(report: &DriftReport) {
         out.print("");
         out.subheader("Repositories in database but not in config:");
         for name in &report.db_only {
-            out.print(format!("  - {} (will be removed/marked orphaned on sync)", name));
+            out.print(format!(
+                "  - {} (will be removed/marked orphaned on sync)",
+                name
+            ));
         }
     }
 

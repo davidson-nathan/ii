@@ -1,6 +1,10 @@
 use std::io;
 
 pub mod detect;
+pub mod output_capture;
+
+use crate::app::output::{format_parsed_output, OutputFormatter};
+use crate::backends::native::output_capture::{get_parser, PackageOperation};
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
@@ -148,7 +152,11 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            tracing::info!("[DRY RUN] Would install tarball '{}' to '{}'", package, expanded_path);
+            tracing::info!(
+                "[DRY RUN] Would install tarball '{}' to '{}'",
+                package,
+                expanded_path
+            );
             return Ok(());
         }
 
@@ -478,7 +486,7 @@ impl PackageManagerExecutor {
         animator.show_silent(&mut stdout, message, duration);
     }
 
-    /// Install packages
+    /// Install packages with output capture
     pub async fn install(&self, packages: &[String]) -> Result<()> {
         // Validate all package names before execution
         for pkg in packages {
@@ -489,6 +497,84 @@ impl PackageManagerExecutor {
         let args = self.pm.install_command(&args);
         self.show_loading(&format!("Installing {} package(s)...", packages.len()), 2);
         self.execute_command(&args).await
+    }
+
+    /// Install packages and return parsed output
+    pub async fn install_with_output(&self, packages: &[String]) -> Result<String> {
+        // Validate all package names before execution
+        for pkg in packages {
+            validate_package_name(pkg)?;
+        }
+
+        let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+        let args = self.pm.install_command(&args);
+
+        if self.dry_run {
+            tracing::info!("[DRY RUN] Would install packages: {}", packages.join(", "));
+            return Ok("[DRY RUN]".to_string());
+        }
+
+        // Execute and capture output
+        let args_str: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let output = self.execute_command_capture(&args_str).await?;
+
+        // Parse and format output
+        let parser = get_parser(&self.pm);
+        let parsed = parser.parse_install(&output);
+        let formatter = OutputFormatter::new();
+        Ok(formatter.format_transaction(&parsed))
+    }
+
+    /// Execute command and capture output
+    async fn execute_command_capture(&self, cmd_args: &[&str]) -> Result<String> {
+        if cmd_args.is_empty() {
+            return Err(IiError::CommandFailed("No command specified".to_string()));
+        }
+
+        // Check against allowed_commands list if configured
+        if let Some(ref allowed) = self.allowed_commands {
+            if !allowed.is_empty() {
+                let cmd_name = cmd_args[0];
+                if !allowed.contains(&cmd_name.to_string()) {
+                    return Err(IiError::CommandNotAllowed(cmd_name.to_string()));
+                }
+            }
+        }
+
+        // Validate command binary
+        const VALID_PACKAGE_MANAGERS: &[&str] = &[
+            "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo",
+        ];
+
+        for (i, arg) in cmd_args.iter().enumerate() {
+            if i == 0 {
+                if !VALID_PACKAGE_MANAGERS.contains(arg) {
+                    return Err(IiError::CommandFailed(format!(
+                        "Invalid command binary: '{}'. Only package manager commands are allowed.",
+                        arg
+                    )));
+                }
+                continue;
+            }
+            Self::validate_package_arg(arg)?;
+        }
+
+        if self.sudo {
+            if !self.command_exists("sudo").await {
+                return Err(IiError::SudoExecutionFailed(
+                    "sudo command not found".to_string(),
+                ));
+            }
+
+            let mut sudo_args = vec!["sudo"];
+            sudo_args.extend(cmd_args);
+
+            self.executor.execute_capture("sudo", &sudo_args[1..]).await
+        } else {
+            self.executor
+                .execute_capture(cmd_args[0], &cmd_args[1..])
+                .await
+        }
     }
 
     /// Remove packages
@@ -640,7 +726,11 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            tracing::info!("[DRY RUN] Would install AppImage '{}' to '{}'", package, expanded_path);
+            tracing::info!(
+                "[DRY RUN] Would install AppImage '{}' to '{}'",
+                package,
+                expanded_path
+            );
             return Ok(());
         }
 
@@ -670,7 +760,11 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            tracing::info!("[DRY RUN] Would install cross-distro package '{}' to '{}'", package, expanded_path);
+            tracing::info!(
+                "[DRY RUN] Would install cross-distro package '{}' to '{}'",
+                package,
+                expanded_path
+            );
             return Ok(());
         }
 
