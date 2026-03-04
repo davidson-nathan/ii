@@ -46,6 +46,15 @@ pub enum IiError {
     #[error("Package {0} is not installed")]
     PackageNotInstalled(String),
 
+    #[error("Package {0} is already installed")]
+    PackageAlreadyInstalled(String),
+
+    #[error("Validation error: {0}")]
+    ValidationError(String),
+
+    #[error("Invalid operation: {0}")]
+    InvalidOperation(String),
+
     #[error("Invalid package name: {0}")]
     InvalidPackageName(String),
 
