@@ -2,7 +2,7 @@ use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh,
-    cmd_remove, cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
+    cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
 use ii::cli::output::{self, Output, Verbosity};
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
@@ -229,10 +229,17 @@ fn main() -> Result<()> {
                 pm,
                 cli.user,
                 cli.system,
+                cli.slot.clone(),
             ))?;
         }
-        Commands::Remove { packages } => {
-            rt.block_on(cmd_remove(config, &mut history, packages))?;
+        Commands::Remove {
+            packages,
+            all_slots,
+        } => {
+            rt.block_on(cmd_remove(config, &mut history, packages, all_slots))?;
+        }
+        Commands::Run { package, slot } => {
+            rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
         }
         Commands::Purge { packages } => {
             rt.block_on(cmd_purge(config, &history, packages))?;
@@ -258,6 +265,7 @@ fn main() -> Result<()> {
                 pm,
                 cli.user,
                 cli.system,
+                cli.slot.clone(),
             ))?;
         }
         Commands::History { limit } => {
