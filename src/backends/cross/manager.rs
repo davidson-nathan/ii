@@ -38,9 +38,7 @@ impl RepoManager {
         let db_conn = rusqlite::Connection::open(&config.db_path)
             .expect("Failed to open database connection");
         let repo_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
-        Self {
-            repo_service,
-        }
+        Self { repo_service }
     }
 
     /// Add a new repository
@@ -228,7 +226,8 @@ impl RepoManager {
             let pkg = &skipped[0];
             tracing::warn!(
                 "Warning: Skipped 1 suspicious package: {} ({})",
-                pkg.name, pkg.reason
+                pkg.name,
+                pkg.reason
             );
             if let Some(details) = &pkg.details {
                 tracing::warn!("  Details: {}", details);
