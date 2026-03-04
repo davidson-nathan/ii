@@ -93,7 +93,8 @@ pub async fn install_cross_packages(
                         )?;
                         tracing::info!(
                             "Successfully installed '{}' from repository '{}'.",
-                            final_info.name, repo.name
+                            final_info.name,
+                            repo.name
                         );
                         tracing::info!("Installed '{}'", final_info.name);
                     }

@@ -9,6 +9,12 @@
 
 use std::fmt;
 
+// Re-export render components
+pub use crate::cli::render::progress::{HybridProgress, PacmanProgress, ProgressConfig};
+pub use crate::cli::render::table::{Cell, CellColor, Column, Row, Table};
+pub use crate::cli::render::template::{DepInfo, Template, TemplateSection};
+pub use crate::cli::render::transaction::{PackageInfo, TransactionDisplay, UpgradeInfo};
+
 /// Verbosity levels for output control
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verbosity {
@@ -323,6 +329,125 @@ impl Output {
     /// Format a separator line with custom character
     pub fn separator_with(&self, char: char, len: usize) {
         println!("{}", char.to_string().repeat(len));
+    }
+
+    // ============================================================
+    // Pacman-Style Output Methods
+    // ============================================================
+
+    /// Print a section header with :: prefix (pacman-style)
+    pub fn section_header(&self, text: &str) {
+        if self.use_colors && self.style != OutputStyle::Plain {
+            println!("\x1b[1;36m::\x1b[0m {}", text);
+        } else {
+            println!(":: {}", text);
+        }
+    }
+
+    /// Print a transaction summary
+    pub fn transaction(&self, display: &TransactionDisplay) {
+        print!("{}", display.render());
+    }
+
+    /// Print a table
+    pub fn table(&self, table: &Table) {
+        print!("{}", table.render());
+    }
+
+    /// Print a template
+    pub fn template(&self, template: &Template) {
+        println!("{}", template.render());
+    }
+
+    /// Print package information
+    pub fn package_info(
+        &self,
+        name: &str,
+        version: &str,
+        description: Option<&str>,
+        repository: Option<&str>,
+        size: Option<&str>,
+    ) {
+        self.section_header(&format!("Package: {}", name));
+        println!("   Version: {}", version);
+        if let Some(repo) = repository {
+            println!("   Repository: {}", repo);
+        }
+        if let Some(desc) = description {
+            println!("   Description: {}", desc);
+        }
+        if let Some(s) = size {
+            println!("   Size: {}", s);
+        }
+    }
+
+    /// Print a progress bar line (pacman-style)
+    pub fn progress_line(
+        &self,
+        name: &str,
+        downloaded: u64,
+        total: u64,
+        speed: Option<&str>,
+        eta: Option<&str>,
+    ) {
+        let percent = if total > 0 {
+            ((downloaded as f64 / total as f64) * 100.0) as u8
+        } else {
+            0
+        };
+
+        // Fixed-width name column (25 chars)
+        let name_display = if name.len() > 25 { &name[..25] } else { name };
+
+        // Size
+        let size = format_size(downloaded);
+
+        // Progress bar (40 chars)
+        let bar_len = 40;
+        let filled = if total > 0 {
+            (bar_len as f64 * (percent as f64 / 100.0)) as usize
+        } else {
+            0
+        };
+        let empty = bar_len - filled;
+        let bar = format!("[{}{}]", "#".repeat(filled), "-".repeat(empty));
+
+        // Build the line
+        let mut line = format!("{:<25} {:>10}", name_display, size);
+
+        if let Some(s) = speed {
+            line.push_str(&format!(" {:>12}", s));
+        }
+
+        if let Some(e) = eta {
+            line.push_str(&format!(" {:>5}", e));
+        }
+
+        line.push_str(&format!(" {} {:>3}%", bar, percent));
+
+        // Apply color if enabled
+        if self.use_colors && self.style != OutputStyle::Plain {
+            println!("\x1b[36m{}\x1b[0m", line);
+        } else {
+            println!("{}", line);
+        }
+    }
+}
+
+/// Format bytes as human-readable size
+fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+
+    if bytes >= GB {
+        format!("{:.2} GiB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.1} MiB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.1} KiB", bytes as f64 / KB as f64)
+    } else {
+        format!("{} B", bytes)
     }
 }
 

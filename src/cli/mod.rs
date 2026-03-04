@@ -52,6 +52,26 @@ pub struct Cli {
     #[arg(long)]
     pub user: bool,
 
+    /// Auto-answer yes to all prompts
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+
+    /// Skip all prompts (for scripts)
+    #[arg(long)]
+    pub no_confirm: bool,
+
+    /// Override theme (default, dark, light, monochrome)
+    #[arg(long, value_name = "THEME")]
+    pub theme: Option<String>,
+
+    /// Max concurrent downloads (1-16, default: 4)
+    #[arg(long, value_name = "N", default_value = "4")]
+    pub concurrent: usize,
+
+    /// Disable parallel downloads (same as --concurrent 1)
+    #[arg(long)]
+    pub no_parallel: bool,
+
     #[command(subcommand)]
     pub command: Commands,
 }

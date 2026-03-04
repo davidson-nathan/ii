@@ -1,0 +1,421 @@
+//! Table Rendering
+//!
+//! Professional table rendering with fixed-width columns matching pacman style.
+//! Supports colored cells, borders, and headers.
+
+/// Text alignment within a column
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Alignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// Color for table cells
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CellColor {
+    #[default]
+    Default,
+    Cyan,
+    Green,
+    Yellow,
+    Red,
+    Blue,
+    Magenta,
+    White,
+    Dim,
+    Bold,
+}
+
+/// A column definition
+#[derive(Debug, Clone)]
+pub struct Column {
+    pub name: String,
+    pub width: usize,
+    pub alignment: Alignment,
+    pub color: CellColor,
+}
+
+impl Column {
+    pub fn new(name: impl Into<String>, width: usize) -> Self {
+        Self {
+            name: name.into(),
+            width,
+            alignment: Alignment::default(),
+            color: CellColor::default(),
+        }
+    }
+
+    pub fn align(mut self, alignment: Alignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+
+    pub fn color(mut self, color: CellColor) -> Self {
+        self.color = color;
+        self
+    }
+}
+
+/// A single cell in a row
+#[derive(Debug, Clone)]
+pub struct Cell {
+    pub content: String,
+    pub color: Option<CellColor>,
+}
+
+impl Cell {
+    pub fn new(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            color: None,
+        }
+    }
+
+    pub fn with_color(mut self, color: CellColor) -> Self {
+        self.color = Some(color);
+        self
+    }
+}
+
+impl From<String> for Cell {
+    fn from(s: String) -> Self {
+        Self::new(s)
+    }
+}
+
+impl From<&str> for Cell {
+    fn from(s: &str) -> Self {
+        Self::new(s)
+    }
+}
+
+/// A row in the table
+#[derive(Debug, Clone, Default)]
+pub struct Row {
+    pub cells: Vec<Cell>,
+}
+
+impl Row {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cell(mut self, content: impl Into<String>) -> Self {
+        self.cells.push(Cell::new(content));
+        self
+    }
+
+    pub fn cell_with_color(mut self, content: impl Into<String>, color: CellColor) -> Self {
+        self.cells.push(Cell::new(content).with_color(color));
+        self
+    }
+}
+
+/// A table for displaying data
+#[derive(Debug, Clone)]
+pub struct Table {
+    columns: Vec<Column>,
+    rows: Vec<Row>,
+    show_header: bool,
+    show_borders: bool,
+    use_colors: bool,
+}
+
+impl Table {
+    pub fn new() -> Self {
+        Self {
+            columns: Vec::new(),
+            rows: Vec::new(),
+            show_header: true,
+            show_borders: false,
+            use_colors: true,
+        }
+    }
+
+    pub fn add_column(mut self, name: impl Into<String>, width: usize) -> Self {
+        self.columns.push(Column::new(name, width));
+        self
+    }
+
+    pub fn column(mut self, column: Column) -> Self {
+        self.columns.push(column);
+        self
+    }
+
+    pub fn add_row(mut self, row: Row) -> Self {
+        self.rows.push(row);
+        self
+    }
+
+    pub fn row(mut self) -> Self {
+        self.rows.push(Row::new());
+        self
+    }
+
+    pub fn cell(mut self, content: impl Into<String>) -> Self {
+        if let Some(row) = self.rows.last_mut() {
+            row.cells.push(Cell::new(content));
+        }
+        self
+    }
+
+    pub fn cell_with_color(mut self, content: impl Into<String>, color: CellColor) -> Self {
+        if let Some(row) = self.rows.last_mut() {
+            row.cells.push(Cell::new(content).with_color(color));
+        }
+        self
+    }
+
+    pub fn show_header(mut self, show: bool) -> Self {
+        self.show_header = show;
+        self
+    }
+
+    pub fn show_borders(mut self, show: bool) -> Self {
+        self.show_borders = show;
+        self
+    }
+
+    pub fn use_colors(mut self, use_colors: bool) -> Self {
+        self.use_colors = use_colors;
+        self
+    }
+
+    /// Format a cell value with alignment and width
+    fn format_cell(&self, content: &str, width: usize, alignment: Alignment) -> String {
+        let content_len = content.chars().count();
+        let padding = width.saturating_sub(content_len);
+
+        match alignment {
+            Alignment::Left => {
+                format!("{}{}", content, " ".repeat(padding))
+            }
+            Alignment::Right => {
+                format!("{}{}", " ".repeat(padding), content)
+            }
+            Alignment::Center => {
+                let left_pad = padding / 2;
+                let right_pad = padding - left_pad;
+                format!(
+                    "{}{}{}",
+                    " ".repeat(left_pad),
+                    content,
+                    " ".repeat(right_pad)
+                )
+            }
+        }
+    }
+
+    /// Apply color to text
+    fn apply_color(&self, text: &str, color: CellColor) -> String {
+        if !self.use_colors {
+            return text.to_string();
+        }
+
+        match color {
+            CellColor::Default => text.to_string(),
+            CellColor::Cyan => format!("\x1b[36m{}\x1b[0m", text),
+            CellColor::Green => format!("\x1b[32m{}\x1b[0m", text),
+            CellColor::Yellow => format!("\x1b[33m{}\x1b[0m", text),
+            CellColor::Red => format!("\x1b[31m{}\x1b[0m", text),
+            CellColor::Blue => format!("\x1b[34m{}\x1b[0m", text),
+            CellColor::Magenta => format!("\x1b[35m{}\x1b[0m", text),
+            CellColor::White => format!("\x1b[37m{}\x1b[0m", text),
+            CellColor::Dim => format!("\x1b[2m{}\x1b[0m", text),
+            CellColor::Bold => format!("\x1b[1m{}\x1b[0m", text),
+        }
+    }
+
+    /// Render the table as a string
+    pub fn render(&self) -> String {
+        let mut output = String::new();
+
+        // Render header
+        if self.show_header && !self.columns.is_empty() {
+            if self.show_borders {
+                output.push_str(&self.render_border());
+                output.push('\n');
+            }
+
+            let mut header_parts = Vec::new();
+            for col in &self.columns {
+                let formatted = self.format_cell(&col.name, col.width, col.alignment);
+                header_parts.push(self.apply_color(&formatted, CellColor::Bold));
+            }
+
+            if self.show_borders {
+                output.push_str("| ");
+                output.push_str(&header_parts.join(" | "));
+                output.push_str(" |");
+            } else {
+                output.push_str(&header_parts.join("  "));
+            }
+            output.push('\n');
+
+            if self.show_borders {
+                output.push_str(&self.render_border());
+                output.push('\n');
+            }
+        }
+
+        // Render rows
+        for row in &self.rows {
+            let mut row_parts = Vec::new();
+            for (i, cell) in row.cells.iter().enumerate() {
+                let col = self.columns.get(i);
+                let width = col.map(|c| c.width).unwrap_or(10);
+                let alignment = col.map(|c| c.alignment).unwrap_or_default();
+
+                let formatted = self.format_cell(&cell.content, width, alignment);
+                let colored = if let Some(color) = cell.color {
+                    self.apply_color(&formatted, color)
+                } else if let Some(col) = col {
+                    self.apply_color(&formatted, col.color)
+                } else {
+                    formatted
+                };
+                row_parts.push(colored);
+            }
+
+            if self.show_borders {
+                output.push_str("| ");
+                output.push_str(&row_parts.join(" | "));
+                output.push_str(" |");
+            } else {
+                output.push_str(&row_parts.join("  "));
+            }
+            output.push('\n');
+        }
+
+        if self.show_borders && !self.rows.is_empty() {
+            output.push_str(&self.render_border());
+            output.push('\n');
+        }
+
+        output
+    }
+
+    fn render_border(&self) -> String {
+        let mut border = String::new();
+        border.push('+');
+        for col in &self.columns {
+            border.push('-');
+            border.push_str(&"-".repeat(col.width));
+            border.push('-');
+            border.push('+');
+        }
+        border
+    }
+}
+
+impl Default for Table {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_table_basic() {
+        let table = Table::new()
+            .add_column("Package", 20)
+            .add_column("Version", 15)
+            .add_row(Row::new().cell("vim").cell("9.0.0"))
+            .add_row(Row::new().cell("curl").cell("8.0.0"));
+
+        let output = table.render();
+        assert!(output.contains("Package"));
+        assert!(output.contains("Version"));
+        assert!(output.contains("vim"));
+        assert!(output.contains("curl"));
+    }
+
+    #[test]
+    fn test_table_alignment() {
+        let table = Table::new()
+            .column(Column::new("Name", 10).align(Alignment::Left))
+            .column(Column::new("Size", 10).align(Alignment::Right))
+            .add_row(Row::new().cell("vim").cell("15M"));
+
+        let output = table.render();
+        assert!(output.contains("vim"));
+        assert!(output.contains("15M"));
+    }
+
+    #[test]
+    fn test_table_colors() {
+        let table = Table::new()
+            .use_colors(true)
+            .add_column("Package", 15)
+            .add_row(Row::new().cell_with_color("vim", CellColor::Cyan));
+
+        let output = table.render();
+        assert!(output.contains("vim"));
+    }
+
+    #[test]
+    fn test_table_no_colors() {
+        let table = Table::new()
+            .use_colors(false)
+            .add_column("Package", 15)
+            .add_row(Row::new().cell_with_color("vim", CellColor::Cyan));
+
+        let output = table.render();
+        assert!(!output.contains("\x1b["));
+    }
+
+    #[test]
+    fn test_table_borders() {
+        let table = Table::new()
+            .show_borders(true)
+            .add_column("Package", 10)
+            .add_column("Version", 10)
+            .add_row(Row::new().cell("vim").cell("9.0.0"));
+
+        let output = table.render();
+        assert!(output.contains('+'));
+        assert!(output.contains('|'));
+    }
+
+    #[test]
+    fn test_table_fluent_api() {
+        let table = Table::new()
+            .add_column("Name", 20)
+            .add_column("Version", 15)
+            .row()
+            .cell("htop")
+            .cell("3.2.0")
+            .row()
+            .cell("vim")
+            .cell("9.0.0");
+
+        let output = table.render();
+        assert!(output.contains("htop"));
+        assert!(output.contains("vim"));
+        assert!(output.contains("3.2.0"));
+        assert!(output.contains("9.0.0"));
+    }
+
+    #[test]
+    fn test_cell_from_str() {
+        let cell: Cell = "test".into();
+        assert_eq!(cell.content, "test");
+    }
+
+    #[test]
+    fn test_column_builder() {
+        let col = Column::new("Test", 20)
+            .align(Alignment::Center)
+            .color(CellColor::Cyan);
+
+        assert_eq!(col.name, "Test");
+        assert_eq!(col.width, 20);
+        assert_eq!(col.alignment, Alignment::Center);
+        assert_eq!(col.color, CellColor::Cyan);
+    }
+}
