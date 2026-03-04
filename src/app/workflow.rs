@@ -1,3 +1,4 @@
+use crate::app::slots::SlotManager;
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
 use crate::config::Config;
@@ -6,6 +7,7 @@ use crate::core::history::History;
 use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
 use crate::core::repository_service::RepositoryService;
+use crate::core::source::PackageSource;
 use std::sync::{Arc, Mutex};
 
 use crate::infra::progress::formatter::TerminalFormatter;
@@ -26,6 +28,29 @@ fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
         (Some("tar"), rest)
     } else {
         (None, spec)
+    }
+}
+
+/// Determine the package source based on package type and prefix
+fn detect_package_source(prefix: Option<&str>, package_type: &PackageType) -> PackageSource {
+    if let Some(pkg_type) = prefix {
+        match pkg_type {
+            "tar" => PackageSource::CrossTar,
+            "deb" => PackageSource::CrossDeb,
+            "rpm" => PackageSource::CrossRpm,
+            _ => PackageSource::Native,
+        }
+    } else {
+        match package_type {
+            PackageType::Native => PackageSource::Native,
+            PackageType::Flatpak => PackageSource::Flatpak,
+            PackageType::AppImage => PackageSource::AppImage,
+            PackageType::CrossDistro => PackageSource::CrossDeb, // Default, will be detected properly
+            PackageType::Build => PackageSource::CrossTar,
+            PackageType::Tarball => PackageSource::CrossTar,
+            PackageType::DebFile => PackageSource::CrossDeb,
+            PackageType::RpmFile => PackageSource::CrossRpm,
+        }
     }
 }
 
@@ -73,6 +98,7 @@ pub async fn install(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
+    slot: Option<String>,
 ) -> Result<()> {
     let is_root = is_running_as_root();
 
@@ -81,7 +107,13 @@ pub async fn install(
     // Create repository service with a new connection to the same database
     let db_conn =
         rusqlite::Connection::open(&config.db_path).map_err(|e| IiError::DatabaseError(e))?;
-    let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+    let db_arc = Arc::new(Mutex::new(db_conn));
+    let repository_service = RepositoryService::new(Arc::clone(&db_arc));
+
+    // Create slot manager for slot handling (use separate connection)
+    let slot_db_conn =
+        rusqlite::Connection::open(&config.db_path).map_err(|e| IiError::DatabaseError(e))?;
+    let slot_manager = SlotManager::new(slot_db_conn);
 
     let distro = Distro::detect()?;
     let _can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
@@ -133,6 +165,29 @@ pub async fn install(
         // Detect package type
         let package_type = PackageType::detect(package)?;
 
+        // Detect package source
+        let source = detect_package_source(prefix, &package_type);
+
+        // Handle slot detection for the package
+        let slot_name = if let Some(ref slot) = slot {
+            // Validate slot name if provided
+            if let Err(e) = SlotManager::validate_slot_name(slot) {
+                tracing::error!("Invalid slot name: {}", e);
+                failed_packages.push((package.clone(), "invalid slot name".to_string()));
+                continue;
+            }
+            // Check if source supports slots
+            if !source.supports_slots() {
+                tracing::warn!(
+                    "Package source '{}' does not support slots, ignoring --slot flag",
+                    source
+                );
+            }
+            slot.clone()
+        } else {
+            "default".to_string()
+        };
+
         // Determine install mode
         let context = InstallContext::determine(&package_type, cli_user, cli_system, is_root)?;
 
@@ -147,6 +202,33 @@ pub async fn install(
                 format!("Preparing installation for '{}'", package_name),
                 config.spinner_options(),
             )
+        };
+
+        // Check for conflicts (only for packages that support slots) - after spinner is created
+        if source.supports_slots() {
+            // Determine the slot to use
+            match slot_manager.determine_slot(&package_name, &source, slot.as_deref()) {
+                Ok(determined_slot) => {
+                    // Check if this specific slot already exists
+                    if slot_manager.slot_exists(&package_name, &determined_slot)? {
+                        spinner.clear();
+                        tracing::error!(
+                            "{} is already installed",
+                            package_name
+                        );
+                        failed_packages.push((package.clone(), "already installed".to_string()));
+                        spinner.fail(format!("'{}' is already installed", package_name));
+                        continue;
+                    }
+                }
+                Err(e) => {
+                    spinner.clear();
+                    tracing::error!("{}", e);
+                    failed_packages.push((package.clone(), "conflict".to_string()));
+                    spinner.fail(format!("Failed to install '{}'", package_name));
+                    continue;
+                }
+            }
         };
 
         // Show warning if needed
@@ -364,8 +446,23 @@ pub async fn install(
     Ok(())
 }
 
+/// Parse package name and optional slot from input
+/// Supports: "package" -> (package, None), "package@slot" -> (package, Some(slot))
+fn parse_package_and_slot(input: &str) -> (String, Option<String>) {
+    if let Some((name, slot)) = input.split_once('@') {
+        (name.to_string(), Some(slot.to_string()))
+    } else {
+        (input.to_string(), None)
+    }
+}
+
 /// Remove packages workflow
-pub async fn remove(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+pub async fn remove(
+    config: &Config, 
+    history: &mut History, 
+    packages: Vec<String>,
+    all_slots: bool,
+) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
 
     // Initialize formatter
@@ -406,29 +503,90 @@ pub async fn remove(config: &Config, history: &mut History, packages: Vec<String
             }
         }
 
-        // Extract the actual package name by stripping any prefix (tar:, deb:, etc.)
-        let package_name = crate::core::models::package::PackageType::extract_package_name(package);
-
-        // For native packages, use the package manager
-        let mut pm = PackageManagerExecutor::new(config)?
-            .with_animation(config.loading_animation())
-            .with_silent();
-        if config.dry_run() {
-            pm = pm.with_dry_run();
-        }
-
-        match pm.remove(&[package_name.to_string()]).await {
-            Ok(_) => {
-                history.record_remove(package_name)?;
-                tracing::info!("Successfully removed {}", package_name);
-                successfully_removed += 1;
+        // Parse package and slot from input (e.g., firefox@nightly)
+        let (package_name, slot) = parse_package_and_slot(package);
+        
+        // Handle slot-specific removal or --all-slots
+        let db_conn = rusqlite::Connection::open(&config.db_path)
+            .map_err(IiError::DatabaseError)?;
+        let slot_manager = SlotManager::new(db_conn);
+        
+        if all_slots {
+            // Remove all slots for this package
+            let slots = slot_manager.get_slots(&package_name)?;
+            if slots.is_empty() {
+                tracing::warn!("Package {} is not installed", package_name);
+                continue;
             }
-            Err(e) => {
-                tracing::error!("Failed to remove {}: {}", package_name, e);
-                failed_packages.push((
-                    package_name.to_string(),
-                    "native package manager".to_string(),
-                ));
+            
+            for slot_info in slots {
+                // Use the package manager to remove each slot
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_silent();
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
+                }
+                
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history.record_remove(&package_name)?;
+                        tracing::info!("Successfully removed {} (slot: {})", package_name, slot_info.slot);
+                        successfully_removed += 1;
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to remove {} (slot: {}): {}", package_name, slot_info.slot, e);
+                        failed_packages.push((package_name.clone(), "slot removal failed".to_string()));
+                    }
+                }
+            }
+        } else if let Some(slot_name) = slot {
+            // Remove specific slot
+            if let Some(slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_silent();
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
+                }
+                
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history.record_remove(&package_name)?;
+                        tracing::info!("Successfully removed {} (slot: {})", package_name, slot_name);
+                        successfully_removed += 1;
+                    }
+                    Err(e) => {
+                        tracing::error!("Failed to remove {} (slot: {}): {}", package_name, slot_name, e);
+                        failed_packages.push((package_name.clone(), "slot removal failed".to_string()));
+                    }
+                }
+            } else {
+                tracing::error!("Slot '{}' not found for package '{}'", slot_name, package_name);
+                failed_packages.push((package_name.clone(), "slot not found".to_string()));
+            }
+        } else {
+            // Remove default slot only
+            let mut pm = PackageManagerExecutor::new(config)?
+                .with_animation(config.loading_animation())
+                .with_silent();
+            if config.dry_run() {
+                pm = pm.with_dry_run();
+            }
+
+            match pm.remove(&[package_name.to_string()]).await {
+                Ok(_) => {
+                    history.record_remove(&package_name)?;
+                    tracing::info!("Successfully removed {}", package_name);
+                    successfully_removed += 1;
+                }
+                Err(e) => {
+                    tracing::error!("Failed to remove {}: {}", package_name, e);
+                    failed_packages.push((
+                        package_name.to_string(),
+                        "native package manager".to_string(),
+                    ));
+                }
             }
         }
     }

@@ -1,0 +1,97 @@
+//! Run command - Execute installed packages
+
+use crate::app::AppState;
+use crate::core::errors::{IiError, Result};
+use std::process::Command;
+
+/// Parse package name and optional slot from input
+/// Supports: "package" -> (package, None), "package@slot" -> (package, Some(slot))
+pub fn parse_package_slot(input: &str) -> (String, Option<String>) {
+    if let Some((name, slot)) = input.split_once('@') {
+        (name.to_string(), Some(slot.to_string()))
+    } else {
+        (input.to_string(), None)
+    }
+}
+
+/// Run an installed package
+pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()> {
+    // Parse package@slot syntax if present in package name
+    let (package_name, parsed_slot) = parse_package_slot(package);
+    
+    // Use parsed slot if no explicit slot provided
+    let slot_name = slot.or(parsed_slot.as_deref()).unwrap_or("default");
+
+    // Find the binary
+    let db = app.db();
+    let binary_path: Option<String> = db
+        .query_row(
+            "SELECT launcher_path FROM installed_packages WHERE name = ? AND slot = ?",
+            [&package_name, slot_name],
+            |row| row.get(0),
+        )
+        .ok();
+
+    match binary_path {
+        Some(path) => {
+            println!("Running {}...", package_name);
+
+            // Execute the binary
+            let result = Command::new(&path).spawn();
+
+            match result {
+                Ok(mut child) => {
+                    child.wait().map_err(IiError::from)?;
+                    Ok(())
+                }
+                Err(e) => Err(IiError::IoError(e)),
+            }
+        }
+        None => {
+            // Check if package exists at all
+            let exists: bool = db
+                .query_row(
+                    "SELECT COUNT(*) > 0 FROM installed_packages WHERE name = ?",
+                    [&package_name],
+                    |row| row.get(0),
+                )
+                .unwrap_or(false);
+
+            if exists {
+                Err(IiError::PackageOperationFailed(format!(
+                    "No launcher for {}",
+                    package_name
+                )))
+            } else {
+                Err(IiError::PackageNotInstalled(package_name))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_package_slot_no_slot() {
+        assert_eq!(parse_package_slot("firefox"), (String::from("firefox"), None));
+    }
+
+    #[test]
+    fn test_parse_package_slot_with_slot() {
+        assert_eq!(
+            parse_package_slot("firefox@nightly"), 
+            (String::from("firefox"), Some(String::from("nightly")))
+        );
+    }
+
+    #[test]
+    fn test_parse_package_slot_multiple_at() {
+        // Should split on first @ only
+        assert_eq!(
+            parse_package_slot("firefox@nightly@extra"),
+            (String::from("firefox"), Some(String::from("nightly@extra")))
+        );
+    }
+}

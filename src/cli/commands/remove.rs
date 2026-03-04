@@ -9,6 +9,7 @@ pub async fn cmd_remove(
     config: &Config,
     history: &mut History,
     packages: Vec<String>,
+    all_slots: bool,
 ) -> Result<()> {
-    crate::app::workflow::remove(config, history, packages).await
+    crate::app::workflow::remove(config, history, packages, all_slots).await
 }

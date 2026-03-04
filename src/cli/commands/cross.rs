@@ -16,8 +16,8 @@ pub async fn cmd_cross(
 ) -> Result<()> {
     let _config = &app_state.config;
     match action {
-        CrossAction::List => {
-            cmd_cross_list(app_state, history).await?;
+        CrossAction::List { slots, package } => {
+            cmd_cross_list(app_state, history, slots, package).await?;
         }
         CrossAction::Refresh => {
             cmd_cross_refresh(app_state, history).await?;
@@ -39,7 +39,19 @@ pub async fn cmd_cross(
 }
 
 /// List installed cross-distro packages
-pub async fn cmd_cross_list(app_state: &AppState, history: &History) -> Result<()> {
+pub async fn cmd_cross_list(
+    app_state: &AppState, 
+    history: &History,
+    slots: bool,
+    package_filter: Option<String>,
+) -> Result<()> {
+    let out = Output::new();
+
+    // If slots flag is set, show slots instead of regular list
+    if slots {
+        return cmd_list_slots(app_state, package_filter).await;
+    }
+
     tracing::info!("Listing cross-distro packages");
 
     let out = Output::new();
@@ -103,6 +115,83 @@ pub async fn cmd_cross_list(app_state: &AppState, history: &History) -> Result<(
         out.print("Use 'ii cross update' to update all packages.");
     }
 
+    Ok(())
+}
+
+/// List slots for packages
+pub async fn cmd_list_slots(
+    app_state: &AppState,
+    package_filter: Option<String>,
+) -> Result<()> {
+    use crate::app::slots::SlotManager;
+    use crate::core::errors::IiError;
+    
+    let out = Output::new();
+    
+    // Open a new database connection
+    let db = rusqlite::Connection::open(&app_state.config.db_path)
+        .map_err(IiError::DatabaseError)?;
+    let slot_manager = SlotManager::new(db);
+    
+    out.header("Package Slots");
+    out.blank();
+    
+    if let Some(ref pkg_name) = package_filter {
+        // List slots for specific package
+        let slots = slot_manager.get_slots(pkg_name)?;
+        if slots.is_empty() {
+            out.print(format!("No slots found for package '{}'", pkg_name));
+        } else {
+            out.subheader(format!("Slots for '{}':", pkg_name));
+            out.separator();
+            for slot in slots {
+                out.print(format!(
+                    "  {} [{}] - {}",
+                    slot.slot,
+                    slot.source.display_name(),
+                    slot.binary_path.as_deref().unwrap_or("no binary")
+                ));
+            }
+        }
+    } else {
+        // List all packages with their slots
+        // Re-open connection for this query
+        let db2 = rusqlite::Connection::open(&app_state.config.db_path)
+            .map_err(IiError::DatabaseError)?;
+        let mut stmt = db2.prepare(
+            "SELECT DISTINCT name FROM installed_packages ORDER BY name"
+        )?;
+        
+        let package_names: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        
+        if package_names.is_empty() {
+            out.print("No packages installed.");
+        } else {
+            for pkg_name in package_names {
+                let slots = slot_manager.get_slots(&pkg_name)?;
+                if slots.len() > 1 {
+                    out.subheader(format!("{} ({} slots):", pkg_name, slots.len()));
+                    for slot in &slots {
+                        out.print(format!(
+                            "  - {} [{}]",
+                            slot.slot,
+                            slot.source.display_name()
+                        ));
+                    }
+                } else if let Some(slot) = slots.first() {
+                    out.print(format!(
+                        "{} [{}]",
+                        pkg_name,
+                        slot.source.display_name()
+                    ));
+                }
+            }
+        }
+    }
+    
+    out.blank();
     Ok(())
 }
 

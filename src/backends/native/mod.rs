@@ -3,7 +3,7 @@ use std::io;
 pub mod detect;
 
 /// Output capture module - DISABLED by default
-/// Use Phase 2B native library bindings instead
+/// Use native library bindings for native package manager integration
 #[cfg(feature = "output-capture")]
 pub mod output_capture;
 
