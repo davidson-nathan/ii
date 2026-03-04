@@ -92,6 +92,12 @@ tempfile = "3.8"
 assert_cmd = "2.0"
 predicates = "3.0"
 
+[features]
+default = []
+# Output capture module - DISABLED by default (use Phase 2B native library bindings instead)
+# Enable for testing: cargo test --features output-capture
+output-capture = []
+
 [profile.release]
 lto = true
 opt-level = 3
