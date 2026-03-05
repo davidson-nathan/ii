@@ -1,6 +1,5 @@
 //! Error types for ALPM operations
 
-use std::ffi::CStr;
 use std::fmt;
 
 use super::sys::alpm_errno_t;
@@ -175,7 +174,6 @@ impl From<alpm_errno_t> for Error {
             alpm_errno_t::ALPM_ERR_TRANS_PRUNE => Error::TransPrune,
             alpm_errno_t::ALPM_ERR_TRANS_COMMIT => Error::TransCommit,
             alpm_errno_t::ALPM_ERR_HOOK => Error::Hook,
-            _ => Error::Unknown(err as i32),
         }
     }
 }

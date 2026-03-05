@@ -1,6 +1,6 @@
 //! Safe wrapper for alpm_pkg_t
 
-use std::ffi::{CStr, CString};
+use std::ffi::CStr;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::time::Duration;

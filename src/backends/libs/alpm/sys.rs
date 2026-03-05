@@ -41,6 +41,7 @@ pub struct alpm_list_t {
 
 /// Error codes from libalpm
 #[repr(C)]
+#[allow(non_camel_case_types)]
 pub enum alpm_errno_t {
     ALPM_ERR_OK = 0,
     ALPM_ERR_MEMORY = 1,

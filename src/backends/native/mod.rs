@@ -535,6 +535,7 @@ impl PackageManagerExecutor {
     }
 
     /// Execute command and capture output
+    #[allow(dead_code)]
     async fn execute_command_capture(&self, cmd_args: &[&str]) -> Result<String> {
         if cmd_args.is_empty() {
             return Err(IiError::CommandFailed("No command specified".to_string()));

@@ -1,7 +1,5 @@
 //! Transaction support for ALPM
 
-use std::marker::PhantomData;
-
 use super::error::Error as AlpmError;
 use super::error::Result;
 use super::sys;
@@ -125,5 +123,60 @@ impl<'a> Drop for Transaction<'a> {
             // Release the transaction if not committed
             let _ = self.handle.trans_release();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Test TransactionFlags default is empty
+    #[test]
+    fn test_transaction_flags_default() {
+        let flags = TransactionFlags::default();
+        assert!(flags.is_empty());
+    }
+
+    /// Test TransactionFlags can be combined using known working flags
+    #[test]
+    fn test_transaction_flags_combine() {
+        // Use flags that are confirmed to exist
+        let flags = TransactionFlags::NO_DEPS | TransactionFlags::NEEDED;
+        assert!(flags.contains(TransactionFlags::NO_DEPS));
+        assert!(flags.contains(TransactionFlags::NEEDED));
+    }
+
+    /// Test TransactionFlags contains()
+    #[test]
+    fn test_transaction_flags_contains() {
+        let flags = TransactionFlags::NO_SCRIPTLET | TransactionFlags::CASCADE;
+        assert!(flags.contains(TransactionFlags::NO_SCRIPTLET));
+        assert!(flags.contains(TransactionFlags::CASCADE));
+        assert!(!flags.contains(TransactionFlags::NO_DEPS));
+    }
+
+    /// Test TransactionFlags bits match expected values
+    #[test]
+    fn test_transaction_flags_bits() {
+        let flags = TransactionFlags::NO_DEPS;
+        assert_eq!(flags.bits(), 1); // ALPM_TRANS_FLAG_NODEPS = 1 << 0
+    }
+
+    /// Test TransactionState enum variants
+    #[test]
+    fn test_transaction_state_variants() {
+        let _ = TransactionState::None;
+        let _ = TransactionState::Initialized;
+        let _ = TransactionState::Prepared;
+        let _ = TransactionState::Committed;
+        let _ = TransactionState::Interrupted;
+    }
+
+    /// Test TransactionState debug format
+    #[test]
+    fn test_transaction_state_debug() {
+        let state = TransactionState::Prepared;
+        let debug_str = format!("{:?}", state);
+        assert!(debug_str.contains("Prepared"));
     }
 }
