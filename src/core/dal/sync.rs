@@ -826,7 +826,7 @@ component = "main"
 
         // Add repo directly to DB (no config file)
         let repo_mgr = RepositoryManager::new(&db);
-        let repo_id = repo_mgr
+        let _repo_id = repo_mgr
             .add_repository(
                 "orphan-candidate",
                 "https://example.com/candidate",

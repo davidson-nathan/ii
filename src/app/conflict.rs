@@ -57,7 +57,7 @@ impl ConflictDetector {
         match self.policy {
             ConflictPolicy::Block => {
                 // Block any installation if package exists
-                let existing_info = &existing[0];
+                let _existing_info = &existing[0];
                 return Ok(Some(IiError::PackageAlreadyInstalled(format!(
                     "{} is already installed",
                     package_name
@@ -70,7 +70,7 @@ impl ConflictDetector {
                 }
 
                 // Cannot resolve via slots
-                let existing_info = &existing[0];
+                let _existing_info = &existing[0];
                 return Ok(Some(IiError::PackageAlreadyInstalled(format!(
                     "{} is already installed",
                     package_name

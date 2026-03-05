@@ -370,7 +370,6 @@ pub fn repo_manager_refresh_repo_sync(manager: &RepoManager, repo: &Repository) 
 mod tests {
     use super::*;
     use crate::config::{Config, RepoConfig, RepoType};
-    use crate::core::schema;
     use tempfile::TempDir;
 
     fn create_test_config(temp_dir: &TempDir) -> Config {
