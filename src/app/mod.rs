@@ -19,6 +19,7 @@ pub mod output;
 pub mod refresher;
 pub mod resolver;
 pub mod slots;
+pub mod slots_tests;
 pub mod updater;
 pub mod workflow;
 

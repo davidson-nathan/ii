@@ -25,6 +25,40 @@ trap 'rm -rf "$TMP_BASE"' EXIT INT TERM
 TMP_BIN="$TMP_BASE/ii-bin"
 TMP_CHECKSUMS="$TMP_BASE/checksums"
 
+# Detect Linux distribution
+detect_distro() {
+    if [ -f /etc/os-release ]; then
+        . /etc/os-release
+        case "$ID" in
+            arch|manjaro|endeavouros)
+                echo "arch"
+                ;;
+            debian|ubuntu|linuxmint|pop)
+                echo "debian"
+                ;;
+            fedora|rhel|centos|rocky|alma)
+                echo "fedora"
+                ;;
+            opensuse|sles)
+                echo "opensuse"
+                ;;
+            *)
+                echo "unknown"
+                ;;
+        esac
+    elif [ -f /etc/arch-release ]; then
+        echo "arch"
+    elif [ -f /etc/debian_version ]; then
+        echo "debian"
+    elif [ -f /etc/fedora-release ]; then
+        echo "fedora"
+    elif [ -f /etc/SuSE-release ]; then
+        echo "opensuse"
+    else
+        echo "unknown"
+    fi
+}
+
 # Explicit TLS 1.2+ for all curl operations
 curl_secure() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
@@ -33,7 +67,18 @@ curl_secure() {
 # Download with mandatory checksum verification
 download_release() {
     local version_tag="$1"
+    local distro="$2"
     local base_url="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${version_tag}"
+
+    # Map distro names to binary suffixes
+    local suffix=""
+    case "$distro" in
+        arch)    suffix="arch" ;;
+        debian)  suffix="debian" ;;
+        fedora)  suffix="fedora" ;;
+        opensuse) suffix="opensuse" ;;
+        *)       suffix="static" ;;  # fallback to static
+    esac
 
     # Always download checksums first
     if ! curl_secure -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS" 2>/dev/null; then
@@ -41,8 +86,20 @@ download_release() {
         exit 1
     fi
 
-    # Download binary
-    curl_secure -o "$TMP_BIN" "${base_url}/ii-${version_tag}-x86_64-linux"
+    # Download binary for detected distro
+    curl_secure -o "$TMP_BIN" "${base_url}/ii-${version_tag}-x86_64-${suffix}.tar.gz"
+
+    # If specific distro binary not found, try static
+    if [ $? -ne 0 ]; then
+        echo "Distro-specific binary not found, trying static build..." >&2
+        curl_secure -o "$TMP_BIN" "${base_url}/ii-${version_tag}-x86_64-static.tar.gz"
+    fi
+
+    # Extract from tarball if needed
+    if file "$TMP_BIN" | grep -q "gzip"; then
+        tar -xzf "$TMP_BIN" -C "$TMP_BASE"
+        TMP_BIN="$TMP_BASE/ii"
+    fi
 
     # Verify checksum - capture output for better error reporting
     if ! checksum_output=$(cd "$TMP_BASE" && sha256sum -c --ignore-missing checksums 2>&1); then
@@ -63,9 +120,15 @@ build_from_source() {
         exit 1
     fi
 
-    # Build release version
-    echo "Running: cargo build --release"
-    if ! cargo build --release; then
+    # Detect distro for appropriate features
+    local distro=$(detect_distro)
+    local features="backend"
+
+    echo "Detected distro: $distro"
+
+    # Build release version with appropriate features
+    echo "Running: cargo build --release --features $features"
+    if ! cargo build --release --features "$features"; then
         echo "ERROR: Build failed. Please check the error messages above." >&2
         exit 1
     fi
@@ -146,6 +209,11 @@ install_binary() {
 }
 
 main() {
+    # Detect distro for release downloads
+    local distro
+    distro=$(detect_distro)
+    echo "Detected distribution: $distro"
+
     # Parse arguments
     while [[ $# -gt 0 ]]; do
         case $1 in
@@ -164,7 +232,7 @@ main() {
     if [ "$BUILD_FROM_SOURCE" = true ]; then
         build_from_source
     else
-        download_release "$VERSION"
+        download_release "$VERSION" "$distro"
     fi
 
     # Create directories and install (sudo only needed here)

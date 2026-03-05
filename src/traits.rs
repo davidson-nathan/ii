@@ -118,3 +118,129 @@ impl CommandExecutor for RealCommandExecutor {
         })
     }
 }
+
+/// Mock CommandExecutor for testing
+/// Always returns success without executing any command
+pub struct MockCommandExecutor;
+
+impl CommandExecutor for MockCommandExecutor {
+    fn execute(
+        &self,
+        _command: &str,
+        _args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn execute_capture(
+        &self,
+        _command: &str,
+        _args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + '_>> {
+        Box::pin(async { Ok(String::new()) })
+    }
+
+    fn execute_silent(
+        &self,
+        _command: &str,
+        _args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Mock CommandExecutor that returns error for testing error handling
+pub struct MockFailingCommandExecutor;
+
+impl CommandExecutor for MockFailingCommandExecutor {
+    fn execute(
+        &self,
+        command: &str,
+        _args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        let command = command.to_string();
+        Box::pin(async move {
+            Err(crate::core::errors::IiError::CommandFailed(format!(
+                "Mock failure for command: {}",
+                command
+            )))
+        })
+    }
+
+    fn execute_capture(
+        &self,
+        command: &str,
+        _args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + '_>> {
+        let command = command.to_string();
+        Box::pin(async move {
+            Err(crate::core::errors::IiError::CommandFailed(format!(
+                "Mock failure for command: {}",
+                command
+            )))
+        })
+    }
+
+    fn execute_silent(
+        &self,
+        command: &str,
+        _args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        let command = command.to_string();
+        Box::pin(async move {
+            Err(crate::core::errors::IiError::CommandFailed(format!(
+                "Mock failure for command: {}",
+                command
+            )))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_mock_executor_execute() {
+        let executor = MockCommandExecutor;
+        let result = executor.execute("echo", &["hello"]).await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_mock_executor_execute_capture() {
+        let executor = MockCommandExecutor;
+        let result = executor.execute_capture("echo", &["hello"]).await;
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap(), "");
+    }
+
+    #[tokio::test]
+    async fn test_mock_executor_execute_silent() {
+        let executor = MockCommandExecutor;
+        let result = executor.execute_silent("echo", &["hello"]).await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_mock_failing_executor_execute() {
+        let executor = MockFailingCommandExecutor;
+        let result = executor.execute("failing_command", &[]).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_mock_failing_executor_execute_capture() {
+        let executor = MockFailingCommandExecutor;
+        let result = executor.execute_capture("failing_command", &[]).await;
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_mock_executor_is_send_sync() {
+        // Verify MockCommandExecutor is Send + Sync (required by trait)
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<MockCommandExecutor>();
+        assert_send_sync::<MockFailingCommandExecutor>();
+    }
+}

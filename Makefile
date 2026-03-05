@@ -28,7 +28,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test lint fmt check clean install uninstall help debug test-coverage run version doc static
+.PHONY: all build test lint fmt check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak
 
 # Default target
 all: build
@@ -40,6 +40,33 @@ build:
 	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release
+
+# Build with all backends
+build-backend:
+	@printf "$(GREEN)Building ii v$(VERSION) with all backends...$(NC)\n"
+	@rm -f $(RELEASE_BIN)
+	$(CARGO) build --release --features backend
+
+# Build with specific backend
+build-alpm:
+	@printf "$(GREEN)Building ii v$(VERSION) with alpm backend...$(NC)\n"
+	@rm -f $(RELEASE_BIN)
+	$(CARGO) build --release --features "alpm,flatpak"
+
+build-dpkg:
+	@printf "$(GREEN)Building ii v$(VERSION) with dpkg backend...$(NC)\n"
+	@rm -f $(RELEASE_BIN)
+	$(CARGO) build --release --features "dpkg,flatpak"
+
+build-rpm:
+	@printf "$(GREEN)Building ii v$(VERSION) with rpm backend...$(NC)\n"
+	@rm -f $(RELEASE_BIN)
+	$(CARGO) build --release --features "rpm,flatpak"
+
+build-flatpak:
+	@printf "$(GREEN)Building ii v$(VERSION) with flatpak backend only...$(NC)\n"
+	@rm -f $(RELEASE_BIN)
+	$(CARGO) build --release --features flatpak
 
 # Build debug binary
 debug:
@@ -120,6 +147,11 @@ help:
 	@echo "Targets:"
 	@echo "  all              - Build release binary (default)"
 	@echo "  build            - Build release binary"
+	@echo "  build-backend    - Build with all backends (alpm, dpkg, rpm, flatpak)"
+	@echo "  build-alpm       - Build with alpm + flatpak (Arch/Manjaro)"
+	@echo "  build-dpkg       - Build with dpkg + flatpak (Debian/Ubuntu)"
+	@echo "  build-rpm        - Build with rpm + flatpak (Fedora/OpenSUSE)"
+	@echo "  build-flatpak    - Build with flatpak only"
 	@echo "  debug            - Build debug binary"
 	@echo "  test             - Run all tests"
 	@echo "  test-coverage    - Run tests with coverage report"
