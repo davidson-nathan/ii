@@ -1,0 +1,8 @@
+//! Backend library wrappers
+//!
+//! This module contains FFI bindings to native package manager libraries.
+//!
+//! Note: The alpm feature requires libalpm to be installed on the system.
+
+#[cfg(feature = "alpm")]
+pub mod alpm;

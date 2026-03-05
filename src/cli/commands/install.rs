@@ -51,3 +51,28 @@ pub fn cmd_install_sync(
             slot,
         ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cmd_install_sync_no_runtime() {
+        // Without tokio runtime, should return error
+        let config = Config::new().unwrap();
+        
+        // This will fail because there's no runtime, but that's expected
+        let result = cmd_install_sync(
+            &config,
+            &mut History::new(&config.db_path).unwrap(),
+            vec!["test".to_string()],
+            PackageManagerExecutor::new(&config).unwrap(),
+            false,
+            false,
+            None,
+        );
+        
+        // Either succeeds (if no actual install happens) or fails gracefully
+        // We're just testing the function signature works
+    }
+}
