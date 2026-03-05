@@ -365,3 +365,249 @@ pub fn repo_manager_refresh_repo_sync(manager: &RepoManager, repo: &Repository) 
         })?
         .block_on(async { manager.refresh_repo(repo).await })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, RepoConfig, RepoType};
+    use crate::core::schema;
+    use tempfile::TempDir;
+
+    fn create_test_config(temp_dir: &TempDir) -> Config {
+        let mut config = Config::new().unwrap();
+        config.db_path = temp_dir.path().join("test.db");
+        config
+    }
+
+    fn init_test_db(db_path: &std::path::Path) {
+        let conn = rusqlite::Connection::open(db_path).unwrap();
+        crate::core::schema::SchemaManager::initialize(&conn).unwrap();
+    }
+
+    #[test]
+    fn test_package_info_creation() {
+        let pkg = PackageInfo {
+            name: "test-package".to_string(),
+            version: "1.0.0".to_string(),
+            filename: "test-package_1.0.0_amd64.deb".to_string(),
+            sha256: Some("abc123".to_string()),
+            url: "https://example.com/test-package.deb".to_string(),
+            repo_name: "test-repo".to_string(),
+            dependencies: vec!["dep1".to_string(), "dep2".to_string()],
+            install_dir: Some("/opt/test".to_string()),
+            launcher_path: Some("/usr/bin/test".to_string()),
+            desktop_entry_path: Some("/usr/share/applications/test.desktop".to_string()),
+        };
+
+        assert_eq!(pkg.name, "test-package");
+        assert_eq!(pkg.version, "1.0.0");
+        assert_eq!(pkg.dependencies.len(), 2);
+    }
+
+    #[test]
+    fn test_package_info_debug() {
+        let pkg = PackageInfo {
+            name: "test".to_string(),
+            version: "1.0".to_string(),
+            filename: "test.deb".to_string(),
+            sha256: None,
+            url: "https://example.com/test.deb".to_string(),
+            repo_name: "repo".to_string(),
+            dependencies: vec![],
+            install_dir: None,
+            launcher_path: None,
+            desktop_entry_path: None,
+        };
+
+        let debug_str = format!("{:?}", pkg);
+        assert!(debug_str.contains("test"));
+    }
+
+    #[test]
+    fn test_package_info_clone() {
+        let pkg = PackageInfo {
+            name: "test".to_string(),
+            version: "1.0".to_string(),
+            filename: "test.deb".to_string(),
+            sha256: Some("hash".to_string()),
+            url: "https://example.com/test.deb".to_string(),
+            repo_name: "repo".to_string(),
+            dependencies: vec!["dep1".to_string()],
+            install_dir: Some("/opt".to_string()),
+            launcher_path: None,
+            desktop_entry_path: None,
+        };
+
+        let cloned = pkg.clone();
+        assert_eq!(cloned.name, pkg.name);
+        assert_eq!(cloned.version, pkg.version);
+    }
+
+    #[test]
+    fn test_repo_manager_new_with_temp_db() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        
+        // Initialize the database schema
+        init_test_db(&config.db_path);
+        
+        // This should not panic - it creates a manager with temp DB
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        // Manager should be created successfully
+        assert!(std::mem::size_of_val(&manager) > 0);
+    }
+
+    #[test]
+    fn test_repo_manager_list_empty() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        // List should return empty vector (no repos added yet)
+        let result = manager.list();
+        assert!(result.is_ok());
+        assert!(result.unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_repo_manager_add_deb_repo() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        let repo = RepoConfig {
+            name: "test-deb".to_string(),
+            url: "https://example.com/debian".to_string(),
+            repo_type: RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            enabled: true,
+        };
+        
+        let result = manager.add(repo);
+        assert!(result.is_ok());
+        
+        // Should now have one repo
+        let repos = manager.list().unwrap();
+        assert_eq!(repos.len(), 1);
+        assert_eq!(repos[0].name, "test-deb");
+    }
+
+    #[test]
+    fn test_repo_manager_add_rpm_repo() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        let repo = RepoConfig {
+            name: "test-rpm".to_string(),
+            url: "https://example.com/rpm".to_string(),
+            repo_type: RepoType::Rpm {
+                key_url: None,
+            },
+            enabled: true,
+        };
+        
+        let result = manager.add(repo);
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_repo_manager_add_duplicate_fails() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        let repo = RepoConfig {
+            name: "duplicate-test".to_string(),
+            url: "https://example.com/repo".to_string(),
+            repo_type: RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            enabled: true,
+        };
+        
+        // First add should succeed
+        assert!(manager.add(repo.clone()).is_ok());
+        
+        // Second add should fail with RepoAlreadyExists
+        let result = manager.add(repo);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_repo_manager_get_existing() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        let repo = RepoConfig {
+            name: "get-test".to_string(),
+            url: "https://example.com/repo".to_string(),
+            repo_type: RepoType::Tarball {
+                archive_type: "tar.gz".to_string(),
+                install_path: "/opt".to_string(),
+            },
+            enabled: true,
+        };
+        
+        manager.add(repo).unwrap();
+        
+        let result = manager.get("get-test");
+        assert!(result.is_ok());
+        assert_eq!(result.unwrap().name, "get-test");
+    }
+
+    #[test]
+    fn test_repo_manager_get_nonexistent() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        let result = manager.get("nonexistent");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_repo_manager_remove() {
+        let temp = TempDir::new().unwrap();
+        let config = create_test_config(&temp);
+        init_test_db(&config.db_path);
+        
+        let manager = RepoManager::new(std::sync::Arc::new(config));
+        
+        let repo = RepoConfig {
+            name: "remove-test".to_string(),
+            url: "https://example.com/repo".to_string(),
+            repo_type: RepoType::Deb {
+                dist: "jammy".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            enabled: true,
+        };
+        
+        manager.add(repo).unwrap();
+        assert_eq!(manager.list().unwrap().len(), 1);
+        
+        manager.remove("remove-test").unwrap();
+        assert_eq!(manager.list().unwrap().len(), 0);
+    }
+}

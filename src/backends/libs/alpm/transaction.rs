@@ -1,0 +1,129 @@
+//! Transaction support for ALPM
+
+use std::marker::PhantomData;
+
+use super::error::Error as AlpmError;
+use super::error::Result;
+use super::sys;
+use super::Handle;
+
+bitflags::bitflags! {
+    /// Transaction flags
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct TransactionFlags: i32 {
+        /// Ignore dependency checks
+        const NO_DEPS = sys::ALPM_TRANS_FLAG_NODEPS;
+        /// Ignore version dependencies
+        const NO_DEPS_VERSION = sys::ALPM_TRANS_FLAG_NODEPS_VERSION;
+        /// Ignore conflicts
+        const NO_CONFLICTS = sys::ALPM_TRANS_FLAG_NOCONFLICTS;
+        /// Don't run scriptlets
+        const NO_SCRIPTLET = sys::ALPM_TRANS_FLAG_NOSCRIPTLET;
+        /// Don't run hooks
+        const NO_HOOK = sys::ALPM_TRANS_FLAG_NOHOOK;
+        /// Only upgrade if needed
+        const NEEDED = sys::ALPM_TRANS_FLAG_NEEDED;
+        /// Mark all packages as explicit
+        const ALL_EXPLICIT = sys::ALPM_TRANS_FLAG_ALLEXPLICIT;
+        /// Remove unneeded dependencies
+        const UNNEEDED = sys::ALPM_TRANS_FLAG_UNNEEDED;
+        /// Remove dependencies recursively
+        const RECURSE = sys::ALPM_TRANS_FLAG_RECURSE;
+        /// Remove all dependencies recursively
+        const RECURSE_ALL = sys::ALPM_TRANS_FLAG_RECURSEALL;
+        /// Cascade package removal
+        const CASCADE = sys::ALPM_TRANS_FLAG_CASCADE;
+        /// Download only
+        const DOWNLOAD_ONLY = sys::ALPM_TRANS_FLAG_DOWNLOADONLY;
+        /// Don't save configuration files
+        const NO_SAVE = sys::ALPM_TRANS_FLAG_NOSAVE;
+    }
+}
+
+impl Default for TransactionFlags {
+    fn default() -> Self {
+        TransactionFlags::empty()
+    }
+}
+
+/// Transaction state
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransactionState {
+    /// No transaction active
+    None,
+    /// Transaction initialized
+    Initialized,
+    /// Transaction prepared
+    Prepared,
+    /// Transaction committed
+    Committed,
+    /// Transaction interrupted
+    Interrupted,
+}
+
+/// RAII wrapper for ALPM transaction
+///
+/// Automatically releases the transaction when dropped.
+pub struct Transaction<'a> {
+    handle: &'a Handle,
+    state: TransactionState,
+}
+
+impl<'a> Transaction<'a> {
+    /// Start a new transaction
+    pub fn new(handle: &'a Handle, flags: TransactionFlags) -> Result<Self> {
+        handle.trans_init(flags)?;
+        Ok(Self {
+            handle,
+            state: TransactionState::Initialized,
+        })
+    }
+
+    /// Prepare the transaction
+    pub fn prepare(&mut self) -> Result<()> {
+        if self.state != TransactionState::Initialized {
+            return Err(AlpmError::TransNotPrepared);
+        }
+
+        self.handle.trans_prepare()?;
+        self.state = TransactionState::Prepared;
+        Ok(())
+    }
+
+    /// Commit the transaction
+    pub fn commit(&mut self) -> Result<()> {
+        if self.state != TransactionState::Prepared {
+            return Err(AlpmError::TransNotPrepared);
+        }
+
+        self.handle.trans_commit()?;
+        self.state = TransactionState::Committed;
+        Ok(())
+    }
+
+    /// Interrupt the transaction
+    pub fn interrupt(&self) -> Result<()> {
+        // SAFETY: handle.ptr is valid
+        let ret = unsafe { sys::alpm_trans_interrupt(self.handle.as_ptr()) };
+
+        if ret != 0 {
+            return Err(self.handle.last_error());
+        }
+
+        Ok(())
+    }
+
+    /// Get current state
+    pub fn state(&self) -> TransactionState {
+        self.state
+    }
+}
+
+impl<'a> Drop for Transaction<'a> {
+    fn drop(&mut self) {
+        if self.state != TransactionState::Committed {
+            // Release the transaction if not committed
+            let _ = self.handle.trans_release();
+        }
+    }
+}
