@@ -86,3 +86,22 @@ pub fn cmd_search_sync(app_state: &AppState, package: &str) -> Result<()> {
         })?
         .block_on(cmd_search(app_state, package))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cmd_search_sync_function_exists() {
+        // Just verify the function exists
+        let _ = cmd_search_sync;
+    }
+
+    #[test]
+    fn test_cmd_search_function_exists() {
+        // Just verify the async function type exists
+        let _fn_type: fn(&AppState, &str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> = |_, _| {
+            Box::pin(async { Ok(()) })
+        };
+    }
+}

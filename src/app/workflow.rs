@@ -88,6 +88,34 @@ mod tests {
     fn parse_cross_package_prefix_leaves_plain_package_names_unchanged() {
         assert_eq!(parse_cross_package_prefix("vim"), (None, "vim"));
     }
+
+    #[test]
+    fn parse_cross_package_prefix_tarball_alias() {
+        // tarball: should be converted to tar
+        assert_eq!(
+            parse_cross_package_prefix("tarball:vscode"),
+            (Some("tar"), "vscode")
+        );
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_empty_package_name() {
+        // Edge case: just a prefix
+        assert_eq!(parse_cross_package_prefix("deb:"), (Some("deb"), ""));
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_special_chars_in_name() {
+        // Package names with special characters
+        assert_eq!(
+            parse_cross_package_prefix("deb:package-name"),
+            (Some("deb"), "package-name")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("rpm:package_name"),
+            (Some("rpm"), "package_name")
+        );
+    }
 }
 
 /// Install packages workflow
