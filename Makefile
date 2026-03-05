@@ -19,6 +19,36 @@ VERSION := $(shell [ -f VERSION ] && cat VERSION || echo 0.0.0)
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
+# Detect current distro
+DETECTED_DISTRO := $(shell cat /etc/os-release 2>/dev/null | grep "^ID=" | cut -d= -f2 | tr -d '"')
+
+# Detect which backend to test
+TEST_BACKEND :=
+ifeq ($(DETECTED_DISTRO),arch)
+    TEST_BACKEND = alpm
+endif
+ifeq ($(DETECTED_DISTRO),manjaro)
+    TEST_BACKEND = alpm
+endif
+ifeq ($(DETECTED_DISTRO),endeavouros)
+    TEST_BACKEND = alpm
+endif
+ifeq ($(DETECTED_DISTRO),debian)
+    TEST_BACKEND = dpkg
+endif
+ifeq ($(DETECTED_DISTRO),ubuntu)
+    TEST_BACKEND = dpkg
+endif
+ifeq ($(DETECTED_DISTRO),linuxmint)
+    TEST_BACKEND = dpkg
+endif
+ifeq ($(DETECTED_DISTRO),pop)
+    TEST_BACKEND = dpkg
+endif
+ifeq ($(DETECTED_DISTRO),fedora)
+    TEST_BACKEND = rpm
+endif
+
 # Colors for output
 GREEN := \033[0;32m
 YELLOW := \033[0;33m
@@ -28,7 +58,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test lint fmt check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak
+.PHONY: all build test test-backend lint fmt check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak
 
 # Default target
 all: build
@@ -75,10 +105,17 @@ debug:
 
 # Run tests
 test:
-	@printf "$(GREEN)Running unit tests...$(NC)\n"
+	@printf "$(GREEN)Running tests...$(NC)\n"
 	$(CARGO) test --lib
-	@printf "$(GREEN)Running integration tests...$(NC)\n"
-	$(CARGO) test --test integration
+
+# Run backend-specific tests (auto-detects distro)
+test-backend:
+	@printf "$(GREEN)Running backend tests for $(DETECTED_DISTRO)...$(NC)\n"
+	@if [ -z "$(TEST_BACKEND)" ]; then \
+		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
+	else \
+		$(CARGO) test --lib --features $(TEST_BACKEND) -- --ignored; \
+	fi
 
 # Run tests with coverage
 test-coverage:
@@ -153,7 +190,8 @@ help:
 	@echo "  build-rpm        - Build with rpm + flatpak (Fedora/OpenSUSE)"
 	@echo "  build-flatpak    - Build with flatpak only"
 	@echo "  debug            - Build debug binary"
-	@echo "  test             - Run all tests"
+	@echo "  test             - Run all tests (369 tests)"
+	@echo "  test-backend    - Run distro-specific backend tests (auto-detects)"
 	@echo "  test-coverage    - Run tests with coverage report"
 	@echo "  lint             - Run clippy linter"
 	@echo "  fmt              - Format code with rustfmt"

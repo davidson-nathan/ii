@@ -62,7 +62,7 @@ mod tests {
         let config = Config::new().unwrap();
         
         // This will fail because there's no runtime, but that's expected
-        let result = cmd_install_sync(
+        let _result = cmd_install_sync(
             &config,
             &mut History::new(&config.db_path).unwrap(),
             vec!["test".to_string()],

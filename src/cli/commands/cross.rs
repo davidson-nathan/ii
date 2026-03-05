@@ -45,8 +45,6 @@ pub async fn cmd_cross_list(
     slots: bool,
     package_filter: Option<String>,
 ) -> Result<()> {
-    let out = Output::new();
-
     // If slots flag is set, show slots instead of regular list
     if slots {
         return cmd_list_slots(app_state, package_filter).await;

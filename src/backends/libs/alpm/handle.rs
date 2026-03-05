@@ -9,7 +9,7 @@ use super::db::{Db, DbList};
 use super::error::{Error, Result};
 use super::package::Package;
 use super::sys;
-use super::transaction::{Transaction, TransactionFlags};
+use super::transaction::TransactionFlags;
 use super::utils::SigLevel;
 
 /// Main ALPM handle
@@ -227,27 +227,14 @@ impl Drop for Handle {
 // Handle is NOT Send or Sync - ALPM is not thread-safe
 
 #[cfg(test)]
+#[cfg(feature = "alpm")]
 mod tests {
     use super::*;
-    use crate::backends::native::detect::Distro;
-
-    /// Check if we're on an Arch-based system with libalpm
-    fn is_arch_system() -> bool {
-        // Use the existing Distro detection
-        match Distro::detect() {
-            Ok(distro) => matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS),
-            Err(_) => false,
-        }
-    }
 
     /// Test handle creation - runs only on Arch-based systems
+    #[ignore]
     #[test]
     fn test_handle_creation() {
-        if !is_arch_system() {
-            println!("Skipping test - not on Arch-based system");
-            return;
-        }
-
         let handle = Handle::new(
             std::path::Path::new("/"),
             std::path::Path::new("/var/lib/pacman"),
@@ -256,13 +243,9 @@ mod tests {
     }
 
     /// Test local database access - runs only on Arch-based systems
+    #[ignore]
     #[test]
     fn test_local_db() {
-        if !is_arch_system() {
-            println!("Skipping test - not on Arch-based system");
-            return;
-        }
-
         let handle = Handle::new(
             std::path::Path::new("/"),
             std::path::Path::new("/var/lib/pacman"),
@@ -275,13 +258,9 @@ mod tests {
     }
 
     /// Test package query - runs only on Arch-based systems
+    #[ignore]
     #[test]
     fn test_get_package() {
-        if !is_arch_system() {
-            println!("Skipping test - not on Arch-based system");
-            return;
-        }
-
         let handle = Handle::new(
             std::path::Path::new("/"),
             std::path::Path::new("/var/lib/pacman"),
@@ -297,13 +276,9 @@ mod tests {
     }
 
     /// Test register sync database - runs only on Arch-based systems
+    #[ignore]
     #[test]
     fn test_register_syncdb() {
-        if !is_arch_system() {
-            println!("Skipping test - not on Arch-based system");
-            return;
-        }
-
         let handle = Handle::new(
             std::path::Path::new("/"),
             std::path::Path::new("/var/lib/pacman"),
