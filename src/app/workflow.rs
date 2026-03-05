@@ -197,7 +197,7 @@ pub async fn install(
         let source = detect_package_source(prefix, &package_type);
 
         // Handle slot detection for the package
-        let slot_name = if let Some(ref slot) = slot {
+        let _slot_name = if let Some(ref slot) = slot {
             // Validate slot name if provided
             if let Err(e) = SlotManager::validate_slot_name(slot) {
                 tracing::error!("Invalid slot name: {}", e);
@@ -570,7 +570,7 @@ pub async fn remove(
             }
         } else if let Some(slot_name) = slot {
             // Remove specific slot
-            if let Some(slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
+            if let Some(_slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
                 let mut pm = PackageManagerExecutor::new(config)?
                     .with_animation(config.loading_animation())
                     .with_silent();

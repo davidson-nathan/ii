@@ -71,7 +71,7 @@ impl SchemaManager {
     /// Call this from migrate() when needed in the future
     #[allow(dead_code)]
     pub fn add_migration(
-        db: &Connection,
+        _db: &Connection,
         from_version: i64,
         to_version: i64,
     ) -> Result<(), IiError> {

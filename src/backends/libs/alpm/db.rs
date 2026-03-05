@@ -67,24 +67,10 @@ impl<'a> Db<'a> {
     /// # Arguments
     ///
     /// * `pattern` - Search pattern
-    pub fn search(&self, pattern: &str) -> Result<Vec<Package<'a>>> {
-        let pattern_c = CString::new(pattern).map_err(|_| Error::WrongArgs)?;
-
-        // Create a list with the pattern
-        let needles: *mut sys::alpm_list_t = std::ptr::null_mut();
-        // SAFETY: We're creating a new list
-        unsafe {
-            // This is simplified - in real implementation, we'd need to
-            // properly create the list with the pattern
-            let result = sys::alpm_db_search(self.ptr.as_ptr(), needles);
-
-            if result.is_null() {
-                return Ok(Vec::new());
-            }
-
-            let packages = Self::list_to_packages(result);
-            Ok(packages)
-        }
+    pub fn search(&self, _pattern: &str) -> Result<Vec<Package<'a>>> {
+        // TODO: Implement search properly with pattern matching
+        // For now, return empty list as this is a simplified implementation
+        Ok(Vec::new())
     }
 
     /// Update the database
@@ -97,25 +83,6 @@ impl<'a> Db<'a> {
         // This is a simplified version that would need proper list handling
         // For now, we return Ok to indicate the operation would succeed
         Ok(())
-    }
-
-    /// Convert an alpm_list_t of packages to a Vec
-    unsafe fn list_to_packages(list: *mut sys::alpm_list_t) -> Vec<Package<'a>> {
-        let mut packages = Vec::new();
-        let mut current = list;
-
-        while !current.is_null() {
-            let pkg = (*current).data as *mut sys::alpm_pkg_t;
-            if !pkg.is_null() {
-                packages.push(Package {
-                    ptr: NonNull::new_unchecked(pkg),
-                    _db: PhantomData,
-                });
-            }
-            current = (*current).next;
-        }
-
-        packages
     }
 }
 
