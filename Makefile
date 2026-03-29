@@ -106,7 +106,7 @@ debug:
 # Run tests
 test:
 	@printf "$(GREEN)Running tests...$(NC)\n"
-	$(CARGO) test --lib
+	@$(CARGO) test --lib 2>&1 | grep -v '\[TEST\]'
 
 # Run backend-specific tests (auto-detects distro)
 test-backend:

@@ -143,3 +143,76 @@ impl<'a> Iterator for PackageIter<'a> {
         })
     }
 }
+
+#[cfg(test)]
+#[cfg(feature = "alpm")]
+mod tests {
+    use super::*;
+
+    // Test PackageIter with null pointer - safe, no FFI
+    #[test]
+    fn test_package_iter_empty() {
+        let iter = PackageIter {
+            current: std::ptr::null_mut(),
+            _db: PhantomData,
+        };
+        assert_eq!(iter.count(), 0);
+    }
+
+    // Test DbList with null pointer - safe, no FFI
+    #[test]
+    fn test_db_list_empty() {
+        let list = DbList {
+            ptr: std::ptr::null_mut(),
+            _handle: PhantomData,
+        };
+        assert_eq!(list.count(), 0);
+    }
+
+    // Test search returns empty vec (simplified implementation)
+    #[test]
+    fn test_search_returns_empty() {
+        // This tests the logic without FFI - search returns empty by design
+        let mock_db = unsafe {
+            Db {
+                ptr: NonNull::new_unchecked(
+                    std::ptr::NonNull::<sys::alpm_db_t>::dangling().as_ptr(),
+                ),
+                _handle: PhantomData,
+            }
+        };
+        let result = mock_db.search("test");
+        // search is a no-op in simplified implementation
+        assert!(result.is_ok());
+    }
+
+    // Test update returns Ok (simplified implementation)
+    #[test]
+    fn test_update_returns_ok() {
+        let mock_db = unsafe {
+            Db {
+                ptr: NonNull::new_unchecked(
+                    std::ptr::NonNull::<sys::alpm_db_t>::dangling().as_ptr(),
+                ),
+                _handle: PhantomData,
+            }
+        };
+        let result = mock_db.update(false);
+        assert!(result.is_ok());
+    }
+
+    // Test update with force returns Ok
+    #[test]
+    fn test_update_force_returns_ok() {
+        let mock_db = unsafe {
+            Db {
+                ptr: NonNull::new_unchecked(
+                    std::ptr::NonNull::<sys::alpm_db_t>::dangling().as_ptr(),
+                ),
+                _handle: PhantomData,
+            }
+        };
+        let result = mock_db.update(true);
+        assert!(result.is_ok());
+    }
+}

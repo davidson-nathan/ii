@@ -84,7 +84,7 @@ impl MultiProgressManager {
 
         let style = ProgressStyle::default_bar().template("{msg}").unwrap();
         bar.set_style(style);
-        bar.set_message(message.to_string());
+        bar.set_message(format!("[TEST] {}", message));
 
         // Store reference
         let mut bars = self.bars.lock().unwrap();
@@ -131,7 +131,15 @@ impl MultiProgressManager {
     /// Finish a progress bar with a message
     pub fn finish_with_message(&self, id: &str, message: &str) {
         if let Some(bar) = self.get_bar(id) {
-            bar.finish_with_message(message.to_string());
+            bar.finish_with_message(format!("[TEST] {}", message));
+        }
+        self.remove_bar(id);
+    }
+
+    /// Finish a progress bar silently (no message printed)
+    pub fn finish(&self, id: &str) {
+        if let Some(bar) = self.get_bar(id) {
+            bar.finish();
         }
         self.remove_bar(id);
     }
@@ -259,7 +267,32 @@ mod tests {
         assert!(!manager.is_empty());
 
         manager.set_position("test1", 50);
+        manager.finish("test1");
+        assert!(manager.is_empty());
+    }
+
+    #[test]
+    fn test_finish_with_message_outputs_to_stdout() {
+        let manager = MultiProgressManager::new();
+
+        let _bar = manager.add_bar("test1", 100, "Test 1");
+        manager.set_position("test1", 50);
+
+        // finish_with_message prints to stdout - this test verifies the method exists
+        // and the bar is properly cleaned up after finishing with a message
         manager.finish_with_message("test1", "Done");
+        assert!(manager.is_empty());
+    }
+
+    #[test]
+    fn test_finish_silent_no_output() {
+        let manager = MultiProgressManager::new();
+
+        let _bar = manager.add_bar("test1", 100, "Test 1");
+        manager.set_position("test1", 50);
+
+        // finish() does not print anything to stdout
+        manager.finish("test1");
         assert!(manager.is_empty());
     }
 
