@@ -1,6 +1,6 @@
 //! Safe wrapper for DPKG database
 
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
@@ -104,8 +104,6 @@ impl<'a> Drop for PackageIter<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     // Note: These tests verify the struct layout and basic functionality
     // that doesn't require actual libdpkg
 

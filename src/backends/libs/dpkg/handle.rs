@@ -1,11 +1,10 @@
 //! Safe wrapper for DPKG handle
 
-use std::ffi::{c_int, CString};
+use std::ffi::CString;
 use std::marker::PhantomData;
 
 use super::database::Database;
 use super::error::{Error, Result};
-use super::package::Package;
 use super::sys;
 
 /// DPKG handle
@@ -103,6 +102,7 @@ impl Default for Handle {
 #[cfg(feature = "dpkg")]
 mod tests {
     use super::*;
+    use crate::backends::libs::dpkg::package::Package;
 
     /// Test handle creation - runs only on Debian-based systems
     #[ignore]
