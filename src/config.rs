@@ -47,6 +47,8 @@ pub struct Config {
     pub worker_user: String,
     /// Maximum number of cached versions to keep for each package (default: 3)
     pub max_cache_versions: usize,
+    /// Preferred git release asset format (e.g. "tar.gz", "deb", "rpm")
+    pub git_format_preference: Option<String>,
 }
 
 impl Config {
@@ -111,6 +113,7 @@ impl Config {
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
+            git_format_preference: None,
         })
     }
 
@@ -338,6 +341,15 @@ impl Config {
             }
         }
 
+        if let Some(git) = table.get("git").and_then(|v| v.as_table()) {
+            if let Some(format_preference) = git.get("format_preference").and_then(|v| v.as_str()) {
+                let value = format_preference.trim();
+                if !value.is_empty() {
+                    self.git_format_preference = Some(value.to_string());
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -366,6 +378,14 @@ impl Config {
             Value::String(self.worker_user.clone()),
         );
         table.insert("spinner".to_string(), Value::Table(spinner));
+        if let Some(format_preference) = &self.git_format_preference {
+            let mut git = toml::map::Map::new();
+            git.insert(
+                "format_preference".to_string(),
+                Value::String(format_preference.clone()),
+            );
+            table.insert("git".to_string(), Value::Table(git));
+        }
 
         let content = toml::to_string_pretty(&Value::Table(table))
             .map_err(|e| IiError::ConfigSaveError(e.to_string()))?;
@@ -381,6 +401,11 @@ impl Config {
     /// Get dry run mode
     pub fn dry_run(&self) -> bool {
         self.dry_run
+    }
+
+    /// Preferred git release format from config, if set.
+    pub fn git_format_preference(&self) -> Option<&str> {
+        self.git_format_preference.as_deref()
     }
 
     /// Get Flatpak installation path based on mode
@@ -521,6 +546,7 @@ impl Default for Config {
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
+            git_format_preference: None,
         })
     }
 }
@@ -856,6 +882,7 @@ mod tests {
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
+            git_format_preference: None,
         }
     }
 
@@ -1077,6 +1104,7 @@ type = "tarball"
         config.set_spinner_min_message_interval_ms(900);
         config.set_dry_run(true);
         config.worker_user = "ii-worker".to_string();
+        config.git_format_preference = Some("tar.gz".to_string());
 
         config.save_main_config().unwrap();
 
@@ -1088,6 +1116,7 @@ type = "tarball"
         assert_eq!(loaded.spinner_min_message_interval_ms(), 900);
         assert!(loaded.dry_run());
         assert_eq!(loaded.worker_user, "ii-worker");
+        assert_eq!(loaded.git_format_preference(), Some("tar.gz"));
     }
 
     #[test]

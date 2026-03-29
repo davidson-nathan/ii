@@ -13,8 +13,6 @@
 mod imp {
     use crate::backends::native::output_capture::{OutputParser, ParsedOutput};
     use crate::cli::output::{Output, Verbosity};
-    use crate::cli::render::template::Template;
-    use crate::cli::render::transaction::TransactionDisplay;
 
     /// Output formatter for converting parsed data to unified output
     pub struct OutputFormatter {
@@ -148,7 +146,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::backends::native::output_capture::{PacmanParser, ParsedOutput};
+        use crate::backends::native::output_capture::ParsedOutput;
         use crate::cli::render::transaction::PackageInfo;
 
         #[test]

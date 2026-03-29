@@ -1,10 +1,9 @@
 //! Safe wrapper for DPKG package
 
-use std::ffi::{c_int, CStr, CString};
+use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 
-use super::error::Error;
 use super::sys;
 
 /// Package status

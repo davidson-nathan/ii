@@ -529,6 +529,7 @@ mod tests {
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
+            git_format_preference: None,
         }
     }
 
