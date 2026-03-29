@@ -25,6 +25,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use termion::{color, style};
 
+#[path = "cross_install/appimage.rs"]
+pub mod appimage;
 #[path = "cross_install/backends/mod.rs"]
 mod backends;
 #[path = "cross_install/git.rs"]
@@ -366,10 +368,18 @@ async fn install_git_release_package_direct(
                 "Installing AppImage...",
                 cross_spinner_options(config),
             );
-            let (install_dir, launcher_path) =
-                install_git_appimage_asset(config, &pkg_info.name, &download_path)?;
-            pkg_info.install_dir = Some(install_dir);
-            pkg_info.launcher_path = Some(launcher_path);
+            let appimage_handler = appimage::AppImageHandler::new(
+                config,
+                crate::security::Security::is_root(),
+                config.dry_run(),
+            );
+            let download_source = download_path.to_string_lossy().to_string();
+            let install_result = appimage_handler
+                .install(&download_source, &pkg_info.name, None)
+                .await?;
+            pkg_info.install_dir = Some(install_result.install_path);
+            pkg_info.launcher_path = Some(install_result.launcher_path);
+            pkg_info.desktop_entry_path = Some(install_result.desktop_entry_path);
             appimage_spinner.success(format!("Installed '{}'", pkg_info.name));
             pkg_info
         }
@@ -487,31 +497,6 @@ fn synthetic_git_repo_config(
         url: target.original_url.clone(),
         enabled: true,
     }
-}
-
-fn install_git_appimage_asset(
-    config: &Config,
-    package_name: &str,
-    appimage_path: &Path,
-) -> Result<(String, String)> {
-    let install_root = if crate::security::Security::is_root() {
-        PathBuf::from(config.appimage_install_path(true))
-    } else {
-        expand_home(config.appimage_install_path(false))
-    };
-    fs::create_dir_all(&install_root).to_io_result()?;
-
-    let launcher_path = install_root.join(format!("{}.AppImage", safe_package_slug(package_name)));
-    fs::copy(appimage_path, &launcher_path).to_io_result()?;
-
-    let mut permissions = fs::metadata(&launcher_path).to_io_result()?.permissions();
-    permissions.set_mode(0o755);
-    fs::set_permissions(&launcher_path, permissions).to_io_result()?;
-
-    Ok((
-        install_root.to_string_lossy().to_string(),
-        launcher_path.to_string_lossy().to_string(),
-    ))
 }
 
 /// Clean up old cached versions of a package, keeping only the most recent ones

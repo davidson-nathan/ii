@@ -72,7 +72,7 @@ impl PackageSource {
             PackageSource::CrossTar => "Cross-Tarball",
             PackageSource::GitHub => "GitHub",
             PackageSource::GitLab => "GitLab",
-            PackageSource::AppImage => "AppImage",
+            PackageSource::AppImage => "appimage",
             PackageSource::Flatpak => "Flatpak",
         }
     }
