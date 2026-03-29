@@ -5,6 +5,7 @@
 //! `output-capture` flows.
 
 mod capture;
+pub mod git;
 pub mod install;
 pub mod refresh;
 pub mod remove;

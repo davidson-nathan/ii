@@ -13,9 +13,10 @@ pub async fn cmd_install(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
-    slot: Option<String>,
+    options: crate::app::workflow::InstallOptions,
 ) -> Result<()> {
-    crate::app::workflow::install(config, history, packages, pm, cli_user, cli_system, slot).await
+    crate::app::workflow::install(config, history, packages, pm, cli_user, cli_system, options)
+        .await
 }
 
 /// Synchronous wrapper for cmd_install (if needed by other sync code)
@@ -26,14 +27,14 @@ pub fn cmd_install_sync(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
-    slot: Option<String>,
+    options: crate::app::workflow::InstallOptions,
 ) -> Result<()> {
     tokio::runtime::Handle::try_current()
         .map_err(|e| {
             crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
         })?
         .block_on(cmd_install(
-            config, history, packages, pm, cli_user, cli_system, slot,
+            config, history, packages, pm, cli_user, cli_system, options,
         ))
 }
 
@@ -54,7 +55,7 @@ mod tests {
             PackageManagerExecutor::new(&config).unwrap(),
             false,
             false,
-            None,
+            crate::app::workflow::InstallOptions::default(),
         );
 
         // Either succeeds (if no actual install happens) or fails gracefully

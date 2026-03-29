@@ -14,6 +14,12 @@ use crate::infra::progress::formatter::TerminalFormatter;
 use crate::infra::progress::Spinner;
 use crate::infra::progress::StageTracker;
 
+#[derive(Debug, Clone, Default)]
+pub struct InstallOptions {
+    pub slot: Option<String>,
+    pub git: crate::app::cross_install::git::GitInstallOptions,
+}
+
 /// Parse package specification to extract prefix and package name
 ///
 /// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", or None
@@ -24,6 +30,8 @@ fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
         (Some("deb"), rest)
     } else if let Some(rest) = spec.strip_prefix("rpm:") {
         (Some("rpm"), rest)
+    } else if let Some(rest) = spec.strip_prefix("git:") {
+        (Some("git"), rest)
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         (Some("tar"), rest)
     } else {
@@ -38,6 +46,7 @@ fn detect_package_source(prefix: Option<&str>, package_type: &PackageType) -> Pa
             "tar" => PackageSource::CrossTar,
             "deb" => PackageSource::CrossDeb,
             "rpm" => PackageSource::CrossRpm,
+            "git" => PackageSource::GitHub,
             _ => PackageSource::Native,
         }
     } else {
@@ -77,6 +86,10 @@ mod tests {
         assert_eq!(
             parse_cross_package_prefix("rpm:nginx"),
             (Some("rpm"), "nginx")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("git:https://github.com/sharkdp/bat"),
+            (Some("git"), "https://github.com/sharkdp/bat")
         );
         assert_eq!(
             parse_cross_package_prefix("tarball:zed"),
@@ -126,8 +139,10 @@ pub async fn install(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
-    slot: Option<String>,
+    options: InstallOptions,
 ) -> Result<()> {
+    let slot = options.slot;
+    let git_options = options.git;
     let is_root = is_running_as_root();
 
     tracing::info!("Installing packages: {:?}", packages);
@@ -171,6 +186,8 @@ pub async fn install(
                 package,
                 pkg_type,
                 &repository_service,
+                &git_options,
+                slot.as_deref(),
             )
             .await
             {
@@ -545,6 +562,37 @@ pub async fn remove(
             }
 
             for slot_info in slots {
+                if matches!(
+                    slot_info.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_info.slot),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+
                 // Use the package manager to remove each slot
                 let mut pm = PackageManagerExecutor::new(config)?
                     .with_animation(config.loading_animation())
@@ -577,7 +625,38 @@ pub async fn remove(
             }
         } else if let Some(slot_name) = slot {
             // Remove specific slot
-            if let Some(_slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
+            if let Some(slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
+                if matches!(
+                    slot_info.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_name),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+
                 let mut pm = PackageManagerExecutor::new(config)?
                     .with_animation(config.loading_animation())
                     .with_silent();
@@ -616,6 +695,30 @@ pub async fn remove(
             }
         } else {
             // Remove default slot only
+            if let Some(default_slot) = slot_manager.get_default_slot(&package_name)? {
+                if matches!(
+                    default_slot.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some("default"),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            failed_packages
+                                .push((package_name.to_string(), "git package".to_string()));
+                        }
+                    }
+                    continue;
+                }
+            }
+
             let mut pm = PackageManagerExecutor::new(config)?
                 .with_animation(config.loading_animation())
                 .with_silent();
