@@ -66,6 +66,8 @@ pub struct PackageInfo {
     pub install_dir: Option<String>,
     pub launcher_path: Option<String>,
     pub desktop_entry_path: Option<String>,
+    pub source: String,
+    pub slot: String,
 }
 
 impl PackageInfo {
@@ -380,7 +382,7 @@ impl History {
     /// Get all installed packages
     pub fn list_packages(&self) -> Result<Vec<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
+        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
         FROM installed_packages ORDER BY name"
     ).to_db_result()?;
 
@@ -398,6 +400,8 @@ impl History {
                     install_dir: row.get(8)?,
                     launcher_path: row.get(9)?,
                     desktop_entry_path: row.get(10)?,
+                    source: row.get(11)?,
+                    slot: row.get(12)?,
                 })
             })
             .to_db_result()?;
@@ -413,7 +417,7 @@ impl History {
     /// Get a specific package by name
     pub fn get_package(&self, name: &str) -> Result<Option<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
+        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
         FROM installed_packages WHERE name = ?"
     ).to_db_result()?;
 
@@ -430,6 +434,8 @@ impl History {
                 install_dir: row.get(8)?,
                 launcher_path: row.get(9)?,
                 desktop_entry_path: row.get(10)?,
+                source: row.get(11)?,
+                slot: row.get(12)?,
             })
         });
 
@@ -832,14 +838,16 @@ mod tests {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         version TEXT NOT NULL,
-        repo_name TEXT NOT NULL,
+        repo_name TEXT,
         install_mode TEXT NOT NULL,
         install_date TEXT NOT NULL,
         last_checked TEXT,
         latest_available TEXT,
         install_dir TEXT,
         launcher_path TEXT,
-        desktop_entry_path TEXT
+        desktop_entry_path TEXT,
+        source TEXT NOT NULL DEFAULT 'native',
+        slot TEXT NOT NULL DEFAULT 'default'
         )",
             [],
         )?;
@@ -902,14 +910,16 @@ mod tests {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         version TEXT NOT NULL,
-        repo_name TEXT NOT NULL,
+        repo_name TEXT,
         install_mode TEXT NOT NULL,
         install_date TEXT NOT NULL,
         last_checked TEXT,
         latest_available TEXT,
         install_dir TEXT,
         launcher_path TEXT,
-        desktop_entry_path TEXT
+        desktop_entry_path TEXT,
+        source TEXT NOT NULL DEFAULT 'native',
+        slot TEXT NOT NULL DEFAULT 'default'
         )",
             [],
         )?;

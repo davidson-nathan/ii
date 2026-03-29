@@ -721,33 +721,18 @@ impl PackageManagerExecutor {
 
     /// Install AppImage to specified path
     pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
-        // Validate package name
-        validate_package_name(package)?;
-
-        // Expand ~ to home directory
-        let expanded_path = expand_tilde(install_path);
-
-        // Create install directory if it doesn't exist
-        std::fs::create_dir_all(&expanded_path).map_err(IiError::IoError)?;
-
-        self.show_loading(
-            &format!("Installing AppImage {} to {}...", package, expanded_path),
-            2,
+        let system_mode = install_path.starts_with('/');
+        let package_name = crate::app::cross_install::appimage::infer_package_name(package);
+        let handler = crate::app::cross_install::appimage::AppImageHandler::new(
+            &self.config,
+            system_mode,
+            self.dry_run,
         );
 
-        if self.dry_run {
-            tracing::info!(
-                "[DRY RUN] Would install AppImage '{}' to '{}'",
-                package,
-                expanded_path
-            );
-            return Ok(());
-        }
+        self.show_loading(&format!("Installing AppImage {}...", package_name), 2);
 
-        Err(IiError::PackageOperationFailed(
-            "AppImage installation is not fully implemented yet. This is a future feature."
-                .to_string(),
-        ))
+        handler.install(package, &package_name, None).await?;
+        Ok(())
     }
 
     /// Install cross-distro package to specified path

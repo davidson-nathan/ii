@@ -93,15 +93,20 @@ impl PackageType {
             return Ok(PackageType::RpmFile);
         }
 
-        // Check for suffixes
-        if package.ends_with(".AppImage") {
+        let lower = package.to_ascii_lowercase();
+
+        // Check for AppImage suffixes (plain filenames and URL query/fragment variants)
+        if lower.ends_with(".appimage")
+            || lower.contains(".appimage?")
+            || lower.contains(".appimage#")
+        {
             return Ok(PackageType::AppImage);
         }
-        if package.ends_with(".tar.gz")
-            || package.ends_with(".tar.xz")
-            || package.ends_with(".tar.bz2")
-            || package.ends_with(".tgz")
-            || package.ends_with(".tar")
+        if lower.ends_with(".tar.gz")
+            || lower.ends_with(".tar.xz")
+            || lower.ends_with(".tar.bz2")
+            || lower.ends_with(".tgz")
+            || lower.ends_with(".tar")
         {
             return Ok(PackageType::Tarball);
         }
@@ -254,6 +259,18 @@ mod tests {
         );
         assert_eq!(
             PackageType::detect("my-app-1.0-x86_64.AppImage").unwrap(),
+            PackageType::AppImage
+        );
+        assert_eq!(
+            PackageType::detect("https://example.com/firefox-123.0-x86_64.AppImage").unwrap(),
+            PackageType::AppImage
+        );
+        assert_eq!(
+            PackageType::detect("https://example.com/firefox.AppImage?download=1").unwrap(),
+            PackageType::AppImage
+        );
+        assert_eq!(
+            PackageType::detect("firefox-123.0-x86_64.appimage").unwrap(),
             PackageType::AppImage
         );
     }
