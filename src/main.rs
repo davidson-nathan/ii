@@ -215,13 +215,39 @@ fn main() -> Result<()> {
 
     // Dispatch commands
     match cli.command {
-        Commands::Install { packages } => {
+        Commands::Install {
+            packages,
+            format,
+            asset,
+            prerelease,
+            version,
+            arch,
+            libc,
+        } => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
+
+            let git_options = ii::app::cross_install::git::GitInstallOptions {
+                format: format.or_else(|| {
+                    config
+                        .git_format_preference()
+                        .map(std::string::ToString::to_string)
+                }),
+                asset,
+                prerelease,
+                version,
+                arch,
+                libc,
+            };
+            let install_options = ii::app::workflow::InstallOptions {
+                slot: cli.slot.clone(),
+                git: git_options,
+            };
+
             rt.block_on(cmd_install(
                 config,
                 &mut history,
@@ -229,7 +255,7 @@ fn main() -> Result<()> {
                 pm,
                 cli.user,
                 cli.system,
-                cli.slot.clone(),
+                install_options,
             ))?;
         }
         Commands::Remove {
@@ -265,7 +291,10 @@ fn main() -> Result<()> {
                 pm,
                 cli.user,
                 cli.system,
-                cli.slot.clone(),
+                ii::app::workflow::InstallOptions {
+                    slot: cli.slot.clone(),
+                    git: ii::app::cross_install::git::GitInstallOptions::default(),
+                },
             ))?;
         }
         Commands::History { limit } => {

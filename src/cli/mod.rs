@@ -87,7 +87,35 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Install one or more packages
-    Install { packages: Vec<String> },
+    Install {
+        packages: Vec<String>,
+
+        /// Preferred release asset format for git installs
+        ///
+        /// Supported: tar.gz, tar.xz, tar.bz2, rpm, deb, appimage
+        #[arg(long)]
+        format: Option<String>,
+
+        /// Explicit release asset file name for git installs
+        #[arg(long)]
+        asset: Option<String>,
+
+        /// Include pre-release versions when selecting the latest git release
+        #[arg(long)]
+        prerelease: bool,
+
+        /// Install a specific git release tag/version (for git: URLs)
+        #[arg(long)]
+        version: Option<String>,
+
+        /// Override architecture detection for git asset matching
+        #[arg(long)]
+        arch: Option<String>,
+
+        /// Override libc detection for git asset matching (gnu or musl)
+        #[arg(long)]
+        libc: Option<String>,
+    },
 
     /// Remove one or more packages
     Remove {
@@ -414,8 +442,52 @@ mod tests {
     fn test_cli_parsing() {
         let cli = Cli::parse_from(["ii", "install", "vim", "curl"]);
         match cli.command {
-            Commands::Install { packages } => {
+            Commands::Install { packages, .. } => {
                 assert_eq!(packages, vec!["vim", "curl"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_install_git_flags_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "install",
+            "git:https://github.com/sharkdp/bat",
+            "--format",
+            "tar.gz",
+            "--asset",
+            "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz",
+            "--prerelease",
+            "--version",
+            "v0.24.0",
+            "--arch",
+            "x86_64",
+            "--libc",
+            "gnu",
+        ]);
+
+        match cli.command {
+            Commands::Install {
+                packages,
+                format,
+                asset,
+                prerelease,
+                version,
+                arch,
+                libc,
+            } => {
+                assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
+                assert_eq!(format, Some("tar.gz".to_string()));
+                assert_eq!(
+                    asset,
+                    Some("bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz".to_string())
+                );
+                assert!(prerelease);
+                assert_eq!(version, Some("v0.24.0".to_string()));
+                assert_eq!(arch, Some("x86_64".to_string()));
+                assert_eq!(libc, Some("gnu".to_string()));
             }
             _ => panic!("Expected Install command"),
         }

@@ -8,6 +8,7 @@ use crate::backends::cross::manager::PackageInfo;
 use crate::backends::cross::RepoManager;
 use crate::cli::output::Output;
 use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
@@ -16,6 +17,7 @@ use crate::core::repository_service::RepositoryService;
 use crate::core::IoResultExt;
 use crate::infra::progress::{format_size, Spinner, SpinnerOptions, SpinnerType};
 use indicatif::{ProgressBar, ProgressStyle};
+use rusqlite::params;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 
@@ -25,6 +27,8 @@ use termion::{color, style};
 
 #[path = "cross_install/backends/mod.rs"]
 mod backends;
+#[path = "cross_install/git.rs"]
+pub mod git;
 
 const DEFAULT_SYSTEM_TARBALL_ROOT: &str = "/opt/ii/apps";
 const DEFAULT_USER_TARBALL_ROOT: &str = "~/.local/share/ii/apps";
@@ -153,12 +157,25 @@ pub async fn install_cross_package_direct(
     package_spec: &str,
     pkg_type: &str,
     repository_service: &RepositoryService,
+    git_options: &git::GitInstallOptions,
+    slot: Option<&str>,
 ) -> Result<()> {
     tracing::info!(
         "Installing cross package directly: {} (type: {})",
         package_spec,
         pkg_type
     );
+
+    if pkg_type == "git" {
+        return install_git_release_package_direct(
+            config,
+            history,
+            package_spec,
+            git_options,
+            slot,
+        )
+        .await;
+    }
 
     let config = std::sync::Arc::new(config.clone());
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
@@ -198,8 +215,14 @@ pub async fn install_cross_package_direct(
             // Convert Repository to RepoConfig for the install function
             let repo_config = repository_service.to_repo_config(&repo)?;
 
-            match install_cross_package_direct_internal(&config, &repo_config, &pkg_info, pkg_type)
-                .await
+            match install_cross_package_direct_internal(
+                &config,
+                &repo_config,
+                &pkg_info,
+                pkg_type,
+                false,
+            )
+            .await
             {
                 Ok(final_info) => {
                     let out = Output::new();
@@ -234,6 +257,261 @@ pub async fn install_cross_package_direct(
             Err(e)
         }
     }
+}
+
+async fn install_git_release_package_direct(
+    config: &Config,
+    history: &mut History,
+    package_spec: &str,
+    git_options: &git::GitInstallOptions,
+    slot: Option<&str>,
+) -> Result<()> {
+    let target = git::parse_git_target(package_spec)?;
+    let client = git::GitReleaseClient::new()?;
+    let source_tag = match target.platform {
+        git::GitPlatform::GitHub => "git-github",
+        git::GitPlatform::GitLab => "git-gitlab",
+    };
+    let slot_name = slot.unwrap_or("default");
+
+    if slot_name != "default" {
+        crate::core::source::validate_slot_name(slot_name).map_err(IiError::ValidationError)?;
+    }
+
+    let slot_exists: i64 = history.db.query_row(
+        "SELECT COUNT(*) FROM installed_packages WHERE name = ? AND source = ? AND slot = ?",
+        params![target.repo, source_tag, slot_name],
+        |row| row.get(0),
+    )?;
+    if slot_exists > 0 {
+        return Err(IiError::PackageAlreadyInstalled(format!(
+            "{} is already installed in slot '{}'",
+            target.repo, slot_name
+        )));
+    }
+
+    let release = if let Some(version) = git_options.version.as_deref() {
+        client.fetch_version(&target, version).await?
+    } else {
+        client.fetch_latest(&target, git_options.prerelease).await?
+    };
+
+    if release.assets.is_empty() {
+        return Err(IiError::PackageOperationFailed(format!(
+            "No downloadable assets found for release '{}'",
+            release.version
+        )));
+    }
+
+    let selector = git::FormatSelector::from_options(git_options)?;
+    let selected_asset = selector.select_best_format(&release.assets)?.clone();
+    let git_output = crate::app::output::git::GitOutput::new();
+    git_output.show_release_info(&release, &target.project_path);
+    git_output.show_asset_list(&release.assets, Some(&selected_asset.name));
+    if matches!(selected_asset.format, git::AssetFormat::Unknown) {
+        return Err(IiError::PackageOperationFailed(format!(
+            "Unable to detect installable format for asset '{}'",
+            selected_asset.name
+        )));
+    }
+
+    if slot_name != "default"
+        && matches!(
+            selected_asset.format,
+            git::AssetFormat::Deb | git::AssetFormat::Rpm
+        )
+    {
+        return Err(IiError::InvalidOperation(
+            "Slots are only supported for tarball/AppImage git assets".to_string(),
+        ));
+    }
+
+    let mut pkg_info = release.to_package_info(&target, &selected_asset);
+    if slot_name != "default" {
+        pkg_info.name = format!("{}-{}", pkg_info.name, slot_name);
+    }
+
+    let final_info = match selected_asset.format {
+        git::AssetFormat::TarGz | git::AssetFormat::TarXz | git::AssetFormat::TarBz2 => {
+            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
+            install_cross_package_direct_internal(
+                config,
+                &repo_config,
+                &pkg_info,
+                "tar",
+                slot_name != "default",
+            )
+            .await?
+        }
+        git::AssetFormat::Deb => {
+            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
+            install_cross_package_direct_internal(config, &repo_config, &pkg_info, "deb", false)
+                .await?
+        }
+        git::AssetFormat::Rpm => {
+            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
+            install_cross_package_direct_internal(config, &repo_config, &pkg_info, "rpm", false)
+                .await?
+        }
+        git::AssetFormat::AppImage => {
+            let coordinator = CrossInstallOutput::new(CrossPackageType::Tarball);
+            let spinner = Spinner::start_with_options(
+                format!("Preparing '{}'...", pkg_info.name),
+                cross_spinner_options(config),
+            );
+            let (download_path, _downloaded_size) =
+                prepare_cross_package_download(config, &pkg_info, &spinner, &coordinator).await?;
+            spinner.clear();
+            let appimage_spinner = Spinner::start_with_options(
+                "Installing AppImage...",
+                cross_spinner_options(config),
+            );
+            let (install_dir, launcher_path) =
+                install_git_appimage_asset(config, &pkg_info.name, &download_path)?;
+            pkg_info.install_dir = Some(install_dir);
+            pkg_info.launcher_path = Some(launcher_path);
+            appimage_spinner.success(format!("Installed '{}'", pkg_info.name));
+            pkg_info
+        }
+        git::AssetFormat::Unknown => {
+            return Err(IiError::PackageOperationFailed(
+                "Unsupported git asset format".to_string(),
+            ))
+        }
+    };
+
+    let repo_name = ensure_git_repository_entry(history, &target)?;
+    let row_id = history.record_package(
+        &repo_name,
+        &target.repo,
+        &final_info.version,
+        "user",
+        final_info.install_dir.as_deref(),
+        final_info.launcher_path.as_deref(),
+        final_info.desktop_entry_path.as_deref(),
+    )?;
+    history.db.execute(
+        "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
+        params![source_tag, slot_name, row_id],
+    )?;
+
+    let out = Output::new();
+    out.section_header(&format!(
+        "Successfully installed '{}' from {} release '{}'.",
+        target.repo, target.project_path, final_info.version
+    ));
+    out.success(format!(
+        "Selected asset: {} ({:?})",
+        selected_asset.name, selected_asset.format
+    ));
+    git_output.show_summary(&crate::app::output::git::GitInstallSummary {
+        package: target.repo.clone(),
+        version: final_info.version.clone(),
+        source: target.project_path.clone(),
+        selected_asset: selected_asset.name,
+        install_path: final_info.install_dir.clone(),
+        binary_path: final_info.launcher_path.clone(),
+        rollback_hint: Some(CROSS_ROLLBACK_HINT.to_string()),
+    });
+
+    Ok(())
+}
+
+fn ensure_git_repository_entry(history: &History, target: &git::GitTarget) -> Result<String> {
+    let platform = match target.platform {
+        git::GitPlatform::GitHub => "github",
+        git::GitPlatform::GitLab => "gitlab",
+    };
+    let repo_name = format!(
+        "git-{}-{}",
+        platform,
+        safe_package_slug(&target.project_path.replace('/', "-"))
+    );
+    let repo_type = match target.platform {
+        git::GitPlatform::GitHub => "git-github",
+        git::GitPlatform::GitLab => "git-gitlab",
+    };
+
+    let repo_manager = RepositoryManager::new(&history.db);
+    if repo_manager.get_repository(&repo_name)?.is_none() {
+        repo_manager.add_repository(&repo_name, &target.original_url, repo_type, 100, None)?;
+    }
+
+    Ok(repo_name)
+}
+
+fn synthetic_git_repo_config(
+    _config: &Config,
+    target: &git::GitTarget,
+    asset_format: git::AssetFormat,
+) -> RepoConfig {
+    let repo_type = match asset_format {
+        git::AssetFormat::Deb => RepoType::Deb {
+            dist: "stable".to_string(),
+            component: "main".to_string(),
+            key_url: None,
+        },
+        git::AssetFormat::Rpm => RepoType::Rpm { key_url: None },
+        git::AssetFormat::TarGz | git::AssetFormat::TarXz | git::AssetFormat::TarBz2 => {
+            let archive_type = match asset_format {
+                git::AssetFormat::TarGz => "tar.gz",
+                git::AssetFormat::TarXz => "tar.xz",
+                git::AssetFormat::TarBz2 => "tar.bz2",
+                _ => "tar.gz",
+            };
+            RepoType::Tarball {
+                archive_type: archive_type.to_string(),
+                install_path: if crate::security::Security::is_root() {
+                    DEFAULT_SYSTEM_TARBALL_ROOT.to_string()
+                } else {
+                    DEFAULT_USER_TARBALL_ROOT.to_string()
+                },
+            }
+        }
+        git::AssetFormat::AppImage | git::AssetFormat::Unknown => RepoType::Tarball {
+            archive_type: "tar.gz".to_string(),
+            install_path: if crate::security::Security::is_root() {
+                DEFAULT_SYSTEM_TARBALL_ROOT.to_string()
+            } else {
+                DEFAULT_USER_TARBALL_ROOT.to_string()
+            },
+        },
+    };
+
+    RepoConfig {
+        name: format!(
+            "git-{}",
+            safe_package_slug(&target.project_path.replace('/', "-"))
+        ),
+        repo_type,
+        url: target.original_url.clone(),
+        enabled: true,
+    }
+}
+
+fn install_git_appimage_asset(
+    config: &Config,
+    package_name: &str,
+    appimage_path: &Path,
+) -> Result<(String, String)> {
+    let install_root = if crate::security::Security::is_root() {
+        PathBuf::from(config.appimage_install_path(true))
+    } else {
+        expand_home(config.appimage_install_path(false))
+    };
+    fs::create_dir_all(&install_root).to_io_result()?;
+
+    let launcher_path = install_root.join(format!("{}.AppImage", safe_package_slug(package_name)));
+    fs::copy(appimage_path, &launcher_path).to_io_result()?;
+
+    let mut permissions = fs::metadata(&launcher_path).to_io_result()?.permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(&launcher_path, permissions).to_io_result()?;
+
+    Ok((
+        install_root.to_string_lossy().to_string(),
+        launcher_path.to_string_lossy().to_string(),
+    ))
 }
 
 /// Clean up old cached versions of a package, keeping only the most recent ones
@@ -466,6 +744,7 @@ async fn install_cross_package_direct_internal(
     repo: &RepoConfig,
     pkg_info: &PackageInfo,
     pkg_type: &str,
+    preserve_tarball_name: bool,
 ) -> Result<PackageInfo> {
     let package_type = match pkg_type {
         "deb" => CrossPackageType::Deb,
@@ -507,7 +786,10 @@ async fn install_cross_package_direct_internal(
                 "Inspecting tarball metadata...",
                 cross_spinner_options(config),
             );
-            final_pkg_info.name = infer_tarball_package_name(&download_path, &final_pkg_info.name);
+            if !preserve_tarball_name {
+                final_pkg_info.name =
+                    infer_tarball_package_name(&download_path, &final_pkg_info.name);
+            }
             tarball_spinner.info("Installing tarball package...");
 
             let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
@@ -648,6 +930,17 @@ pub async fn remove_cross_package_direct(
         package_spec,
         pkg_type
     );
+
+    if pkg_type == "git" {
+        let target = git::parse_git_target(package_spec)?;
+        git::remove_git_package(history, &target.repo, None)?;
+        let out = Output::new();
+        out.section_header(&format!(
+            "Successfully removed git package '{}'",
+            target.repo
+        ));
+        return Ok(());
+    }
 
     // Parse package spec to get the package name (without prefix)
     let (_, package_name) = parse_package_spec(package_spec)?;
@@ -827,6 +1120,8 @@ fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
         Ok((Some("tar".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("git:") {
+        Ok((Some("git".to_string()), rest.to_string()))
     } else {
         Ok((None, spec.to_string()))
     }
@@ -1761,6 +2056,13 @@ mod tests {
         assert_eq!(
             parse_package_spec("tarball:zed").unwrap(),
             (Some("tar".to_string()), "zed".to_string())
+        );
+        assert_eq!(
+            parse_package_spec("git:https://github.com/sharkdp/bat").unwrap(),
+            (
+                Some("git".to_string()),
+                "https://github.com/sharkdp/bat".to_string()
+            )
         );
     }
 

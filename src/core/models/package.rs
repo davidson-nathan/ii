@@ -78,6 +78,7 @@ impl PackageType {
             || package.starts_with("rpm:")
             || package.starts_with("tar:")
             || package.starts_with("tarball:")
+            || package.starts_with("git:")
         {
             return Ok(PackageType::CrossDistro);
         }
@@ -195,6 +196,9 @@ impl PackageType {
         if let Some(rest) = package.strip_prefix("tarball:") {
             return rest;
         }
+        if let Some(rest) = package.strip_prefix("git:") {
+            return rest;
+        }
 
         // No prefix found, return as-is
         package
@@ -290,6 +294,10 @@ mod tests {
         );
         assert_eq!(
             PackageType::detect("tarball:vscode").unwrap(),
+            PackageType::CrossDistro
+        );
+        assert_eq!(
+            PackageType::detect("git:https://github.com/sharkdp/bat").unwrap(),
             PackageType::CrossDistro
         );
     }

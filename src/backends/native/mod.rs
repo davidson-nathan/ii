@@ -8,10 +8,10 @@ pub mod detect;
 pub mod output_capture;
 
 #[cfg(feature = "output-capture")]
-use crate::app::output::{format_parsed_output, OutputFormatter};
+use crate::app::output::OutputFormatter;
 
 #[cfg(feature = "output-capture")]
-use crate::backends::native::output_capture::{get_parser, PackageOperation};
+use crate::backends::native::output_capture::get_parser;
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
