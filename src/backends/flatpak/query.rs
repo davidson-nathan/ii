@@ -36,8 +36,10 @@ mod tests {
     #[test]
     fn test_search_function_signature() {
         // Verify the function type exists - this is a compile-time check
-        let _fn_type: fn(&str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send>> = |_| {
-            Box::pin(async { Ok(vec![]) })
-        };
+        let _fn_type: fn(
+            &str,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send>,
+        > = |_| Box::pin(async { Ok(vec![]) });
     }
 }

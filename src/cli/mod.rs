@@ -90,9 +90,9 @@ pub enum Commands {
     Install { packages: Vec<String> },
 
     /// Remove one or more packages
-    Remove { 
+    Remove {
         packages: Vec<String>,
-        
+
         /// Remove all slots for the package(s)
         #[arg(long)]
         all_slots: bool,
@@ -102,12 +102,12 @@ pub enum Commands {
     Purge { packages: Vec<String> },
 
     /// Run an installed package
-    /// 
+    ///
     /// Usage: ii run <package> or ii run <package>@<slot>
-    Run { 
+    Run {
         /// Package name, optionally with slot (e.g., firefox@nightly)
         package: String,
-        
+
         /// Slot to run (alternative to @syntax)
         #[arg(long)]
         slot: Option<String>,
@@ -293,7 +293,7 @@ pub enum CrossAction {
         /// Show slots for packages
         #[arg(long)]
         slots: bool,
-        
+
         /// Filter by package name
         #[arg(long)]
         package: Option<String>,
