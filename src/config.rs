@@ -420,9 +420,9 @@ impl Config {
     /// Get AppImage installation path based on mode
     pub fn appimage_install_path(&self, system: bool) -> &'static str {
         if system || (self.mode == ConfigMode::System) {
-            "/usr/local/bin"
+            "/opt/ii/appimage"
         } else {
-            "~/.local/applications"
+            "~/.local/share/ii/appimage"
         }
     }
 

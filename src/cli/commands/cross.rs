@@ -74,7 +74,15 @@ pub async fn cmd_cross_list(
     // Get installed packages
     let installed_packages = history.list_packages()?;
 
-    if installed_packages.is_empty() {
+    let packages: Vec<&crate::core::history::PackageInfo> = match package_filter {
+        Some(ref filter) => installed_packages
+            .iter()
+            .filter(|pkg| pkg.name.eq_ignore_ascii_case(filter))
+            .collect(),
+        None => installed_packages.iter().collect(),
+    };
+
+    if packages.is_empty() {
         out.print("No cross-distro packages installed.");
         out.blank();
         out.subheader("Configured repositories:");
@@ -93,7 +101,7 @@ pub async fn cmd_cross_list(
         out.separator();
         out.blank();
 
-        for pkg in &installed_packages {
+        for pkg in packages {
             let update_status = if pkg.has_update() {
                 format!(
                     " (update available: {} -> {})",
@@ -103,12 +111,23 @@ pub async fn cmd_cross_list(
             } else {
                 String::new()
             };
-            // Get repository name directly from the package (repo_name is the natural identifier)
-            let repo_name = &pkg.repo_name;
+            let slot = if pkg.slot == "default" {
+                String::new()
+            } else {
+                format!("@{}", pkg.slot)
+            };
+            let binary_path = pkg.launcher_path.as_deref().unwrap_or("not set");
             out.print(format!(
-                " {} v{} [{}] from {}{}{}",
-                pkg.name, pkg.version, pkg.install_mode, repo_name, pkg.install_date, update_status
+                " {}{} v{} [{}] source={} from {}{}",
+                pkg.name,
+                slot,
+                pkg.version,
+                pkg.install_mode,
+                pkg.source,
+                pkg.repo_name,
+                update_status
             ));
+            out.print(format!("   binary: {}", binary_path));
         }
 
         out.blank();

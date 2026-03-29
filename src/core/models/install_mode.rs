@@ -92,12 +92,12 @@ impl InstallContext {
                     if matches!(package_type, PackageType::Flatpak) {
                         "/var/lib/flatpak".to_string()
                     } else {
-                        "/opt/appimages".to_string()
+                        "/opt/ii/appimage".to_string()
                     }
                 } else if matches!(package_type, PackageType::Flatpak) {
                     "~/.local/share/flatpak".to_string()
                 } else {
-                    "~/.local/applications".to_string()
+                    "~/.local/share/ii/appimage".to_string()
                 };
 
                 Ok(Self {
@@ -284,7 +284,7 @@ mod tests {
         let context =
             InstallContext::determine(&PackageType::AppImage, false, false, false).unwrap();
         assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local/applications");
+        assert_eq!(context.install_path, "~/.local/share/ii/appimage");
         assert!(!context.requires_root());
     }
 

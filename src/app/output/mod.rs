@@ -4,6 +4,7 @@
 //! while preserving the legacy output-capture formatter used by optional
 //! `output-capture` flows.
 
+pub mod appimage;
 mod capture;
 pub mod git;
 pub mod install;
