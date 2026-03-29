@@ -240,10 +240,7 @@ pub async fn install(
                     // Check if this specific slot already exists
                     if slot_manager.slot_exists(&package_name, &determined_slot)? {
                         spinner.clear();
-                        tracing::error!(
-                            "{} is already installed",
-                            package_name
-                        );
+                        tracing::error!("{} is already installed", package_name);
                         failed_packages.push((package.clone(), "already installed".to_string()));
                         spinner.fail(format!("'{}' is already installed", package_name));
                         continue;
@@ -486,8 +483,8 @@ fn parse_package_and_slot(input: &str) -> (String, Option<String>) {
 
 /// Remove packages workflow
 pub async fn remove(
-    config: &Config, 
-    history: &mut History, 
+    config: &Config,
+    history: &mut History,
     packages: Vec<String>,
     all_slots: bool,
 ) -> Result<()> {
@@ -533,12 +530,12 @@ pub async fn remove(
 
         // Parse package and slot from input (e.g., firefox@nightly)
         let (package_name, slot) = parse_package_and_slot(package);
-        
+
         // Handle slot-specific removal or --all-slots
-        let db_conn = rusqlite::Connection::open(&config.db_path)
-            .map_err(IiError::DatabaseError)?;
+        let db_conn =
+            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
         let slot_manager = SlotManager::new(db_conn);
-        
+
         if all_slots {
             // Remove all slots for this package
             let slots = slot_manager.get_slots(&package_name)?;
@@ -546,7 +543,7 @@ pub async fn remove(
                 tracing::warn!("Package {} is not installed", package_name);
                 continue;
             }
-            
+
             for slot_info in slots {
                 // Use the package manager to remove each slot
                 let mut pm = PackageManagerExecutor::new(config)?
@@ -555,16 +552,26 @@ pub async fn remove(
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
-                
+
                 match pm.remove(&[package_name.to_string()]).await {
                     Ok(_) => {
                         history.record_remove(&package_name)?;
-                        tracing::info!("Successfully removed {} (slot: {})", package_name, slot_info.slot);
+                        tracing::info!(
+                            "Successfully removed {} (slot: {})",
+                            package_name,
+                            slot_info.slot
+                        );
                         successfully_removed += 1;
                     }
                     Err(e) => {
-                        tracing::error!("Failed to remove {} (slot: {}): {}", package_name, slot_info.slot, e);
-                        failed_packages.push((package_name.clone(), "slot removal failed".to_string()));
+                        tracing::error!(
+                            "Failed to remove {} (slot: {}): {}",
+                            package_name,
+                            slot_info.slot,
+                            e
+                        );
+                        failed_packages
+                            .push((package_name.clone(), "slot removal failed".to_string()));
                     }
                 }
             }
@@ -577,20 +584,34 @@ pub async fn remove(
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
-                
+
                 match pm.remove(&[package_name.to_string()]).await {
                     Ok(_) => {
                         history.record_remove(&package_name)?;
-                        tracing::info!("Successfully removed {} (slot: {})", package_name, slot_name);
+                        tracing::info!(
+                            "Successfully removed {} (slot: {})",
+                            package_name,
+                            slot_name
+                        );
                         successfully_removed += 1;
                     }
                     Err(e) => {
-                        tracing::error!("Failed to remove {} (slot: {}): {}", package_name, slot_name, e);
-                        failed_packages.push((package_name.clone(), "slot removal failed".to_string()));
+                        tracing::error!(
+                            "Failed to remove {} (slot: {}): {}",
+                            package_name,
+                            slot_name,
+                            e
+                        );
+                        failed_packages
+                            .push((package_name.clone(), "slot removal failed".to_string()));
                     }
                 }
             } else {
-                tracing::error!("Slot '{}' not found for package '{}'", slot_name, package_name);
+                tracing::error!(
+                    "Slot '{}' not found for package '{}'",
+                    slot_name,
+                    package_name
+                );
                 failed_packages.push((package_name.clone(), "slot not found".to_string()));
             }
         } else {

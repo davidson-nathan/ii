@@ -18,7 +18,7 @@
 //! ```
 
 #[cfg(feature = "flatpak")]
-mod sys;
+mod error;
 #[cfg(feature = "flatpak")]
 mod glib;
 #[cfg(feature = "flatpak")]
@@ -28,22 +28,22 @@ mod ref_;
 #[cfg(feature = "flatpak")]
 mod remote;
 #[cfg(feature = "flatpak")]
-mod transaction;
+mod sys;
 #[cfg(feature = "flatpak")]
-mod error;
+mod transaction;
 #[cfg(feature = "flatpak")]
 mod utils;
 
 #[cfg(feature = "flatpak")]
+pub use error::{Error, Result};
+#[cfg(feature = "flatpak")]
 pub use installation::{Installation, InstallationKind};
 #[cfg(feature = "flatpak")]
-pub use ref_::{Ref, InstalledRef, RemoteRef, RefKind};
+pub use ref_::{InstalledRef, Ref, RefKind, RemoteRef};
 #[cfg(feature = "flatpak")]
 pub use remote::Remote;
 #[cfg(feature = "flatpak")]
 pub use transaction::{Transaction, TransactionOperation, TransactionResult};
-#[cfg(feature = "flatpak")]
-pub use error::{Error, Result};
 #[cfg(feature = "flatpak")]
 pub use utils::{format_ref, get_default_arch, is_valid_ref, parse_ref};
 
