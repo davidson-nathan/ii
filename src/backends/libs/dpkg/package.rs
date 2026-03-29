@@ -250,3 +250,135 @@ impl<'a> std::fmt::Debug for Package<'a> {
             .finish()
     }
 }
+
+#[cfg(test)]
+#[cfg(feature = "dpkg")]
+mod tests {
+    use super::*;
+
+    // Test PackageStatus Display implementation
+    #[test]
+    fn test_package_status_display_not_installed() {
+        let status = PackageStatus::NotInstalled;
+        assert_eq!(format!("{}", status), "Not Installed");
+    }
+
+    #[test]
+    fn test_package_status_display_installed() {
+        let status = PackageStatus::Installed;
+        assert_eq!(format!("{}", status), "Installed");
+    }
+
+    #[test]
+    fn test_package_status_display_unknown() {
+        let status = PackageStatus::Unknown;
+        assert_eq!(format!("{}", status), "Unknown");
+    }
+
+    // Test PackagePriority Display implementation
+    #[test]
+    fn test_package_priority_display_required() {
+        let priority = PackagePriority::Required;
+        assert_eq!(format!("{}", priority), "Required");
+    }
+
+    #[test]
+    fn test_package_priority_display_optional() {
+        let priority = PackagePriority::Optional;
+        assert_eq!(format!("{}", priority), "Optional");
+    }
+
+    #[test]
+    fn test_package_priority_display_unknown() {
+        let priority = PackagePriority::Unknown;
+        assert_eq!(format!("{}", priority), "Unknown");
+    }
+
+    // Test PackageStatus enum variants
+    #[test]
+    fn test_package_status_variants() {
+        let _ = PackageStatus::NotInstalled;
+        let _ = PackageStatus::Unpacked;
+        let _ = PackageStatus::HalfConfigured;
+        let _ = PackageStatus::HalfInstalled;
+        let _ = PackageStatus::ConfigFiles;
+        let _ = PackageStatus::Installed;
+        let _ = PackageStatus::TriggersPending;
+        let _ = PackageStatus::TriggersAwaited;
+        let _ = PackageStatus::Unknown;
+    }
+
+    // Test PackagePriority enum variants
+    #[test]
+    fn test_package_priority_variants() {
+        let _ = PackagePriority::Required;
+        let _ = PackagePriority::Important;
+        let _ = PackagePriority::Standard;
+        let _ = PackagePriority::Optional;
+        let _ = PackagePriority::Extra;
+        let _ = PackagePriority::Other;
+        let _ = PackagePriority::Unknown;
+    }
+
+    // Test PackageStatus Debug implementation
+    #[test]
+    fn test_package_status_debug() {
+        let status = PackageStatus::Installed;
+        let debug_str = format!("{:?}", status);
+        assert!(debug_str.contains("Installed"));
+    }
+
+    // Test PackagePriority Debug implementation
+    #[test]
+    fn test_package_priority_debug() {
+        let priority = PackagePriority::Standard;
+        let debug_str = format!("{:?}", priority);
+        assert!(debug_str.contains("Standard"));
+    }
+
+    // Test PackageStatus clone
+    #[test]
+    fn test_package_status_clone() {
+        let status = PackageStatus::Installed;
+        let cloned = status.clone();
+        assert_eq!(cloned, status);
+    }
+
+    // Test PackagePriority clone
+    #[test]
+    fn test_package_priority_clone() {
+        let priority = PackagePriority::Optional;
+        let cloned = priority.clone();
+        assert_eq!(cloned, priority);
+    }
+
+    // Test PackageStatus copy
+    #[test]
+    fn test_package_status_copy() {
+        let status = PackageStatus::Installed;
+        let copied = status;
+        assert_eq!(copied, status);
+    }
+
+    // Test PackagePriority copy
+    #[test]
+    fn test_package_priority_copy() {
+        let priority = PackagePriority::Optional;
+        let copied = priority;
+        assert_eq!(copied, priority);
+    }
+
+    // Test Display trait for Package
+    #[test]
+    fn test_package_display_trait_implemented() {
+        fn takes_display<T: std::fmt::Display>() {}
+        takes_display::<Package<'_>>();
+    }
+
+    // Test Debug trait for Package
+    #[test]
+    fn test_package_debug_trait_implemented() {
+        fn takes_debug<T: std::fmt::Debug>() {}
+        takes_debug::<Package<'_>>();
+    }
+}

@@ -26,6 +26,10 @@ pub mod backends;
 pub mod core;
 pub mod infra;
 
+// Test utilities - only compiled during testing
+#[cfg(test)]
+pub mod test_utils;
+
 // Re-export CLI types
 pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
 
