@@ -18,7 +18,7 @@ pub fn parse_package_slot(input: &str) -> (String, Option<String>) {
 pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()> {
     // Parse package@slot syntax if present in package name
     let (package_name, parsed_slot) = parse_package_slot(package);
-    
+
     // Use parsed slot if no explicit slot provided
     let slot_name = slot.or(parsed_slot.as_deref()).unwrap_or("default");
 
@@ -75,13 +75,16 @@ mod tests {
 
     #[test]
     fn test_parse_package_slot_no_slot() {
-        assert_eq!(parse_package_slot("firefox"), (String::from("firefox"), None));
+        assert_eq!(
+            parse_package_slot("firefox"),
+            (String::from("firefox"), None)
+        );
     }
 
     #[test]
     fn test_parse_package_slot_with_slot() {
         assert_eq!(
-            parse_package_slot("firefox@nightly"), 
+            parse_package_slot("firefox@nightly"),
             (String::from("firefox"), Some(String::from("nightly")))
         );
     }
