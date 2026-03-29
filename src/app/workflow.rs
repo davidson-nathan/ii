@@ -8,6 +8,7 @@ use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
+use rusqlite::params;
 use std::sync::{Arc, Mutex};
 
 use crate::infra::progress::formatter::TerminalFormatter;
@@ -205,18 +206,23 @@ pub async fn install(
         }
 
         // Extract package name early for better spinner messages
-        let package_name = crate::core::models::package::PackageType::extract_package_name(package);
+        let mut package_name =
+            crate::core::models::package::PackageType::extract_package_name(package).to_string();
 
         // Detect package type
         let package_type = PackageType::detect(package)?;
+        if package_type == PackageType::AppImage {
+            package_name = crate::app::cross_install::appimage::infer_package_name(package);
+        }
 
         // Detect package source
         let source = detect_package_source(prefix, &package_type);
 
         // Handle slot detection for the package
-        let _slot_name = if let Some(ref slot) = slot {
+        let mut slot_name = "default".to_string();
+        if let Some(ref requested_slot) = slot {
             // Validate slot name if provided
-            if let Err(e) = SlotManager::validate_slot_name(slot) {
+            if let Err(e) = SlotManager::validate_slot_name(requested_slot) {
                 tracing::error!("Invalid slot name: {}", e);
                 failed_packages.push((package.clone(), "invalid slot name".to_string()));
                 continue;
@@ -227,11 +233,10 @@ pub async fn install(
                     "Package source '{}' does not support slots, ignoring --slot flag",
                     source
                 );
+            } else {
+                slot_name = requested_slot.clone();
             }
-            slot.clone()
-        } else {
-            "default".to_string()
-        };
+        }
 
         // Determine install mode
         let context = InstallContext::determine(&package_type, cli_user, cli_system, is_root)?;
@@ -254,14 +259,7 @@ pub async fn install(
             // Determine the slot to use
             match slot_manager.determine_slot(&package_name, &source, slot.as_deref()) {
                 Ok(determined_slot) => {
-                    // Check if this specific slot already exists
-                    if slot_manager.slot_exists(&package_name, &determined_slot)? {
-                        spinner.clear();
-                        tracing::error!("{} is already installed", package_name);
-                        failed_packages.push((package.clone(), "already installed".to_string()));
-                        spinner.fail(format!("'{}' is already installed", package_name));
-                        continue;
-                    }
+                    slot_name = determined_slot;
                 }
                 Err(e) => {
                     spinner.clear();
@@ -367,17 +365,46 @@ pub async fn install(
             }
             PackageType::AppImage => {
                 spinner.set_message("Installing AppImage...");
-                match ctx_pm
-                    .install_appimage(package, &context.install_path)
+                let system_mode = context.mode == InstallMode::System;
+                let appimage_handler = crate::app::cross_install::appimage::AppImageHandler::new(
+                    config,
+                    system_mode,
+                    config.dry_run(),
+                );
+
+                match appimage_handler
+                    .install(package, &package_name, Some(&slot_name))
                     .await
                 {
-                    Ok(_) => {
-                        history.record_install(package)?;
-                        tracing::info!("Successfully installed AppImage {}", package);
-                        spinner.success(format!("Installed '{}'", package));
+                    Ok(install_result) => {
+                        let row_id = history.record_package(
+                            "appimage",
+                            &install_result.package_name,
+                            &install_result.version,
+                            if system_mode { "system" } else { "user" },
+                            Some(&install_result.install_path),
+                            Some(&install_result.launcher_path),
+                            Some(&install_result.desktop_entry_path),
+                        )?;
+
+                        history.db.execute(
+                            "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
+                            params!["appimage", install_result.slot.as_str(), row_id],
+                        )?;
+                        history.record_install(&install_result.package_name)?;
+
+                        tracing::info!(
+                            "Successfully installed AppImage {} (slot: {})",
+                            install_result.package_name,
+                            slot_name
+                        );
+                        spinner.success(format!(
+                            "Installed '{}@{}'",
+                            install_result.package_name, slot_name
+                        ));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install AppImage {}: {}", package, e);
+                        tracing::error!("Failed to install AppImage {}: {}", package_name, e);
                         failed_packages.push((package.clone(), "AppImage".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
@@ -592,6 +619,33 @@ pub async fn remove(
                     }
                     continue;
                 }
+                if slot_info.source == PackageSource::AppImage {
+                    match crate::app::cross_install::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some(&slot_info.slot),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
 
                 // Use the package manager to remove each slot
                 let mut pm = PackageManagerExecutor::new(config)?
@@ -631,6 +685,33 @@ pub async fn remove(
                     PackageSource::GitHub | PackageSource::GitLab
                 ) {
                     match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_name),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if slot_info.source == PackageSource::AppImage {
+                    match crate::app::cross_install::appimage::AppImageHandler::remove_installed_slot(
                         history,
                         &package_name,
                         Some(&slot_name),
@@ -713,6 +794,24 @@ pub async fn remove(
                             tracing::error!("Failed to remove {}: {}", package_name, e);
                             failed_packages
                                 .push((package_name.to_string(), "git package".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if default_slot.source == PackageSource::AppImage {
+                    match crate::app::cross_install::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some("default"),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            failed_packages
+                                .push((package_name.to_string(), "appimage package".to_string()));
                         }
                     }
                     continue;
