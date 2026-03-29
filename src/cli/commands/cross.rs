@@ -1,5 +1,9 @@
 //! Cross-distro package management command handler
 
+use crate::app::output::refresh::{RefreshOutput, RefreshRepositoryStatus, RefreshSummary};
+use crate::app::output::remove::{RemoveOutput, RemovePackageEntry, RemoveSummary};
+use crate::app::output::search::{SearchOutput, SearchResultEntry};
+use crate::app::output::update::{UpdateOutput, UpdatePackage, UpdateSummary};
 use crate::app::refresher::CrossRefresher;
 use crate::app::updater::CrossUpdater;
 use crate::app::AppState;
@@ -40,7 +44,7 @@ pub async fn cmd_cross(
 
 /// List installed cross-distro packages
 pub async fn cmd_cross_list(
-    app_state: &AppState, 
+    app_state: &AppState,
     history: &History,
     slots: bool,
     package_filter: Option<String>,
@@ -117,23 +121,20 @@ pub async fn cmd_cross_list(
 }
 
 /// List slots for packages
-pub async fn cmd_list_slots(
-    app_state: &AppState,
-    package_filter: Option<String>,
-) -> Result<()> {
+pub async fn cmd_list_slots(app_state: &AppState, package_filter: Option<String>) -> Result<()> {
     use crate::app::slots::SlotManager;
     use crate::core::errors::IiError;
-    
+
     let out = Output::new();
-    
+
     // Open a new database connection
-    let db = rusqlite::Connection::open(&app_state.config.db_path)
-        .map_err(IiError::DatabaseError)?;
+    let db =
+        rusqlite::Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?;
     let slot_manager = SlotManager::new(db);
-    
+
     out.header("Package Slots");
     out.blank();
-    
+
     if let Some(ref pkg_name) = package_filter {
         // List slots for specific package
         let slots = slot_manager.get_slots(pkg_name)?;
@@ -156,14 +157,12 @@ pub async fn cmd_list_slots(
         // Re-open connection for this query
         let db2 = rusqlite::Connection::open(&app_state.config.db_path)
             .map_err(IiError::DatabaseError)?;
-        let mut stmt = db2.prepare(
-            "SELECT DISTINCT name FROM installed_packages ORDER BY name"
-        )?;
-        
+        let mut stmt = db2.prepare("SELECT DISTINCT name FROM installed_packages ORDER BY name")?;
+
         let package_names: Vec<String> = stmt
             .query_map([], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
-        
+
         if package_names.is_empty() {
             out.print("No packages installed.");
         } else {
@@ -179,16 +178,12 @@ pub async fn cmd_list_slots(
                         ));
                     }
                 } else if let Some(slot) = slots.first() {
-                    out.print(format!(
-                        "{} [{}]",
-                        pkg_name,
-                        slot.source.display_name()
-                    ));
+                    out.print(format!("{} [{}]", pkg_name, slot.source.display_name()));
                 }
             }
         }
     }
-    
+
     out.blank();
     Ok(())
 }
@@ -197,50 +192,38 @@ pub async fn cmd_list_slots(
 pub async fn cmd_cross_refresh(app_state: &AppState, history: &History) -> Result<()> {
     tracing::info!("Refreshing cross-distro repository metadata");
     let config = &app_state.config;
-
-    let out = Output::new();
+    let output = RefreshOutput::new();
 
     // Use repository service from AppState
     let repos = app_state.repository_service.list()?;
 
     if repos.is_empty() {
-        out.print("No repositories configured.");
+        output.show_summary(&RefreshSummary::default());
         return Ok(());
     }
 
-    out.print(format!(
-        "Refreshing metadata from {} repositories...",
-        repos.len()
-    ));
+    output.show_repository_refresh("all repositories");
 
     let config_arc = std::sync::Arc::new(config.clone());
     let refresher = CrossRefresher::new(std::sync::Arc::clone(&config_arc))?;
     let result = refresher.refresh_all(history).await?;
 
-    out.blank();
     for detail in &result.details {
-        if let Some(error) = &detail.error {
-            out.print(format!(" {} ... FAILED: {}", detail.repo_name, error));
-        } else if detail.cached {
-            out.print(format!(
-                " {} ... CACHED (version: {})",
-                detail.repo_name,
-                detail.version.as_deref().unwrap_or("N/A")
-            ));
-        } else {
-            out.print(format!(
-                " {} ... OK (version: {})",
-                detail.repo_name,
-                detail.version.as_deref().unwrap_or("N/A")
-            ));
-        }
+        output.show_progress(&detail.repo_name, 1, 1, None, None);
+        output.show_status(&RefreshRepositoryStatus {
+            name: detail.repo_name.clone(),
+            refreshed: detail.error.is_none() && !detail.cached,
+            cached: detail.cached,
+            error: detail.error.clone(),
+        });
     }
 
-    out.blank();
-    out.print(format!(
-        "Refreshed: {}, Cached: {}, Errors: {}",
-        result.refreshed, result.cached, result.errors
-    ));
+    output.show_summary(&RefreshSummary {
+        total: result.total,
+        refreshed: result.refreshed,
+        cached: result.cached,
+        errors: result.errors,
+    });
 
     Ok(())
 }
@@ -271,6 +254,7 @@ pub async fn cmd_cross_update_single(
     pkg_name: &str,
 ) -> Result<()> {
     let out = Output::new();
+    let output = UpdateOutput::new();
     let config = std::sync::Arc::new(app_state.config.clone());
     let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
 
@@ -308,11 +292,18 @@ pub async fn cmd_cross_update_single(
         }
     };
 
-    out.print(format!(
-        "Update available: {} -> {}",
-        update_info.current_version, update_info.latest_version
-    ));
+    output.show_available_updates(&[UpdatePackage {
+        name: update_info.name.clone(),
+        current_version: update_info.current_version.clone(),
+        new_version: update_info.latest_version.clone(),
+        download_bytes: 0,
+        install_bytes: 0,
+        changelog_summary: None,
+        conflict: None,
+        dependency_change: None,
+    }]);
 
+    output.show_progress(1, 1, &format!("Updating {}", pkg_name), 100);
     let result = updater.update_package(history, pkg_name).await?;
     if result.success {
         out.print(result.message);
@@ -320,12 +311,20 @@ pub async fn cmd_cross_update_single(
         out.error(result.message);
     }
 
+    output.show_summary(&UpdateSummary {
+        update_count: 1,
+        total_download_bytes: 0,
+        total_install_bytes: 0,
+        failed: usize::from(!result.success),
+    });
+
     Ok(())
 }
 
 /// Update all cross-distro packages with available updates
 pub async fn cmd_cross_update_all(app_state: &AppState, history: &mut History) -> Result<()> {
     let out = Output::new();
+    let output = UpdateOutput::new();
     let config = std::sync::Arc::new(app_state.config.clone());
     let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
     let packages = history.list_packages()?;
@@ -335,12 +334,6 @@ pub async fn cmd_cross_update_all(app_state: &AppState, history: &mut History) -
         return Ok(());
     }
 
-    out.print(format!(
-        "Checking {} installed cross-distro packages for updates...",
-        packages.len()
-    ));
-    out.blank();
-
     let updates = updater.check_updates(history).await?;
 
     if updates.is_empty() {
@@ -348,43 +341,57 @@ pub async fn cmd_cross_update_all(app_state: &AppState, history: &mut History) -
         return Ok(());
     }
 
-    out.print(format!("{} update(s) available:", updates.len()));
-    for update in &updates {
-        out.print(format!(
-            " - {}: {} -> {}",
-            update.name, update.current_version, update.latest_version
-        ));
-    }
-    out.blank();
+    let update_rows = updates
+        .iter()
+        .map(|update| UpdatePackage {
+            name: update.name.clone(),
+            current_version: update.current_version.clone(),
+            new_version: update.latest_version.clone(),
+            download_bytes: 0,
+            install_bytes: 0,
+            changelog_summary: None,
+            conflict: None,
+            dependency_change: None,
+        })
+        .collect::<Vec<_>>();
+    output.show_available_updates(&update_rows);
 
     // Update each package
     let mut success_count = 0;
     let mut error_count = 0;
+    let total_updates = updates.len();
 
-    for update in updates {
-        out.print(format!("Updating {} ...", update.name));
+    for (index, update) in updates.iter().enumerate() {
+        output.show_progress(
+            index + 1,
+            total_updates,
+            &format!("Updating {}", update.name),
+            100,
+        );
         match updater.update_package(history, &update.name).await {
             Ok(result) => {
                 if result.success {
                     success_count += 1;
-                    out.print(format!(" {}", result.message));
+                    out.success(result.message);
                 } else {
                     error_count += 1;
-                    out.error(format!(" {}", result.message));
+                    out.error(result.message);
                 }
             }
             Err(e) => {
                 error_count += 1;
-                out.error(format!(" {}", e));
+                out.error(e.to_string());
             }
         }
     }
 
-    out.blank();
-    out.print(format!(
-        "Update complete: {} succeeded, {} failed",
-        success_count, error_count
-    ));
+    output.show_summary(&UpdateSummary {
+        update_count: total_updates,
+        total_download_bytes: 0,
+        total_install_bytes: 0,
+        failed: error_count,
+    });
+    out.print(format!("Update complete: {} succeeded", success_count));
 
     Ok(())
 }
@@ -393,8 +400,8 @@ pub async fn cmd_cross_update_all(app_state: &AppState, history: &mut History) -
 pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()> {
     tracing::info!("Searching for package: {}", package);
     let config = &app_state.config;
-
     let out = Output::new();
+    let search_output = SearchOutput::new();
 
     // Use repository service from AppState - get Repository objects directly
     let repos = app_state.repository_service.list()?;
@@ -402,14 +409,7 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
     let config_arc = std::sync::Arc::new(config.clone());
     let repo_manager = crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config_arc));
 
-    out.print(format!(
-        "Searching for '{}' in {} configured repositories:",
-        package,
-        repos.len()
-    ));
-    out.separator();
-
-    let mut found = false;
+    let mut results = Vec::new();
 
     for repo in &repos {
         if !repo.enabled {
@@ -418,16 +418,19 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
 
         match repo_manager.search_repo(repo, package).await {
             Ok(Some(pkg_info)) => {
-                out.print(format!(
-                    "[{}] {} v{} ({})",
-                    repo.name, pkg_info.name, pkg_info.version, pkg_info.filename
-                ));
-                out.print(format!(" URL: {}", pkg_info.url));
+                let mut description = format!("file: {}", pkg_info.filename);
                 if let Some(sha) = &pkg_info.sha256 {
-                    out.print(format!(" SHA256: {}", sha));
+                    description.push_str(&format!(", sha256: {}", sha));
                 }
-                out.blank();
-                found = true;
+
+                results.push(SearchResultEntry {
+                    source: repo.name.clone(),
+                    package: pkg_info.name.clone(),
+                    version: pkg_info.version.clone(),
+                    description,
+                    exact_match: pkg_info.name.eq_ignore_ascii_case(package),
+                    installed: false,
+                });
             }
             Ok(None) => {
                 // Not found in this repo, continue
@@ -438,12 +441,10 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
         }
     }
 
-    if !found {
-        out.print(format!(
-            "Package '{}' not found in any configured repository.",
-            package
-        ));
-        out.print("");
+    search_output.show_results(package, &results);
+    search_output.show_summary(package, results.len());
+
+    if results.is_empty() {
         out.print("Tip: Add a repository using 'ii repo add <type> <name> <url>'");
     }
 
@@ -481,18 +482,34 @@ pub async fn cmd_cross_remove(
     tracing::info!("Removing cross-distro packages: {:?}", packages);
 
     let out = Output::new();
+    let remove_output = RemoveOutput::new();
 
-    // Initialize formatter
-    let formatter = crate::infra::progress::formatter::TerminalFormatter::with_colors(true);
-
-    // Print initial message
-    out.print(formatter.format_info(&format!(
-        "Removing {} cross-distro package(s)",
-        packages.len()
-    )));
-
+    let mut planned = Vec::new();
     let mut successfully_removed = 0;
     let mut not_found = Vec::new();
+
+    for package in &packages {
+        if let Some(installed) = history.get_package(package)? {
+            planned.push(RemovePackageEntry {
+                name: installed.name,
+                version: installed.version,
+                size_bytes: 0,
+                config_action: "[keep]".to_string(),
+            });
+        } else {
+            tracing::warn!("Cross-distro package '{}' not found", package);
+            not_found.push(package.clone());
+        }
+    }
+
+    remove_output.show_packages_to_remove(&planned);
+    remove_output.show_dependencies_to_remove(&[]);
+    remove_output.show_summary(&RemoveSummary {
+        remove_count: planned.len(),
+        dependency_count: 0,
+        free_space_bytes: 0,
+        kept_configs_for: Vec::new(),
+    });
 
     for package in &packages {
         // Check if package is installed as a cross-distro package
@@ -542,26 +559,25 @@ pub async fn cmd_cross_remove(
                 successfully_removed += 1;
             }
             None => {
-                tracing::warn!("Cross-distro package '{}' not found", package);
-                not_found.push(package.clone());
+                // already recorded in the planning phase
             }
         }
     }
 
     // Print results
     if successfully_removed > 0 {
-        out.print(formatter.format_removed(&format!(
-            "Successfully removed {} cross-distro package(s)",
+        out.section_header(&format!(
+            "{} package(s) removed successfully.",
             successfully_removed
-        )));
+        ));
     }
 
     if !not_found.is_empty() {
         out.blank();
-        out.print(formatter.format_warning(&format!(
+        out.warning(format!(
             "The following cross-distro package(s) were not found: {}",
             not_found.join(", ")
-        )));
+        ));
     }
 
     Ok(())

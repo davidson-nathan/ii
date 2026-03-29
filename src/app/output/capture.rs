@@ -211,7 +211,6 @@ mod stubs {
     pub struct OutputFormatter;
 
     impl OutputFormatter {
-        #[allow(dead_code)]
         pub fn new() -> Self {
             Self
         }
@@ -223,7 +222,6 @@ mod stubs {
         }
     }
 
-    #[allow(dead_code)]
     pub fn format_parsed_output(
         _parser: &dyn std::any::Any,
         _output: &str,

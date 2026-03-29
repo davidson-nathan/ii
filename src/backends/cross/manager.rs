@@ -446,13 +446,13 @@ mod tests {
     fn test_repo_manager_new_with_temp_db() {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
-        
+
         // Initialize the database schema
         init_test_db(&config.db_path);
-        
+
         // This should not panic - it creates a manager with temp DB
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         // Manager should be created successfully
         assert!(std::mem::size_of_val(&manager) > 0);
     }
@@ -462,9 +462,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         // List should return empty vector (no repos added yet)
         let result = manager.list();
         assert!(result.is_ok());
@@ -476,9 +476,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         let repo = RepoConfig {
             name: "test-deb".to_string(),
             url: "https://example.com/debian".to_string(),
@@ -489,10 +489,10 @@ mod tests {
             },
             enabled: true,
         };
-        
+
         let result = manager.add(repo);
         assert!(result.is_ok());
-        
+
         // Should now have one repo
         let repos = manager.list().unwrap();
         assert_eq!(repos.len(), 1);
@@ -504,18 +504,16 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         let repo = RepoConfig {
             name: "test-rpm".to_string(),
             url: "https://example.com/rpm".to_string(),
-            repo_type: RepoType::Rpm {
-                key_url: None,
-            },
+            repo_type: RepoType::Rpm { key_url: None },
             enabled: true,
         };
-        
+
         let result = manager.add(repo);
         assert!(result.is_ok());
     }
@@ -525,9 +523,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         let repo = RepoConfig {
             name: "duplicate-test".to_string(),
             url: "https://example.com/repo".to_string(),
@@ -538,10 +536,10 @@ mod tests {
             },
             enabled: true,
         };
-        
+
         // First add should succeed
         assert!(manager.add(repo.clone()).is_ok());
-        
+
         // Second add should fail with RepoAlreadyExists
         let result = manager.add(repo);
         assert!(result.is_err());
@@ -552,9 +550,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         let repo = RepoConfig {
             name: "get-test".to_string(),
             url: "https://example.com/repo".to_string(),
@@ -564,9 +562,9 @@ mod tests {
             },
             enabled: true,
         };
-        
+
         manager.add(repo).unwrap();
-        
+
         let result = manager.get("get-test");
         assert!(result.is_ok());
         assert_eq!(result.unwrap().name, "get-test");
@@ -577,9 +575,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         let result = manager.get("nonexistent");
         assert!(result.is_err());
     }
@@ -589,9 +587,9 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
         init_test_db(&config.db_path);
-        
+
         let manager = RepoManager::new(std::sync::Arc::new(config));
-        
+
         let repo = RepoConfig {
             name: "remove-test".to_string(),
             url: "https://example.com/repo".to_string(),
@@ -602,10 +600,10 @@ mod tests {
             },
             enabled: true,
         };
-        
+
         manager.add(repo).unwrap();
         assert_eq!(manager.list().unwrap().len(), 1);
-        
+
         manager.remove("remove-test").unwrap();
         assert_eq!(manager.list().unwrap().len(), 0);
     }
