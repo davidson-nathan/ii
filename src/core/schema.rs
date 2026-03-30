@@ -6,7 +6,7 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Current schema version
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Schema manager for database initialization
 pub struct SchemaManager;
@@ -32,7 +32,10 @@ impl SchemaManager {
             .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
             .ok();
 
-        if current_version.is_some() {
+        if let Some(version) = current_version {
+            if version < SCHEMA_VERSION {
+                Self::migrate(db, version)?;
+            }
             return Ok(());
         }
 
@@ -67,24 +70,79 @@ impl SchemaManager {
         Ok(version)
     }
 
-    /// Add a migration for future schema changes
-    /// Call this from migrate() when needed in the future
-    #[allow(dead_code)]
-    pub fn add_migration(
-        _db: &Connection,
-        from_version: i64,
-        to_version: i64,
-    ) -> Result<(), IiError> {
-        // TODO: Implement migrations when needed
-        // Example structure for future:
-        // if from_version == 1 && to_version == 2 {
-        //     Self::migrate_v1_to_v2(db)?;
-        // }
-        unimplemented!(
-            "Migration from {} to {} not implemented yet",
-            from_version,
-            to_version
+    fn migrate(db: &Connection, from_version: i64) -> Result<(), IiError> {
+        let mut current = from_version;
+
+        if current < 2 {
+            Self::migrate_v1_to_v2(db)?;
+            current = 2;
+        }
+
+        if current != from_version {
+            db.execute(
+                "UPDATE schema_version SET version = ?, applied_at = ? WHERE version = ?",
+                rusqlite::params![current, chrono::Utc::now().to_rfc3339(), from_version],
+            )
+            .to_db_result()?;
+        }
+
+        Ok(())
+    }
+
+    fn migrate_v1_to_v2(db: &Connection) -> Result<(), IiError> {
+        Self::ensure_operations_column(db, "source", "TEXT NOT NULL DEFAULT 'native'")?;
+        Self::ensure_operations_column(db, "slot", "TEXT DEFAULT 'default'")?;
+        Self::ensure_operations_column(db, "version", "TEXT")?;
+        Self::ensure_operations_column(db, "details", "TEXT")?;
+        Self::ensure_operations_column(db, "undone", "INTEGER DEFAULT 0")?;
+        Self::ensure_operations_column(db, "undone_at", "TEXT")?;
+        Self::ensure_operations_column(db, "undone_by_id", "INTEGER")?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_operations_undone ON operations(undone)",
+            [],
         )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_operations_source ON operations(source)",
+            [],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
+
+    fn ensure_operations_column(
+        db: &Connection,
+        column_name: &str,
+        definition: &str,
+    ) -> Result<(), IiError> {
+        let mut stmt = db.prepare("PRAGMA table_info(operations)").to_db_result()?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .to_db_result()?;
+
+        let mut exists = false;
+        for row in rows {
+            if row.to_db_result()? == column_name {
+                exists = true;
+                break;
+            }
+        }
+
+        if !exists {
+            db.execute(
+                &format!(
+                    "ALTER TABLE operations ADD COLUMN {} {}",
+                    column_name, definition
+                ),
+                [],
+            )
+            .to_db_result()?;
+        }
+
+        Ok(())
     }
 
     /// Create the keys table for GPG key metadata
@@ -477,9 +535,17 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 action TEXT NOT NULL,
                 package TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'native',
+                slot TEXT DEFAULT 'default',
+                version TEXT,
+                details TEXT,
                 timestamp TEXT NOT NULL,
                 success INTEGER NOT NULL,
-                output TEXT
+                output TEXT,
+                undone INTEGER DEFAULT 0,
+                undone_at TEXT,
+                undone_by_id INTEGER,
+                FOREIGN KEY (undone_by_id) REFERENCES operations(id)
             )",
             [],
         )
@@ -497,6 +563,18 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_operations_undone ON operations(undone)",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_operations_source ON operations(source)",
+            [],
+        )
+        .to_db_result()?;
+
         Ok(())
     }
 }
@@ -505,6 +583,19 @@ impl SchemaManager {
 mod tests {
     use super::*;
     use tempfile::NamedTempFile;
+
+    fn has_column(db: &Connection, table: &str, column: &str) -> bool {
+        let mut stmt = db
+            .prepare(&format!("PRAGMA table_info({})", table))
+            .unwrap();
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+
+        rows.iter().any(|c| c == column)
+    }
 
     #[test]
     fn test_schema_initialization() {
@@ -523,5 +614,56 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .unwrap();
         assert_eq!(fk_enabled, 1);
+    }
+
+    #[test]
+    fn test_operations_schema_contains_undo_redo_columns() {
+        let temp = NamedTempFile::new().unwrap();
+        let db = Connection::open(temp.path()).unwrap();
+        SchemaManager::initialize(&db).unwrap();
+
+        assert!(has_column(&db, "operations", "source"));
+        assert!(has_column(&db, "operations", "slot"));
+        assert!(has_column(&db, "operations", "version"));
+        assert!(has_column(&db, "operations", "details"));
+        assert!(has_column(&db, "operations", "undone"));
+        assert!(has_column(&db, "operations", "undone_at"));
+        assert!(has_column(&db, "operations", "undone_by_id"));
+    }
+
+    #[test]
+    fn test_migration_v1_to_v2_updates_schema_version() {
+        let temp = NamedTempFile::new().unwrap();
+        let db = Connection::open(temp.path()).unwrap();
+
+        db.execute(
+            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (1, '2024-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "CREATE TABLE operations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                package TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                success INTEGER NOT NULL,
+                output TEXT
+            )",
+            [],
+        )
+        .unwrap();
+
+        SchemaManager::initialize(&db).unwrap();
+
+        let version = SchemaManager::get_version(&db).unwrap().unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert!(has_column(&db, "operations", "source"));
+        assert!(has_column(&db, "operations", "undone"));
     }
 }

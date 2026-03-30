@@ -1,3 +1,4 @@
+pub mod cache;
 pub mod dal;
 pub mod error_ext;
 pub mod errors;

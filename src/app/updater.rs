@@ -208,12 +208,38 @@ impl CrossUpdater {
         update_info: &UpdateInfo,
         db: &rusqlite::Connection,
     ) -> Result<()> {
+        let downloads_dir =
+            crate::core::cache::CacheManager::new(self.config.cache_runtime_config())
+                .map(|manager| manager.downloads_path())
+                .unwrap_or_else(|_| self.config.cache_dir.clone());
+        let download_cache =
+            crate::core::cache::CacheManager::new(self.config.cache_runtime_config())
+                .ok()
+                .map(|manager| manager.download_cache());
+
         // Download the package
-        let download_path = self
-            .config
-            .cache_dir
-            .join(&update_info.package_info.filename);
-        if !download_path.exists() {
+        let download_path = downloads_dir.join(&update_info.package_info.filename);
+        if let Some(cache) = &download_cache {
+            if cache.get(&update_info.package_info.url)?.is_some() {
+                tracing::info!(
+                    "Using validated cache entry for {}",
+                    update_info.package_info.url
+                );
+            } else if !download_path.exists() {
+                std::fs::create_dir_all(&downloads_dir)?;
+                let mut downloader = crate::infra::download::Downloader::new()
+                    .with_rate_limiter(self.config.rate_limiter.clone());
+                downloader
+                    .download(&update_info.package_info.url, &download_path)
+                    .await?;
+                cache.set(
+                    &update_info.package_info.url,
+                    &download_path,
+                    update_info.package_info.sha256.clone(),
+                )?;
+            }
+        } else if !download_path.exists() {
+            std::fs::create_dir_all(&downloads_dir)?;
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
             downloader

@@ -515,7 +515,11 @@ mod tests {
             apps_dir: root.join("apps.d"),
             system_dir: root.join("system.d"),
             user_dir: root.join("user.d"),
-            cache_dir: cache,
+            cache_dir: cache.clone(),
+            cache: crate::core::cache::CacheConfig {
+                directory: Some(cache),
+                ..crate::core::cache::CacheConfig::default()
+            },
             keyrings_dir: root.join("keyrings"),
             db_path: data.join("ii.db"),
             log_path: root.join("ii.log"),
