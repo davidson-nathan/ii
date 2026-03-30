@@ -212,6 +212,7 @@ fn main() -> Result<()> {
     // Initialize history database from AppState
     let mut history = History::new(&config.db_path)?;
     history.init()?;
+    let prompt_behavior = ii::cli::prompts::PromptBehavior::new(cli.yes, cli.no_confirm);
 
     // Dispatch commands
     match cli.command {
@@ -246,6 +247,7 @@ fn main() -> Result<()> {
             let install_options = ii::app::workflow::InstallOptions {
                 slot: cli.slot.clone(),
                 git: git_options,
+                prompt: prompt_behavior,
             };
 
             rt.block_on(cmd_install(
@@ -262,7 +264,13 @@ fn main() -> Result<()> {
             packages,
             all_slots,
         } => {
-            rt.block_on(cmd_remove(config, &mut history, packages, all_slots))?;
+            rt.block_on(cmd_remove(
+                config,
+                &mut history,
+                packages,
+                all_slots,
+                prompt_behavior,
+            ))?;
         }
         Commands::Run { package, slot } => {
             rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
@@ -271,10 +279,10 @@ fn main() -> Result<()> {
             rt.block_on(cmd_purge(config, &history, packages))?;
         }
         Commands::Update => {
-            rt.block_on(cmd_update(config, &history))?;
+            rt.block_on(cmd_update(config, &history, prompt_behavior))?;
         }
         Commands::Refresh => {
-            rt.block_on(cmd_refresh(config))?;
+            rt.block_on(cmd_refresh(config, prompt_behavior))?;
         }
         Commands::Ri { packages } => {
             let mut pm = PackageManagerExecutor::new(config)?
@@ -283,7 +291,7 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_refresh(config))?;
+            rt.block_on(cmd_refresh(config, prompt_behavior))?;
             rt.block_on(cmd_install(
                 config,
                 &mut history,
@@ -294,6 +302,7 @@ fn main() -> Result<()> {
                 ii::app::workflow::InstallOptions {
                     slot: cli.slot.clone(),
                     git: ii::app::cross_install::git::GitInstallOptions::default(),
+                    prompt: prompt_behavior,
                 },
             ))?;
         }
@@ -307,7 +316,7 @@ fn main() -> Result<()> {
             rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;
         }
         Commands::Cross { action } => {
-            rt.block_on(cmd_cross(&app_state, &mut history, action))?;
+            rt.block_on(cmd_cross(&app_state, &mut history, action, prompt_behavior))?;
         }
         Commands::Version => {
             cmd_version();
