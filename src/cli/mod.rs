@@ -96,8 +96,8 @@ pub enum Commands {
         #[arg(long)]
         format: Option<String>,
 
-        /// Explicit release asset file name for git installs
-        #[arg(long)]
+        /// Release asset selection for git installs (1-based index or exact file name)
+        #[arg(long, value_name = "NUMBER|NAME")]
         asset: Option<String>,
 
         /// Include pre-release versions when selecting the latest git release
@@ -490,6 +490,35 @@ mod tests {
                 assert_eq!(libc, Some("gnu".to_string()));
             }
             _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_install_git_asset_index_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "install",
+            "git:https://github.com/sharkdp/bat",
+            "--asset",
+            "2",
+        ]);
+
+        match cli.command {
+            Commands::Install { asset, .. } => {
+                assert_eq!(asset, Some("2".to_string()));
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_global_prompt_flags_parsing() {
+        let cli = Cli::parse_from(["ii", "--yes", "--no-confirm", "update"]);
+        assert!(cli.yes);
+        assert!(cli.no_confirm);
+        match cli.command {
+            Commands::Update => {}
+            _ => panic!("Expected Update command"),
         }
     }
 

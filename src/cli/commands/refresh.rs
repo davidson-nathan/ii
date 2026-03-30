@@ -1,11 +1,12 @@
 //! Refresh command handler
 
+use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::errors::Result;
 
 /// Refresh package manager cache
-pub async fn cmd_refresh(config: &Config) -> Result<()> {
-    crate::app::workflow::refresh(config).await
+pub async fn cmd_refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
+    crate::app::workflow::refresh(config, prompt_behavior).await
 }
 
 #[cfg(test)]
@@ -14,11 +15,6 @@ mod tests {
 
     #[test]
     fn test_cmd_refresh_function_exists() {
-        // Just verify the function type exists
-        let _fn_type: fn(
-            &Config,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<()>> + Send>,
-        > = |_| Box::pin(async { Ok(()) });
+        let _ = cmd_refresh;
     }
 }
