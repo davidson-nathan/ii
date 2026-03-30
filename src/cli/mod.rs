@@ -60,6 +60,18 @@ pub struct Cli {
     #[arg(long)]
     pub no_confirm: bool,
 
+    /// Override cache directory for this run
+    #[arg(long, value_name = "PATH")]
+    pub cache_dir: Option<PathBuf>,
+
+    /// Disable startup auto-cleanup for this run
+    #[arg(long)]
+    pub no_auto_cleanup: bool,
+
+    /// Override startup cleanup threshold (for example: 500MB, 2GB)
+    #[arg(long, value_name = "SIZE")]
+    pub cache_threshold: Option<String>,
+
     /// Override theme (default, dark, light, monochrome)
     #[arg(long, value_name = "THEME")]
     pub theme: Option<String>,
@@ -154,10 +166,48 @@ pub enum Commands {
     History {
         #[arg(short, long)]
         limit: Option<usize>,
+
+        /// Filter history by package name
+        #[arg(long)]
+        package: Option<String>,
+
+        /// Filter history by operation type (install, remove, update, purge, ...)
+        #[arg(long)]
+        operation: Option<String>,
+
+        /// Filter history by source type (native, git-github, appimage, ...)
+        #[arg(long)]
+        source: Option<String>,
     },
 
-    /// Undo an operation
-    Undo { id: i64 },
+    /// Clean cache entries
+    Cleanup {
+        /// Clean all cache entries
+        #[arg(long)]
+        all: bool,
+
+        /// Clean only expired entries
+        #[arg(long)]
+        expired: bool,
+
+        /// Clean download cache only
+        #[arg(long)]
+        downloads: bool,
+
+        /// Clean git metadata cache only
+        #[arg(long)]
+        git: bool,
+
+        /// Clean repository metadata cache only
+        #[arg(long)]
+        repo: bool,
+    },
+
+    /// Undo the last operation, or a specific operation by ID
+    Undo { id: Option<i64> },
+
+    /// Redo the last undone operation, or a specific operation by ID
+    Redo { id: Option<i64> },
 
     /// Repository management
     Repo {
@@ -674,10 +724,68 @@ mod tests {
     fn test_history_parsing() {
         let cli = Cli::parse_from(["ii", "history", "--limit", "20"]);
         match cli.command {
-            Commands::History { limit } => {
+            Commands::History {
+                limit,
+                package,
+                operation,
+                source,
+            } => {
                 assert_eq!(limit, Some(20));
+                assert!(package.is_none());
+                assert!(operation.is_none());
+                assert!(source.is_none());
             }
             _ => panic!("Expected History command"),
+        }
+    }
+
+    #[test]
+    fn test_history_filter_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "history",
+            "--package",
+            "bat",
+            "--operation",
+            "install",
+            "--source",
+            "git-github",
+        ]);
+
+        match cli.command {
+            Commands::History {
+                limit,
+                package,
+                operation,
+                source,
+            } => {
+                assert!(limit.is_none());
+                assert_eq!(package.as_deref(), Some("bat"));
+                assert_eq!(operation.as_deref(), Some("install"));
+                assert_eq!(source.as_deref(), Some("git-github"));
+            }
+            _ => panic!("Expected History command"),
+        }
+    }
+
+    #[test]
+    fn test_cleanup_parsing() {
+        let cli = Cli::parse_from(["ii", "cleanup", "--expired", "--downloads"]);
+        match cli.command {
+            Commands::Cleanup {
+                all,
+                expired,
+                downloads,
+                git,
+                repo,
+            } => {
+                assert!(!all);
+                assert!(expired);
+                assert!(downloads);
+                assert!(!git);
+                assert!(!repo);
+            }
+            _ => panic!("Expected Cleanup command"),
         }
     }
 
@@ -725,9 +833,31 @@ mod tests {
         let cli = Cli::parse_from(["ii", "undo", "5"]);
         match cli.command {
             Commands::Undo { id } => {
-                assert_eq!(id, 5);
+                assert_eq!(id, Some(5));
             }
             _ => panic!("Expected Undo command"),
+        }
+    }
+
+    #[test]
+    fn test_undo_without_id_parsing() {
+        let cli = Cli::parse_from(["ii", "undo"]);
+        match cli.command {
+            Commands::Undo { id } => {
+                assert_eq!(id, None);
+            }
+            _ => panic!("Expected Undo command"),
+        }
+    }
+
+    #[test]
+    fn test_redo_parsing() {
+        let cli = Cli::parse_from(["ii", "redo", "5"]);
+        match cli.command {
+            Commands::Redo { id } => {
+                assert_eq!(id, Some(5));
+            }
+            _ => panic!("Expected Redo command"),
         }
     }
 }

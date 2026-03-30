@@ -48,6 +48,7 @@ pub use backends::native::detect::Distro;
 pub use backends::native::PackageManagerExecutor;
 pub use builder::MakepkgBuilder;
 pub use config::{Config, ConfigMode, RepoConfig, RepoType};
+pub use core::cache::{parse_duration, parse_size, CacheConfig, CacheManager};
 pub use core::errors::{IiError, Result};
 pub use core::history::{Action, History, VersionCompare};
 pub use core::models::install_mode::InstallContext;

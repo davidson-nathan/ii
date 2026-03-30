@@ -4,7 +4,7 @@ use crate::core::errors::{IiError, Result};
 use crate::core::history::VersionCompare;
 use once_cell::sync::Lazy;
 use reqwest::header::{HeaderMap, ACCEPT, AUTHORIZATION, RETRY_AFTER, USER_AGENT};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -18,13 +18,13 @@ const MAX_RATE_LIMIT_DELAY_SECONDS: u64 = 30;
 
 static GITHUB_TOKEN_HINT_SHOWN: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(false));
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GitPlatform {
     GitHub,
     GitLab,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AssetFormat {
     TarGz,
     TarXz,
@@ -61,7 +61,7 @@ impl AssetFormat {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Architecture {
     X86_64,
     Aarch64,
@@ -84,7 +84,7 @@ impl Architecture {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Libc {
     Gnu,
     Musl,
@@ -103,7 +103,7 @@ impl Libc {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OperatingSystem {
     Linux,
     FreeBsd,
@@ -132,7 +132,7 @@ pub struct GitTarget {
     pub api_base_url: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitAsset {
     pub name: String,
     pub download_url: String,
@@ -157,7 +157,7 @@ impl GitAsset {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitRelease {
     pub version: String,
     pub name: Option<String>,
@@ -1044,6 +1044,7 @@ pub fn remove_git_package(
         }
     }
 
+    history.record_remove_for_installed(package_name, Some(slot_name))?;
     history
         .db
         .execute(
@@ -1051,8 +1052,6 @@ pub fn remove_git_package(
             rusqlite::params![row_id],
         )
         .map_err(IiError::DatabaseError)?;
-
-    history.record_remove(package_name)?;
     Ok(())
 }
 

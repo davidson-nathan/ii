@@ -12,9 +12,10 @@ use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::History;
+use crate::core::history::{Action, History, OperationDetails};
 use crate::core::models::app_config::{execute_hook, AppConfigManager};
 use crate::core::repository_service::RepositoryService;
+use crate::core::source::PackageSource;
 use crate::core::IoResultExt;
 use crate::infra::progress::{format_size, Spinner, SpinnerOptions, SpinnerType};
 use indicatif::{ProgressBar, ProgressStyle};
@@ -46,6 +47,59 @@ pub struct DirectInstallOptions<'a> {
     pub git_options: &'a git::GitInstallOptions,
     pub slot: Option<&'a str>,
     pub prompt_behavior: PromptBehavior,
+}
+
+fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
+    match repo_type {
+        RepoType::Deb { .. } => PackageSource::CrossDeb,
+        RepoType::Rpm { .. } => PackageSource::CrossRpm,
+        RepoType::Tarball { .. } => PackageSource::CrossTar,
+    }
+}
+
+fn source_from_pkg_type(pkg_type: &str) -> Result<PackageSource> {
+    match pkg_type {
+        "deb" => Ok(PackageSource::CrossDeb),
+        "rpm" => Ok(PackageSource::CrossRpm),
+        "tar" => Ok(PackageSource::CrossTar),
+        other => Err(IiError::InvalidOperation(format!(
+            "Unknown cross package type '{}'",
+            other
+        ))),
+    }
+}
+
+fn details_for_cross_install(source: &PackageSource, pkg: &PackageInfo) -> OperationDetails {
+    match source {
+        PackageSource::CrossDeb => OperationDetails::cross_deb(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        PackageSource::CrossRpm => OperationDetails::cross_rpm(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        PackageSource::CrossTar => OperationDetails::cross_tar(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        _ => OperationDetails::cross_tar(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+    }
 }
 
 /// Install cross-distro packages from configured repositories.
@@ -113,6 +167,15 @@ pub async fn install_cross_packages(
                             final_info.install_dir.as_deref(),
                             final_info.launcher_path.as_deref(),
                             final_info.desktop_entry_path.as_deref(),
+                        )?;
+                        let source = source_from_repo_type(&repo_config.repo_type);
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            &final_info.name,
+                            source.clone(),
+                            Some("default"),
+                            Some(&final_info.version),
+                            Some(details_for_cross_install(&source, &final_info)),
                         )?;
                         tracing::info!(
                             "Successfully installed '{}' from repository '{}'.",
@@ -256,6 +319,15 @@ pub async fn install_cross_package_direct(
                         final_info.launcher_path.as_deref(),
                         final_info.desktop_entry_path.as_deref(),
                     )?;
+                    let source = source_from_pkg_type(pkg_type)?;
+                    history.record_install_cross(
+                        Action::InstallCross,
+                        &final_info.name,
+                        source.clone(),
+                        Some("default"),
+                        Some(&final_info.version),
+                        Some(details_for_cross_install(&source, &final_info)),
+                    )?;
                     out.section_header(&format!(
                         "Successfully installed '{}' from repository '{}'.",
                         final_info.name, repo.name
@@ -289,6 +361,9 @@ async fn install_git_release_package_direct(
 ) -> Result<()> {
     let target = git::parse_git_target(package_spec)?;
     let client = git::GitReleaseClient::new()?;
+    let git_metadata_cache = crate::core::cache::CacheManager::new(config.cache_runtime_config())
+        .ok()
+        .map(|manager| manager.git_metadata_cache());
     let source_tag = match target.platform {
         git::GitPlatform::GitHub => "git-github",
         git::GitPlatform::GitLab => "git-gitlab",
@@ -311,7 +386,27 @@ async fn install_git_release_package_direct(
         )));
     }
 
-    let release = if let Some(version) = git_options.version.as_deref() {
+    let cache_key = match git_options.version.as_deref() {
+        Some(version) => format!("{}@{}", target.project_path, version),
+        None => format!(
+            "{}@latest:prerelease={}",
+            target.project_path, git_options.prerelease
+        ),
+    };
+
+    let release = if let Some(cache) = &git_metadata_cache {
+        if let Some(cached) = cache.get::<git::GitRelease>(&cache_key)? {
+            cached
+        } else {
+            let fetched = if let Some(version) = git_options.version.as_deref() {
+                client.fetch_version(&target, version).await?
+            } else {
+                client.fetch_latest(&target, git_options.prerelease).await?
+            };
+            cache.set(&cache_key, &fetched)?;
+            fetched
+        }
+    } else if let Some(version) = git_options.version.as_deref() {
         client.fetch_version(&target, version).await?
     } else {
         client.fetch_latest(&target, git_options.prerelease).await?
@@ -429,6 +524,34 @@ async fn install_git_release_package_direct(
     history.db.execute(
         "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
         params![source_tag, slot_name, row_id],
+    )?;
+    history.record_install_cross(
+        Action::InstallGit,
+        &target.repo,
+        match target.platform {
+            git::GitPlatform::GitHub => PackageSource::GitHub,
+            git::GitPlatform::GitLab => PackageSource::GitLab,
+        },
+        Some(slot_name),
+        Some(&final_info.version),
+        Some(OperationDetails::git(
+            target.original_url.clone(),
+            Some(format!("{:?}", selected_asset.format)),
+            selected_asset
+                .architecture
+                .as_ref()
+                .map(|v| format!("{:?}", v)),
+            selected_asset.libc.as_ref().map(|v| format!("{:?}", v)),
+            Some(slot_name.to_string()),
+            final_info
+                .launcher_path
+                .as_ref()
+                .and_then(|path| Path::new(path).file_name())
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_string()),
+            final_info.launcher_path.clone(),
+            final_info.desktop_entry_path.clone(),
+        )),
     )?;
 
     let out = Output::new();
@@ -585,6 +708,12 @@ fn synthetic_git_repo_config(
     }
 }
 
+fn downloads_cache_dir(config: &Config) -> PathBuf {
+    crate::core::cache::CacheManager::new(config.cache_runtime_config())
+        .map(|manager| manager.downloads_path())
+        .unwrap_or_else(|_| config.cache_dir.clone())
+}
+
 /// Clean up old cached versions of a package, keeping only the most recent ones
 ///
 /// # Arguments
@@ -592,12 +721,12 @@ fn synthetic_git_repo_config(
 /// * `package_name` - The base package name (without version)
 /// * `current_filename` - The filename of the current version (to keep)
 fn cleanup_old_cache_versions(config: &Config, package_name: &str, current_filename: &str) {
-    let cache_dir = &config.cache_dir;
+    let cache_dir = downloads_cache_dir(config);
 
     // Find all cached files for this package
     let mut cached_files: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
 
-    if let Ok(entries) = std::fs::read_dir(cache_dir) {
+    if let Ok(entries) = std::fs::read_dir(&cache_dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
@@ -717,17 +846,54 @@ async fn prepare_cross_package_download(
     spinner: &Spinner,
     coordinator: &CrossInstallOutput,
 ) -> Result<(PathBuf, u64)> {
-    let download_path = config.cache_dir.join(&pkg_info.filename);
+    let cache_manager = crate::core::cache::CacheManager::new(config.cache_runtime_config()).ok();
+    let download_cache = cache_manager
+        .as_ref()
+        .map(|manager| manager.download_cache());
+    let download_root = cache_manager
+        .as_ref()
+        .map(|manager| manager.downloads_path())
+        .unwrap_or_else(|| downloads_cache_dir(config));
+
+    let download_path = download_root.join(&pkg_info.filename);
+    let cache_hit = if let Some(cache) = &download_cache {
+        cache.get(&pkg_info.url)?
+    } else {
+        None
+    };
+
+    if let Some(cached_file) = cache_hit {
+        spinner.set_message("Using validated cached package file...");
+        let downloaded_size = std::fs::metadata(&cached_file)
+            .ok()
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+
+        coordinator.show_download(
+            &pkg_info.filename,
+            downloaded_size,
+            downloaded_size,
+            None,
+            None,
+        );
+        coordinator.show_extract(100);
+        return Ok((cached_file, downloaded_size));
+    }
 
     if download_path.exists() {
         spinner.set_message("Using cached package file...");
     } else {
         spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
+        std::fs::create_dir_all(&download_root)?;
         let mut downloader = crate::infra::download::Downloader::new()
             .with_rate_limiter(config.rate_limiter.clone());
         downloader
             .download_with_progress(&pkg_info.url, &download_path)
             .await?;
+
+        if let Some(cache) = &download_cache {
+            cache.set(&pkg_info.url, &download_path, pkg_info.sha256.clone())?;
+        }
 
         // Clean up old cached versions after successful download
         cleanup_old_cache_versions(config, &pkg_info.name, &pkg_info.filename);
@@ -1110,6 +1276,7 @@ pub async fn remove_cross_package_direct(
                         tracing::info!("Removed installation directory: {}", install_dir.display());
                     }
 
+                    history.record_remove_for_installed(actual_name, Some(&pkg_info.slot))?;
                     // Remove the record from the database
                     history.remove_package(actual_name)?;
                     tracing::info!("Successfully removed cross-distro package: {}", actual_name);
@@ -1138,6 +1305,8 @@ pub async fn remove_cross_package_direct(
 
                     match pm.remove(&[package_name.to_string()]).await {
                         Ok(_) => {
+                            history
+                                .record_remove_for_installed(&package_name, Some(&pkg_info.slot))?;
                             // Remove the record from the database
                             history.remove_package(&package_name)?;
                             tracing::info!(

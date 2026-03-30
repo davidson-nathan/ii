@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use toml::Value;
 use url::Url;
 
+use crate::core::cache::{parse_duration, parse_size, CacheConfig as RuntimeCacheConfig};
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use crate::infra::loading_animations::LoadingAnimation;
@@ -32,6 +33,7 @@ pub struct Config {
     /// Directory for user package configurations (user.d)
     pub user_dir: PathBuf,
     pub cache_dir: PathBuf,
+    pub cache: RuntimeCacheConfig,
     pub keyrings_dir: PathBuf,
     pub db_path: PathBuf,
     pub log_path: PathBuf,
@@ -64,7 +66,7 @@ impl Config {
 
     /// Create a new Config instance with the specified mode
     pub fn with_mode(mode: ConfigMode) -> Result<Self> {
-        let (root_dir, cache_dir, data_dir, system_config_dir) = match mode {
+        let (root_dir, default_cache_dir, data_dir, system_config_dir) = match mode {
             ConfigMode::System => (
                 PathBuf::from("/etc/ii"),
                 PathBuf::from("/var/cache/ii"),
@@ -93,13 +95,17 @@ impl Config {
                 .join("ii/ii.log"),
         };
 
-        Ok(Self {
+        let config = Self {
             root_dir: root_dir.clone(),
             repos_dir: root_dir.join("repos.d"),
             apps_dir: root_dir.join("apps.d"),
             system_dir: system_config_dir.join("system.d"),
             user_dir: root_dir.join("user.d"),
-            cache_dir: cache_dir.clone(),
+            cache_dir: default_cache_dir.clone(),
+            cache: RuntimeCacheConfig {
+                directory: Some(default_cache_dir),
+                ..RuntimeCacheConfig::default()
+            },
             keyrings_dir: root_dir.join("keyrings"),
             db_path: data_dir.join("ii.db"),
             log_path,
@@ -114,7 +120,26 @@ impl Config {
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
             git_format_preference: None,
-        })
+        };
+
+        Ok(config)
+    }
+
+    fn default_cache_dir_for_mode(mode: ConfigMode) -> PathBuf {
+        match mode {
+            ConfigMode::System => PathBuf::from("/var/cache/ii"),
+            ConfigMode::User => dirs::cache_dir()
+                .unwrap_or_else(|| PathBuf::from("~/.cache"))
+                .join("ii"),
+        }
+    }
+
+    fn sync_cache_dir(&mut self) {
+        self.cache_dir = self
+            .cache
+            .directory
+            .clone()
+            .unwrap_or_else(|| Self::default_cache_dir_for_mode(self.mode));
     }
 
     /// Ensure all user directories exist with normal permissions (0o755)
@@ -300,55 +325,93 @@ impl Config {
     /// Load `ii.conf` if present and apply supported runtime settings.
     pub fn load_main_config(&mut self) -> Result<()> {
         let config_file = self.root_dir.join("ii.conf");
-        if !config_file.exists() {
-            return Ok(());
-        }
+        if config_file.exists() {
+            let content = fs::read_to_string(&config_file).to_io_result()?;
+            let value: Value = toml::from_str(&content)
+                .map_err(|e| IiError::ConfigParseError(format!("Invalid ii.conf: {}", e)))?;
+            let table = value.as_table().ok_or_else(|| {
+                IiError::ConfigParseError("Invalid ii.conf root table".to_string())
+            })?;
 
-        let content = fs::read_to_string(&config_file).to_io_result()?;
-        let value: Value = toml::from_str(&content)
-            .map_err(|e| IiError::ConfigParseError(format!("Invalid ii.conf: {}", e)))?;
-        let table = value
-            .as_table()
-            .ok_or_else(|| IiError::ConfigParseError("Invalid ii.conf root table".to_string()))?;
-
-        if let Some(animation) = table.get("loading_animation").and_then(|v| v.as_str()) {
-            if let Ok(parsed) = animation.parse::<LoadingAnimation>() {
-                self.set_loading_animation(parsed);
-            }
-        }
-
-        if let Some(dry_run) = table.get("dry_run").and_then(|v| v.as_bool()) {
-            self.set_dry_run(dry_run);
-        }
-
-        if let Some(worker_user) = table.get("worker_user").and_then(|v| v.as_str()) {
-            self.worker_user = worker_user.to_string();
-        }
-
-        if let Some(spinner) = table.get("spinner").and_then(|v| v.as_table()) {
-            if let Some(theme) = spinner.get("theme").and_then(|v| v.as_str()) {
-                if let Ok(parsed_theme) = theme.parse::<SpinnerTheme>() {
-                    self.set_spinner_theme(parsed_theme);
+            if let Some(animation) = table.get("loading_animation").and_then(|v| v.as_str()) {
+                if let Ok(parsed) = animation.parse::<LoadingAnimation>() {
+                    self.set_loading_animation(parsed);
                 }
             }
-            if let Some(ms) = spinner
-                .get("min_message_interval_ms")
-                .and_then(|v| v.as_integer())
-            {
-                if ms >= 0 {
-                    self.set_spinner_min_message_interval_ms(ms as u64);
+
+            if let Some(dry_run) = table.get("dry_run").and_then(|v| v.as_bool()) {
+                self.set_dry_run(dry_run);
+            }
+
+            if let Some(worker_user) = table.get("worker_user").and_then(|v| v.as_str()) {
+                self.worker_user = worker_user.to_string();
+            }
+
+            if let Some(spinner) = table.get("spinner").and_then(|v| v.as_table()) {
+                if let Some(theme) = spinner.get("theme").and_then(|v| v.as_str()) {
+                    if let Ok(parsed_theme) = theme.parse::<SpinnerTheme>() {
+                        self.set_spinner_theme(parsed_theme);
+                    }
+                }
+                if let Some(ms) = spinner
+                    .get("min_message_interval_ms")
+                    .and_then(|v| v.as_integer())
+                {
+                    if ms >= 0 {
+                        self.set_spinner_min_message_interval_ms(ms as u64);
+                    }
+                }
+            }
+
+            if let Some(git) = table.get("git").and_then(|v| v.as_table()) {
+                if let Some(format_preference) =
+                    git.get("format_preference").and_then(|v| v.as_str())
+                {
+                    let value = format_preference.trim();
+                    if !value.is_empty() {
+                        self.git_format_preference = Some(value.to_string());
+                    }
+                }
+            }
+
+            if let Some(cache) = table.get("cache").and_then(|v| v.as_table()) {
+                if let Some(directory) = cache.get("directory").and_then(|v| v.as_str()) {
+                    let value = directory.trim();
+                    self.cache.directory = if value.is_empty() {
+                        None
+                    } else {
+                        Some(PathBuf::from(value))
+                    };
+                }
+
+                if let Some(download_ttl) = cache.get("download_ttl").and_then(|v| v.as_str()) {
+                    self.cache.download_ttl = parse_duration(download_ttl)?;
+                }
+
+                if let Some(git_ttl) = cache.get("git_metadata_ttl").and_then(|v| v.as_str()) {
+                    self.cache.git_metadata_ttl = parse_duration(git_ttl)?;
+                }
+
+                if let Some(repo_ttl) = cache.get("repo_metadata_ttl").and_then(|v| v.as_str()) {
+                    self.cache.repo_metadata_ttl = parse_duration(repo_ttl)?;
+                }
+
+                if let Some(auto_cleanup) = cache.get("auto_cleanup").and_then(|v| v.as_bool()) {
+                    self.cache.auto_cleanup = auto_cleanup;
+                }
+
+                if let Some(value) = cache.get("auto_cleanup_threshold").and_then(|v| v.as_str()) {
+                    self.cache.auto_cleanup_threshold = parse_size(value)?;
+                }
+
+                if let Some(value) = cache.get("max_cache_size").and_then(|v| v.as_str()) {
+                    self.cache.max_cache_size = parse_size(value)?;
                 }
             }
         }
 
-        if let Some(git) = table.get("git").and_then(|v| v.as_table()) {
-            if let Some(format_preference) = git.get("format_preference").and_then(|v| v.as_str()) {
-                let value = format_preference.trim();
-                if !value.is_empty() {
-                    self.git_format_preference = Some(value.to_string());
-                }
-            }
-        }
+        self.apply_cache_env_overrides()?;
+        self.sync_cache_dir();
 
         Ok(())
     }
@@ -387,10 +450,112 @@ impl Config {
             table.insert("git".to_string(), Value::Table(git));
         }
 
+        let mut cache = toml::map::Map::new();
+        cache.insert(
+            "directory".to_string(),
+            Value::String(
+                self.cache
+                    .directory
+                    .as_ref()
+                    .and_then(|v| v.to_str())
+                    .unwrap_or("")
+                    .to_string(),
+            ),
+        );
+        cache.insert(
+            "download_ttl".to_string(),
+            Value::String(format_duration(self.cache.download_ttl)),
+        );
+        cache.insert(
+            "git_metadata_ttl".to_string(),
+            Value::String(format_duration(self.cache.git_metadata_ttl)),
+        );
+        cache.insert(
+            "repo_metadata_ttl".to_string(),
+            Value::String(format_duration(self.cache.repo_metadata_ttl)),
+        );
+        cache.insert(
+            "auto_cleanup".to_string(),
+            Value::Boolean(self.cache.auto_cleanup),
+        );
+        cache.insert(
+            "auto_cleanup_threshold".to_string(),
+            Value::String(format_size(self.cache.auto_cleanup_threshold)),
+        );
+        cache.insert(
+            "max_cache_size".to_string(),
+            Value::String(format_size(self.cache.max_cache_size)),
+        );
+        table.insert("cache".to_string(), Value::Table(cache));
+
         let content = toml::to_string_pretty(&Value::Table(table))
             .map_err(|e| IiError::ConfigSaveError(e.to_string()))?;
 
         fs::write(config_file, content).map_err(IiError::IoError)
+    }
+
+    pub fn apply_cache_cli_overrides(
+        &mut self,
+        directory: Option<PathBuf>,
+        auto_cleanup: Option<bool>,
+        auto_cleanup_threshold: Option<&str>,
+    ) -> Result<()> {
+        if let Some(path) = directory {
+            self.cache.directory = Some(path);
+        }
+        if let Some(value) = auto_cleanup {
+            self.cache.auto_cleanup = value;
+        }
+        if let Some(value) = auto_cleanup_threshold {
+            self.cache.auto_cleanup_threshold = parse_size(value)?;
+        }
+
+        self.sync_cache_dir();
+        Ok(())
+    }
+
+    pub fn cache_runtime_config(&self) -> RuntimeCacheConfig {
+        let mut config = self.cache.clone();
+        config.directory = Some(self.cache_dir.clone());
+        config
+    }
+
+    pub fn apply_cache_env_overrides(&mut self) -> Result<()> {
+        if let Ok(value) = std::env::var("II_CACHE_DIR") {
+            let trimmed = value.trim();
+            self.cache.directory = if trimmed.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(trimmed))
+            };
+        }
+
+        if let Ok(value) = std::env::var("II_CACHE_DOWNLOAD_TTL") {
+            self.cache.download_ttl = parse_duration(&value)?;
+        }
+
+        if let Ok(value) = std::env::var("II_CACHE_GIT_METADATA_TTL") {
+            self.cache.git_metadata_ttl = parse_duration(&value)?;
+        }
+
+        if let Ok(value) = std::env::var("II_CACHE_REPO_METADATA_TTL") {
+            self.cache.repo_metadata_ttl = parse_duration(&value)?;
+        }
+
+        if let Ok(value) = std::env::var("II_CACHE_AUTO_CLEANUP") {
+            self.cache.auto_cleanup = parse_env_bool("II_CACHE_AUTO_CLEANUP", &value)?;
+        }
+
+        if let Ok(value) = std::env::var("II_CACHE_AUTO_CLEANUP_THRESHOLD") {
+            self.cache.auto_cleanup_threshold = parse_size(&value)?;
+        }
+
+        if let Ok(value) = std::env::var("II_CACHE_MAX_CACHE_SIZE") {
+            self.cache.max_cache_size = parse_size(&value)?;
+        }
+
+        self.sync_cache_dir();
+        Ok(())
     }
 
     /// Set dry run mode
@@ -524,6 +689,47 @@ impl Config {
     }
 }
 
+fn parse_env_bool(name: &str, value: &str) -> Result<bool> {
+    match value.trim().to_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => Err(IiError::ConfigParseError(format!(
+            "Invalid boolean value for {}: '{}'",
+            name, value
+        ))),
+    }
+}
+
+fn format_duration(duration: std::time::Duration) -> String {
+    let secs = duration.as_secs();
+    if secs % (24 * 60 * 60) == 0 {
+        return format!("{}d", secs / (24 * 60 * 60));
+    }
+    if secs % (60 * 60) == 0 {
+        return format!("{}h", secs / (60 * 60));
+    }
+    if secs % 60 == 0 {
+        return format!("{}m", secs / 60);
+    }
+    format!("{}s", secs)
+}
+
+fn format_size(bytes: u64) -> String {
+    if bytes >= 1024_u64.pow(4) {
+        return format!("{}TB", bytes / 1024_u64.pow(4));
+    }
+    if bytes >= 1024_u64.pow(3) {
+        return format!("{}GB", bytes / 1024_u64.pow(3));
+    }
+    if bytes >= 1024_u64.pow(2) {
+        return format!("{}MB", bytes / 1024_u64.pow(2));
+    }
+    if bytes >= 1024 {
+        return format!("{}KB", bytes / 1024);
+    }
+    format!("{}B", bytes)
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self::new().unwrap_or_else(|_| Self {
@@ -533,6 +739,10 @@ impl Default for Config {
             system_dir: PathBuf::from("/etc/ii/system.d"), // System configs only in system mode
             user_dir: PathBuf::from("~/.config/ii/user.d"),
             cache_dir: PathBuf::from("~/.cache/ii"),
+            cache: RuntimeCacheConfig {
+                directory: Some(PathBuf::from("~/.cache/ii")),
+                ..RuntimeCacheConfig::default()
+            },
             keyrings_dir: PathBuf::from("~/.config/ii/keyrings"),
             db_path: PathBuf::from("~/.local/share/ii/ii.db"),
             log_path: PathBuf::from("~/.config/ii/ii.log"),
@@ -853,9 +1063,14 @@ impl RepoConfig {
 #[cfg(test)]
 mod tests {
     use super::{Config, ConfigMode, RepoConfig, RepoType};
+    use crate::core::cache::{parse_duration, parse_size};
     use crate::infra::loading_animations::LoadingAnimation;
     use crate::infra::progress::{SpinnerTheme, SpinnerType};
+    use once_cell::sync::Lazy;
     use std::path::Path;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
     fn make_test_config(base: &std::path::Path) -> Config {
         let root = base.join("config/ii");
@@ -868,7 +1083,11 @@ mod tests {
             apps_dir: root.join("apps.d"),
             system_dir: base.join("system.d"),
             user_dir: root.join("user.d"),
-            cache_dir: cache,
+            cache_dir: cache.clone(),
+            cache: crate::core::cache::CacheConfig {
+                directory: Some(cache),
+                ..crate::core::cache::CacheConfig::default()
+            },
             keyrings_dir: root.join("keyrings"),
             db_path: data.join("ii.db"),
             log_path: root.join("ii.log"),
@@ -1105,6 +1324,14 @@ type = "tarball"
         config.set_dry_run(true);
         config.worker_user = "ii-worker".to_string();
         config.git_format_preference = Some("tar.gz".to_string());
+        config.cache.directory = Some(temp.path().join("custom-cache"));
+        config.cache.download_ttl = parse_duration("2d").unwrap();
+        config.cache.git_metadata_ttl = parse_duration("2h").unwrap();
+        config.cache.repo_metadata_ttl = parse_duration("4h").unwrap();
+        config.cache.auto_cleanup = false;
+        config.cache.auto_cleanup_threshold = parse_size("600MB").unwrap();
+        config.cache.max_cache_size = parse_size("3GB").unwrap();
+        config.sync_cache_dir();
 
         config.save_main_config().unwrap();
 
@@ -1117,6 +1344,19 @@ type = "tarball"
         assert!(loaded.dry_run());
         assert_eq!(loaded.worker_user, "ii-worker");
         assert_eq!(loaded.git_format_preference(), Some("tar.gz"));
+        assert_eq!(loaded.cache.download_ttl, parse_duration("2d").unwrap());
+        assert_eq!(loaded.cache.git_metadata_ttl, parse_duration("2h").unwrap());
+        assert_eq!(
+            loaded.cache.repo_metadata_ttl,
+            parse_duration("4h").unwrap()
+        );
+        assert!(!loaded.cache.auto_cleanup);
+        assert_eq!(
+            loaded.cache.auto_cleanup_threshold,
+            parse_size("600MB").unwrap()
+        );
+        assert_eq!(loaded.cache.max_cache_size, parse_size("3GB").unwrap());
+        assert!(loaded.cache_dir.ends_with("custom-cache"));
     }
 
     #[test]
@@ -1146,5 +1386,31 @@ min_message_interval_ms = 5
         assert_eq!(config.spinner_min_message_interval_ms(), 50);
         assert!(config.dry_run());
         assert_eq!(config.worker_user, "worker-a");
+    }
+
+    #[test]
+    fn cache_env_overrides_are_applied() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var("II_CACHE_DIR", "/tmp/ii-cache-override");
+        std::env::set_var("II_CACHE_DOWNLOAD_TTL", "3d");
+        std::env::set_var("II_CACHE_AUTO_CLEANUP", "false");
+        std::env::set_var("II_CACHE_AUTO_CLEANUP_THRESHOLD", "700MB");
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.apply_cache_env_overrides().unwrap();
+
+        assert_eq!(config.cache_dir, Path::new("/tmp/ii-cache-override"));
+        assert_eq!(config.cache.download_ttl, parse_duration("3d").unwrap());
+        assert!(!config.cache.auto_cleanup);
+        assert_eq!(
+            config.cache.auto_cleanup_threshold,
+            parse_size("700MB").unwrap()
+        );
+
+        std::env::remove_var("II_CACHE_DIR");
+        std::env::remove_var("II_CACHE_DOWNLOAD_TTL");
+        std::env::remove_var("II_CACHE_AUTO_CLEANUP");
+        std::env::remove_var("II_CACHE_AUTO_CLEANUP_THRESHOLD");
     }
 }
