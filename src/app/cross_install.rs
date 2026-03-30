@@ -7,6 +7,7 @@ use crate::app::updater::UpdateInfo;
 use crate::backends::cross::manager::PackageInfo;
 use crate::backends::cross::RepoManager;
 use crate::cli::output::Output;
+use crate::cli::prompts::{self, PromptBehavior};
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
@@ -40,12 +41,20 @@ const DEFAULT_SYSTEM_DESKTOP_DIR: &str = "/usr/local/share/applications";
 const DEFAULT_USER_DESKTOP_DIR: &str = "~/.local/share/applications";
 const CROSS_ROLLBACK_HINT: &str = "Use 'ii undo' to rollback this installation.";
 
+#[derive(Debug, Clone, Copy)]
+pub struct DirectInstallOptions<'a> {
+    pub git_options: &'a git::GitInstallOptions,
+    pub slot: Option<&'a str>,
+    pub prompt_behavior: PromptBehavior,
+}
+
 /// Install cross-distro packages from configured repositories.
 pub async fn install_cross_packages(
     config: &Config,
     history: &mut History,
     packages: &[String],
     repository_service: &RepositoryService,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     tracing::info!("Installing cross-distro packages: {:?}", packages);
 
@@ -80,6 +89,7 @@ pub async fn install_cross_packages(
             &repos,
             &package_name,
             repo_type_filter.as_deref(),
+            prompt_behavior,
         )
         .await
         {
@@ -159,8 +169,7 @@ pub async fn install_cross_package_direct(
     package_spec: &str,
     pkg_type: &str,
     repository_service: &RepositoryService,
-    git_options: &git::GitInstallOptions,
-    slot: Option<&str>,
+    options: DirectInstallOptions<'_>,
 ) -> Result<()> {
     tracing::info!(
         "Installing cross package directly: {} (type: {})",
@@ -173,8 +182,9 @@ pub async fn install_cross_package_direct(
             config,
             history,
             package_spec,
-            git_options,
-            slot,
+            options.git_options,
+            options.slot,
+            options.prompt_behavior,
         )
         .await;
     }
@@ -207,7 +217,15 @@ pub async fn install_cross_package_direct(
         cross_spinner_options(&config),
     );
 
-    match find_package_in_repos(&repo_manager, &repos, &package_name, Some(pkg_type)).await {
+    match find_package_in_repos(
+        &repo_manager,
+        &repos,
+        &package_name,
+        Some(pkg_type),
+        options.prompt_behavior,
+    )
+    .await
+    {
         Ok((repo, pkg_info)) => {
             spinner.success(format!(
                 "Found '{}' in repository [{}] (version: {})",
@@ -267,6 +285,7 @@ async fn install_git_release_package_direct(
     package_spec: &str,
     git_options: &git::GitInstallOptions,
     slot: Option<&str>,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let target = git::parse_git_target(package_spec)?;
     let client = git::GitReleaseClient::new()?;
@@ -306,10 +325,17 @@ async fn install_git_release_package_direct(
     }
 
     let selector = git::FormatSelector::from_options(git_options)?;
-    let selected_asset = selector.select_best_format(&release.assets)?.clone();
+    let recommended_asset = selector.select_best_format(&release.assets)?;
     let git_output = crate::app::output::git::GitOutput::new();
     git_output.show_release_info(&release, &target.project_path);
-    git_output.show_asset_list(&release.assets, Some(&selected_asset.name));
+    git_output.show_asset_list(&release.assets, Some(&recommended_asset.name));
+    let selected_asset = choose_git_release_asset(
+        &release.assets,
+        &recommended_asset.name,
+        git_options,
+        prompt_behavior,
+    )?
+    .clone();
     if matches!(selected_asset.format, git::AssetFormat::Unknown) {
         return Err(IiError::PackageOperationFailed(format!(
             "Unable to detect installable format for asset '{}'",
@@ -425,6 +451,66 @@ async fn install_git_release_package_direct(
     });
 
     Ok(())
+}
+
+fn choose_git_release_asset<'a>(
+    assets: &'a [git::GitAsset],
+    recommended_asset_name: &str,
+    git_options: &git::GitInstallOptions,
+    prompt_behavior: PromptBehavior,
+) -> Result<&'a git::GitAsset> {
+    if let Some(asset_option) = git_options.asset.as_deref() {
+        return resolve_explicit_git_asset(assets, asset_option);
+    }
+
+    if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
+        return assets
+            .iter()
+            .find(|asset| asset.name == recommended_asset_name)
+            .ok_or_else(|| {
+                IiError::PackageOperationFailed(
+                    "Recommended git release asset is unavailable".to_string(),
+                )
+            });
+    }
+
+    let choices: Vec<String> = assets
+        .iter()
+        .map(|asset| format!("{} ({:?})", asset.name, asset.format))
+        .collect();
+    let selected_index =
+        prompts::Prompt::new("Select release asset to install:").select(&choices, false, false)?;
+    assets
+        .get(selected_index)
+        .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset selection index".to_string()))
+}
+
+fn resolve_explicit_git_asset<'a>(
+    assets: &'a [git::GitAsset],
+    asset_option: &str,
+) -> Result<&'a git::GitAsset> {
+    if let Ok(index) = asset_option.trim().parse::<usize>() {
+        if index == 0 || index > assets.len() {
+            return Err(IiError::PackageOperationFailed(format!(
+                "Asset index {} is out of range (1-{})",
+                index,
+                assets.len()
+            )));
+        }
+        return assets
+            .get(index - 1)
+            .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset index".to_string()));
+    }
+
+    assets
+        .iter()
+        .find(|asset| asset.name == asset_option)
+        .ok_or_else(|| {
+            IiError::PackageOperationFailed(format!(
+                "Requested asset '{}' not found in release assets",
+                asset_option
+            ))
+        })
 }
 
 fn ensure_git_repository_entry(history: &History, target: &git::GitTarget) -> Result<String> {
@@ -1118,8 +1204,10 @@ async fn find_package_in_repos(
     repos: &[Repository],
     package: &str,
     repo_type_filter: Option<&str>,
+    prompt_behavior: PromptBehavior,
 ) -> Result<(Repository, PackageInfo)> {
     let mut errors: Vec<(String, IiError)> = Vec::new();
+    let mut providers: Vec<(Repository, PackageInfo)> = Vec::new();
 
     for repo in repos {
         if !repo.enabled {
@@ -1133,13 +1221,40 @@ async fn find_package_in_repos(
         }
 
         match repo_manager.search_repo(repo, package).await {
-            Ok(Some(pkg_info)) => return Ok((repo.clone(), pkg_info)),
+            Ok(Some(pkg_info)) => providers.push((repo.clone(), pkg_info)),
             Err(e) => {
                 tracing::warn!("Error searching repo {}: {}", repo.name, e);
                 errors.push((repo.name.clone(), e));
             }
             Ok(None) => continue,
         }
+    }
+
+    if providers.len() == 1 {
+        return providers
+            .into_iter()
+            .next()
+            .ok_or_else(|| IiError::Unknown("Expected one provider result".to_string()));
+    }
+
+    if providers.len() > 1 {
+        let provider_labels: Vec<String> = providers
+            .iter()
+            .map(|(repo, pkg_info)| {
+                format!("{} [{}] ({})", repo.name, repo.repo_type, pkg_info.version)
+            })
+            .collect();
+
+        let selected_index = prompts::select_provider(
+            package,
+            &provider_labels,
+            prompt_behavior.auto_yes,
+            prompt_behavior.no_confirm,
+        )?;
+
+        return providers.into_iter().nth(selected_index).ok_or_else(|| {
+            IiError::PackageOperationFailed("Invalid provider selection".to_string())
+        });
     }
 
     let error_msg = if errors.is_empty() {
@@ -2003,9 +2118,12 @@ fn shell_quote(path: &Path) -> String {
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        parse_package_spec, repo_type_for_history, resolve_tarball_install_root,
-        should_use_inferred_package_name, TarballLocations,
+        choose_git_release_asset, parse_package_spec, repo_type_for_history,
+        resolve_explicit_git_asset, resolve_tarball_install_root, should_use_inferred_package_name,
+        TarballLocations,
     };
+    use crate::app::cross_install::git::GitAsset;
+    use crate::cli::prompts::PromptBehavior;
     use crate::config::{RepoConfig, RepoType};
     use std::path::PathBuf;
 
@@ -2132,6 +2250,83 @@ mod tests {
         };
 
         assert_eq!(resolve_tarball_install_root(&repo, &defaults), expected);
+    }
+
+    #[test]
+    fn resolve_explicit_git_asset_supports_index_selection() {
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "tool-linux-x86_64.tar.gz".to_string(),
+                "https://example.com/tool-linux-x86_64.tar.gz".to_string(),
+                1,
+            ),
+            GitAsset::from_name_and_url(
+                "tool-linux-aarch64.tar.gz".to_string(),
+                "https://example.com/tool-linux-aarch64.tar.gz".to_string(),
+                1,
+            ),
+        ];
+
+        let selected = resolve_explicit_git_asset(&assets, "2").unwrap();
+        assert_eq!(selected.name, "tool-linux-aarch64.tar.gz");
+    }
+
+    #[test]
+    fn resolve_explicit_git_asset_supports_name_selection() {
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "tool.tar.gz".to_string(),
+                "https://example.com/tool.tar.gz".to_string(),
+                1,
+            ),
+            GitAsset::from_name_and_url(
+                "tool.deb".to_string(),
+                "https://example.com/tool.deb".to_string(),
+                1,
+            ),
+        ];
+
+        let selected = resolve_explicit_git_asset(&assets, "tool.deb").unwrap();
+        assert_eq!(selected.name, "tool.deb");
+    }
+
+    #[test]
+    fn resolve_explicit_git_asset_rejects_out_of_range_index() {
+        let assets = vec![GitAsset::from_name_and_url(
+            "tool.tar.gz".to_string(),
+            "https://example.com/tool.tar.gz".to_string(),
+            1,
+        )];
+
+        let result = resolve_explicit_git_asset(&assets, "3");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn choose_git_release_asset_uses_recommended_with_auto_yes() {
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "tool-linux-x86_64.tar.gz".to_string(),
+                "https://example.com/tool-linux-x86_64.tar.gz".to_string(),
+                1,
+            ),
+            GitAsset::from_name_and_url(
+                "tool-linux-aarch64.tar.gz".to_string(),
+                "https://example.com/tool-linux-aarch64.tar.gz".to_string(),
+                1,
+            ),
+        ];
+        let options = crate::app::cross_install::git::GitInstallOptions::default();
+
+        let selected = choose_git_release_asset(
+            &assets,
+            "tool-linux-aarch64.tar.gz",
+            &options,
+            PromptBehavior::new(true, false),
+        )
+        .unwrap();
+
+        assert_eq!(selected.name, "tool-linux-aarch64.tar.gz");
     }
 }
 

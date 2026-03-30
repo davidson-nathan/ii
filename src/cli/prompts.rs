@@ -8,6 +8,22 @@ use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use std::io::{self, IsTerminal, Write};
 
+/// Global prompt behavior controlled by CLI flags.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PromptBehavior {
+    pub auto_yes: bool,
+    pub no_confirm: bool,
+}
+
+impl PromptBehavior {
+    pub fn new(auto_yes: bool, no_confirm: bool) -> Self {
+        Self {
+            auto_yes,
+            no_confirm,
+        }
+    }
+}
+
 /// Default answer for prompts
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum PromptDefault {
@@ -83,6 +99,10 @@ impl Prompt {
     /// * `true` if the user confirmed or auto_yes/no_confirm is set
     /// * `false` if the user declined
     pub fn ask(&self, auto_yes: bool, no_confirm: bool) -> Result<bool> {
+        self.ask_with_tty(auto_yes, no_confirm, Self::is_tty())
+    }
+
+    fn ask_with_tty(&self, auto_yes: bool, no_confirm: bool, is_tty: bool) -> Result<bool> {
         // If no_confirm is set, skip the prompt and proceed
         if no_confirm {
             return Ok(true);
@@ -94,7 +114,7 @@ impl Prompt {
         }
 
         // Check if we're in a TTY
-        if !Self::is_tty() {
+        if !is_tty {
             return Err(IiError::UnsupportedOperation(
                 "Cannot prompt for confirmation in non-interactive mode. Use -y to auto-confirm or --no-confirm to skip.".to_string()
             ));
@@ -148,13 +168,29 @@ impl Prompt {
         auto_yes: bool,
         no_confirm: bool,
     ) -> Result<usize> {
+        self.select_with_tty(items, auto_yes, no_confirm, Self::is_tty())
+    }
+
+    fn select_with_tty<T: AsRef<str>>(
+        &self,
+        items: &[T],
+        auto_yes: bool,
+        no_confirm: bool,
+        is_tty: bool,
+    ) -> Result<usize> {
+        if items.is_empty() {
+            return Err(IiError::InvalidPackageName(
+                "Selection list cannot be empty".to_string(),
+            ));
+        }
+
         // If no_confirm or auto_yes is set, select the first item
         if no_confirm || auto_yes {
             return Ok(0);
         }
 
         // Check if we're in a TTY
-        if !Self::is_tty() {
+        if !is_tty {
             return Err(IiError::UnsupportedOperation(
                 "Cannot prompt for selection in non-interactive mode. Use -y to auto-select or --no-confirm to skip.".to_string()
             ));
@@ -214,6 +250,78 @@ pub fn confirm(message: &str) -> Result<bool> {
 /// Prompt the user for confirmation (Y/n)
 pub fn confirm_yes(message: &str) -> Result<bool> {
     Prompt::new(message).default_yes().confirm()
+}
+
+/// Confirm install operation with transaction preview.
+pub fn confirm_install(packages: &[String], auto_yes: bool, no_confirm: bool) -> Result<bool> {
+    use crate::cli::render::transaction::{PackageInfo, TransactionDisplay};
+
+    let mut display = TransactionDisplay::new();
+    for package in packages {
+        display = display.add_install(PackageInfo::new(package.as_str(), "pending"));
+    }
+    let rendered = display.render();
+    if !rendered.is_empty() {
+        tracing::info!("\n{}", rendered);
+    }
+
+    Prompt::new("Proceed with installation?")
+        .default_yes()
+        .ask(auto_yes, no_confirm)
+}
+
+/// Confirm remove operation with transaction preview.
+pub fn confirm_remove(packages: &[String], auto_yes: bool, no_confirm: bool) -> Result<bool> {
+    use crate::cli::render::transaction::{PackageInfo, TransactionDisplay};
+
+    let mut display = TransactionDisplay::new();
+    for package in packages {
+        display = display.add_remove(PackageInfo::new(package.as_str(), "installed"));
+    }
+    let rendered = display.render();
+    if !rendered.is_empty() {
+        tracing::info!("\n{}", rendered);
+    }
+
+    Prompt::new("Proceed with removal?")
+        .default_no()
+        .ask(auto_yes, no_confirm)
+}
+
+/// Confirm update operation with transaction preview.
+pub fn confirm_update(targets: &[String], auto_yes: bool, no_confirm: bool) -> Result<bool> {
+    use crate::cli::render::transaction::{TransactionDisplay, UpgradeInfo};
+
+    let mut display = TransactionDisplay::new();
+    for target in targets {
+        display = display.add_upgrade(UpgradeInfo::new(target.as_str(), "installed", "latest"));
+    }
+    let rendered = display.render();
+    if !rendered.is_empty() {
+        tracing::info!("\n{}", rendered);
+    }
+
+    Prompt::new("Proceed with update?")
+        .default_yes()
+        .ask(auto_yes, no_confirm)
+}
+
+/// Select a package provider when multiple providers are available.
+pub fn select_provider(
+    package_name: &str,
+    providers: &[String],
+    auto_yes: bool,
+    no_confirm: bool,
+) -> Result<usize> {
+    if providers.is_empty() {
+        return Err(IiError::PackageNotFoundInRepo(
+            package_name.to_string(),
+            "No providers available".to_string(),
+        ));
+    }
+
+    Prompt::new(format!("Select a provider for '{}':", package_name))
+        .select(providers, auto_yes, no_confirm)
 }
 
 /// Prompt the user for a string input
@@ -331,6 +439,59 @@ mod tests {
         let prompt = Prompt::new("Select an option:");
         let result = prompt.select(&items, false, true).unwrap();
         assert_eq!(result, 0);
+    }
+
+    #[test]
+    fn test_prompt_non_tty_without_flags_errors() {
+        let prompt = Prompt::new("Continue?");
+        let result = prompt.ask_with_tty(false, false, false);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_prompt_select_non_tty_without_flags_errors() {
+        let prompt = Prompt::new("Select an option:");
+        let items = vec!["Option 1", "Option 2"];
+        let result = prompt.select_with_tty(&items, false, false, false);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_confirm_install_auto_yes() {
+        let packages = vec!["vim".to_string(), "curl".to_string()];
+        let result = confirm_install(&packages, true, false).unwrap();
+        assert!(result);
+    }
+
+    #[test]
+    fn test_confirm_remove_no_confirm() {
+        let packages = vec!["vim".to_string()];
+        let result = confirm_remove(&packages, false, true).unwrap();
+        assert!(result);
+    }
+
+    #[test]
+    fn test_confirm_update_auto_yes() {
+        let targets = vec!["system".to_string()];
+        let result = confirm_update(&targets, true, false).unwrap();
+        assert!(result);
+    }
+
+    #[test]
+    fn test_select_provider_auto_yes() {
+        let providers = vec![
+            "core [native] v1.0.0".to_string(),
+            "extra [native] v1.0.1".to_string(),
+        ];
+        let result = select_provider("vim", &providers, true, false).unwrap();
+        assert_eq!(result, 0);
+    }
+
+    #[test]
+    fn test_select_provider_empty_list_errors() {
+        let providers: Vec<String> = Vec::new();
+        let result = select_provider("vim", &providers, true, false);
+        assert!(result.is_err());
     }
 
     #[test]

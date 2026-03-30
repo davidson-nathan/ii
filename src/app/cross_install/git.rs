@@ -234,6 +234,19 @@ impl FormatSelector {
         }
 
         if let Some(name) = &self.preferred_asset_name {
+            if let Ok(index) = name.trim().parse::<usize>() {
+                if index == 0 || index > assets.len() {
+                    return Err(IiError::PackageOperationFailed(format!(
+                        "Asset index {} is out of range (1-{})",
+                        index,
+                        assets.len()
+                    )));
+                }
+                return assets.get(index - 1).ok_or_else(|| {
+                    IiError::PackageOperationFailed("Invalid release asset index".to_string())
+                });
+            }
+
             if let Some(asset) = assets.iter().find(|asset| &asset.name == name) {
                 return Ok(asset);
             }
@@ -1107,6 +1120,53 @@ mod tests {
 
         let selected = selector.select_best_format(&assets).unwrap();
         assert_eq!(selected.name, "my.deb");
+    }
+
+    #[test]
+    fn format_selector_supports_requested_asset_index() {
+        let selector = FormatSelector {
+            preferred_formats: vec![AssetFormat::TarGz],
+            preferred_asset_name: Some("2".to_string()),
+            architecture: Architecture::X86_64,
+            libc: Some(Libc::Gnu),
+            operating_system: OperatingSystem::Linux,
+        };
+
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "my.tar.gz".to_string(),
+                "https://example.com/my.tar.gz".to_string(),
+                0,
+            ),
+            GitAsset::from_name_and_url(
+                "my.deb".to_string(),
+                "https://example.com/my.deb".to_string(),
+                0,
+            ),
+        ];
+
+        let selected = selector.select_best_format(&assets).unwrap();
+        assert_eq!(selected.name, "my.deb");
+    }
+
+    #[test]
+    fn format_selector_rejects_out_of_range_asset_index() {
+        let selector = FormatSelector {
+            preferred_formats: vec![AssetFormat::TarGz],
+            preferred_asset_name: Some("10".to_string()),
+            architecture: Architecture::X86_64,
+            libc: Some(Libc::Gnu),
+            operating_system: OperatingSystem::Linux,
+        };
+
+        let assets = vec![GitAsset::from_name_and_url(
+            "my.tar.gz".to_string(),
+            "https://example.com/my.tar.gz".to_string(),
+            0,
+        )];
+
+        let result = selector.select_best_format(&assets);
+        assert!(result.is_err());
     }
 
     #[test]
