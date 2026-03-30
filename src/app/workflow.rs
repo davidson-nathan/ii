@@ -4,7 +4,7 @@ use crate::backends::native::PackageManagerExecutor;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::History;
+use crate::core::history::{Action, History, OperationDetails};
 use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
 use crate::core::repository_service::RepositoryService;
@@ -340,7 +340,7 @@ pub async fn install(
                 spinner.set_message("Installing via native package manager...");
                 match ctx_pm.install(std::slice::from_ref(package)).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_native(package, None, None)?;
                         tracing::info!(
                             "Successfully installed {} via native package manager",
                             package
@@ -360,7 +360,11 @@ pub async fn install(
                 spinner.set_message("Installing Flatpak package...");
                 match ctx_pm.install_flatpak(package, user_mode).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_flatpak(
+                            package,
+                            None,
+                            Some(OperationDetails::flatpak("flathub", "stable")),
+                        )?;
                         tracing::info!("Successfully installed Flatpak package {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -399,7 +403,20 @@ pub async fn install(
                             "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
                             params!["appimage", install_result.slot.as_str(), row_id],
                         )?;
-                        history.record_install(&install_result.package_name)?;
+                        history.record_install_appimage(
+                            &install_result.package_name,
+                            Some(install_result.slot.as_str()),
+                            Some(&install_result.version),
+                            Some(OperationDetails::appimage(
+                                install_result
+                                    .source_url
+                                    .clone()
+                                    .unwrap_or_else(|| package.clone()),
+                                Some(install_result.install_path.clone()),
+                                Some(install_result.launcher_path.clone()),
+                                Some(install_result.desktop_entry_path.clone()),
+                            )),
+                        )?;
 
                         tracing::info!(
                             "Successfully installed AppImage {} (slot: {})",
@@ -422,7 +439,20 @@ pub async fn install(
                 spinner.set_message("Installing tarball...");
                 match ctx_pm.install_tarball(package, &context.install_path).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::CrossTar,
+                            Some(&slot_name),
+                            None,
+                            Some(OperationDetails::cross_tar(
+                                package.clone(),
+                                Some(context.install_path.clone()),
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
                         tracing::info!("Successfully installed tarball {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -470,7 +500,20 @@ pub async fn install(
                 spinner.set_message("Installing local .deb file...");
                 match crate::backends::cross::install_deb_file(config, package).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::CrossDeb,
+                            Some("default"),
+                            None,
+                            Some(OperationDetails::cross_deb(
+                                package.clone(),
+                                None,
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
                         tracing::info!("Successfully installed .deb file {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -485,7 +528,20 @@ pub async fn install(
                 spinner.set_message("Installing local .rpm file...");
                 match crate::backends::cross::install_rpm_file(config, package).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::CrossRpm,
+                            Some("default"),
+                            None,
+                            Some(OperationDetails::cross_rpm(
+                                package.clone(),
+                                None,
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
                         tracing::info!("Successfully installed .rpm file {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -676,7 +732,8 @@ pub async fn remove(
 
                 match pm.remove(&[package_name.to_string()]).await {
                     Ok(_) => {
-                        history.record_remove(&package_name)?;
+                        history
+                            .record_remove_for_installed(&package_name, Some(&slot_info.slot))?;
                         tracing::info!(
                             "Successfully removed {} (slot: {})",
                             package_name,
@@ -766,7 +823,7 @@ pub async fn remove(
 
                 match pm.remove(&[package_name.to_string()]).await {
                     Ok(_) => {
-                        history.record_remove(&package_name)?;
+                        history.record_remove_for_installed(&package_name, Some(&slot_name))?;
                         tracing::info!(
                             "Successfully removed {} (slot: {})",
                             package_name,
@@ -846,7 +903,7 @@ pub async fn remove(
 
             match pm.remove(&[package_name.to_string()]).await {
                 Ok(_) => {
-                    history.record_remove(&package_name)?;
+                    history.record_remove_for_installed(&package_name, Some("default"))?;
                     tracing::info!("Successfully removed {}", package_name);
                     successfully_removed += 1;
                 }
@@ -960,12 +1017,7 @@ pub async fn update(
 
     match pm.upgrade().await {
         Ok(_) => {
-            history.record(
-                crate::core::history::Action::Install,
-                "system-upgrade",
-                true,
-                None,
-            )?;
+            history.record_update("system-upgrade", None)?;
             tracing::info!(
                 "{}",
                 formatter.format_success("Successfully upgraded all packages")

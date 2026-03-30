@@ -52,6 +52,12 @@ pub enum IiError {
     #[error("Validation error: {0}")]
     ValidationError(String),
 
+    #[error("Invalid size value: {0}")]
+    InvalidSize(String),
+
+    #[error("Invalid duration value: {0}")]
+    InvalidDuration(String),
+
     #[error("Invalid operation: {0}")]
     InvalidOperation(String),
 

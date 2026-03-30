@@ -75,16 +75,37 @@ impl AppImageHandler {
         }
     }
 
+    fn downloads_cache_dir(&self) -> PathBuf {
+        crate::core::cache::CacheManager::new(self.config.cache_runtime_config())
+            .map(|manager| manager.downloads_path())
+            .unwrap_or_else(|_| self.config.cache_dir.clone())
+    }
+
     pub async fn download(&self, source: &str) -> Result<PathBuf> {
         if is_url(source) {
-            fs::create_dir_all(&self.config.cache_dir).to_io_result()?;
+            let downloads_dir = self.downloads_cache_dir();
+            fs::create_dir_all(&downloads_dir).to_io_result()?;
             let filename = source_filename(source)?;
-            let destination = self.config.cache_dir.join(filename);
+            let destination = downloads_dir.join(filename);
+            let download_cache =
+                crate::core::cache::CacheManager::new(self.config.cache_runtime_config())
+                    .ok()
+                    .map(|manager| manager.download_cache());
+
+            if let Some(cache) = &download_cache {
+                if let Some(cached) = cache.get(source)? {
+                    return Ok(cached);
+                }
+            }
 
             if !destination.exists() && !self.dry_run {
                 let mut downloader =
                     Downloader::new().with_rate_limiter(self.config.rate_limiter.clone());
                 downloader.download(source, &destination).await?;
+
+                if let Some(cache) = &download_cache {
+                    cache.set(source, &destination, None)?;
+                }
             }
 
             return Ok(destination);
@@ -341,7 +362,7 @@ impl AppImageHandler {
             return Ok(Some(update));
         }
 
-        let temp_path = self.config.cache_dir.join(format!(
+        let temp_path = self.downloads_cache_dir().join(format!(
             ".tmp-{}.AppImage",
             safe_component(&update.latest_version)
         ));
@@ -415,6 +436,7 @@ impl AppImageHandler {
             }
         }
 
+        history.record_remove_for_installed(package_name, Some(slot_name))?;
         history
             .db
             .execute(
@@ -422,8 +444,6 @@ impl AppImageHandler {
                 rusqlite::params![row_id],
             )
             .map_err(IiError::DatabaseError)?;
-
-        history.record_remove(package_name)?;
         Ok(())
     }
 

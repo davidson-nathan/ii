@@ -719,6 +719,26 @@ impl PackageManagerExecutor {
         self.execute_command(&args).await
     }
 
+    /// Uninstall Flatpak with user/system mode.
+    pub async fn uninstall_flatpak(&self, package: &str, user_mode: bool) -> Result<()> {
+        let mut args = vec!["flatpak".to_string(), "uninstall".to_string()];
+        if user_mode {
+            args.push("--user".to_string());
+        } else {
+            args.push("--system".to_string());
+        }
+        args.push("-y".to_string());
+        args.push(
+            package
+                .strip_prefix("flatpak:")
+                .unwrap_or(package)
+                .to_string(),
+        );
+
+        self.show_loading(&format!("Uninstalling Flatpak package {}...", package), 2);
+        self.execute_command(&args).await
+    }
+
     /// Install AppImage to specified path
     pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
         let system_mode = install_path.starts_with('/');

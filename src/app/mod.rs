@@ -13,6 +13,7 @@ use crate::core::errors::{IiError, Result};
 use crate::core::repository_service::RepositoryService;
 use crate::core::schema::SchemaManager;
 
+pub mod cleanup;
 pub mod conflict;
 pub mod cross_install;
 pub mod output;
@@ -20,6 +21,7 @@ pub mod refresher;
 pub mod resolver;
 pub mod slots;
 pub mod slots_tests;
+pub mod undo;
 pub mod updater;
 pub mod workflow;
 
@@ -85,11 +87,12 @@ impl std::fmt::Debug for AppState {
 /// Initialize the application with the given configuration
 ///
 /// This function performs the full initialization sequence:
-/// 1. Ensures all config directories exist
-/// 2. Opens/creates the database at `config.db_path`
-/// 3. Runs `SchemaManager::initialize(&db)` to set up tables
-/// 4. Runs `ConfigSync::sync_all(&config, &db)` to sync config files to DB
-/// 5. Returns `AppState` containing all initialized resources
+/// 1. Loads `ii.conf` runtime settings
+/// 2. Ensures all config directories exist
+/// 3. Opens/creates the database at `config.db_path`
+/// 4. Runs `SchemaManager::initialize(&db)` to set up tables
+/// 5. Runs `ConfigSync::sync_all(&config, &db)` to sync config files to DB
+/// 6. Returns `AppState` containing all initialized resources
 ///
 /// # Arguments
 /// * `config` - The application configuration
@@ -110,11 +113,14 @@ impl std::fmt::Debug for AppState {
 /// # Ok(())
 /// # }
 /// ```
-pub fn initialize_app(config: Config) -> Result<AppState> {
+pub fn initialize_app(mut config: Config) -> Result<AppState> {
     tracing::info!("Initializing ii application");
+
+    config.load_main_config()?;
 
     // Step 1: Ensure directories exist
     config.ensure_directories()?;
+    crate::core::cache::CacheManager::new(config.cache_runtime_config())?;
     tracing::debug!("Config directories ensured");
 
     // Step 2: Open/create database
@@ -164,6 +170,7 @@ pub fn initialize_app(config: Config) -> Result<AppState> {
 #[cfg(test)]
 pub fn initialize_app_in_memory(config: Config) -> Result<AppState> {
     tracing::info!("Initializing ii application with in-memory database");
+    crate::core::cache::CacheManager::new(config.cache_runtime_config())?;
 
     // Create in-memory database
     let conn = Connection::open_in_memory().map_err(IiError::DatabaseError)?;
@@ -230,7 +237,11 @@ mod tests {
             apps_dir: root.join("apps.d"),
             system_dir: root.join("system.d"),
             user_dir: root.join("user.d"),
-            cache_dir: cache,
+            cache_dir: cache.clone(),
+            cache: crate::core::cache::CacheConfig {
+                directory: Some(cache),
+                ..crate::core::cache::CacheConfig::default()
+            },
             keyrings_dir: root.join("keyrings"),
             db_path: data.join("ii.db"),
             log_path: root.join("ii.log"),
