@@ -4,10 +4,12 @@
 
 pub mod app_config;
 pub mod build;
+pub mod cleanup;
 pub mod cross;
 pub mod history;
 pub mod install;
 pub mod purge;
+pub mod redo;
 pub mod refresh;
 pub mod remove;
 pub mod repo;
@@ -19,10 +21,12 @@ pub mod version;
 
 pub use app_config::cmd_app_config;
 pub use build::cmd_build;
+pub use cleanup::cmd_cleanup;
 pub use cross::cmd_cross;
 pub use history::cmd_history;
 pub use install::cmd_install;
 pub use purge::cmd_purge;
+pub use redo::cmd_redo;
 pub use refresh::cmd_refresh;
 pub use remove::cmd_remove;
 pub use repo::cmd_repo;

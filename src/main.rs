@@ -1,8 +1,9 @@
 use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
-    cmd_app_config, cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh,
-    cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
+    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
+    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update,
+    cmd_version, cmd_worker,
 };
 use ii::cli::output::{self, Output, Verbosity};
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
@@ -135,7 +136,7 @@ fn main() -> Result<()> {
     let config_mode = determine_config_mode(&cli)?;
 
     // Initialize AppState with the determined mode
-    let app_state = match config_mode {
+    let mut app_state = match config_mode {
         ConfigMode::System => {
             // Try system config first, fall back to user if not accessible
             match get_app_state_with_mode(ConfigMode::System) {
@@ -157,6 +158,16 @@ fn main() -> Result<()> {
             get_app_state()?
         }
     };
+
+    app_state.config.apply_cache_cli_overrides(
+        cli.cache_dir.clone(),
+        if cli.no_auto_cleanup {
+            Some(false)
+        } else {
+            None
+        },
+        cli.cache_threshold.as_deref(),
+    )?;
 
     let config = &app_state.config;
 
@@ -213,6 +224,14 @@ fn main() -> Result<()> {
     let mut history = History::new(&config.db_path)?;
     history.init()?;
     let prompt_behavior = ii::cli::prompts::PromptBehavior::new(cli.yes, cli.no_confirm);
+    let skip_auto_cleanup = matches!(
+        &cli.command,
+        Commands::Cleanup { .. } | Commands::InternalWorker { .. }
+    );
+
+    if !skip_auto_cleanup {
+        ii::app::cleanup::check_auto_cleanup(config, prompt_behavior)?;
+    }
 
     // Dispatch commands
     match cli.command {
@@ -306,11 +325,34 @@ fn main() -> Result<()> {
                 },
             ))?;
         }
-        Commands::History { limit } => {
-            cmd_history(&history, limit)?;
+        Commands::History {
+            limit,
+            package,
+            operation,
+            source,
+        } => {
+            cmd_history(
+                &history,
+                limit,
+                package.as_deref(),
+                operation.as_deref(),
+                source.as_deref(),
+            )?;
+        }
+        Commands::Cleanup {
+            all,
+            expired,
+            downloads,
+            git,
+            repo,
+        } => {
+            cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
         }
         Commands::Undo { id } => {
             rt.block_on(cmd_undo(config, &mut history, id))?;
+        }
+        Commands::Redo { id } => {
+            rt.block_on(cmd_redo(config, &mut history, id))?;
         }
         Commands::Repo { action } => {
             rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;

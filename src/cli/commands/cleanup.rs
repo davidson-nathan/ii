@@ -1,0 +1,214 @@
+//! Cache cleanup command handler
+
+use crate::app::cleanup::human_size;
+use crate::cli::output::Output;
+use crate::cli::prompts::{Prompt, PromptBehavior};
+use crate::config::Config;
+use crate::core::cache::{CacheManager, CleanupStats};
+use crate::core::errors::{IiError, Result};
+
+pub fn cmd_cleanup(
+    config: &Config,
+    all: bool,
+    expired: bool,
+    downloads: bool,
+    git: bool,
+    repo: bool,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    if all && (downloads || git || repo) {
+        return Err(IiError::InvalidOperation(
+            "--all cannot be combined with cache-target flags".to_string(),
+        ));
+    }
+
+    let manager = CacheManager::new(config.cache_runtime_config())?;
+    let out = Output::new();
+
+    out.section_header("Cleaning cache...");
+    let stats = manager.get_stats()?;
+    render_stats(&out, &stats);
+
+    if !all && !expired && !downloads && !git && !repo {
+        return interactive_cleanup(&manager, &out, prompt_behavior);
+    }
+
+    let cleaned = run_cleanup_mode(&manager, all, expired, downloads, git, repo, &out)?;
+    render_cleanup_summary(&out, cleaned);
+
+    Ok(())
+}
+
+fn interactive_cleanup(
+    manager: &CacheManager,
+    out: &Output,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let expired = manager.get_expired_stats()?;
+
+    out.blank();
+    out.section_header("Expired cache items");
+    out.print(format!(
+        "Downloads:     {} files ({})",
+        expired.downloads.files,
+        human_size(expired.downloads.bytes)
+    ));
+    out.print(format!(
+        "Git metadata:  {} files ({})",
+        expired.git_metadata.files,
+        human_size(expired.git_metadata.bytes)
+    ));
+    out.print(format!(
+        "Repo metadata: {} files ({})",
+        expired.repo_metadata.files,
+        human_size(expired.repo_metadata.bytes)
+    ));
+    out.print(format!(
+        "Total expired: {} files ({})",
+        expired.total_files,
+        human_size(expired.total_bytes)
+    ));
+
+    if expired.total_files == 0 {
+        out.info("No expired cache entries to clean.");
+        return Ok(());
+    }
+
+    let proceed = Prompt::new("Proceed with cleanup?")
+        .default_yes()
+        .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+
+    if !proceed {
+        out.info("Cleanup canceled.");
+        return Ok(());
+    }
+
+    let cleaned = manager.clean_expired()?;
+    render_cleanup_summary(out, cleaned);
+
+    Ok(())
+}
+
+fn run_cleanup_mode(
+    manager: &CacheManager,
+    all: bool,
+    expired: bool,
+    downloads: bool,
+    git: bool,
+    repo: bool,
+    out: &Output,
+) -> Result<CleanupStats> {
+    if all {
+        out.section_header("Cleaning all cache entries");
+        return manager.clean_all();
+    }
+
+    if !downloads && !git && !repo {
+        if expired {
+            out.section_header("Cleaning expired cache entries");
+            return manager.clean_expired();
+        }
+        return Ok(CleanupStats::default());
+    }
+
+    let mut cleaned = CleanupStats::default();
+
+    if downloads {
+        out.section_header("Cleaning download cache");
+        let stats = if expired {
+            manager.clean_expired_downloads()?
+        } else {
+            manager.clean_downloads()?
+        };
+        cleaned = cleaned + stats;
+    }
+
+    if git {
+        out.section_header("Cleaning git metadata cache");
+        let stats = if expired {
+            manager.clean_expired_git_metadata()?
+        } else {
+            manager.clean_git_metadata()?
+        };
+        cleaned = cleaned + stats;
+    }
+
+    if repo {
+        out.section_header("Cleaning repository metadata cache");
+        let stats = if expired {
+            manager.clean_expired_repo_metadata()?
+        } else {
+            manager.clean_repo_metadata()?
+        };
+        cleaned = cleaned + stats;
+    }
+
+    Ok(cleaned)
+}
+
+fn render_stats(out: &Output, stats: &crate::core::cache::CacheStats) {
+    out.blank();
+    out.section_header("Cache statistics");
+    out.print(format!("Location:      {}", stats.base_path.display()));
+    out.print(format!(
+        "Downloads:     {} files ({})",
+        stats.downloads.files,
+        human_size(stats.downloads.bytes)
+    ));
+    out.print(format!(
+        "Git metadata:  {} files ({})",
+        stats.git_metadata.files,
+        human_size(stats.git_metadata.bytes)
+    ));
+    out.print(format!(
+        "Repo metadata: {} files ({})",
+        stats.repo_metadata.files,
+        human_size(stats.repo_metadata.bytes)
+    ));
+    out.print(format!(
+        "Total:         {} files ({})",
+        stats.total_files,
+        human_size(stats.total_bytes)
+    ));
+}
+
+fn render_cleanup_summary(out: &Output, cleaned: CleanupStats) {
+    out.blank();
+    out.section_header("Cleanup complete");
+    out.print(format!("Removed files: {}", cleaned.files_removed));
+    out.print(format!(
+        "Freed space:   {}",
+        human_size(cleaned.bytes_freed)
+    ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_rejects_conflicting_modes() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache_dir = temp.path().join("cache");
+        let config = Config {
+            cache_dir: cache_dir.clone(),
+            cache: crate::core::cache::CacheConfig {
+                directory: Some(cache_dir),
+                ..crate::core::cache::CacheConfig::default()
+            },
+            ..Config::default()
+        };
+
+        let result = cmd_cleanup(
+            &config,
+            true,
+            false,
+            true,
+            false,
+            false,
+            PromptBehavior::new(false, true),
+        );
+
+        assert!(result.is_err());
+    }
+}
