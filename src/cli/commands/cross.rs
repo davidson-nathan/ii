@@ -8,6 +8,7 @@ use crate::app::refresher::CrossRefresher;
 use crate::app::updater::CrossUpdater;
 use crate::app::AppState;
 use crate::cli::output::Output;
+use crate::cli::prompts::PromptBehavior;
 use crate::cli::CrossAction;
 use crate::core::errors::Result;
 use crate::core::history::History;
@@ -17,6 +18,7 @@ pub async fn cmd_cross(
     app_state: &AppState,
     history: &mut History,
     action: CrossAction,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let _config = &app_state.config;
     match action {
@@ -33,7 +35,7 @@ pub async fn cmd_cross(
             cmd_cross_search(app_state, &package).await?;
         }
         CrossAction::Install { packages } => {
-            cmd_cross_install(app_state, history, packages).await?;
+            cmd_cross_install(app_state, history, packages, prompt_behavior).await?;
         }
         CrossAction::Remove { packages } => {
             cmd_cross_remove(app_state, history, packages).await?;
@@ -481,6 +483,7 @@ pub async fn cmd_cross_install(
     app_state: &AppState,
     history: &mut History,
     packages: Vec<String>,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let config = &app_state.config;
     crate::app::cross_install::install_cross_packages(
@@ -488,6 +491,7 @@ pub async fn cmd_cross_install(
         history,
         &packages,
         &app_state.repository_service,
+        prompt_behavior,
     )
     .await
 }
@@ -612,5 +616,10 @@ pub fn cmd_cross_sync(
         .map_err(|e| {
             crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
         })?
-        .block_on(cmd_cross(app_state, history, action))
+        .block_on(cmd_cross(
+            app_state,
+            history,
+            action,
+            PromptBehavior::default(),
+        ))
 }

@@ -1,6 +1,7 @@
 use crate::app::slots::SlotManager;
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
+use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
@@ -19,6 +20,7 @@ use crate::infra::progress::StageTracker;
 pub struct InstallOptions {
     pub slot: Option<String>,
     pub git: crate::app::cross_install::git::GitInstallOptions,
+    pub prompt: PromptBehavior,
 }
 
 /// Parse package specification to extract prefix and package name
@@ -144,19 +146,19 @@ pub async fn install(
 ) -> Result<()> {
     let slot = options.slot;
     let git_options = options.git;
+    let prompt_behavior = options.prompt;
     let is_root = is_running_as_root();
 
     tracing::info!("Installing packages: {:?}", packages);
 
     // Create repository service with a new connection to the same database
-    let db_conn =
-        rusqlite::Connection::open(&config.db_path).map_err(|e| IiError::DatabaseError(e))?;
+    let db_conn = rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
     let db_arc = Arc::new(Mutex::new(db_conn));
     let repository_service = RepositoryService::new(Arc::clone(&db_arc));
 
     // Create slot manager for slot handling (use separate connection)
     let slot_db_conn =
-        rusqlite::Connection::open(&config.db_path).map_err(|e| IiError::DatabaseError(e))?;
+        rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
     let slot_manager = SlotManager::new(slot_db_conn);
 
     let distro = Distro::detect()?;
@@ -171,6 +173,18 @@ pub async fn install(
         "{}",
         formatter.format_info(&format!("Installing {} package(s)", packages.len()))
     );
+
+    if !prompts::confirm_install(
+        &packages,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!(
+            "{}",
+            formatter.format_warning("Installation cancelled by user.")
+        );
+        return Ok(());
+    }
 
     let mut failed_packages: Vec<(String, String)> = Vec::new();
 
@@ -187,8 +201,11 @@ pub async fn install(
                 package,
                 pkg_type,
                 &repository_service,
-                &git_options,
-                slot.as_deref(),
+                crate::app::cross_install::DirectInstallOptions {
+                    git_options: &git_options,
+                    slot: slot.as_deref(),
+                    prompt_behavior,
+                },
             )
             .await
             {
@@ -283,19 +300,10 @@ pub async fn install(
                 ))
             );
 
-            // Prompt user for confirmation
-            eprint!("{}", formatter.format_prompt("Do you want to continue?"));
-            use std::io::{self, Write};
-            if let Err(e) = io::stdout().flush() {
-                return Err(IiError::IoError(e));
-            }
-
-            let mut input = String::new();
-            if let Err(e) = io::stdin().read_line(&mut input) {
-                return Err(IiError::IoError(e));
-            }
-            let input = input.trim().to_lowercase();
-            if input != "y" && input != "yes" {
+            let proceed = Prompt::new("Do you want to continue?")
+                .default_no()
+                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+            if !proceed {
                 tracing::warn!(
                     "{}",
                     formatter.format_warning("Installation cancelled by user.")
@@ -433,6 +441,7 @@ pub async fn install(
                     history,
                     std::slice::from_ref(package),
                     &repository_service,
+                    prompt_behavior,
                 )
                 .await
                 {
@@ -531,6 +540,7 @@ pub async fn remove(
     history: &mut History,
     packages: Vec<String>,
     all_slots: bool,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
 
@@ -542,6 +552,15 @@ pub async fn remove(
         "{}",
         formatter.format_info(&format!("Removing {} package(s)", packages.len()))
     );
+
+    if !prompts::confirm_remove(
+        &packages,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!("{}", formatter.format_warning("Removal cancelled by user."));
+        return Ok(());
+    }
 
     let mut successfully_removed = 0;
     let mut failed_packages: Vec<(String, String)> = Vec::new();
@@ -893,7 +912,11 @@ pub async fn purge(config: &Config, history: &History, packages: Vec<String>) ->
 }
 
 /// Update all packages workflow
-pub async fn update(config: &Config, history: &History) -> Result<()> {
+pub async fn update(
+    config: &Config,
+    history: &History,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
@@ -908,6 +931,16 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
         "{}",
         formatter.format_info("Starting full system upgrade...")
     );
+
+    let update_targets = vec!["all installed packages".to_string()];
+    if !prompts::confirm_update(
+        &update_targets,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!("{}", formatter.format_warning("Update cancelled by user."));
+        return Ok(());
+    }
 
     match pm.update().await {
         Ok(_) => {
@@ -951,7 +984,7 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
 }
 
 /// Refresh package manager cache workflow
-pub async fn refresh(config: &Config) -> Result<()> {
+pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
     let is_root = is_running_as_root();
     let formatter = TerminalFormatter::with_colors(true);
 
@@ -966,21 +999,10 @@ pub async fn refresh(config: &Config) -> Result<()> {
             formatter
                 .format_warning("Running refresh as root is unnecessary and may cause issues.")
         );
-        eprint!(
-            "{}",
-            formatter.format_prompt("Do you want to continue anyway?")
-        );
-        use std::io::{self, Write};
-        if let Err(e) = io::stdout().flush() {
-            return Err(IiError::IoError(e));
-        }
-
-        let mut input = String::new();
-        if let Err(e) = io::stdin().read_line(&mut input) {
-            return Err(IiError::IoError(e));
-        }
-        let input = input.trim().to_lowercase();
-        if input != "y" && input != "yes" {
+        let proceed = Prompt::new("Do you want to continue anyway?")
+            .default_no()
+            .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+        if !proceed {
             tracing::warn!("{}", formatter.format_warning("Refresh cancelled by user."));
             return Err(IiError::PrivilegeError(
                 "Refresh cancelled: Running as root is not recommended for refresh command"
