@@ -11,7 +11,12 @@ use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Version module - auto-generated from git tags at build time
+mod ii_version;
+
+// Version from generated module (set at build time via git tags)
+#[allow(unused_imports)]
+use crate::ii_version::{BUILD_DATE, COMMIT, NUMERIC_VERSION, VERSION};
 
 /// Safely check if the current process is running as root (effective user ID 0)
 fn is_running_as_root() -> bool {
