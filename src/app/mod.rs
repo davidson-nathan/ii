@@ -249,6 +249,7 @@ mod tests {
             journal_dir: data.join("journal"),
             loading_animation: crate::infra::loading_animations::LoadingAnimation::Moon,
             spinner_theme: crate::infra::progress::SpinnerTheme::Ocean,
+            theme: crate::cli::theme::ThemeName::Default,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,

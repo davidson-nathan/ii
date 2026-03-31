@@ -5,7 +5,8 @@ use ii::cli::commands::{
     cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update,
     cmd_version, cmd_worker,
 };
-use ii::cli::output::{self, Output, Verbosity};
+use ii::cli::output::{self, Output, OutputStyle, Verbosity};
+use ii::cli::theme::{ThemeConfig, ThemeName};
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
@@ -204,11 +205,21 @@ fn main() -> Result<()> {
     } else {
         Verbosity::Normal
     };
-    output::init(verbosity);
+    let selected_theme = if let Some(theme) = cli.theme.as_deref() {
+        theme
+            .parse::<ThemeName>()
+            .map_err(IiError::ConfigParseError)?
+    } else {
+        config.theme()
+    };
+    let output_theme = ThemeConfig::load(selected_theme);
+    let use_colors = ThemeConfig::should_use_colors();
+    output::configure_with_theme(verbosity, use_colors, OutputStyle::Default, output_theme);
 
     tracing::info!("ii v{} starting", VERSION);
     tracing::info!("Loading animation: {}", config.loading_animation());
     tracing::info!("Configuration mode: {:?}", config.mode);
+    tracing::info!("CLI output theme: {}", selected_theme);
 
     // Use Output API for user-facing messages
     let out = Output::with_verbosity(verbosity);

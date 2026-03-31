@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use toml::Value;
 use url::Url;
 
+use crate::cli::theme::ThemeName;
 use crate::core::cache::{parse_duration, parse_size, CacheConfig as RuntimeCacheConfig};
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
@@ -41,6 +42,7 @@ pub struct Config {
     pub journal_dir: PathBuf,
     pub loading_animation: LoadingAnimation,
     pub spinner_theme: SpinnerTheme,
+    pub theme: ThemeName,
     pub spinner_min_message_interval_ms: u64,
     pub dry_run: bool,
     pub mode: ConfigMode,
@@ -113,6 +115,7 @@ impl Config {
             journal_dir: data_dir.join("journal"),
             loading_animation: LoadingAnimation::Moon,
             spinner_theme: SpinnerTheme::Ocean,
+            theme: ThemeName::Default,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode,
@@ -302,6 +305,16 @@ impl Config {
         self.spinner_theme
     }
 
+    /// Set CLI output theme.
+    pub fn set_theme(&mut self, theme: ThemeName) {
+        self.theme = theme;
+    }
+
+    /// Get CLI output theme.
+    pub fn theme(&self) -> ThemeName {
+        self.theme
+    }
+
     /// Set minimum interval between spinner message updates in milliseconds.
     pub fn set_spinner_min_message_interval_ms(&mut self, ms: u64) {
         // Keep this within practical bounds to avoid freezing updates or terminal spam.
@@ -322,96 +335,123 @@ impl Config {
         options
     }
 
-    /// Load `ii.conf` if present and apply supported runtime settings.
+    /// Load runtime config and apply supported settings.
+    ///
+    /// Load precedence for theme:
+    /// - environment (`II_THEME`) lowest
+    /// - config file (`ii.conf` or `config.toml`)
+    /// - CLI override is applied later in `main.rs`
     pub fn load_main_config(&mut self) -> Result<()> {
-        let config_file = self.root_dir.join("ii.conf");
-        if config_file.exists() {
-            let content = fs::read_to_string(&config_file).to_io_result()?;
-            let value: Value = toml::from_str(&content)
-                .map_err(|e| IiError::ConfigParseError(format!("Invalid ii.conf: {}", e)))?;
-            let table = value.as_table().ok_or_else(|| {
-                IiError::ConfigParseError("Invalid ii.conf root table".to_string())
-            })?;
+        self.apply_theme_env_override();
+        self.load_main_config_file(&self.root_dir.join("ii.conf"), "ii.conf")?;
+        self.load_main_config_file(&self.root_dir.join("config.toml"), "config.toml")?;
+        self.apply_cache_env_overrides()?;
+        self.sync_cache_dir();
+        Ok(())
+    }
 
-            if let Some(animation) = table.get("loading_animation").and_then(|v| v.as_str()) {
-                if let Ok(parsed) = animation.parse::<LoadingAnimation>() {
-                    self.set_loading_animation(parsed);
-                }
+    fn load_main_config_file(&mut self, path: &std::path::Path, label: &str) -> Result<()> {
+        if !path.exists() {
+            return Ok(());
+        }
+
+        let content = fs::read_to_string(path).to_io_result()?;
+        let value: Value = toml::from_str(&content)
+            .map_err(|e| IiError::ConfigParseError(format!("Invalid {}: {}", label, e)))?;
+        let table = value
+            .as_table()
+            .ok_or_else(|| IiError::ConfigParseError(format!("Invalid {} root table", label)))?;
+        self.apply_main_config_table(table)
+    }
+
+    fn apply_main_config_table(&mut self, table: &toml::value::Table) -> Result<()> {
+        if let Some(theme_name) = table.get("theme").and_then(|v| v.as_str()) {
+            if let Ok(parsed_theme) = theme_name.parse::<ThemeName>() {
+                self.set_theme(parsed_theme);
             }
+        }
 
-            if let Some(dry_run) = table.get("dry_run").and_then(|v| v.as_bool()) {
-                self.set_dry_run(dry_run);
-            }
-
-            if let Some(worker_user) = table.get("worker_user").and_then(|v| v.as_str()) {
-                self.worker_user = worker_user.to_string();
-            }
-
-            if let Some(spinner) = table.get("spinner").and_then(|v| v.as_table()) {
-                if let Some(theme) = spinner.get("theme").and_then(|v| v.as_str()) {
-                    if let Ok(parsed_theme) = theme.parse::<SpinnerTheme>() {
-                        self.set_spinner_theme(parsed_theme);
-                    }
-                }
-                if let Some(ms) = spinner
-                    .get("min_message_interval_ms")
-                    .and_then(|v| v.as_integer())
-                {
-                    if ms >= 0 {
-                        self.set_spinner_min_message_interval_ms(ms as u64);
-                    }
-                }
-            }
-
-            if let Some(git) = table.get("git").and_then(|v| v.as_table()) {
-                if let Some(format_preference) =
-                    git.get("format_preference").and_then(|v| v.as_str())
-                {
-                    let value = format_preference.trim();
-                    if !value.is_empty() {
-                        self.git_format_preference = Some(value.to_string());
-                    }
-                }
-            }
-
-            if let Some(cache) = table.get("cache").and_then(|v| v.as_table()) {
-                if let Some(directory) = cache.get("directory").and_then(|v| v.as_str()) {
-                    let value = directory.trim();
-                    self.cache.directory = if value.is_empty() {
-                        None
-                    } else {
-                        Some(PathBuf::from(value))
-                    };
-                }
-
-                if let Some(download_ttl) = cache.get("download_ttl").and_then(|v| v.as_str()) {
-                    self.cache.download_ttl = parse_duration(download_ttl)?;
-                }
-
-                if let Some(git_ttl) = cache.get("git_metadata_ttl").and_then(|v| v.as_str()) {
-                    self.cache.git_metadata_ttl = parse_duration(git_ttl)?;
-                }
-
-                if let Some(repo_ttl) = cache.get("repo_metadata_ttl").and_then(|v| v.as_str()) {
-                    self.cache.repo_metadata_ttl = parse_duration(repo_ttl)?;
-                }
-
-                if let Some(auto_cleanup) = cache.get("auto_cleanup").and_then(|v| v.as_bool()) {
-                    self.cache.auto_cleanup = auto_cleanup;
-                }
-
-                if let Some(value) = cache.get("auto_cleanup_threshold").and_then(|v| v.as_str()) {
-                    self.cache.auto_cleanup_threshold = parse_size(value)?;
-                }
-
-                if let Some(value) = cache.get("max_cache_size").and_then(|v| v.as_str()) {
-                    self.cache.max_cache_size = parse_size(value)?;
+        if let Some(theme_table) = table.get("theme").and_then(|v| v.as_table()) {
+            if let Some(theme_name) = theme_table.get("name").and_then(|v| v.as_str()) {
+                if let Ok(parsed_theme) = theme_name.parse::<ThemeName>() {
+                    self.set_theme(parsed_theme);
                 }
             }
         }
 
-        self.apply_cache_env_overrides()?;
-        self.sync_cache_dir();
+        if let Some(animation) = table.get("loading_animation").and_then(|v| v.as_str()) {
+            if let Ok(parsed) = animation.parse::<LoadingAnimation>() {
+                self.set_loading_animation(parsed);
+            }
+        }
+
+        if let Some(dry_run) = table.get("dry_run").and_then(|v| v.as_bool()) {
+            self.set_dry_run(dry_run);
+        }
+
+        if let Some(worker_user) = table.get("worker_user").and_then(|v| v.as_str()) {
+            self.worker_user = worker_user.to_string();
+        }
+
+        if let Some(spinner) = table.get("spinner").and_then(|v| v.as_table()) {
+            if let Some(theme) = spinner.get("theme").and_then(|v| v.as_str()) {
+                if let Ok(parsed_theme) = theme.parse::<SpinnerTheme>() {
+                    self.set_spinner_theme(parsed_theme);
+                }
+            }
+            if let Some(ms) = spinner
+                .get("min_message_interval_ms")
+                .and_then(|v| v.as_integer())
+            {
+                if ms >= 0 {
+                    self.set_spinner_min_message_interval_ms(ms as u64);
+                }
+            }
+        }
+
+        if let Some(git) = table.get("git").and_then(|v| v.as_table()) {
+            if let Some(format_preference) = git.get("format_preference").and_then(|v| v.as_str()) {
+                let value = format_preference.trim();
+                if !value.is_empty() {
+                    self.git_format_preference = Some(value.to_string());
+                }
+            }
+        }
+
+        if let Some(cache) = table.get("cache").and_then(|v| v.as_table()) {
+            if let Some(directory) = cache.get("directory").and_then(|v| v.as_str()) {
+                let value = directory.trim();
+                self.cache.directory = if value.is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(value))
+                };
+            }
+
+            if let Some(download_ttl) = cache.get("download_ttl").and_then(|v| v.as_str()) {
+                self.cache.download_ttl = parse_duration(download_ttl)?;
+            }
+
+            if let Some(git_ttl) = cache.get("git_metadata_ttl").and_then(|v| v.as_str()) {
+                self.cache.git_metadata_ttl = parse_duration(git_ttl)?;
+            }
+
+            if let Some(repo_ttl) = cache.get("repo_metadata_ttl").and_then(|v| v.as_str()) {
+                self.cache.repo_metadata_ttl = parse_duration(repo_ttl)?;
+            }
+
+            if let Some(auto_cleanup) = cache.get("auto_cleanup").and_then(|v| v.as_bool()) {
+                self.cache.auto_cleanup = auto_cleanup;
+            }
+
+            if let Some(value) = cache.get("auto_cleanup_threshold").and_then(|v| v.as_str()) {
+                self.cache.auto_cleanup_threshold = parse_size(value)?;
+            }
+
+            if let Some(value) = cache.get("max_cache_size").and_then(|v| v.as_str()) {
+                self.cache.max_cache_size = parse_size(value)?;
+            }
+        }
 
         Ok(())
     }
@@ -440,6 +480,9 @@ impl Config {
             "worker_user".to_string(),
             Value::String(self.worker_user.clone()),
         );
+        let mut theme = toml::map::Map::new();
+        theme.insert("name".to_string(), Value::String(self.theme().to_string()));
+        table.insert("theme".to_string(), Value::Table(theme));
         table.insert("spinner".to_string(), Value::Table(spinner));
         if let Some(format_preference) = &self.git_format_preference {
             let mut git = toml::map::Map::new();
@@ -518,6 +561,15 @@ impl Config {
         let mut config = self.cache.clone();
         config.directory = Some(self.cache_dir.clone());
         config
+    }
+
+    pub fn apply_theme_env_override(&mut self) {
+        if let Ok(value) = std::env::var("II_THEME") {
+            let trimmed = value.trim();
+            if let Ok(theme) = trimmed.parse::<ThemeName>() {
+                self.set_theme(theme);
+            }
+        }
     }
 
     pub fn apply_cache_env_overrides(&mut self) -> Result<()> {
@@ -750,6 +802,7 @@ impl Default for Config {
             journal_dir: PathBuf::from("~/.local/share/ii/journal"),
             loading_animation: LoadingAnimation::Moon,
             spinner_theme: SpinnerTheme::Ocean,
+            theme: ThemeName::Default,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,
@@ -1062,7 +1115,7 @@ impl RepoConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, ConfigMode, RepoConfig, RepoType};
+    use super::{Config, ConfigMode, RepoConfig, RepoType, ThemeName};
     use crate::core::cache::{parse_duration, parse_size};
     use crate::infra::loading_animations::LoadingAnimation;
     use crate::infra::progress::{SpinnerTheme, SpinnerType};
@@ -1095,6 +1148,7 @@ mod tests {
             journal_dir: data.join("journal"),
             loading_animation: LoadingAnimation::Moon,
             spinner_theme: SpinnerTheme::Ocean,
+            theme: ThemeName::Default,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,
@@ -1320,6 +1374,7 @@ type = "tarball"
         config.ensure_directories().unwrap();
         config.set_loading_animation(LoadingAnimation::Typing);
         config.set_spinner_theme(SpinnerTheme::Mono);
+        config.set_theme(ThemeName::Light);
         config.set_spinner_min_message_interval_ms(900);
         config.set_dry_run(true);
         config.worker_user = "ii-worker".to_string();
@@ -1340,6 +1395,7 @@ type = "tarball"
 
         assert_eq!(loaded.loading_animation(), LoadingAnimation::Typing);
         assert!(matches!(loaded.spinner_theme(), SpinnerTheme::Mono));
+        assert_eq!(loaded.theme(), ThemeName::Light);
         assert_eq!(loaded.spinner_min_message_interval_ms(), 900);
         assert!(loaded.dry_run());
         assert_eq!(loaded.worker_user, "ii-worker");
@@ -1386,6 +1442,49 @@ min_message_interval_ms = 5
         assert_eq!(config.spinner_min_message_interval_ms(), 50);
         assert!(config.dry_run());
         assert_eq!(config.worker_user, "worker-a");
+    }
+
+    #[test]
+    fn load_theme_from_config_toml() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.ensure_directories().unwrap();
+
+        std::fs::write(
+            config.root_dir.join("config.toml"),
+            r#"
+[theme]
+name = "dark"
+"#,
+        )
+        .unwrap();
+
+        config.load_main_config().unwrap();
+        assert_eq!(config.theme(), ThemeName::Dark);
+    }
+
+    #[test]
+    fn config_file_theme_overrides_env_theme() {
+        let _guard = ENV_LOCK.lock().unwrap();
+        std::env::set_var("II_THEME", "monochrome");
+
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.ensure_directories().unwrap();
+
+        std::fs::write(
+            config.root_dir.join("config.toml"),
+            r#"
+[theme]
+name = "light"
+"#,
+        )
+        .unwrap();
+
+        config.load_main_config().unwrap();
+        assert_eq!(config.theme(), ThemeName::Light);
+
+        std::env::remove_var("II_THEME");
     }
 
     #[test]
