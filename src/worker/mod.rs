@@ -1,8 +1,11 @@
 use crate::core::errors::{IiError, Result};
+use crate::core::history::{Action, OperationDetails};
+use crate::core::source::PackageSource;
 use crate::infra::download::Downloader;
 use std::path::Path;
 
 use crate::security::Security;
+use crate::History;
 
 /// Worker for handling unprivileged tasks
 pub struct Worker;
@@ -132,6 +135,141 @@ impl Worker {
         })
         .await
         .map_err(|e| IiError::Unknown(e.to_string()))??;
+
+        Ok(())
+    }
+
+    /// Register the currently installed ii binary as a managed git package.
+    pub fn register_self(version: &str, binary_path: &Path, repository_url: &str) -> Result<()> {
+        if version.trim().is_empty() {
+            return Err(IiError::ValidationError(
+                "version must not be empty".to_string(),
+            ));
+        }
+        if !binary_path.exists() {
+            return Err(IiError::FileNotFound(binary_path.to_path_buf()));
+        }
+        if !repository_url.starts_with("https://") {
+            return Err(IiError::ValidationError(
+                "repository URL must use HTTPS".to_string(),
+            ));
+        }
+
+        let app_state = crate::app::get_app_state()?;
+        let history = History::new(&app_state.config.db_path)?;
+        history.init()?;
+
+        let install_mode = if binary_path.starts_with("/usr") || binary_path.starts_with("/opt") {
+            "system"
+        } else {
+            "user"
+        };
+        let install_dir = binary_path
+            .parent()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        let target =
+            crate::app::cross_install::git::parse_git_target(&format!("git:{}", repository_url))?;
+        let source_type = match target.platform {
+            crate::app::cross_install::git::GitPlatform::GitHub => "git-github",
+            crate::app::cross_install::git::GitPlatform::GitLab => "git-gitlab",
+        };
+        let package_source = match target.platform {
+            crate::app::cross_install::git::GitPlatform::GitHub => PackageSource::GitHub,
+            crate::app::cross_install::git::GitPlatform::GitLab => PackageSource::GitLab,
+        };
+        let repo_name = format!(
+            "{}-{}",
+            source_type,
+            target.project_path.replace('/', "-").to_ascii_lowercase()
+        );
+
+        let repo_manager = crate::core::dal::repository::RepositoryManager::new(&history.db);
+        if repo_manager.get_repository(&repo_name)?.is_none() {
+            repo_manager.add_repository(&repo_name, repository_url, source_type, 100, None)?;
+        }
+
+        let existed: i64 = history.db.query_row(
+            "SELECT COUNT(*) FROM installed_packages WHERE name = 'ii' AND source = ? AND slot = 'default'",
+            [source_type],
+            |row: &rusqlite::Row<'_>| row.get(0),
+        )?;
+
+        history.db.execute(
+            "INSERT INTO installed_packages (
+                name, version, repo_name, install_mode, install_date, last_checked, latest_available,
+                install_dir, launcher_path, desktop_entry_path, source, slot
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(name, source, slot)
+             DO UPDATE SET
+                version = excluded.version,
+                repo_name = excluded.repo_name,
+                install_mode = excluded.install_mode,
+                install_dir = excluded.install_dir,
+                launcher_path = excluded.launcher_path",
+            rusqlite::params![
+                "ii",
+                version,
+                repo_name,
+                install_mode,
+                chrono::Utc::now().to_rfc3339(),
+                chrono::Utc::now().to_rfc3339(),
+                Option::<String>::None,
+                install_dir,
+                binary_path.to_string_lossy().to_string(),
+                Option::<String>::None,
+                source_type,
+                "default"
+            ],
+        )?;
+
+        history.db.execute(
+            "INSERT INTO git_packages (
+                name, source_type, repository_url, version, commit_hash, install_path, binary_path,
+                checksum, is_self
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+             ON CONFLICT(name, source_type)
+             DO UPDATE SET
+                repository_url = excluded.repository_url,
+                version = excluded.version,
+                install_path = excluded.install_path,
+                binary_path = excluded.binary_path,
+                is_self = 1",
+            rusqlite::params![
+                "ii",
+                source_type,
+                repository_url,
+                version,
+                Option::<String>::None,
+                binary_path
+                    .parent()
+                    .map(|path| path.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                binary_path.to_string_lossy().to_string(),
+                ""
+            ],
+        )?;
+
+        if existed == 0 {
+            history.record_install_cross(
+                Action::InstallGit,
+                "ii",
+                package_source,
+                Some("default"),
+                Some(version),
+                Some(OperationDetails::git(
+                    repository_url.to_string(),
+                    None,
+                    None,
+                    None,
+                    Some("default".to_string()),
+                    Some("ii".to_string()),
+                    Some(binary_path.to_string_lossy().to_string()),
+                    None,
+                )),
+            )?;
+        }
 
         Ok(())
     }

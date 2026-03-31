@@ -6,7 +6,7 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Current schema version
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Schema manager for database initialization
 pub struct SchemaManager;
@@ -44,6 +44,11 @@ impl SchemaManager {
         Self::create_repositories_table(db)?;
         Self::create_repository_keys_table(db)?;
         Self::create_installed_packages_table(db)?;
+        Self::create_git_packages_table(db)?;
+        Self::create_tar_packages_table(db)?;
+        Self::create_tar_checksums_table(db)?;
+        Self::create_tar_slots_table(db)?;
+        Self::create_tar_binaries_table(db)?;
         Self::create_transactions_table(db)?;
         Self::create_transaction_items_table(db)?;
         Self::create_file_manifests_table(db)?;
@@ -76,6 +81,10 @@ impl SchemaManager {
         if current < 2 {
             Self::migrate_v1_to_v2(db)?;
             current = 2;
+        }
+        if current < 3 {
+            Self::migrate_v2_to_v3(db)?;
+            current = 3;
         }
 
         if current != from_version {
@@ -113,6 +122,17 @@ impl SchemaManager {
         Ok(())
     }
 
+    fn migrate_v2_to_v3(db: &Connection) -> Result<(), IiError> {
+        Self::create_git_packages_table(db)?;
+        Self::create_tar_packages_table(db)?;
+        Self::create_tar_checksums_table(db)?;
+        Self::create_tar_slots_table(db)?;
+        Self::create_tar_binaries_table(db)?;
+        Self::ensure_git_packages_column(db, "is_self", "INTEGER DEFAULT 0")?;
+
+        Ok(())
+    }
+
     fn ensure_operations_column(
         db: &Connection,
         column_name: &str,
@@ -135,6 +155,40 @@ impl SchemaManager {
             db.execute(
                 &format!(
                     "ALTER TABLE operations ADD COLUMN {} {}",
+                    column_name, definition
+                ),
+                [],
+            )
+            .to_db_result()?;
+        }
+
+        Ok(())
+    }
+
+    fn ensure_git_packages_column(
+        db: &Connection,
+        column_name: &str,
+        definition: &str,
+    ) -> Result<(), IiError> {
+        let mut stmt = db
+            .prepare("PRAGMA table_info(git_packages)")
+            .to_db_result()?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .to_db_result()?;
+
+        let mut exists = false;
+        for row in rows {
+            if row.to_db_result()? == column_name {
+                exists = true;
+                break;
+            }
+        }
+
+        if !exists {
+            db.execute(
+                &format!(
+                    "ALTER TABLE git_packages ADD COLUMN {} {}",
                     column_name, definition
                 ),
                 [],
@@ -312,6 +366,145 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
+        Ok(())
+    }
+
+    fn create_git_packages_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS git_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                repository_url TEXT NOT NULL,
+                version TEXT NOT NULL,
+                commit_hash TEXT,
+                install_path TEXT NOT NULL,
+                binary_path TEXT NOT NULL,
+                checksum TEXT NOT NULL DEFAULT '',
+                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                is_self INTEGER DEFAULT 0,
+                UNIQUE(name, source_type)
+            )",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_git_packages_name ON git_packages(name)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_git_packages_source ON git_packages(source_type)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_git_packages_self ON git_packages(is_self)",
+            [],
+        )
+        .to_db_result()?;
+        Ok(())
+    }
+
+    fn create_tar_packages_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS tar_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                source_url TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                checksum_type TEXT NOT NULL DEFAULT 'sha256',
+                install_path TEXT NOT NULL,
+                slot TEXT NOT NULL DEFAULT 'default',
+                is_default INTEGER DEFAULT 0,
+                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                binary_symlinks TEXT,
+                UNIQUE(name, version, slot)
+            )",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_packages_name ON tar_packages(name)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_packages_slot ON tar_packages(slot)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_packages_default ON tar_packages(is_default)",
+            [],
+        )
+        .to_db_result()?;
+        Ok(())
+    }
+
+    fn create_tar_checksums_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS tar_checksums (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL UNIQUE,
+                checksum TEXT NOT NULL,
+                checksum_type TEXT NOT NULL DEFAULT 'sha256',
+                verified_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )",
+            [],
+        )
+        .to_db_result()?;
+        Ok(())
+    }
+
+    fn create_tar_slots_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS tar_slots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package_name TEXT NOT NULL,
+                slot_name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                install_path TEXT NOT NULL,
+                is_default INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(package_name, slot_name)
+            )",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_slots_package ON tar_slots(package_name)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_slots_default ON tar_slots(package_name, is_default)",
+            [],
+        )
+        .to_db_result()?;
+        Ok(())
+    }
+
+    fn create_tar_binaries_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS tar_binaries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slot_id INTEGER NOT NULL,
+                binary_name TEXT NOT NULL,
+                symlink_path TEXT NOT NULL,
+                FOREIGN KEY (slot_id) REFERENCES tar_slots(id) ON DELETE CASCADE
+            )",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_binaries_slot_id ON tar_binaries(slot_id)",
+            [],
+        )
+        .to_db_result()?;
         Ok(())
     }
 
@@ -602,6 +795,10 @@ mod tests {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
+        assert!(has_column(&db, "git_packages", "is_self"));
+        assert!(has_column(&db, "tar_packages", "slot"));
+        assert!(has_column(&db, "tar_slots", "slot_name"));
+        assert!(has_column(&db, "tar_binaries", "slot_id"));
     }
 
     #[test]
@@ -632,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn test_migration_v1_to_v2_updates_schema_version() {
+    fn test_migration_v1_to_latest_updates_schema_version() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
 
@@ -665,5 +862,48 @@ mod tests {
         assert_eq!(version, SCHEMA_VERSION);
         assert!(has_column(&db, "operations", "source"));
         assert!(has_column(&db, "operations", "undone"));
+        assert!(has_column(&db, "git_packages", "is_self"));
+    }
+
+    #[test]
+    fn test_migration_v2_to_v3_adds_tar_and_git_tables() {
+        let temp = NamedTempFile::new().unwrap();
+        let db = Connection::open(temp.path()).unwrap();
+
+        db.execute(
+            "CREATE TABLE schema_version (version INTEGER PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL)",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO schema_version (version, applied_at) VALUES (2, '2024-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "CREATE TABLE operations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                action TEXT NOT NULL,
+                package TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'native',
+                slot TEXT DEFAULT 'default',
+                version TEXT,
+                details TEXT,
+                timestamp TEXT NOT NULL,
+                success INTEGER NOT NULL,
+                output TEXT,
+                undone INTEGER DEFAULT 0,
+                undone_at TEXT,
+                undone_by_id INTEGER
+            )",
+            [],
+        )
+        .unwrap();
+
+        SchemaManager::initialize(&db).unwrap();
+
+        assert!(has_column(&db, "git_packages", "is_self"));
+        assert!(has_column(&db, "tar_packages", "is_default"));
+        assert!(has_column(&db, "tar_slots", "slot_name"));
     }
 }
