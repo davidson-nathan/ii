@@ -1,9 +1,13 @@
 [package]
 name = "ii"
-version = "2.0.2"
+version = "0.1.0"
 edition = "2021"
 description = "Install It - Universal Package Manager"
 authors = ["ii Contributors"]
+license = "GPL-3.0"
+repository = "https://github.com/nathansandev/ii"
+homepage = "https://github.com/nathansandev/ii"
+rust-version = "1.70"
 
 [dependencies]
 # CLI

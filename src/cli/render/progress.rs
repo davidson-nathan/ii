@@ -5,7 +5,8 @@
 //! and accurate ETA estimation.
 
 use std::fmt;
-use std::time::Instant;
+
+use crate::cli::theme::ThemeConfig;
 
 /// Progress bar style
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub struct ProgressConfig {
     pub show_speed: bool,
     pub show_eta: bool,
     pub use_colors: bool,
+    pub theme: ThemeConfig,
 }
 
 impl Default for ProgressConfig {
@@ -37,7 +39,8 @@ impl Default for ProgressConfig {
             bar_empty: '-',
             show_speed: true,
             show_eta: true,
-            use_colors: true,
+            use_colors: ThemeConfig::should_use_colors(),
+            theme: ThemeConfig::default_theme(),
         }
     }
 }
@@ -77,6 +80,11 @@ impl ProgressConfig {
         self.use_colors = use_colors;
         self
     }
+
+    pub fn theme(mut self, theme: ThemeConfig) -> Self {
+        self.theme = theme;
+        self
+    }
 }
 
 /// Single download progress with pacman-style formatting
@@ -86,8 +94,6 @@ pub struct PacmanProgress {
     downloaded: u64,
     total: u64,
     speed: u64, // bytes per second
-    #[allow(dead_code)]
-    start_time: Instant,
     config: ProgressConfig,
 }
 
@@ -98,7 +104,6 @@ impl PacmanProgress {
             downloaded: 0,
             total,
             speed: 0,
-            start_time: Instant::now(),
             config: ProgressConfig::default(),
         }
     }
@@ -147,6 +152,12 @@ impl PacmanProgress {
         let mins = seconds / 60;
         let secs = seconds % 60;
         format!("{:02}:{:02}", mins, secs)
+    }
+
+    fn style(&self, text: &str, color: &str, bold: bool) -> String {
+        self.config
+            .theme
+            .style_text(text, color, bold, false, self.config.use_colors)
     }
 
     /// Format a single progress line in pacman style
@@ -208,14 +219,15 @@ impl PacmanProgress {
         }
 
         if self.config.show_eta {
-            line.push_str(&format!(" {:>5}", eta));
+            let eta_formatted = format!("{:>5}", eta);
+            line.push(' ');
+            line.push_str(&self.style(&eta_formatted, self.config.theme.dimmed, false));
         }
 
         line.push_str(&format!(" {} {:>3}%", bar, percent));
 
-        // Apply color if enabled
         if self.config.use_colors {
-            format!("\x1b[36m{}\x1b[0m", line)
+            self.style(&line, self.config.theme.progress, false)
         } else {
             line
         }
@@ -233,11 +245,7 @@ impl fmt::Display for PacmanProgress {
 pub struct HybridProgress {
     downloads: Vec<PacmanProgress>,
     config: ProgressConfig,
-    #[allow(dead_code)]
-    total_downloaded: u64,
     total_size: u64,
-    #[allow(dead_code)]
-    start_time: Instant,
 }
 
 impl HybridProgress {
@@ -245,14 +253,17 @@ impl HybridProgress {
         Self {
             downloads: Vec::new(),
             config: ProgressConfig::default(),
-            total_downloaded: 0,
             total_size: 0,
-            start_time: Instant::now(),
         }
     }
 
     pub fn with_config(mut self, config: ProgressConfig) -> Self {
         self.config = config;
+        self
+    }
+
+    pub fn with_theme(mut self, theme: ThemeConfig) -> Self {
+        self.config.theme = theme;
         self
     }
 
@@ -351,9 +362,10 @@ impl HybridProgress {
 
         line.push_str(&format!(" {} {:>3}%", bar, percent));
 
-        // Apply color if enabled
         if self.config.use_colors {
-            format!("\x1b[1;36m{}\x1b[0m", line)
+            self.config
+                .theme
+                .style_text(&line, self.config.theme.progress, true, false, true)
         } else {
             line
         }
@@ -374,6 +386,18 @@ impl HybridProgress {
         }
 
         output
+    }
+
+    /// Format a themed spinner line for long-running stages.
+    pub fn spinner_line(&self, frame: char, message: &str) -> String {
+        let line = format!("{} {}", frame, message);
+        if self.config.use_colors {
+            self.config
+                .theme
+                .style_text(&line, self.config.theme.primary, true, false, true)
+        } else {
+            line
+        }
     }
 }
 
@@ -445,6 +469,19 @@ mod tests {
     }
 
     #[test]
+    fn test_hybrid_progress_with_theme() {
+        let mut progress = HybridProgress::new()
+            .with_config(ProgressConfig::default().use_colors(true))
+            .with_theme(ThemeConfig::dark_theme());
+        progress.add_download("vim", 1_000_000);
+        progress.update(0, 100_000, 25_000);
+
+        let output = progress.render();
+        assert!(output.contains("\x1b["));
+        assert!(output.contains("vim"));
+    }
+
+    #[test]
     fn test_progress_config() {
         let config = ProgressConfig::new()
             .bar_style(BarStyle::Pacman)
@@ -452,12 +489,24 @@ mod tests {
             .bar_chars('=', '-')
             .show_speed(true)
             .show_eta(true)
-            .use_colors(false);
+            .use_colors(false)
+            .theme(ThemeConfig::light_theme());
 
         assert_eq!(config.bar_length, 50);
         assert_eq!(config.bar_fill, '=');
         assert_eq!(config.bar_empty, '-');
         assert!(!config.use_colors);
+        assert_eq!(config.theme.name, crate::cli::theme::ThemeName::Light);
+    }
+
+    #[test]
+    fn test_spinner_line() {
+        let progress = HybridProgress::new()
+            .with_config(ProgressConfig::default().use_colors(true))
+            .with_theme(ThemeConfig::default_theme());
+        let line = progress.spinner_line('/', "Downloading metadata");
+        assert!(line.contains("Downloading metadata"));
+        assert!(line.contains("\x1b["));
     }
 
     #[test]
