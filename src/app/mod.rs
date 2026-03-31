@@ -16,11 +16,13 @@ use crate::core::schema::SchemaManager;
 pub mod cleanup;
 pub mod conflict;
 pub mod cross_install;
+pub mod git_update;
 pub mod output;
 pub mod refresher;
 pub mod resolver;
 pub mod slots;
 pub mod slots_tests;
+pub mod tar_install;
 pub mod undo;
 pub mod updater;
 pub mod workflow;
@@ -249,6 +251,7 @@ mod tests {
             journal_dir: data.join("journal"),
             loading_animation: crate::infra::loading_animations::LoadingAnimation::Moon,
             spinner_theme: crate::infra::progress::SpinnerTheme::Ocean,
+            theme: crate::cli::theme::ThemeName::Default,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,

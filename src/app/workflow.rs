@@ -1,6 +1,7 @@
 use crate::app::slots::SlotManager;
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
+use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -10,11 +11,13 @@ use crate::core::models::package::{InstallMode, PackageType};
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use rusqlite::params;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use crate::infra::progress::formatter::TerminalFormatter;
 use crate::infra::progress::Spinner;
-use crate::infra::progress::StageTracker;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
@@ -164,25 +167,19 @@ pub async fn install(
     let distro = Distro::detect()?;
     let _can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
 
-    // Initialize stage tracker and formatter
-    let _stage_tracker = StageTracker::with_colors(true);
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     // Print initial message
-    tracing::info!(
-        "{}",
-        formatter.format_info(&format!("Installing {} package(s)", packages.len()))
-    );
+    tracing::info!("Installing {} package(s)", packages.len());
+    out.section_header(&format!("Installing {} package(s)", packages.len()));
 
     if !prompts::confirm_install(
         &packages,
         prompt_behavior.auto_yes,
         prompt_behavior.no_confirm,
     )? {
-        tracing::warn!(
-            "{}",
-            formatter.format_warning("Installation cancelled by user.")
-        );
+        tracing::warn!("Installation cancelled by user.");
+        out.warning("Installation cancelled by user.");
         return Ok(());
     }
 
@@ -250,6 +247,10 @@ pub async fn install(
                     "Package source '{}' does not support slots, ignoring --slot flag",
                     source
                 );
+                out.warning(format!(
+                    "Package source '{}' does not support slots, ignoring --slot.",
+                    source
+                ));
             } else {
                 slot_name = requested_slot.clone();
             }
@@ -291,23 +292,19 @@ pub async fn install(
         // Show warning if needed
         if let Some(warning) = context.should_warn() {
             spinner.clear();
-            tracing::warn!("{}", formatter.format_warning(warning));
-            tracing::warn!(
-                "{}",
-                formatter.format_info(&format!(
-                    "Installing to {} (system-wide)",
-                    context.install_path
-                ))
-            );
+            tracing::warn!("{}", warning);
+            out.warning(warning);
+            out.info(format!(
+                "Installing to {} (system-wide)",
+                context.install_path
+            ));
 
             let proceed = Prompt::new("Do you want to continue?")
                 .default_no()
                 .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
             if !proceed {
-                tracing::warn!(
-                    "{}",
-                    formatter.format_warning("Installation cancelled by user.")
-                );
+                tracing::warn!("Installation cancelled by user.");
+                out.warning("Installation cancelled by user.");
                 failed_packages.push((package.clone(), "cancelled".to_string()));
                 continue;
             }
@@ -316,19 +313,21 @@ pub async fn install(
         // Show installation info
         if package_type != PackageType::CrossDistro {
             spinner.clear();
+            let mode_label = if context.mode == InstallMode::System {
+                "system-wide"
+            } else {
+                "user-local"
+            };
             tracing::info!(
-                "{}",
-                formatter.format_info(&format!(
-                    "Installing {} to {} ({})",
-                    package_name,
-                    context.install_path,
-                    if context.mode == InstallMode::System {
-                        "system-wide"
-                    } else {
-                        "user-local"
-                    }
-                ))
+                "Installing {} to {} ({})",
+                package_name,
+                context.install_path,
+                mode_label
             );
+            out.info(format!(
+                "Installing {} to {} ({})",
+                package_name, context.install_path, mode_label
+            ));
         }
 
         // Prepare context-aware Package Manager Executor
@@ -561,7 +560,8 @@ pub async fn install(
             .map(|(pkg, msg)| format!("{} (failed to install via {})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::error!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", error_msg);
+        out.error(&error_msg);
         return Err(IiError::PackageNotFoundInRepo(
             failed_packages[0].0.clone(),
             error_msg,
@@ -569,13 +569,11 @@ pub async fn install(
     }
 
     // Show success message
-    tracing::info!(
-        "{}",
-        formatter.format_success(&format!(
-            "Successfully installed {} package(s)",
-            packages.len()
-        ))
-    );
+    tracing::info!("Successfully installed {} package(s)", packages.len());
+    out.success(format!(
+        "Successfully installed {} package(s)",
+        packages.len()
+    ));
 
     Ok(())
 }
@@ -590,6 +588,50 @@ fn parse_package_and_slot(input: &str) -> (String, Option<String>) {
     }
 }
 
+fn remove_self_package(
+    history: &mut History,
+    package_name: &str,
+    slot: Option<&str>,
+) -> Result<()> {
+    let slot_name = slot.unwrap_or("default");
+    let row = history.db.query_row(
+        "SELECT id, launcher_path FROM installed_packages
+         WHERE name = ? AND slot = ? AND source = 'git-github'
+         LIMIT 1",
+        rusqlite::params![package_name, slot_name],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+    );
+    let (row_id, launcher_path) = match row {
+        Ok(value) => value,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(IiError::PackageNotInstalled(format!(
+                "{}@{}",
+                package_name, slot_name
+            )))
+        }
+        Err(error) => return Err(IiError::DatabaseError(error)),
+    };
+
+    if let Some(path) = launcher_path {
+        let binary = PathBuf::from(path);
+        if binary.exists() && binary.is_file() {
+            fs::remove_file(&binary).map_err(IiError::IoError)?;
+        }
+    }
+
+    history.record_remove_for_installed(package_name, Some(slot_name))?;
+    history.db.execute(
+        "DELETE FROM installed_packages WHERE id = ?",
+        rusqlite::params![row_id],
+    )?;
+    history.db.execute(
+        "DELETE FROM git_packages WHERE name = ? AND source_type = 'git-github'",
+        [package_name],
+    )?;
+
+    Ok(())
+}
+
 /// Remove packages workflow
 pub async fn remove(
     config: &Config,
@@ -600,21 +642,19 @@ pub async fn remove(
 ) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
 
-    // Initialize formatter
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     // Print initial message
-    tracing::info!(
-        "{}",
-        formatter.format_info(&format!("Removing {} package(s)", packages.len()))
-    );
+    tracing::info!("Removing {} package(s)", packages.len());
+    out.section_header(&format!("Removing {} package(s)", packages.len()));
 
     if !prompts::confirm_remove(
         &packages,
         prompt_behavior.auto_yes,
         prompt_behavior.no_confirm,
     )? {
-        tracing::warn!("{}", formatter.format_warning("Removal cancelled by user."));
+        tracing::warn!("Removal cancelled by user.");
+        out.warning("Removal cancelled by user.");
         return Ok(());
     }
 
@@ -649,6 +689,26 @@ pub async fn remove(
 
         // Parse package and slot from input (e.g., firefox@nightly)
         let (package_name, slot) = parse_package_and_slot(package);
+
+        if package_name == "ii" {
+            let reinstall_cmd =
+                "curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sh";
+            out.warning("WARNING: This will remove ii itself.");
+            out.warning("After removal, you will not have the ii package manager available.");
+            out.warning(format!("Reinstall with: {}", reinstall_cmd));
+            let confirmed = Prompt::new("Continue removing ii?")
+                .default_no()
+                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+            if !confirmed {
+                out.warning("Skipping ii removal.");
+                continue;
+            }
+
+            remove_self_package(history, &package_name, slot.as_deref())?;
+            successfully_removed += 1;
+            out.success("Removed ii");
+            continue;
+        }
 
         // Handle slot-specific removal or --all-slots
         let db_conn =
@@ -920,13 +980,11 @@ pub async fn remove(
 
     // Print success message with appropriate color for removal
     if successfully_removed > 0 {
-        tracing::info!(
-            "{}",
-            formatter.format_removed(&format!(
-                "Successfully removed {} package(s)",
-                successfully_removed
-            ))
-        );
+        tracing::info!("Successfully removed {} package(s)", successfully_removed);
+        out.success(format!(
+            "Successfully removed {} package(s)",
+            successfully_removed
+        ));
     }
 
     if !failed_packages.is_empty() {
@@ -935,7 +993,8 @@ pub async fn remove(
             .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::error!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", error_msg);
+        out.error(error_msg);
     }
 
     Ok(())
@@ -972,8 +1031,13 @@ pub async fn purge(config: &Config, history: &History, packages: Vec<String>) ->
 pub async fn update(
     config: &Config,
     history: &History,
+    packages: Vec<String>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    if !packages.is_empty() {
+        return update_selected_packages(config, history, packages, prompt_behavior).await;
+    }
+
     let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
@@ -981,13 +1045,11 @@ pub async fn update(
         pm = pm.with_dry_run();
     }
 
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     tracing::info!("Updating all packages");
-    tracing::info!(
-        "{}",
-        formatter.format_info("Starting full system upgrade...")
-    );
+    out.section_header("Updating all packages");
+    out.info("Starting full system upgrade...");
 
     let update_targets = vec!["all installed packages".to_string()];
     if !prompts::confirm_update(
@@ -995,22 +1057,19 @@ pub async fn update(
         prompt_behavior.auto_yes,
         prompt_behavior.no_confirm,
     )? {
-        tracing::warn!("{}", formatter.format_warning("Update cancelled by user."));
+        tracing::warn!("Update cancelled by user.");
+        out.warning("Update cancelled by user.");
         return Ok(());
     }
 
     match pm.update().await {
         Ok(_) => {
-            tracing::info!(
-                "{}",
-                formatter.format_info("Package lists updated successfully")
-            );
+            tracing::info!("Package lists updated successfully");
+            out.info("Package lists updated successfully");
         }
         Err(e) => {
-            tracing::error!(
-                "{}",
-                formatter.format_error(&format!("Failed to update: {}", e))
-            );
+            tracing::error!("Failed to update: {}", e);
+            out.error(format!("Failed to update: {}", e));
             return Err(e);
         }
     }
@@ -1018,16 +1077,12 @@ pub async fn update(
     match pm.upgrade().await {
         Ok(_) => {
             history.record_update("system-upgrade", None)?;
-            tracing::info!(
-                "{}",
-                formatter.format_success("Successfully upgraded all packages")
-            );
+            tracing::info!("Successfully upgraded all packages");
+            out.success("Successfully upgraded all packages");
         }
         Err(e) => {
-            tracing::error!(
-                "{}",
-                formatter.format_error(&format!("Failed to upgrade: {}", e))
-            );
+            tracing::error!("Failed to upgrade: {}", e);
+            out.error(format!("Failed to upgrade: {}", e));
             return Err(e);
         }
     }
@@ -1035,27 +1090,312 @@ pub async fn update(
     Ok(())
 }
 
+async fn update_selected_packages(
+    config: &Config,
+    history: &History,
+    packages: Vec<String>,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let out = Output::new();
+    if !prompts::confirm_update(
+        &packages,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        out.warning("Update cancelled by user.");
+        return Ok(());
+    }
+
+    for package in packages {
+        if package == "ii" {
+            update_self_package(config, history).await?;
+        } else {
+            return Err(IiError::InvalidOperation(format!(
+                "package-targeted updates currently support only 'ii'. Use 'ii cross update {0}' for cross packages or 'ii update' for full system upgrades.",
+                package
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+async fn update_self_package(config: &Config, history: &History) -> Result<()> {
+    let out = Output::new();
+    const OFFICIAL_REPO: &str = "https://github.com/nathansandev/ii";
+
+    let installed = history.db.query_row(
+        "SELECT version, source, launcher_path, repo_name
+         FROM installed_packages
+         WHERE name = 'ii' AND slot = 'default'
+         LIMIT 1",
+        [],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        },
+    );
+
+    let (current_version, source, launcher_path, repo_name) = match installed {
+        Ok(value) => value,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(IiError::PackageNotInstalled("ii".to_string()))
+        }
+        Err(error) => return Err(IiError::DatabaseError(error)),
+    };
+
+    if source != "git-github" {
+        return Err(IiError::InvalidOperation(
+            "ii can only self-update when registered as a git-github package".to_string(),
+        ));
+    }
+
+    let repository_url = if let Some(name) = repo_name {
+        history
+            .db
+            .query_row(
+                "SELECT url FROM repositories WHERE name = ? LIMIT 1",
+                [name],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap_or_else(|_| OFFICIAL_REPO.to_string())
+    } else {
+        OFFICIAL_REPO.to_string()
+    };
+
+    let checker = crate::app::git_update::checker::UpdateChecker::new(Duration::from_secs(300))?;
+    let latest = checker.check_latest(&repository_url, false).await?;
+    if !matches!(
+        checker.compare_versions(&current_version, &latest.version),
+        crate::core::history::VersionCompare::Greater
+    ) {
+        out.info(format!("ii is already up to date ({})", current_version));
+        return Ok(());
+    }
+
+    let release_asset =
+        select_self_release_asset(&latest.release, &latest.version).ok_or_else(|| {
+            IiError::PackageOperationFailed(
+                "no matching release asset found for ii self-update".to_string(),
+            )
+        })?;
+    let checksum_asset = latest
+        .release
+        .assets
+        .iter()
+        .find(|asset| asset.name.eq_ignore_ascii_case("SHA256SUMS"))
+        .ok_or_else(|| {
+            IiError::VerificationFailed("release checksum asset SHA256SUMS not found".to_string())
+        })?;
+
+    let mut downloader =
+        crate::app::tar_install::downloader::TarDownloader::new(Some(config.rate_limiter.clone()));
+    let verifier = crate::app::tar_install::verifier::TarVerifier::new();
+    let checksum_text = downloader
+        .download_to_string(&checksum_asset.download_url)
+        .await
+        .map_err(convert_tar_error)?;
+    let checksum = crate::app::tar_install::verifier::TarVerifier::parse_shasums256(
+        &checksum_text,
+        &release_asset.name,
+    )
+    .ok_or_else(|| {
+        IiError::VerificationFailed(format!(
+            "checksum entry not found for release asset {}",
+            release_asset.name
+        ))
+    })?;
+
+    let temp = tempfile::tempdir().map_err(IiError::IoError)?;
+    let archive_path = temp.path().join(&release_asset.name);
+    downloader
+        .download(&release_asset.download_url, &archive_path, Some(&checksum))
+        .await
+        .map_err(convert_tar_error)?;
+    verifier
+        .verify(&archive_path, &checksum)
+        .map_err(convert_tar_error)?;
+
+    let extracted_binary = extract_ii_binary_from_archive(&archive_path, temp.path())?;
+    let target_binary = if let Some(path) = launcher_path {
+        PathBuf::from(path)
+    } else {
+        std::env::current_exe().map_err(IiError::IoError)?
+    };
+    replace_binary_atomically(&target_binary, &extracted_binary)?;
+
+    history.update_package_version("ii", &latest.version)?;
+    history.db.execute(
+        "INSERT INTO git_packages (
+            name, source_type, repository_url, version, commit_hash, install_path, binary_path, checksum, is_self
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
+         ON CONFLICT(name, source_type)
+         DO UPDATE SET
+            repository_url = excluded.repository_url,
+            version = excluded.version,
+            install_path = excluded.install_path,
+            binary_path = excluded.binary_path,
+            checksum = excluded.checksum,
+            is_self = 1",
+        rusqlite::params![
+            "ii",
+            "git-github",
+            repository_url,
+            latest.version,
+            Option::<String>::None,
+            target_binary
+                .parent()
+                .map(|path| path.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            target_binary.to_string_lossy().to_string(),
+            checksum
+        ],
+    )?;
+    history.record_update(
+        "ii",
+        Some(&format!("{} -> {}", current_version, latest.version)),
+    )?;
+
+    out.success(format!(
+        "Updated ii from {} to {}",
+        current_version, latest.version
+    ));
+    Ok(())
+}
+
+fn select_self_release_asset<'a>(
+    release: &'a crate::app::cross_install::git::GitRelease,
+    version: &str,
+) -> Option<&'a crate::app::cross_install::git::GitAsset> {
+    let suffix = match Distro::detect_simple().as_str() {
+        "arch" | "manjaro" | "endeavouros" => "arch",
+        "debian" | "ubuntu" | "linuxmint" | "pop" => "debian",
+        "fedora" | "rhel" | "centos" | "rocky" | "alma" => "fedora",
+        "opensuse" | "sles" => "opensuse",
+        _ => "static",
+    };
+
+    let preferred_name = format!("ii-{}-x86_64-{}.tar.gz", version, suffix);
+    let static_name = format!("ii-{}-x86_64-static.tar.gz", version);
+    release
+        .assets
+        .iter()
+        .find(|asset| asset.name == preferred_name)
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|asset| asset.name == static_name)
+        })
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|asset| asset.name.contains("x86_64") && asset.name.ends_with(".tar.gz"))
+        })
+}
+
+fn extract_ii_binary_from_archive(archive_path: &Path, work_dir: &Path) -> Result<PathBuf> {
+    let extract_root = work_dir.join("ii-self-update");
+    fs::create_dir_all(&extract_root).map_err(IiError::IoError)?;
+    let installer = crate::app::tar_install::installer::TarInstaller::new();
+    installer
+        .extract(archive_path, &extract_root)
+        .map_err(convert_tar_error)?;
+
+    find_file_recursive(&extract_root, "ii", 4).ok_or_else(|| {
+        IiError::PackageOperationFailed("updated ii binary was not found in archive".to_string())
+    })
+}
+
+fn find_file_recursive(root: &Path, file_name: &str, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    for entry in fs::read_dir(root).ok()? {
+        let entry = entry.ok()?;
+        let path = entry.path();
+        if path.is_file() {
+            let matches = path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .map(|value| value == file_name)
+                .unwrap_or(false);
+            if matches {
+                return Some(path);
+            }
+            continue;
+        }
+        if path.is_dir() {
+            if let Some(found) = find_file_recursive(&path, file_name, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn replace_binary_atomically(target_binary: &Path, new_binary: &Path) -> Result<()> {
+    let temp_target = target_binary.with_extension("ii.new");
+    let backup_target = target_binary.with_extension("ii.backup");
+
+    fs::copy(new_binary, &temp_target).map_err(IiError::IoError)?;
+    let mut perms = fs::metadata(&temp_target)
+        .map_err(IiError::IoError)?
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&temp_target, perms).map_err(IiError::IoError)?;
+
+    if target_binary.exists() {
+        fs::copy(target_binary, &backup_target).map_err(IiError::IoError)?;
+    }
+
+    if let Err(error) = fs::rename(&temp_target, target_binary) {
+        if backup_target.exists() {
+            let _ = fs::rename(&backup_target, target_binary);
+        }
+        return Err(IiError::IoError(error));
+    }
+
+    if backup_target.exists() {
+        let _ = fs::remove_file(backup_target);
+    }
+    Ok(())
+}
+
+fn convert_tar_error(error: crate::app::tar_install::TarInstallError) -> IiError {
+    match error {
+        crate::app::tar_install::TarInstallError::Ii(inner) => inner,
+        crate::app::tar_install::TarInstallError::Io(inner) => IiError::IoError(inner),
+        crate::app::tar_install::TarInstallError::Database(inner) => IiError::DatabaseError(inner),
+        crate::app::tar_install::TarInstallError::Checksum(message)
+        | crate::app::tar_install::TarInstallError::Install(message)
+        | crate::app::tar_install::TarInstallError::InvalidMetadata(message) => {
+            IiError::PackageOperationFailed(message)
+        }
+    }
+}
+
 /// Refresh package manager cache workflow
 pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
     let is_root = is_running_as_root();
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     // Check if running as root and warn user
     if is_root {
-        tracing::warn!(
-            "{}",
-            formatter.format_warning("The 'refresh' command should NOT be run as root/sudo.")
-        );
-        tracing::warn!(
-            "{}",
-            formatter
-                .format_warning("Running refresh as root is unnecessary and may cause issues.")
-        );
+        tracing::warn!("The 'refresh' command should NOT be run as root/sudo.");
+        out.warning("The 'refresh' command should NOT be run as root/sudo.");
+        out.warning("Running refresh as root is unnecessary and may cause issues.");
         let proceed = Prompt::new("Do you want to continue anyway?")
             .default_no()
             .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
         if !proceed {
-            tracing::warn!("{}", formatter.format_warning("Refresh cancelled by user."));
+            tracing::warn!("Refresh cancelled by user.");
+            out.warning("Refresh cancelled by user.");
             return Err(IiError::PrivilegeError(
                 "Refresh cancelled: Running as root is not recommended for refresh command"
                     .to_string(),
@@ -1069,20 +1409,16 @@ pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result
     }
 
     tracing::info!("Refreshing package cache");
-    tracing::info!("{}", formatter.format_info("Refreshing package cache..."));
+    out.section_header("Refreshing package cache...");
 
     match pm.refresh().await {
         Ok(_) => {
-            tracing::info!(
-                "{}",
-                formatter.format_success("Successfully refreshed package cache")
-            );
+            tracing::info!("Successfully refreshed package cache");
+            out.success("Successfully refreshed package cache");
         }
         Err(e) => {
-            tracing::error!(
-                "{}",
-                formatter.format_error(&format!("Failed to refresh: {}", e))
-            );
+            tracing::error!("Failed to refresh: {}", e);
+            out.error(format!("Failed to refresh: {}", e));
             return Err(e);
         }
     }

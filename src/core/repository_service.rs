@@ -190,6 +190,10 @@ fn parse_repo_type(repo_type: &str, _url: &str) -> Result<RepoType> {
             archive_type: "tar.gz".to_string(),
             install_path: "/usr/local".to_string(),
         }),
+        "git-github" | "git-gitlab" => Ok(RepoType::Tarball {
+            archive_type: "tar.gz".to_string(),
+            install_path: "/usr/local".to_string(),
+        }),
         _ => Err(IiError::ConfigParseError(format!(
             "Unknown repository type: {}",
             repo_type

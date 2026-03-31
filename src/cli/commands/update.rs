@@ -9,9 +9,10 @@ use crate::core::history::History;
 pub async fn cmd_update(
     config: &Config,
     history: &History,
+    packages: Vec<String>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    crate::app::workflow::update(config, history, prompt_behavior).await
+    crate::app::workflow::update(config, history, packages, prompt_behavior).await
 }
 
 #[cfg(test)]

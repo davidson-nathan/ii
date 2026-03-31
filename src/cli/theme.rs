@@ -3,7 +3,6 @@
 //! Handles colors and symbols for output. No emojis used.
 //! Supports multiple themes: Default, Dark, Light, Monochrome.
 
-use colored::Colorize;
 use std::env;
 
 /// Theme name enum
@@ -50,8 +49,8 @@ pub enum ColorSupport {
     TrueColor,
 }
 
-/// Theme configuration with all color fields
-#[derive(Debug, Clone)]
+/// Theme configuration with all color and style fields
+#[derive(Debug, Clone, Copy)]
 pub struct ThemeConfig {
     pub name: ThemeName,
     pub primary: &'static str,
@@ -62,6 +61,14 @@ pub struct ThemeConfig {
     pub info: &'static str,
     pub highlight: &'static str,
     pub dimmed: &'static str,
+    pub progress: &'static str,
+    pub table_header: &'static str,
+    pub package: &'static str,
+    pub version: &'static str,
+    pub bold_labels: bool,
+    pub bold_headers: bool,
+    pub bold_highlight: bool,
+    pub underline_urls: bool,
 }
 
 impl ThemeConfig {
@@ -77,6 +84,14 @@ impl ThemeConfig {
             info: "cyan",
             highlight: "white",
             dimmed: "bright black",
+            progress: "cyan",
+            table_header: "cyan",
+            package: "cyan",
+            version: "bright black",
+            bold_labels: true,
+            bold_headers: true,
+            bold_highlight: true,
+            underline_urls: true,
         }
     }
 
@@ -90,8 +105,16 @@ impl ThemeConfig {
             error: "red",
             warning: "yellow",
             info: "magenta",
-            highlight: "white",
+            highlight: "bright white",
             dimmed: "bright black",
+            progress: "magenta",
+            table_header: "blue",
+            package: "blue",
+            version: "bright black",
+            bold_labels: true,
+            bold_headers: true,
+            bold_highlight: true,
+            underline_urls: true,
         }
     }
 
@@ -107,6 +130,14 @@ impl ThemeConfig {
             info: "blue",
             highlight: "black",
             dimmed: "bright black",
+            progress: "blue",
+            table_header: "blue",
+            package: "magenta",
+            version: "bright black",
+            bold_labels: true,
+            bold_headers: true,
+            bold_highlight: true,
+            underline_urls: true,
         }
     }
 
@@ -121,7 +152,15 @@ impl ThemeConfig {
             warning: "white",
             info: "white",
             highlight: "white",
-            dimmed: "bright black",
+            dimmed: "white",
+            progress: "white",
+            table_header: "white",
+            package: "white",
+            version: "white",
+            bold_labels: true,
+            bold_headers: true,
+            bold_highlight: true,
+            underline_urls: true,
         }
     }
 
@@ -146,24 +185,37 @@ impl ThemeConfig {
 
     /// Detect terminal color support
     pub fn detect_color_support() -> ColorSupport {
-        // Check NO_COLOR environment variable
-        if env::var("NO_COLOR").is_ok() {
+        Self::detect_color_support_with(|key| env::var(key).ok())
+    }
+
+    fn detect_color_support_with<F>(lookup: F) -> ColorSupport
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        if lookup("NO_COLOR").is_some() {
             return ColorSupport::None;
         }
 
-        // Check COLORTERM for true color support
-        if let Ok(colorterm) = env::var("COLORTERM") {
-            if colorterm == "truecolor" || colorterm == "24bit" {
+        if let Some(colorterm) = lookup("COLORTERM") {
+            let lowered = colorterm.to_lowercase();
+            if lowered.contains("truecolor") || lowered.contains("24bit") {
                 return ColorSupport::TrueColor;
             }
         }
 
-        // Check TERM for 256 color support
-        if let Ok(term) = env::var("TERM") {
-            if term.contains("256color") {
+        if let Some(term) = lookup("TERM") {
+            let lowered = term.to_lowercase();
+            if lowered == "dumb" {
+                return ColorSupport::None;
+            }
+            if lowered.contains("256color") {
                 return ColorSupport::Color256;
             }
-            if term.contains("xterm") || term.contains("screen") {
+            if lowered.contains("xterm")
+                || lowered.contains("screen")
+                || lowered.contains("tmux")
+                || lowered.contains("linux")
+            {
                 return ColorSupport::Basic;
             }
         }
@@ -174,6 +226,65 @@ impl ThemeConfig {
     /// Check if colors should be used
     pub fn should_use_colors() -> bool {
         Self::detect_color_support() != ColorSupport::None
+    }
+
+    pub fn is_monochrome(&self) -> bool {
+        self.name == ThemeName::Monochrome
+    }
+
+    /// Apply ANSI styles to text. In monochrome mode, style is kept but color is omitted.
+    pub fn style_text(
+        &self,
+        text: &str,
+        color: &str,
+        bold: bool,
+        underline: bool,
+        use_ansi: bool,
+    ) -> String {
+        if !use_ansi {
+            return text.to_string();
+        }
+
+        let mut codes = Vec::with_capacity(3);
+        if bold {
+            codes.push("1");
+        }
+        if underline {
+            codes.push("4");
+        }
+        if !self.is_monochrome() {
+            if let Some(color_code) = Self::ansi_color_code(color) {
+                codes.push(color_code);
+            }
+        }
+
+        if codes.is_empty() {
+            return text.to_string();
+        }
+
+        format!("\x1b[{}m{}\x1b[0m", codes.join(";"), text)
+    }
+
+    fn ansi_color_code(name: &str) -> Option<&'static str> {
+        match name {
+            "black" => Some("30"),
+            "red" => Some("31"),
+            "green" => Some("32"),
+            "yellow" => Some("33"),
+            "blue" => Some("34"),
+            "magenta" => Some("35"),
+            "cyan" => Some("36"),
+            "white" => Some("37"),
+            "bright black" => Some("90"),
+            "bright red" => Some("91"),
+            "bright green" => Some("92"),
+            "bright yellow" => Some("93"),
+            "bright blue" => Some("94"),
+            "bright magenta" => Some("95"),
+            "bright cyan" => Some("96"),
+            "bright white" => Some("97"),
+            _ => None,
+        }
     }
 }
 
@@ -187,69 +298,143 @@ impl Default for ThemeConfig {
 pub struct Theme;
 
 impl Theme {
+    fn default_config() -> ThemeConfig {
+        ThemeConfig::default_theme()
+    }
+
+    fn use_ansi() -> bool {
+        ThemeConfig::should_use_colors()
+    }
+
     /// Error message (no emoji)
     pub fn error(msg: &str) -> String {
-        format!("{} {}", "error:".red().bold(), msg)
+        let config = Self::default_config();
+        let label = config.style_text(
+            "error:",
+            config.error,
+            config.bold_labels,
+            false,
+            Self::use_ansi(),
+        );
+        format!("{} {}", label, msg)
     }
 
     /// Success message (no emoji)
     pub fn success(msg: &str) -> String {
-        format!("{} {}", "success:".green().bold(), msg)
+        let config = Self::default_config();
+        let label = config.style_text(
+            "success:",
+            config.success,
+            config.bold_labels,
+            false,
+            Self::use_ansi(),
+        );
+        format!("{} {}", label, msg)
     }
 
     /// Warning message (no emoji)
     pub fn warning(msg: &str) -> String {
-        format!("{} {}", "warning:".yellow().bold(), msg)
+        let config = Self::default_config();
+        let label = config.style_text(
+            "warning:",
+            config.warning,
+            config.bold_labels,
+            false,
+            Self::use_ansi(),
+        );
+        format!("{} {}", label, msg)
     }
 
     /// Info message (no emoji)
     pub fn info(msg: &str) -> String {
-        format!("{} {}", "info:".blue().bold(), msg)
+        let config = Self::default_config();
+        let label = config.style_text(
+            "info:",
+            config.info,
+            config.bold_labels,
+            false,
+            Self::use_ansi(),
+        );
+        format!("{} {}", label, msg)
     }
 
     /// Section header with :: prefix (pacman-style)
     pub fn header(msg: &str) -> String {
-        format!("{} {}", "::".cyan().bold(), msg)
+        let config = Self::default_config();
+        let prefix = config.style_text(
+            "::",
+            config.primary,
+            config.bold_headers,
+            false,
+            Self::use_ansi(),
+        );
+        format!("{} {}", prefix, msg)
     }
 
     /// Step indicator [x/y]
     pub fn step(step: usize, total: usize, msg: &str) -> String {
-        format!("[{}/{}] {}", step, total, msg.bold())
+        let config = Self::default_config();
+        let decorated = config.style_text(
+            msg,
+            config.highlight,
+            config.bold_highlight,
+            false,
+            Self::use_ansi(),
+        );
+        format!("[{}/{}] {}", step, total, decorated)
     }
 
     /// Package name styling
     pub fn package(name: &str) -> String {
-        name.cyan().to_string()
+        let config = Self::default_config();
+        config.style_text(name, config.package, false, false, Self::use_ansi())
     }
 
     /// Version styling
     pub fn version(ver: &str) -> String {
-        ver.dimmed().to_string()
+        let config = Self::default_config();
+        config.style_text(ver, config.version, false, false, Self::use_ansi())
     }
 
     /// Key (label) styling
     pub fn key(key: &str) -> String {
-        key.bold().to_string()
+        let config = Self::default_config();
+        config.style_text(key, config.highlight, true, false, Self::use_ansi())
     }
 
     /// Value styling
     pub fn value(val: &str) -> String {
-        val.white().to_string()
+        val.to_string()
     }
 
     /// URL styling
     pub fn url(url: &str) -> String {
-        url.underline().to_string()
+        let config = Self::default_config();
+        config.style_text(
+            url,
+            config.info,
+            false,
+            config.underline_urls,
+            Self::use_ansi(),
+        )
     }
 
     /// Highlight text
     pub fn highlight(text: &str) -> String {
-        text.bold().to_string()
+        let config = Self::default_config();
+        config.style_text(
+            text,
+            config.highlight,
+            config.bold_highlight,
+            false,
+            Self::use_ansi(),
+        )
     }
 
     /// Dim text
     pub fn dim(text: &str) -> String {
-        text.dimmed().to_string()
+        let config = Self::default_config();
+        config.style_text(text, config.dimmed, false, false, Self::use_ansi())
     }
 
     /// Format size with appropriate unit
@@ -268,12 +453,19 @@ impl Theme {
             format!("{} B", bytes)
         };
 
-        size_str.dimmed().to_string()
+        Self::dim(&size_str)
     }
 
     /// Format a progress percentage
     pub fn percent(value: u8) -> String {
-        format!("{}%", value).bold().to_string()
+        let config = Self::default_config();
+        config.style_text(
+            &format!("{}%", value),
+            config.highlight,
+            config.bold_highlight,
+            false,
+            Self::use_ansi(),
+        )
     }
 
     /// Format a download speed
@@ -307,9 +499,13 @@ mod tests {
     fn test_theme_config_load() {
         let default = ThemeConfig::load(ThemeName::Default);
         assert_eq!(default.name, ThemeName::Default);
+        assert_eq!(default.progress, "cyan");
+        assert_eq!(default.table_header, "cyan");
 
         let dark = ThemeConfig::load(ThemeName::Dark);
         assert_eq!(dark.name, ThemeName::Dark);
+        assert_eq!(dark.primary, "magenta");
+        assert_eq!(dark.progress, "magenta");
     }
 
     #[test]
@@ -341,6 +537,23 @@ mod tests {
     }
 
     #[test]
+    fn test_theme_style_text_with_color() {
+        let theme = ThemeConfig::default_theme();
+        let styled = theme.style_text("hello", theme.primary, true, false, true);
+        assert!(styled.contains("\x1b["));
+        assert!(styled.contains("hello"));
+    }
+
+    #[test]
+    fn test_theme_style_text_monochrome_has_no_color_codes() {
+        let theme = ThemeConfig::monochrome_theme();
+        let styled = theme.style_text("hello", theme.primary, true, false, true);
+        assert!(styled.contains("\x1b[1m"));
+        assert!(!styled.contains("\x1b[31m"));
+        assert!(!styled.contains("\x1b[36m"));
+    }
+
+    #[test]
     fn test_theme_size() {
         let size = Theme::size(1024);
         assert!(size.contains("KiB"));
@@ -353,14 +566,50 @@ mod tests {
     }
 
     #[test]
+    fn test_detect_color_support_no_color_priority() {
+        let support = ThemeConfig::detect_color_support_with(|key| match key {
+            "NO_COLOR" => Some("1".to_string()),
+            "COLORTERM" => Some("truecolor".to_string()),
+            "TERM" => Some("xterm-256color".to_string()),
+            _ => None,
+        });
+        assert_eq!(support, ColorSupport::None);
+    }
+
+    #[test]
+    fn test_detect_color_support_truecolor() {
+        let support = ThemeConfig::detect_color_support_with(|key| match key {
+            "COLORTERM" => Some("24bit".to_string()),
+            _ => None,
+        });
+        assert_eq!(support, ColorSupport::TrueColor);
+    }
+
+    #[test]
+    fn test_detect_color_support_256() {
+        let support = ThemeConfig::detect_color_support_with(|key| match key {
+            "TERM" => Some("screen-256color".to_string()),
+            _ => None,
+        });
+        assert_eq!(support, ColorSupport::Color256);
+    }
+
+    #[test]
+    fn test_detect_color_support_basic() {
+        let support = ThemeConfig::detect_color_support_with(|key| match key {
+            "TERM" => Some("xterm".to_string()),
+            _ => None,
+        });
+        assert_eq!(support, ColorSupport::Basic);
+    }
+
+    #[test]
     fn test_detect_color_support() {
-        // This test just verifies the function doesn't panic
         let _ = ThemeConfig::detect_color_support();
     }
 
     #[test]
     fn test_should_use_colors() {
-        // This test just verifies the function doesn't panic
         let _ = ThemeConfig::should_use_colors();
     }
 }

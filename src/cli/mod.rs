@@ -153,8 +153,11 @@ pub enum Commands {
         slot: Option<String>,
     },
 
-    /// Update all packages
-    Update,
+    /// Update installed packages
+    Update {
+        /// Optional package names (for example: ii update ii)
+        packages: Vec<String>,
+    },
 
     /// Refresh package manager cache
     Refresh,
@@ -240,6 +243,12 @@ pub enum Commands {
         package: String,
     },
 
+    /// Tarball tool management (slot-aware installs)
+    Tar {
+        #[command(subcommand)]
+        action: TarAction,
+    },
+
     /// Internal worker process (Hidden)
     ///
     /// This command is used internally by ii to run unprivileged tasks.
@@ -279,6 +288,18 @@ pub enum WorkerTask {
         source: PathBuf,
         /// Target directory
         target: PathBuf,
+    },
+    /// Register the installed ii binary in the database
+    RegisterSelf {
+        /// Installed version
+        #[arg(long)]
+        version: String,
+        /// Installed binary path
+        #[arg(long)]
+        binary_path: PathBuf,
+        /// Repository URL
+        #[arg(long, default_value = "https://github.com/nathansandev/ii")]
+        repository_url: String,
     },
 }
 
@@ -415,6 +436,71 @@ pub enum CrossAction {
     Remove {
         /// Cross package(s) to remove
         packages: Vec<String>,
+    },
+}
+
+/// Tar install subcommands
+#[derive(Subcommand, Debug)]
+pub enum TarAction {
+    /// Install a tar-managed tool
+    Install {
+        /// Tool name (go, nodejs, rust, python)
+        package: String,
+
+        /// Tool version
+        #[arg(long)]
+        version: String,
+
+        /// Slot name (defaults to major.minor)
+        #[arg(long)]
+        slot: Option<String>,
+
+        /// Override download URL
+        #[arg(long)]
+        url: Option<String>,
+
+        /// Explicit SHA256 checksum
+        #[arg(long)]
+        checksum: Option<String>,
+
+        /// URL to checksum file/content
+        #[arg(long)]
+        checksum_url: Option<String>,
+
+        /// Do not set this slot as default
+        #[arg(long)]
+        no_default: bool,
+    },
+
+    /// List installed tar-managed tools
+    List {
+        /// Optional package filter
+        package: Option<String>,
+    },
+
+    /// Run a tar-managed tool from default slot or package@slot
+    Run {
+        /// Package name or package@slot
+        package: String,
+
+        /// Arguments passed to the tool
+        args: Vec<String>,
+    },
+
+    /// Set default slot for a package
+    Default {
+        /// Package name
+        package: String,
+        /// Slot name
+        slot: String,
+    },
+
+    /// Cleanup orphaned tar slot artifacts or a specific slot
+    Cleanup {
+        /// Optional package name
+        package: Option<String>,
+        /// Optional slot name (requires package)
+        slot: Option<String>,
     },
 }
 
@@ -567,7 +653,32 @@ mod tests {
         assert!(cli.yes);
         assert!(cli.no_confirm);
         match cli.command {
-            Commands::Update => {}
+            Commands::Update { packages } => {
+                assert!(packages.is_empty());
+            }
+            _ => panic!("Expected Update command"),
+        }
+    }
+
+    #[test]
+    fn test_global_theme_flag_parsing() {
+        let cli = Cli::parse_from(["ii", "--theme", "dark", "update"]);
+        assert_eq!(cli.theme, Some("dark".to_string()));
+        match cli.command {
+            Commands::Update { packages } => {
+                assert!(packages.is_empty());
+            }
+            _ => panic!("Expected Update command"),
+        }
+    }
+
+    #[test]
+    fn test_update_specific_package_parsing() {
+        let cli = Cli::parse_from(["ii", "update", "ii"]);
+        match cli.command {
+            Commands::Update { packages } => {
+                assert_eq!(packages, vec!["ii"]);
+            }
             _ => panic!("Expected Update command"),
         }
     }

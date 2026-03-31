@@ -2,8 +2,11 @@ name: Release
 
 on:
   push:
+    branches: [main]
     tags:
       - "v*"
+  pull_request:
+    branches: [main]
 
 permissions:
   contents: write
@@ -25,6 +28,9 @@ jobs:
           pacman -Sy --noconfirm rust
           rustup default stable
 
+      - name: Generate Version
+        run: ./scripts/generate_version.sh
+
       - name: Build Binary
         run: |
           cargo build --release --features "flatpak,alpm"
@@ -32,7 +38,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/v//' || echo "0.0.0")
+          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-arch.tar.gz -C target/release ii
 
@@ -62,6 +68,9 @@ jobs:
           toolchain: stable
           override: true
 
+      - name: Generate Version
+        run: ./scripts/generate_version.sh
+
       - name: Build Binary
         run: |
           cargo build --release --features "flatpak,dpkg"
@@ -69,7 +78,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/v//' || echo "0.0.0")
+          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-debian.tar.gz -C target/release ii
 
@@ -97,6 +106,9 @@ jobs:
           dnf install -y rust
           rustup default stable
 
+      - name: Generate Version
+        run: ./scripts/generate_version.sh
+
       - name: Build Binary
         run: |
           cargo build --release --features "flatpak,rpm"
@@ -104,7 +116,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/v//' || echo "0.0.0")
+          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-fedora.tar.gz -C target/release ii
 
@@ -132,6 +144,9 @@ jobs:
           zypper install -y rust
           rustup default stable
 
+      - name: Generate Version
+        run: ./scripts/generate_version.sh
+
       - name: Build Binary
         run: |
           cargo build --release --features "flatpak,rpm"
@@ -139,7 +154,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/v//' || echo "0.0.0")
+          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-opensuse.tar.gz -C target/release ii
 
@@ -175,6 +190,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools musl-dev
 
+      - name: Generate Version
+        run: ./scripts/generate_version.sh
+
       - name: Build Binary
         run: |
           cargo build --release --target x86_64-unknown-linux-musl --features backend
@@ -182,7 +200,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(git describe --tags --abbrev=0 2>/dev/null | sed 's/v//' || echo "0.0.0")
+          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           tar czf ii-${VERSION}-x86_64-static.tar.gz -C target/x86_64-unknown-linux-musl/release ii
 
       - name: Upload Release Asset
