@@ -1,6 +1,7 @@
 use crate::app::slots::SlotManager;
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
+use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -12,9 +13,7 @@ use crate::core::source::PackageSource;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};
 
-use crate::infra::progress::formatter::TerminalFormatter;
 use crate::infra::progress::Spinner;
-use crate::infra::progress::StageTracker;
 
 #[derive(Debug, Clone, Default)]
 pub struct InstallOptions {
@@ -164,25 +163,19 @@ pub async fn install(
     let distro = Distro::detect()?;
     let _can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
 
-    // Initialize stage tracker and formatter
-    let _stage_tracker = StageTracker::with_colors(true);
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     // Print initial message
-    tracing::info!(
-        "{}",
-        formatter.format_info(&format!("Installing {} package(s)", packages.len()))
-    );
+    tracing::info!("Installing {} package(s)", packages.len());
+    out.section_header(&format!("Installing {} package(s)", packages.len()));
 
     if !prompts::confirm_install(
         &packages,
         prompt_behavior.auto_yes,
         prompt_behavior.no_confirm,
     )? {
-        tracing::warn!(
-            "{}",
-            formatter.format_warning("Installation cancelled by user.")
-        );
+        tracing::warn!("Installation cancelled by user.");
+        out.warning("Installation cancelled by user.");
         return Ok(());
     }
 
@@ -250,6 +243,10 @@ pub async fn install(
                     "Package source '{}' does not support slots, ignoring --slot flag",
                     source
                 );
+                out.warning(format!(
+                    "Package source '{}' does not support slots, ignoring --slot.",
+                    source
+                ));
             } else {
                 slot_name = requested_slot.clone();
             }
@@ -291,23 +288,19 @@ pub async fn install(
         // Show warning if needed
         if let Some(warning) = context.should_warn() {
             spinner.clear();
-            tracing::warn!("{}", formatter.format_warning(warning));
-            tracing::warn!(
-                "{}",
-                formatter.format_info(&format!(
-                    "Installing to {} (system-wide)",
-                    context.install_path
-                ))
-            );
+            tracing::warn!("{}", warning);
+            out.warning(warning);
+            out.info(format!(
+                "Installing to {} (system-wide)",
+                context.install_path
+            ));
 
             let proceed = Prompt::new("Do you want to continue?")
                 .default_no()
                 .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
             if !proceed {
-                tracing::warn!(
-                    "{}",
-                    formatter.format_warning("Installation cancelled by user.")
-                );
+                tracing::warn!("Installation cancelled by user.");
+                out.warning("Installation cancelled by user.");
                 failed_packages.push((package.clone(), "cancelled".to_string()));
                 continue;
             }
@@ -316,19 +309,21 @@ pub async fn install(
         // Show installation info
         if package_type != PackageType::CrossDistro {
             spinner.clear();
+            let mode_label = if context.mode == InstallMode::System {
+                "system-wide"
+            } else {
+                "user-local"
+            };
             tracing::info!(
-                "{}",
-                formatter.format_info(&format!(
-                    "Installing {} to {} ({})",
-                    package_name,
-                    context.install_path,
-                    if context.mode == InstallMode::System {
-                        "system-wide"
-                    } else {
-                        "user-local"
-                    }
-                ))
+                "Installing {} to {} ({})",
+                package_name,
+                context.install_path,
+                mode_label
             );
+            out.info(format!(
+                "Installing {} to {} ({})",
+                package_name, context.install_path, mode_label
+            ));
         }
 
         // Prepare context-aware Package Manager Executor
@@ -561,7 +556,8 @@ pub async fn install(
             .map(|(pkg, msg)| format!("{} (failed to install via {})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::error!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", error_msg);
+        out.error(&error_msg);
         return Err(IiError::PackageNotFoundInRepo(
             failed_packages[0].0.clone(),
             error_msg,
@@ -569,13 +565,11 @@ pub async fn install(
     }
 
     // Show success message
-    tracing::info!(
-        "{}",
-        formatter.format_success(&format!(
-            "Successfully installed {} package(s)",
-            packages.len()
-        ))
-    );
+    tracing::info!("Successfully installed {} package(s)", packages.len());
+    out.success(format!(
+        "Successfully installed {} package(s)",
+        packages.len()
+    ));
 
     Ok(())
 }
@@ -600,21 +594,19 @@ pub async fn remove(
 ) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
 
-    // Initialize formatter
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     // Print initial message
-    tracing::info!(
-        "{}",
-        formatter.format_info(&format!("Removing {} package(s)", packages.len()))
-    );
+    tracing::info!("Removing {} package(s)", packages.len());
+    out.section_header(&format!("Removing {} package(s)", packages.len()));
 
     if !prompts::confirm_remove(
         &packages,
         prompt_behavior.auto_yes,
         prompt_behavior.no_confirm,
     )? {
-        tracing::warn!("{}", formatter.format_warning("Removal cancelled by user."));
+        tracing::warn!("Removal cancelled by user.");
+        out.warning("Removal cancelled by user.");
         return Ok(());
     }
 
@@ -920,13 +912,11 @@ pub async fn remove(
 
     // Print success message with appropriate color for removal
     if successfully_removed > 0 {
-        tracing::info!(
-            "{}",
-            formatter.format_removed(&format!(
-                "Successfully removed {} package(s)",
-                successfully_removed
-            ))
-        );
+        tracing::info!("Successfully removed {} package(s)", successfully_removed);
+        out.success(format!(
+            "Successfully removed {} package(s)",
+            successfully_removed
+        ));
     }
 
     if !failed_packages.is_empty() {
@@ -935,7 +925,8 @@ pub async fn remove(
             .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::error!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", error_msg);
+        out.error(error_msg);
     }
 
     Ok(())
@@ -981,13 +972,11 @@ pub async fn update(
         pm = pm.with_dry_run();
     }
 
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     tracing::info!("Updating all packages");
-    tracing::info!(
-        "{}",
-        formatter.format_info("Starting full system upgrade...")
-    );
+    out.section_header("Updating all packages");
+    out.info("Starting full system upgrade...");
 
     let update_targets = vec!["all installed packages".to_string()];
     if !prompts::confirm_update(
@@ -995,22 +984,19 @@ pub async fn update(
         prompt_behavior.auto_yes,
         prompt_behavior.no_confirm,
     )? {
-        tracing::warn!("{}", formatter.format_warning("Update cancelled by user."));
+        tracing::warn!("Update cancelled by user.");
+        out.warning("Update cancelled by user.");
         return Ok(());
     }
 
     match pm.update().await {
         Ok(_) => {
-            tracing::info!(
-                "{}",
-                formatter.format_info("Package lists updated successfully")
-            );
+            tracing::info!("Package lists updated successfully");
+            out.info("Package lists updated successfully");
         }
         Err(e) => {
-            tracing::error!(
-                "{}",
-                formatter.format_error(&format!("Failed to update: {}", e))
-            );
+            tracing::error!("Failed to update: {}", e);
+            out.error(format!("Failed to update: {}", e));
             return Err(e);
         }
     }
@@ -1018,16 +1004,12 @@ pub async fn update(
     match pm.upgrade().await {
         Ok(_) => {
             history.record_update("system-upgrade", None)?;
-            tracing::info!(
-                "{}",
-                formatter.format_success("Successfully upgraded all packages")
-            );
+            tracing::info!("Successfully upgraded all packages");
+            out.success("Successfully upgraded all packages");
         }
         Err(e) => {
-            tracing::error!(
-                "{}",
-                formatter.format_error(&format!("Failed to upgrade: {}", e))
-            );
+            tracing::error!("Failed to upgrade: {}", e);
+            out.error(format!("Failed to upgrade: {}", e));
             return Err(e);
         }
     }
@@ -1038,24 +1020,19 @@ pub async fn update(
 /// Refresh package manager cache workflow
 pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
     let is_root = is_running_as_root();
-    let formatter = TerminalFormatter::with_colors(true);
+    let out = Output::new();
 
     // Check if running as root and warn user
     if is_root {
-        tracing::warn!(
-            "{}",
-            formatter.format_warning("The 'refresh' command should NOT be run as root/sudo.")
-        );
-        tracing::warn!(
-            "{}",
-            formatter
-                .format_warning("Running refresh as root is unnecessary and may cause issues.")
-        );
+        tracing::warn!("The 'refresh' command should NOT be run as root/sudo.");
+        out.warning("The 'refresh' command should NOT be run as root/sudo.");
+        out.warning("Running refresh as root is unnecessary and may cause issues.");
         let proceed = Prompt::new("Do you want to continue anyway?")
             .default_no()
             .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
         if !proceed {
-            tracing::warn!("{}", formatter.format_warning("Refresh cancelled by user."));
+            tracing::warn!("Refresh cancelled by user.");
+            out.warning("Refresh cancelled by user.");
             return Err(IiError::PrivilegeError(
                 "Refresh cancelled: Running as root is not recommended for refresh command"
                     .to_string(),
@@ -1069,20 +1046,16 @@ pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result
     }
 
     tracing::info!("Refreshing package cache");
-    tracing::info!("{}", formatter.format_info("Refreshing package cache..."));
+    out.section_header("Refreshing package cache...");
 
     match pm.refresh().await {
         Ok(_) => {
-            tracing::info!(
-                "{}",
-                formatter.format_success("Successfully refreshed package cache")
-            );
+            tracing::info!("Successfully refreshed package cache");
+            out.success("Successfully refreshed package cache");
         }
         Err(e) => {
-            tracing::error!(
-                "{}",
-                formatter.format_error(&format!("Failed to refresh: {}", e))
-            );
+            tracing::error!("Failed to refresh: {}", e);
+            out.error(format!("Failed to refresh: {}", e));
             return Err(e);
         }
     }

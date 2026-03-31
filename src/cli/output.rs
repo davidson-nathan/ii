@@ -701,6 +701,7 @@ pub fn separator() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn test_output_creation() {
@@ -758,6 +759,22 @@ mod tests {
         let formatted = out.format_info("some info");
         assert!(formatted.contains("info:"));
         assert!(formatted.contains("some info"));
+    }
+
+    #[test]
+    fn output_overhead_under_50ms_for_100_packages() {
+        let mut out = Output::new();
+        out.set_style(OutputStyle::Plain);
+        out.set_colors(false);
+
+        let start = Instant::now();
+        for index in 0..100 {
+            let pkg = format!("pkg-{}", index);
+            let line = out.format_info(&format!("Installing {}", pkg));
+            assert!(line.contains("Installing"));
+        }
+
+        assert!(start.elapsed() < Duration::from_millis(50));
     }
 
     #[test]

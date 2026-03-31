@@ -3,7 +3,7 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-linux-lightgrey.svg)](https://github.com/nathansandev/ii)
-[![Version](https://img.shields.io/badge/version-2.0.2-blue.svg)](https://github.com/nathansandev/ii/releases)
+[![Version](https://img.shields.io/badge/version-0.1.0-blue.svg)](https://github.com/nathansandev/ii/releases)
 
 **ii** is a Rust-based universal package manager that provides a unified interface for managing packages across different Linux distributions.
 
@@ -12,6 +12,11 @@
 - **Multi-distro Support**: Works with Debian/Ubuntu, Fedora/RHEL, Arch Linux, openSUSE, and Alpine
 - **Cross-distro Package Installation**: Install DEB and RPM packages on any distribution via automatic PKGBUILD generation (Arch Linux)
 - **Tarball Repositories**: Configure and install from tarball repositories across all supported distributions
+- **Git Release Installs**: Install from GitHub/GitLab release assets with `git:` URLs
+- **Slot-Aware Installs**: Keep multiple variants (for example stable/nightly) side-by-side
+- **Themeable Unified Output**: Consistent output API with default/dark/light/monochrome themes
+- **AppImage Workflow**: Install/remove AppImage packages with tracked metadata
+- **Cache Management**: Targeted and global cache cleanup (`downloads`, `git`, `repo`, `expired`)
 - **Repository Management**: Add and manage DEB, RPM, and tarball repositories with automatic GPG key detection
 - **Operation History**: Track all package operations with SQLite-based history and undo capability
 - **Structured Logging**: Detailed logging with console and file output for troubleshooting
@@ -30,6 +35,12 @@ cargo install ii
 
 # Install packages
 ii install htop git curl
+
+# Install from a git release
+ii install git:https://github.com/sharkdp/bat --format tar.gz
+
+# Install to a named slot
+ii install git:https://github.com/neovim/neovim --slot nightly
 
 # Refresh and install (recommended)
 ii ri htop
@@ -116,6 +127,10 @@ See the [full roadmap](docs/roadmap.md) for complete details.
 
 - [Command Reference](docs/commands.md) - Complete command documentation
 - [Configuration Guide](docs/configuration.md) - Configuration options
+- [Output System](docs/output.md) - Unified output API and themes
+- [Git Releases](docs/git-releases.md) - `git:` URL installs and asset selection
+- [Slots](docs/slots.md) - Multi-version install slots
+- [AppImage](docs/appimage.md) - AppImage install/remove workflow
 - [Full Roadmap](docs/roadmap.md) - Detailed feature roadmap
 
 ## License
