@@ -573,6 +573,16 @@ mod tests {
     }
 
     #[test]
+    fn test_global_theme_flag_parsing() {
+        let cli = Cli::parse_from(["ii", "--theme", "dark", "update"]);
+        assert_eq!(cli.theme, Some("dark".to_string()));
+        match cli.command {
+            Commands::Update => {}
+            _ => panic!("Expected Update command"),
+        }
+    }
+
+    #[test]
     fn test_repo_add_parsing() {
         let cli = Cli::parse_from([
             "ii",

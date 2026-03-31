@@ -3,6 +3,8 @@
 //! Professional table rendering with fixed-width columns matching pacman style.
 //! Supports colored cells, borders, and headers.
 
+use crate::cli::theme::ThemeConfig;
+
 /// Text alignment within a column
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Alignment {
@@ -26,6 +28,7 @@ pub enum CellColor {
     White,
     Dim,
     Bold,
+    Highlight,
 }
 
 /// A column definition
@@ -121,6 +124,7 @@ pub struct Table {
     show_header: bool,
     show_borders: bool,
     use_colors: bool,
+    alternate_rows: bool,
 }
 
 impl Table {
@@ -131,6 +135,7 @@ impl Table {
             show_header: true,
             show_borders: false,
             use_colors: true,
+            alternate_rows: false,
         }
     }
 
@@ -183,6 +188,11 @@ impl Table {
         self
     }
 
+    pub fn alternate_rows(mut self, enabled: bool) -> Self {
+        self.alternate_rows = enabled;
+        self
+    }
+
     /// Format a cell value with alignment and width
     fn format_cell(&self, content: &str, width: usize, alignment: Alignment) -> String {
         let content_len = content.chars().count();
@@ -225,11 +235,43 @@ impl Table {
             CellColor::White => format!("\x1b[37m{}\x1b[0m", text),
             CellColor::Dim => format!("\x1b[2m{}\x1b[0m", text),
             CellColor::Bold => format!("\x1b[1m{}\x1b[0m", text),
+            CellColor::Highlight => format!("\x1b[1;37m{}\x1b[0m", text),
         }
     }
 
-    /// Render the table as a string
-    pub fn render(&self) -> String {
+    fn apply_theme_cell_color(
+        &self,
+        theme: &ThemeConfig,
+        text: &str,
+        cell_color: CellColor,
+        row_index: usize,
+    ) -> String {
+        match cell_color {
+            CellColor::Default => {
+                if self.alternate_rows && row_index % 2 == 1 {
+                    theme.style_text(text, theme.dimmed, false, false, self.use_colors)
+                } else {
+                    text.to_string()
+                }
+            }
+            CellColor::Cyan => theme.style_text(text, "cyan", false, false, self.use_colors),
+            CellColor::Green => theme.style_text(text, "green", false, false, self.use_colors),
+            CellColor::Yellow => theme.style_text(text, "yellow", false, false, self.use_colors),
+            CellColor::Red => theme.style_text(text, "red", false, false, self.use_colors),
+            CellColor::Blue => theme.style_text(text, "blue", false, false, self.use_colors),
+            CellColor::Magenta => theme.style_text(text, "magenta", false, false, self.use_colors),
+            CellColor::White => theme.style_text(text, "white", false, false, self.use_colors),
+            CellColor::Dim => theme.style_text(text, theme.dimmed, false, false, self.use_colors),
+            CellColor::Bold => {
+                theme.style_text(text, theme.highlight, true, false, self.use_colors)
+            }
+            CellColor::Highlight => {
+                theme.style_text(text, theme.highlight, true, false, self.use_colors)
+            }
+        }
+    }
+
+    fn render_internal(&self, theme: Option<&ThemeConfig>) -> String {
         let mut output = String::new();
 
         // Render header
@@ -242,7 +284,17 @@ impl Table {
             let mut header_parts = Vec::new();
             for col in &self.columns {
                 let formatted = self.format_cell(&col.name, col.width, col.alignment);
-                header_parts.push(self.apply_color(&formatted, CellColor::Bold));
+                if let Some(theme) = theme {
+                    header_parts.push(theme.style_text(
+                        &formatted,
+                        theme.table_header,
+                        true,
+                        false,
+                        self.use_colors,
+                    ));
+                } else {
+                    header_parts.push(self.apply_color(&formatted, CellColor::Bold));
+                }
             }
 
             if self.show_borders {
@@ -261,7 +313,7 @@ impl Table {
         }
 
         // Render rows
-        for row in &self.rows {
+        for (row_index, row) in self.rows.iter().enumerate() {
             let mut row_parts = Vec::new();
             for (i, cell) in row.cells.iter().enumerate() {
                 let col = self.columns.get(i);
@@ -269,12 +321,17 @@ impl Table {
                 let alignment = col.map(|c| c.alignment).unwrap_or_default();
 
                 let formatted = self.format_cell(&cell.content, width, alignment);
-                let colored = if let Some(color) = cell.color {
-                    self.apply_color(&formatted, color)
+                let cell_color = if let Some(color) = cell.color {
+                    color
                 } else if let Some(col) = col {
-                    self.apply_color(&formatted, col.color)
+                    col.color
                 } else {
-                    formatted
+                    CellColor::Default
+                };
+                let colored = if let Some(theme) = theme {
+                    self.apply_theme_cell_color(theme, &formatted, cell_color, row_index)
+                } else {
+                    self.apply_color(&formatted, cell_color)
                 };
                 row_parts.push(colored);
             }
@@ -295,6 +352,16 @@ impl Table {
         }
 
         output
+    }
+
+    /// Render the table as a string using built-in cell colors only.
+    pub fn render(&self) -> String {
+        self.render_internal(None)
+    }
+
+    /// Render the table as a string using a theme for headers and highlights.
+    pub fn render_with_theme(&self, theme: &ThemeConfig) -> String {
+        self.render_internal(Some(theme))
     }
 
     fn render_border(&self) -> String {
@@ -319,6 +386,7 @@ impl Default for Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cli::theme::ThemeConfig;
 
     #[test]
     fn test_table_basic() {
@@ -356,6 +424,18 @@ mod tests {
 
         let output = table.render();
         assert!(output.contains("vim"));
+    }
+
+    #[test]
+    fn test_table_render_with_theme() {
+        let table = Table::new()
+            .use_colors(true)
+            .add_column("Package", 15)
+            .add_row(Row::new().cell("vim"));
+
+        let output = table.render_with_theme(&ThemeConfig::dark_theme());
+        assert!(output.contains("vim"));
+        assert!(output.contains("\x1b["));
     }
 
     #[test]
@@ -402,6 +482,21 @@ mod tests {
     }
 
     #[test]
+    fn test_table_alternating_rows() {
+        let table = Table::new()
+            .use_colors(true)
+            .alternate_rows(true)
+            .add_column("Name", 10)
+            .add_row(Row::new().cell("row1"))
+            .add_row(Row::new().cell("row2"));
+
+        let output = table.render_with_theme(&ThemeConfig::default_theme());
+        assert!(output.contains("row1"));
+        assert!(output.contains("row2"));
+        assert!(output.contains("\x1b["));
+    }
+
+    #[test]
     fn test_cell_from_str() {
         let cell: Cell = "test".into();
         assert_eq!(cell.content, "test");
@@ -417,5 +512,17 @@ mod tests {
         assert_eq!(col.width, 20);
         assert_eq!(col.alignment, Alignment::Center);
         assert_eq!(col.color, CellColor::Cyan);
+    }
+
+    #[test]
+    fn test_table_highlighted_cell_uses_theme() {
+        let table = Table::new()
+            .use_colors(true)
+            .add_column("Package", 15)
+            .add_row(Row::new().cell_with_color("vim", CellColor::Highlight));
+
+        let output = table.render_with_theme(&ThemeConfig::default_theme());
+        assert!(output.contains("vim"));
+        assert!(output.contains("\x1b["));
     }
 }
