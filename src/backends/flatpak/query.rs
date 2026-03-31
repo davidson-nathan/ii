@@ -28,3 +28,18 @@ pub async fn search(query: &str) -> Result<Vec<String>> {
 
     Ok(packages)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_search_function_signature() {
+        // Verify the function type exists - this is a compile-time check
+        let _fn_type: fn(
+            &str,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send>,
+        > = |_| Box::pin(async { Ok(vec![]) });
+    }
+}

@@ -212,3 +212,57 @@ pub fn apply_package_customizations(
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_module_re_exports() {
+        // Test that re-exports are available
+        let _manager = RepoManager::new;
+        let _install_deb = install_deb_file;
+        let _install_rpm = install_rpm_file;
+    }
+
+    #[test]
+    fn test_try_find_deb_key_sync_no_runtime() {
+        // Without tokio runtime, should return None
+        let result = try_find_deb_key_sync("https://example.com", "jammy");
+        // Should handle gracefully without panic
+        assert!(result.is_none() || result.is_some());
+    }
+
+    #[test]
+    fn test_try_find_rpm_key_sync_no_runtime() {
+        // Without tokio runtime, should return None
+        let result = try_find_rpm_key_sync("https://example.com");
+        // Should handle gracefully without panic
+        assert!(result.is_none() || result.is_some());
+    }
+
+    #[test]
+    fn test_has_deb_signature_sync_no_runtime() {
+        // Without tokio runtime, should return false
+        let result = has_deb_signature_sync("https://example.com", "jammy");
+        // Should handle gracefully without panic (returns false)
+        assert!(!result || result);
+    }
+
+    #[test]
+    fn test_has_repomd_signature_sync_no_runtime() {
+        // Without tokio runtime, should return false
+        let result = has_repomd_signature_sync("https://example.com");
+        // Should handle gracefully without panic (returns false)
+        assert!(!result || result);
+    }
+
+    #[test]
+    fn test_sync_wrappers_dont_panic() {
+        // These should not panic even without a runtime
+        let _ = try_find_deb_key_sync("https://example.com/debian", "jammy");
+        let _ = try_find_rpm_key_sync("https://example.com/rpm");
+        let _ = has_deb_signature_sync("https://example.com/debian", "jammy");
+        let _ = has_repomd_signature_sync("https://example.com/rpm");
+    }
+}

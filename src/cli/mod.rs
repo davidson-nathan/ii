@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 pub mod commands;
+pub mod output;
 pub mod prompts;
 pub mod render;
 pub mod theme;
@@ -51,6 +52,45 @@ pub struct Cli {
     #[arg(long)]
     pub user: bool,
 
+    /// Auto-answer yes to all prompts
+    #[arg(short = 'y', long)]
+    pub yes: bool,
+
+    /// Skip all prompts (for scripts)
+    #[arg(long)]
+    pub no_confirm: bool,
+
+    /// Override cache directory for this run
+    #[arg(long, value_name = "PATH")]
+    pub cache_dir: Option<PathBuf>,
+
+    /// Disable startup auto-cleanup for this run
+    #[arg(long)]
+    pub no_auto_cleanup: bool,
+
+    /// Override startup cleanup threshold (for example: 500MB, 2GB)
+    #[arg(long, value_name = "SIZE")]
+    pub cache_threshold: Option<String>,
+
+    /// Override theme (default, dark, light, monochrome)
+    #[arg(long, value_name = "THEME")]
+    pub theme: Option<String>,
+
+    /// Max concurrent downloads (1-16, default: 4)
+    #[arg(long, value_name = "N", default_value = "4")]
+    pub concurrent: usize,
+
+    /// Disable parallel downloads (same as --concurrent 1)
+    #[arg(long)]
+    pub no_parallel: bool,
+
+    /// Install to a specific slot (for multiple versions)
+    ///
+    /// Use this flag to install a specific version of a package in a named slot.
+    /// Example: ii install firefox --slot nightly
+    #[arg(long, value_name = "SLOT")]
+    pub slot: Option<String>,
+
     #[command(subcommand)]
     pub command: Commands,
 }
@@ -59,13 +99,59 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Install one or more packages
-    Install { packages: Vec<String> },
+    Install {
+        packages: Vec<String>,
+
+        /// Preferred release asset format for git installs
+        ///
+        /// Supported: tar.gz, tar.xz, tar.bz2, rpm, deb, appimage
+        #[arg(long)]
+        format: Option<String>,
+
+        /// Release asset selection for git installs (1-based index or exact file name)
+        #[arg(long, value_name = "NUMBER|NAME")]
+        asset: Option<String>,
+
+        /// Include pre-release versions when selecting the latest git release
+        #[arg(long)]
+        prerelease: bool,
+
+        /// Install a specific git release tag/version (for git: URLs)
+        #[arg(long)]
+        version: Option<String>,
+
+        /// Override architecture detection for git asset matching
+        #[arg(long)]
+        arch: Option<String>,
+
+        /// Override libc detection for git asset matching (gnu or musl)
+        #[arg(long)]
+        libc: Option<String>,
+    },
 
     /// Remove one or more packages
-    Remove { packages: Vec<String> },
+    Remove {
+        packages: Vec<String>,
+
+        /// Remove all slots for the package(s)
+        #[arg(long)]
+        all_slots: bool,
+    },
 
     /// Purge one or more packages (remove including configuration files)
     Purge { packages: Vec<String> },
+
+    /// Run an installed package
+    ///
+    /// Usage: ii run <package> or ii run <package>@<slot>
+    Run {
+        /// Package name, optionally with slot (e.g., firefox@nightly)
+        package: String,
+
+        /// Slot to run (alternative to @syntax)
+        #[arg(long)]
+        slot: Option<String>,
+    },
 
     /// Update all packages
     Update,
@@ -80,10 +166,48 @@ pub enum Commands {
     History {
         #[arg(short, long)]
         limit: Option<usize>,
+
+        /// Filter history by package name
+        #[arg(long)]
+        package: Option<String>,
+
+        /// Filter history by operation type (install, remove, update, purge, ...)
+        #[arg(long)]
+        operation: Option<String>,
+
+        /// Filter history by source type (native, git-github, appimage, ...)
+        #[arg(long)]
+        source: Option<String>,
     },
 
-    /// Undo an operation
-    Undo { id: i64 },
+    /// Clean cache entries
+    Cleanup {
+        /// Clean all cache entries
+        #[arg(long)]
+        all: bool,
+
+        /// Clean only expired entries
+        #[arg(long)]
+        expired: bool,
+
+        /// Clean download cache only
+        #[arg(long)]
+        downloads: bool,
+
+        /// Clean git metadata cache only
+        #[arg(long)]
+        git: bool,
+
+        /// Clean repository metadata cache only
+        #[arg(long)]
+        repo: bool,
+    },
+
+    /// Undo the last operation, or a specific operation by ID
+    Undo { id: Option<i64> },
+
+    /// Redo the last undone operation, or a specific operation by ID
+    Redo { id: Option<i64> },
 
     /// Repository management
     Repo {
@@ -243,7 +367,15 @@ pub enum RepoAction {
 #[derive(Subcommand, Debug)]
 pub enum CrossAction {
     /// List all installed cross-distro packages and their update status
-    List,
+    List {
+        /// Show slots for packages
+        #[arg(long)]
+        slots: bool,
+
+        /// Filter by package name
+        #[arg(long)]
+        package: Option<String>,
+    },
 
     /// Refresh metadata from all configured repositories (DEB/RPM metadata, tarball latest versions)
     Refresh,
@@ -360,10 +492,83 @@ mod tests {
     fn test_cli_parsing() {
         let cli = Cli::parse_from(["ii", "install", "vim", "curl"]);
         match cli.command {
-            Commands::Install { packages } => {
+            Commands::Install { packages, .. } => {
                 assert_eq!(packages, vec!["vim", "curl"]);
             }
             _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_install_git_flags_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "install",
+            "git:https://github.com/sharkdp/bat",
+            "--format",
+            "tar.gz",
+            "--asset",
+            "bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz",
+            "--prerelease",
+            "--version",
+            "v0.24.0",
+            "--arch",
+            "x86_64",
+            "--libc",
+            "gnu",
+        ]);
+
+        match cli.command {
+            Commands::Install {
+                packages,
+                format,
+                asset,
+                prerelease,
+                version,
+                arch,
+                libc,
+            } => {
+                assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
+                assert_eq!(format, Some("tar.gz".to_string()));
+                assert_eq!(
+                    asset,
+                    Some("bat-v0.24.0-x86_64-unknown-linux-gnu.tar.gz".to_string())
+                );
+                assert!(prerelease);
+                assert_eq!(version, Some("v0.24.0".to_string()));
+                assert_eq!(arch, Some("x86_64".to_string()));
+                assert_eq!(libc, Some("gnu".to_string()));
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_install_git_asset_index_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "install",
+            "git:https://github.com/sharkdp/bat",
+            "--asset",
+            "2",
+        ]);
+
+        match cli.command {
+            Commands::Install { asset, .. } => {
+                assert_eq!(asset, Some("2".to_string()));
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_global_prompt_flags_parsing() {
+        let cli = Cli::parse_from(["ii", "--yes", "--no-confirm", "update"]);
+        assert!(cli.yes);
+        assert!(cli.no_confirm);
+        match cli.command {
+            Commands::Update => {}
+            _ => panic!("Expected Update command"),
         }
     }
 
@@ -519,10 +724,68 @@ mod tests {
     fn test_history_parsing() {
         let cli = Cli::parse_from(["ii", "history", "--limit", "20"]);
         match cli.command {
-            Commands::History { limit } => {
+            Commands::History {
+                limit,
+                package,
+                operation,
+                source,
+            } => {
                 assert_eq!(limit, Some(20));
+                assert!(package.is_none());
+                assert!(operation.is_none());
+                assert!(source.is_none());
             }
             _ => panic!("Expected History command"),
+        }
+    }
+
+    #[test]
+    fn test_history_filter_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "history",
+            "--package",
+            "bat",
+            "--operation",
+            "install",
+            "--source",
+            "git-github",
+        ]);
+
+        match cli.command {
+            Commands::History {
+                limit,
+                package,
+                operation,
+                source,
+            } => {
+                assert!(limit.is_none());
+                assert_eq!(package.as_deref(), Some("bat"));
+                assert_eq!(operation.as_deref(), Some("install"));
+                assert_eq!(source.as_deref(), Some("git-github"));
+            }
+            _ => panic!("Expected History command"),
+        }
+    }
+
+    #[test]
+    fn test_cleanup_parsing() {
+        let cli = Cli::parse_from(["ii", "cleanup", "--expired", "--downloads"]);
+        match cli.command {
+            Commands::Cleanup {
+                all,
+                expired,
+                downloads,
+                git,
+                repo,
+            } => {
+                assert!(!all);
+                assert!(expired);
+                assert!(downloads);
+                assert!(!git);
+                assert!(!repo);
+            }
+            _ => panic!("Expected Cleanup command"),
         }
     }
 
@@ -570,9 +833,31 @@ mod tests {
         let cli = Cli::parse_from(["ii", "undo", "5"]);
         match cli.command {
             Commands::Undo { id } => {
-                assert_eq!(id, 5);
+                assert_eq!(id, Some(5));
             }
             _ => panic!("Expected Undo command"),
+        }
+    }
+
+    #[test]
+    fn test_undo_without_id_parsing() {
+        let cli = Cli::parse_from(["ii", "undo"]);
+        match cli.command {
+            Commands::Undo { id } => {
+                assert_eq!(id, None);
+            }
+            _ => panic!("Expected Undo command"),
+        }
+    }
+
+    #[test]
+    fn test_redo_parsing() {
+        let cli = Cli::parse_from(["ii", "redo", "5"]);
+        match cli.command {
+            Commands::Redo { id } => {
+                assert_eq!(id, Some(5));
+            }
+            _ => panic!("Expected Redo command"),
         }
     }
 }

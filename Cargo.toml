@@ -58,6 +58,9 @@ libc = ">=0.2"
 # Command execution
 command-group = "5.0"
 
+# Bitflags for ALPM
+bitflags = ">=2.0"
+
 # Date/time
 chrono = { version = "0.4", features = ["std"] }
 
@@ -91,6 +94,19 @@ colored = "3.1.1"
 tempfile = "3.8"
 assert_cmd = "2.0"
 predicates = "3.0"
+
+[features]
+default = []
+# Output capture module - DISABLED by default (use Phase 2B native library bindings instead)
+# Enable for testing: cargo test --features output-capture
+output-capture = []
+
+# Backend library support
+backend = ["alpm", "dpkg", "rpm", "flatpak"]  # All backends at once
+alpm = []       # libalpm - Arch/Manjaro
+dpkg = []       # libdpkg - Debian/Ubuntu
+rpm = []        # librpm - Fedora/OpenSUSE
+flatpak = []    # libflatpak - all distros
 
 [profile.release]
 lto = true
