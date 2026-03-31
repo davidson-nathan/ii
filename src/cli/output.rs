@@ -9,6 +9,8 @@
 
 use std::fmt;
 
+use crate::cli::theme::ThemeConfig;
+
 // Re-export render components
 pub use crate::cli::render::progress::{HybridProgress, PacmanProgress, ProgressConfig};
 pub use crate::cli::render::table::{Cell, CellColor, Column, Row, Table};
@@ -40,6 +42,7 @@ pub struct Output {
     verbosity: Verbosity,
     style: OutputStyle,
     use_colors: bool,
+    theme: ThemeConfig,
 }
 
 impl Output {
@@ -72,6 +75,15 @@ impl Output {
         }
     }
 
+    /// Create with a specific theme.
+    pub fn with_theme(theme: ThemeConfig) -> Self {
+        Self {
+            theme,
+            use_colors: ThemeConfig::should_use_colors(),
+            ..Default::default()
+        }
+    }
+
     /// Set verbosity level
     pub fn set_verbosity(&mut self, verbosity: Verbosity) {
         self.verbosity = verbosity;
@@ -90,6 +102,25 @@ impl Output {
     /// Enable or disable colors
     pub fn set_colors(&mut self, use_colors: bool) {
         self.use_colors = use_colors;
+    }
+
+    /// Set active theme.
+    pub fn set_theme(&mut self, theme: ThemeConfig) {
+        self.theme = theme;
+    }
+
+    /// Get active theme.
+    pub fn theme(&self) -> ThemeConfig {
+        self.theme
+    }
+
+    fn use_ansi(&self) -> bool {
+        self.use_colors && self.style != OutputStyle::Plain
+    }
+
+    fn style_label(&self, text: &str, color: &str) -> String {
+        self.theme
+            .style_text(text, color, self.theme.bold_labels, false, self.use_ansi())
     }
 
     // ============================================================
@@ -260,64 +291,90 @@ impl Output {
 
     /// Format an error message
     pub fn format_error(&self, msg: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;31merror:\x1b[0m {}", msg)
-        } else {
+        if !self.use_ansi() {
             format!("error: {}", msg)
+        } else {
+            format!("{} {}", self.style_label("error:", self.theme.error), msg)
         }
     }
 
     /// Format an error with context
     pub fn format_error_with(&self, context: &str, msg: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;31merror:\x1b[0m {}: {}", context, msg)
-        } else {
+        if !self.use_ansi() {
             format!("error: {}: {}", context, msg)
+        } else {
+            format!(
+                "{} {}: {}",
+                self.style_label("error:", self.theme.error),
+                context,
+                msg
+            )
         }
     }
 
     /// Format a warning message
     pub fn format_warning(&self, msg: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;33mwarning:\x1b[0m {}", msg)
-        } else {
+        if !self.use_ansi() {
             format!("warning: {}", msg)
+        } else {
+            format!(
+                "{} {}",
+                self.style_label("warning:", self.theme.warning),
+                msg
+            )
         }
     }
 
     /// Format a success message
     pub fn format_success(&self, msg: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;32msuccess:\x1b[0m {}", msg)
-        } else {
+        if !self.use_ansi() {
             format!("success: {}", msg)
+        } else {
+            format!(
+                "{} {}",
+                self.style_label("success:", self.theme.success),
+                msg
+            )
         }
     }
 
     /// Format an info message
     pub fn format_info(&self, msg: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;36minfo:\x1b[0m {}", msg)
-        } else {
+        if !self.use_ansi() {
             format!("info: {}", msg)
+        } else {
+            format!("{} {}", self.style_label("info:", self.theme.info), msg)
         }
     }
 
     /// Format a header/title
     pub fn format_header(&self, title: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;36m{}\x1b[0m\n{}", title, "=".repeat(title.len()))
-        } else {
+        if !self.use_ansi() {
             format!("{}\n{}", title, "=".repeat(title.len()))
+        } else {
+            let styled = self.theme.style_text(
+                title,
+                self.theme.primary,
+                self.theme.bold_headers,
+                false,
+                true,
+            );
+            format!("{}\n{}", styled, "=".repeat(title.len()))
         }
     }
 
     /// Format a subheader
     pub fn format_subheader(&self, title: &str) -> String {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            format!("\x1b[1;37m{}\x1b[0m", title)
-        } else {
+        if !self.use_ansi() {
             title.to_string()
+        } else {
+            self.theme.style_text(
+                title,
+                self.theme.secondary,
+                self.theme.bold_headers,
+                false,
+                true,
+            )
         }
     }
 
@@ -337,10 +394,17 @@ impl Output {
 
     /// Print a section header with :: prefix (pacman-style)
     pub fn section_header(&self, text: &str) {
-        if self.use_colors && self.style != OutputStyle::Plain {
-            println!("\x1b[1;36m::\x1b[0m {}", text);
-        } else {
+        if !self.use_ansi() {
             println!(":: {}", text);
+        } else {
+            let prefix = self.theme.style_text(
+                "::",
+                self.theme.primary,
+                self.theme.bold_headers,
+                false,
+                true,
+            );
+            println!("{} {}", prefix, text);
         }
     }
 
@@ -351,7 +415,7 @@ impl Output {
 
     /// Print a table
     pub fn table(&self, table: &Table) {
-        print!("{}", table.render());
+        print!("{}", table.render_with_theme(&self.theme));
     }
 
     /// Print a template
@@ -368,8 +432,18 @@ impl Output {
         repository: Option<&str>,
         size: Option<&str>,
     ) {
-        self.section_header(&format!("Package: {}", name));
-        println!("   Version: {}", version);
+        let formatted_name = self.theme.style_text(
+            name,
+            self.theme.package,
+            self.theme.bold_highlight,
+            false,
+            self.use_ansi(),
+        );
+        self.section_header(&format!("Package: {}", formatted_name));
+        let formatted_version =
+            self.theme
+                .style_text(version, self.theme.version, false, false, self.use_ansi());
+        println!("   Version: {}", formatted_version);
         if let Some(repo) = repository {
             println!("   Repository: {}", repo);
         }
@@ -425,11 +499,14 @@ impl Output {
 
         line.push_str(&format!(" {} {:>3}%", bar, percent));
 
-        // Apply color if enabled
-        if self.use_colors && self.style != OutputStyle::Plain {
-            println!("\x1b[36m{}\x1b[0m", line);
-        } else {
+        if !self.use_ansi() {
             println!("{}", line);
+        } else {
+            println!(
+                "{}",
+                self.theme
+                    .style_text(&line, self.theme.progress, false, false, true)
+            );
         }
     }
 }
@@ -453,10 +530,16 @@ fn format_size(bytes: u64) -> String {
 
 impl Default for Output {
     fn default() -> Self {
+        let theme = if let Ok(active_theme) = GLOBAL_THEME.lock() {
+            *active_theme
+        } else {
+            ThemeConfig::default_theme()
+        };
         Self {
             verbosity: Verbosity::Normal,
             style: OutputStyle::Default,
-            use_colors: true,
+            use_colors: ThemeConfig::should_use_colors(),
+            theme,
         }
     }
 }
@@ -465,6 +548,8 @@ use once_cell::sync::Lazy;
 /// Global output instance
 use std::sync::Mutex;
 
+static GLOBAL_THEME: Lazy<Mutex<ThemeConfig>> =
+    Lazy::new(|| Mutex::new(ThemeConfig::default_theme()));
 static GLOBAL_OUTPUT: Lazy<Mutex<Output>> = Lazy::new(|| Mutex::new(Output::new()));
 
 /// Get a reference to the global Output instance
@@ -486,6 +571,36 @@ pub fn configure(verbosity: Verbosity, use_colors: bool, style: OutputStyle) {
         out.set_colors(use_colors);
         out.set_style(style);
     }
+}
+
+/// Set the globally active theme for all newly created Output instances.
+pub fn set_theme(theme: ThemeConfig) {
+    if let Ok(mut active_theme) = GLOBAL_THEME.lock() {
+        *active_theme = theme;
+    }
+    if let Ok(mut out) = GLOBAL_OUTPUT.lock() {
+        out.set_theme(theme);
+    }
+}
+
+/// Get the currently configured global theme.
+pub fn current_theme() -> ThemeConfig {
+    if let Ok(active_theme) = GLOBAL_THEME.lock() {
+        *active_theme
+    } else {
+        ThemeConfig::default_theme()
+    }
+}
+
+/// Initialize global output with custom settings and theme.
+pub fn configure_with_theme(
+    verbosity: Verbosity,
+    use_colors: bool,
+    style: OutputStyle,
+    theme: ThemeConfig,
+) {
+    set_theme(theme);
+    configure(verbosity, use_colors, style);
 }
 
 // ============================================================
@@ -594,6 +709,19 @@ mod tests {
     }
 
     #[test]
+    fn test_output_with_theme() {
+        let out = Output::with_theme(ThemeConfig::dark_theme());
+        assert_eq!(out.theme().name, crate::cli::theme::ThemeName::Dark);
+    }
+
+    #[test]
+    fn test_set_theme() {
+        let mut out = Output::new();
+        out.set_theme(ThemeConfig::light_theme());
+        assert_eq!(out.theme().name, crate::cli::theme::ThemeName::Light);
+    }
+
+    #[test]
     fn test_output_verbosity() {
         let mut out = Output::new();
         out.set_verbosity(Verbosity::Quiet);
@@ -645,6 +773,17 @@ mod tests {
         let out = Output::with_colors(false);
         let formatted = out.format_error("test");
         assert!(!formatted.contains("\x1b["));
+    }
+
+    #[test]
+    fn test_monochrome_theme_keeps_style_without_color_code() {
+        let mut out = Output::with_theme(ThemeConfig::monochrome_theme());
+        out.set_colors(true);
+
+        let formatted = out.format_error("test");
+        assert!(formatted.contains("error:"));
+        assert!(!formatted.contains("[31m"));
+        assert!(!formatted.contains("[32m"));
     }
 
     #[test]
