@@ -9,6 +9,7 @@ pub mod repository_service;
 pub mod schema;
 pub mod snapshot_manager;
 pub mod source;
+pub mod tar_manifest;
 pub mod transaction;
 pub mod transaction_manager;
 
