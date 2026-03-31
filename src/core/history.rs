@@ -1,28 +1,58 @@
 use chrono::{DateTime, Utc};
-use rusqlite::Connection;
+use rusqlite::{types::Type, types::Value as SqlValue, Connection, Row};
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::str::FromStr;
 
 use crate::core::errors::IiError;
+use crate::core::source::PackageSource;
 use crate::core::DbResultExt;
 
-/// Action types for history tracking
+const DEFAULT_SLOT: &str = "default";
+const OPERATION_COLUMNS: &str =
+    "id, action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id";
+
+/// Action types for history tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Install,
     Remove,
     InstallSys,
+    InstallCross,
+    InstallGit,
+    InstallAppImage,
+    InstallFlatpak,
+    Update,
     Purge,
 }
 
 impl Action {
-    /// Convert action to a string representation for database storage
+    /// Convert action to a string representation for database storage.
     pub fn as_str(&self) -> &'static str {
         match self {
             Action::Install => "install",
             Action::Remove => "remove",
             Action::InstallSys => "install-sys",
+            Action::InstallCross => "install-cross",
+            Action::InstallGit => "install-git",
+            Action::InstallAppImage => "install-appimage",
+            Action::InstallFlatpak => "install-flatpak",
+            Action::Update => "update",
             Action::Purge => "purge",
+        }
+    }
+
+    /// Get the reverse action for undo planning.
+    pub fn reverse(self) -> Result<Self, IiError> {
+        match self {
+            Action::Install
+            | Action::InstallSys
+            | Action::InstallCross
+            | Action::InstallGit
+            | Action::InstallAppImage
+            | Action::InstallFlatpak => Ok(Action::Remove),
+            Action::Remove | Action::Purge => Ok(Action::Install),
+            Action::Update => Ok(Action::Update),
         }
     }
 }
@@ -35,24 +65,274 @@ impl FromStr for Action {
             "install" => Ok(Action::Install),
             "remove" => Ok(Action::Remove),
             "install-sys" | "installsys" => Ok(Action::InstallSys),
+            "install-cross" | "installcross" => Ok(Action::InstallCross),
+            "install-git" | "installgit" => Ok(Action::InstallGit),
+            "install-appimage" | "installappimage" => Ok(Action::InstallAppImage),
+            "install-flatpak" | "installflatpak" => Ok(Action::InstallFlatpak),
+            "update" => Ok(Action::Update),
             "purge" => Ok(Action::Purge),
             _ => Err(format!("Unknown action: {}", s)),
         }
     }
 }
 
-/// History entry structure
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// Source-specific operation details persisted as JSON.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum OperationDetails {
+    Native(NativeDetails),
+    CrossDeb(CrossDebDetails),
+    CrossRpm(CrossRpmDetails),
+    CrossTar(CrossTarDetails),
+    Git(GitDetails),
+    AppImage(AppImageDetails),
+    Flatpak(FlatpakDetails),
+}
+
+impl OperationDetails {
+    pub fn native(repository: impl Into<String>) -> Self {
+        Self::Native(NativeDetails {
+            repository: repository.into(),
+        })
+    }
+
+    pub fn cross_deb(
+        url: impl Into<String>,
+        install_dir: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+        file_manifest: Vec<String>,
+    ) -> Self {
+        Self::CrossDeb(CrossDebDetails {
+            url: url.into(),
+            install_dir,
+            launcher_path,
+            desktop_entry_path,
+            file_manifest,
+        })
+    }
+
+    pub fn cross_rpm(
+        url: impl Into<String>,
+        install_dir: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+        file_manifest: Vec<String>,
+    ) -> Self {
+        Self::CrossRpm(CrossRpmDetails {
+            url: url.into(),
+            install_dir,
+            launcher_path,
+            desktop_entry_path,
+            file_manifest,
+        })
+    }
+
+    pub fn cross_tar(
+        url: impl Into<String>,
+        install_dir: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+        extracted_files: Vec<String>,
+    ) -> Self {
+        Self::CrossTar(CrossTarDetails {
+            url: url.into(),
+            install_dir,
+            launcher_path,
+            desktop_entry_path,
+            extracted_files,
+        })
+    }
+
+    pub fn git(
+        url: impl Into<String>,
+        format: Option<String>,
+        arch: Option<String>,
+        libc: Option<String>,
+        slot: Option<String>,
+        binary_name: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+    ) -> Self {
+        Self::Git(GitDetails {
+            url: url.into(),
+            format,
+            arch,
+            libc,
+            slot,
+            binary_name,
+            launcher_path,
+            desktop_entry_path,
+        })
+    }
+
+    pub fn appimage(
+        url: impl Into<String>,
+        binary_path: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+    ) -> Self {
+        Self::AppImage(AppImageDetails {
+            url: url.into(),
+            binary_path,
+            launcher_path,
+            desktop_entry_path,
+        })
+    }
+
+    pub fn flatpak(remote: impl Into<String>, branch: impl Into<String>) -> Self {
+        Self::Flatpak(FlatpakDetails {
+            remote: remote.into(),
+            branch: branch.into(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NativeDetails {
+    pub repository: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CrossDebDetails {
+    pub url: String,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+    pub file_manifest: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CrossRpmDetails {
+    pub url: String,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+    pub file_manifest: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CrossTarDetails {
+    pub url: String,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+    pub extracted_files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GitDetails {
+    pub url: String,
+    pub format: Option<String>,
+    pub arch: Option<String>,
+    pub libc: Option<String>,
+    pub slot: Option<String>,
+    pub binary_name: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AppImageDetails {
+    pub url: String,
+    pub binary_path: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FlatpakDetails {
+    pub remote: String,
+    pub branch: String,
+}
+
+/// Metadata associated with a history operation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OperationMeta {
+    pub source: PackageSource,
+    pub slot: String,
+    pub version: Option<String>,
+    pub details: Option<OperationDetails>,
+    pub output: Option<String>,
+}
+
+impl Default for OperationMeta {
+    fn default() -> Self {
+        Self {
+            source: PackageSource::Native,
+            slot: DEFAULT_SLOT.to_string(),
+            version: None,
+            details: None,
+            output: None,
+        }
+    }
+}
+
+/// Builder for operation metadata.
+#[derive(Debug, Clone)]
+pub struct OperationMetaBuilder {
+    meta: OperationMeta,
+}
+
+impl OperationMetaBuilder {
+    pub fn new(source: PackageSource) -> Self {
+        Self {
+            meta: OperationMeta {
+                source,
+                ..OperationMeta::default()
+            },
+        }
+    }
+
+    pub fn slot(mut self, slot: impl Into<String>) -> Self {
+        self.meta.slot = slot.into();
+        self
+    }
+
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.meta.version = Some(version.into());
+        self
+    }
+
+    pub fn details(mut self, details: OperationDetails) -> Self {
+        self.meta.details = Some(details);
+        self
+    }
+
+    pub fn output(mut self, output: impl Into<String>) -> Self {
+        self.meta.output = Some(output.into());
+        self
+    }
+
+    pub fn build(self) -> OperationMeta {
+        self.meta
+    }
+}
+
+/// History entry structure.
 #[derive(Debug, Clone)]
 pub struct Operation {
     pub id: i64,
     pub action: Action,
     pub package: String,
+    pub source: PackageSource,
+    pub slot: String,
+    pub version: Option<String>,
+    pub details: Option<OperationDetails>,
     pub timestamp: DateTime<Utc>,
     pub success: bool,
     pub output: Option<String>,
+    pub undone: bool,
+    pub undone_at: Option<DateTime<Utc>>,
+    pub undone_by_id: Option<i64>,
 }
 
-/// Package information from installed_packages table
+/// Package information from installed_packages table.
 #[derive(Debug, Clone)]
 pub struct PackageInfo {
     pub id: i64,
@@ -66,10 +346,12 @@ pub struct PackageInfo {
     pub install_dir: Option<String>,
     pub launcher_path: Option<String>,
     pub desktop_entry_path: Option<String>,
+    pub source: String,
+    pub slot: String,
 }
 
 impl PackageInfo {
-    /// Check if an update is available
+    /// Check if an update is available.
     pub fn has_update(&self) -> bool {
         match &self.latest_available {
             Some(latest) => latest != &self.version,
@@ -78,34 +360,50 @@ impl PackageInfo {
     }
 }
 
-/// History manager for SQLite operations
+/// History manager for SQLite operations.
 #[derive(Debug)]
 pub struct History {
     pub db: Connection,
 }
 
 impl History {
-    /// Create a new History instance
+    /// Create a new History instance.
     pub fn new(db_path: &Path) -> Result<Self, IiError> {
         let db = Connection::open(db_path).to_db_result()?;
         Ok(Self { db })
     }
 
-    /// Initialize the database schema
+    /// Initialize the database schema for operations.
     pub fn init(&self) -> Result<(), IiError> {
         self.db
             .execute(
                 "CREATE TABLE IF NOT EXISTS operations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action TEXT NOT NULL,
-                package TEXT NOT NULL,
-                timestamp TEXT NOT NULL,
-                success INTEGER NOT NULL,
-                output TEXT
-            )",
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    action TEXT NOT NULL,
+                    package TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'native',
+                    slot TEXT DEFAULT 'default',
+                    version TEXT,
+                    details TEXT,
+                    timestamp TEXT NOT NULL,
+                    success INTEGER NOT NULL,
+                    output TEXT,
+                    undone INTEGER DEFAULT 0,
+                    undone_at TEXT,
+                    undone_by_id INTEGER,
+                    FOREIGN KEY (undone_by_id) REFERENCES operations(id)
+                )",
                 [],
             )
             .to_db_result()?;
+
+        self.ensure_operations_column("source", "TEXT NOT NULL DEFAULT 'native'")?;
+        self.ensure_operations_column("slot", "TEXT DEFAULT 'default'")?;
+        self.ensure_operations_column("version", "TEXT")?;
+        self.ensure_operations_column("details", "TEXT")?;
+        self.ensure_operations_column("undone", "INTEGER DEFAULT 0")?;
+        self.ensure_operations_column("undone_at", "TEXT")?;
+        self.ensure_operations_column("undone_by_id", "INTEGER")?;
 
         self.db
             .execute(
@@ -121,10 +419,24 @@ impl History {
             )
             .to_db_result()?;
 
+        self.db
+            .execute(
+                "CREATE INDEX IF NOT EXISTS idx_operations_undone ON operations(undone)",
+                [],
+            )
+            .to_db_result()?;
+
+        self.db
+            .execute(
+                "CREATE INDEX IF NOT EXISTS idx_operations_source ON operations(source)",
+                [],
+            )
+            .to_db_result()?;
+
         Ok(())
     }
 
-    /// Record an operation
+    /// Record an operation with default native metadata.
     pub fn record(
         &self,
         action: Action,
@@ -132,168 +444,231 @@ impl History {
         success: bool,
         output: Option<&str>,
     ) -> Result<i64, IiError> {
+        let mut builder = OperationMetaBuilder::new(PackageSource::Native).slot(DEFAULT_SLOT);
+        if let Some(msg) = output {
+            builder = builder.output(msg.to_string());
+        }
+
+        self.record_with_meta(action, package, success, builder.build())
+    }
+
+    /// Record an operation with explicit metadata.
+    pub fn record_with_meta(
+        &self,
+        action: Action,
+        package: &str,
+        success: bool,
+        meta: OperationMeta,
+    ) -> Result<i64, IiError> {
         let timestamp = Utc::now().to_rfc3339();
-        let output_str = output.map(|s| s.to_string());
+        let details_json = match meta.details {
+            Some(details) => Some(serde_json::to_string(&details)?),
+            None => None,
+        };
 
-        let mut stmt = self.db.prepare(
-            "INSERT INTO operations (action, package, timestamp, success, output) VALUES (?, ?, ?, ?, ?)"
-        ).to_db_result()?;
-
-        stmt.execute(rusqlite::params![
-            action.as_str(),
-            package,
-            timestamp,
-            if success { 1 } else { 0 },
-            output_str
-        ])
-        .to_db_result()?;
+        self.db
+            .execute(
+                "INSERT INTO operations (action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)",
+                rusqlite::params![
+                    action.as_str(),
+                    package,
+                    source_to_db(&meta.source),
+                    if meta.slot.is_empty() { DEFAULT_SLOT } else { meta.slot.as_str() },
+                    meta.version,
+                    details_json,
+                    timestamp,
+                    if success { 1 } else { 0 },
+                    meta.output,
+                ],
+            )
+            .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }
 
-    /// Record an install operation
+    /// Record an install operation for native packages.
     pub fn record_install(&self, package: &str) -> Result<i64, IiError> {
         self.record(Action::Install, package, true, None)
     }
 
-    /// Record a remove operation
+    pub fn record_install_native(
+        &self,
+        package: &str,
+        version: Option<&str>,
+        repository: Option<&str>,
+    ) -> Result<i64, IiError> {
+        let mut builder = OperationMetaBuilder::new(PackageSource::Native).slot(DEFAULT_SLOT);
+        if let Some(v) = version {
+            builder = builder.version(v.to_string());
+        }
+        if let Some(repo) = repository {
+            builder = builder.details(OperationDetails::native(repo.to_string()));
+        }
+
+        self.record_with_meta(Action::Install, package, true, builder.build())
+    }
+
+    pub fn record_install_cross(
+        &self,
+        action: Action,
+        package: &str,
+        source: PackageSource,
+        slot: Option<&str>,
+        version: Option<&str>,
+        details: Option<OperationDetails>,
+    ) -> Result<i64, IiError> {
+        let mut builder = OperationMetaBuilder::new(source).slot(slot.unwrap_or(DEFAULT_SLOT));
+        if let Some(v) = version {
+            builder = builder.version(v.to_string());
+        }
+        if let Some(d) = details {
+            builder = builder.details(d);
+        }
+
+        self.record_with_meta(action, package, true, builder.build())
+    }
+
+    pub fn record_install_git(
+        &self,
+        package: &str,
+        slot: Option<&str>,
+        version: Option<&str>,
+        details: Option<OperationDetails>,
+    ) -> Result<i64, IiError> {
+        self.record_install_cross(
+            Action::InstallGit,
+            package,
+            PackageSource::GitHub,
+            slot,
+            version,
+            details,
+        )
+    }
+
+    pub fn record_install_appimage(
+        &self,
+        package: &str,
+        slot: Option<&str>,
+        version: Option<&str>,
+        details: Option<OperationDetails>,
+    ) -> Result<i64, IiError> {
+        self.record_install_cross(
+            Action::InstallAppImage,
+            package,
+            PackageSource::AppImage,
+            slot,
+            version,
+            details,
+        )
+    }
+
+    pub fn record_install_flatpak(
+        &self,
+        package: &str,
+        version: Option<&str>,
+        details: Option<OperationDetails>,
+    ) -> Result<i64, IiError> {
+        self.record_install_cross(
+            Action::InstallFlatpak,
+            package,
+            PackageSource::Flatpak,
+            Some(DEFAULT_SLOT),
+            version,
+            details,
+        )
+    }
+
+    /// Record a remove operation with default native metadata.
     pub fn record_remove(&self, package: &str) -> Result<i64, IiError> {
         self.record(Action::Remove, package, true, None)
     }
 
-    /// Record a purge operation
+    pub fn record_remove_with_context(
+        &self,
+        package: &str,
+        source: PackageSource,
+        slot: Option<&str>,
+        version: Option<&str>,
+        details: Option<OperationDetails>,
+    ) -> Result<i64, IiError> {
+        let mut builder = OperationMetaBuilder::new(source).slot(slot.unwrap_or(DEFAULT_SLOT));
+        if let Some(v) = version {
+            builder = builder.version(v.to_string());
+        }
+        if let Some(d) = details {
+            builder = builder.details(d);
+        }
+
+        self.record_with_meta(Action::Remove, package, true, builder.build())
+    }
+
     pub fn record_purge(&self, package: &str) -> Result<i64, IiError> {
         self.record(Action::Purge, package, true, None)
     }
 
-    /// List operations with optional limit
-    pub fn list(&self, limit: Option<usize>) -> Result<Vec<Operation>, IiError> {
-        let limit = limit.unwrap_or(50);
+    pub fn record_update(&self, package: &str, output: Option<&str>) -> Result<i64, IiError> {
+        self.record(Action::Update, package, true, output)
+    }
 
-        let mut stmt = self.db.prepare(
-            "SELECT id, action, package, timestamp, success, output FROM operations ORDER BY id DESC LIMIT ?"
-        ).to_db_result()?;
+    /// Record remove operation by discovering package context from installed_packages.
+    pub fn record_remove_for_installed(
+        &self,
+        package: &str,
+        slot: Option<&str>,
+    ) -> Result<i64, IiError> {
+        let slot_name = slot.unwrap_or(DEFAULT_SLOT);
 
-        let rows = stmt
-            .query_map([limit as i64], |row| {
-                let action_str: String = row.get(1)?;
-                let action = action_str
-                    .parse()
-                    .map_err(|e: String| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                let timestamp_str: String = row.get(3)?;
-                let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
-                    rusqlite::Error::ToSqlConversionFailure(e.into())
+        let context = self
+            .db
+            .query_row(
+                "SELECT source, slot, version FROM installed_packages WHERE name = ? AND slot = ? LIMIT 1",
+                rusqlite::params![package, slot_name],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            );
+
+        match context {
+            Ok((source_str, slot_value, version)) => {
+                let source = source_str.parse::<PackageSource>().map_err(|e| {
+                    IiError::InvalidOperation(format!(
+                        "Invalid package source '{}': {}",
+                        source_str, e
+                    ))
                 })?;
-                Ok(Operation {
-                    id: row.get(0)?,
-                    action,
-                    package: row.get(2)?,
-                    timestamp,
-                    success: row.get::<_, i32>(4)? != 0,
-                    output: row.get(5)?,
-                })
-            })
-            .to_db_result()?;
-
-        let mut operations = Vec::new();
-        for op in rows {
-            operations.push(op.to_db_result()?);
-        }
-
-        Ok(operations)
-    }
-
-    /// Get a specific operation by ID
-    pub fn get(&self, id: i64) -> Result<Operation, IiError> {
-        let mut stmt = self.db.prepare(
-            "SELECT id, action, package, timestamp, success, output FROM operations WHERE id = ?"
-        ).to_db_result()?;
-
-        stmt.query_row([id], |row| {
-            let action_str: String = row.get(1)?;
-            let action = action_str
-                .parse()
-                .map_err(|e: String| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-            let timestamp_str: String = row.get(3)?;
-            let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
-                rusqlite::Error::ToSqlConversionFailure(e.into())
-            })?;
-            Ok(Operation {
-                id: row.get(0)?,
-                action,
-                package: row.get(2)?,
-                timestamp,
-                success: row.get::<_, i32>(4)? != 0,
-                output: row.get(5)?,
-            })
-        })
-        .map_err(IiError::DatabaseError)
-    }
-
-    /// Undo an operation (reverse action)
-    pub fn undo(&mut self, id: i64) -> Result<Operation, IiError> {
-        let tx = self.db.transaction()?;
-
-        let operation = tx.query_row(
-            "SELECT id, action, package, timestamp, success, output FROM operations WHERE id = ?",
-            [id],
-            |row| {
-                Ok(Operation {
-                    id: row.get(0)?,
-                    action: row.get::<_, String>(1)?.parse().map_err(|e| {
-                        rusqlite::Error::ToSqlConversionFailure(Box::<dyn std::error::Error + Send + Sync>::from(e))
-                    })?,
-                    package: row.get(2)?,
-                    timestamp: row.get::<_, String>(3)?.parse().map_err(|e: chrono::ParseError| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                    success: row.get::<_, i32>(4)? != 0,
-                    output: row.get(5)?,
-                })
+                let details = self.latest_install_details(package, &slot_value)?;
+                self.record_remove_with_context(
+                    package,
+                    source,
+                    Some(&slot_value),
+                    version.as_deref(),
+                    details,
+                )
             }
-        ).to_db_result()?;
-
-        // Record the undo operation
-        let undo_action = match operation.action {
-            Action::Install => Action::Remove,
-            Action::Remove => Action::Install,
-            Action::InstallSys => Action::Remove,
-            Action::Purge => Action::Install,
-        };
-
-        tx.execute(
-            "INSERT INTO operations (action, package, timestamp, success, output) VALUES (?, ?, ?, ?, ?)",
-            rusqlite::params![undo_action.as_str(), &operation.package, chrono::Utc::now().to_rfc3339(), 1, None as Option<String>]
-        ).to_db_result()?;
-
-        tx.commit().to_db_result()?;
-
-        Ok(operation)
+            Err(rusqlite::Error::QueryReturnedNoRows) => self.record_remove(package),
+            Err(e) => Err(IiError::DatabaseError(e)),
+        }
     }
 
-    /// Get operations for a specific package
-    pub fn get_package_history(&self, package: &str) -> Result<Vec<Operation>, IiError> {
-        let mut stmt = self.db.prepare(
-            "SELECT id, action, package, timestamp, success, output FROM operations WHERE package = ? ORDER BY id DESC"
-        ).to_db_result()?;
+    /// List operations with optional limit.
+    pub fn list(&self, limit: Option<usize>) -> Result<Vec<Operation>, IiError> {
+        let limit = limit.unwrap_or(50) as i64;
+
+        let mut stmt = self
+            .db
+            .prepare(&format!(
+                "SELECT {} FROM operations ORDER BY id DESC LIMIT ?",
+                OPERATION_COLUMNS
+            ))
+            .to_db_result()?;
 
         let rows = stmt
-            .query_map([package], |row| {
-                let action_str: String = row.get(1)?;
-                let action = action_str
-                    .parse()
-                    .map_err(|e: String| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                let timestamp_str: String = row.get(3)?;
-                let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
-                    rusqlite::Error::ToSqlConversionFailure(e.into())
-                })?;
-                Ok(Operation {
-                    id: row.get(0)?,
-                    action,
-                    package: row.get(2)?,
-                    timestamp,
-                    success: row.get::<_, i32>(4)? != 0,
-                    output: row.get(5)?,
-                })
-            })
+            .query_map([limit], parse_operation_row)
             .to_db_result()?;
 
         let mut operations = Vec::new();
@@ -304,14 +679,98 @@ impl History {
         Ok(operations)
     }
 
-    /// Get count of operations
+    /// List operations with optional filters.
+    pub fn list_filtered(
+        &self,
+        limit: Option<usize>,
+        package: Option<&str>,
+        action: Option<Action>,
+        source: Option<PackageSource>,
+    ) -> Result<Vec<Operation>, IiError> {
+        let mut query = format!("SELECT {} FROM operations", OPERATION_COLUMNS);
+        let mut where_clauses = Vec::new();
+        let mut params = Vec::new();
+
+        if let Some(pkg) = package {
+            where_clauses.push("package = ?".to_string());
+            params.push(SqlValue::Text(pkg.to_string()));
+        }
+
+        if let Some(action_value) = action {
+            where_clauses.push("action = ?".to_string());
+            params.push(SqlValue::Text(action_value.as_str().to_string()));
+        }
+
+        if let Some(source_value) = source {
+            where_clauses.push("source = ?".to_string());
+            params.push(SqlValue::Text(source_to_db(&source_value).to_string()));
+        }
+
+        if !where_clauses.is_empty() {
+            query.push_str(" WHERE ");
+            query.push_str(&where_clauses.join(" AND "));
+        }
+
+        query.push_str(" ORDER BY id DESC LIMIT ?");
+        params.push(SqlValue::Integer(limit.unwrap_or(50) as i64));
+
+        let mut stmt = self.db.prepare(&query).to_db_result()?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params), parse_operation_row)
+            .to_db_result()?;
+
+        let mut operations = Vec::new();
+        for op in rows {
+            operations.push(op.to_db_result()?);
+        }
+
+        Ok(operations)
+    }
+
+    /// Get a specific operation by ID.
+    pub fn get(&self, id: i64) -> Result<Operation, IiError> {
+        let mut stmt = self
+            .db
+            .prepare(&format!(
+                "SELECT {} FROM operations WHERE id = ?",
+                OPERATION_COLUMNS
+            ))
+            .to_db_result()?;
+
+        stmt.query_row([id], parse_operation_row)
+            .map_err(IiError::DatabaseError)
+    }
+
+    /// Get operations for a specific package.
+    pub fn get_package_history(&self, package: &str) -> Result<Vec<Operation>, IiError> {
+        let mut stmt = self
+            .db
+            .prepare(&format!(
+                "SELECT {} FROM operations WHERE package = ? ORDER BY id DESC",
+                OPERATION_COLUMNS
+            ))
+            .to_db_result()?;
+
+        let rows = stmt
+            .query_map([package], parse_operation_row)
+            .to_db_result()?;
+
+        let mut operations = Vec::new();
+        for op in rows {
+            operations.push(op.to_db_result()?);
+        }
+
+        Ok(operations)
+    }
+
+    /// Get count of operations.
     pub fn count(&self) -> Result<i64, IiError> {
         self.db
             .query_row("SELECT COUNT(*) FROM operations", [], |row| row.get(0))
             .map_err(IiError::DatabaseError)
     }
 
-    /// Clear all operations
+    /// Clear all operations.
     pub fn clear(&self) -> Result<(), IiError> {
         self.db
             .execute("DELETE FROM operations", [])
@@ -319,7 +778,233 @@ impl History {
         Ok(())
     }
 
-    /// Record an installed package with repo_name FK
+    /// Get the last undoable operation.
+    pub fn get_last_undoable(&self) -> Result<Option<Operation>, IiError> {
+        let mut stmt = self
+            .db
+            .prepare(&format!(
+                "SELECT {} FROM operations WHERE success = 1 AND undone = 0 ORDER BY id DESC LIMIT 1",
+                OPERATION_COLUMNS
+            ))
+            .to_db_result()?;
+
+        match stmt.query_row([], parse_operation_row) {
+            Ok(op) => Ok(Some(op)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IiError::DatabaseError(e)),
+        }
+    }
+
+    /// Get the last operation currently in undone state.
+    pub fn get_last_undone(&self) -> Result<Option<Operation>, IiError> {
+        let mut stmt = self
+            .db
+            .prepare(&format!(
+                "SELECT {} FROM operations WHERE success = 1 AND undone = 1 ORDER BY id DESC LIMIT 1",
+                OPERATION_COLUMNS
+            ))
+            .to_db_result()?;
+
+        match stmt.query_row([], parse_operation_row) {
+            Ok(op) => Ok(Some(op)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(IiError::DatabaseError(e)),
+        }
+    }
+
+    /// Resolve and validate an operation for undo.
+    pub fn get_undo_operation(&self, id: Option<i64>) -> Result<Operation, IiError> {
+        let operation = match id {
+            Some(operation_id) => self.get(operation_id)?,
+            None => self.get_last_undoable()?.ok_or_else(|| {
+                IiError::InvalidOperation("No operation available to undo".to_string())
+            })?,
+        };
+
+        if !operation.success {
+            return Err(IiError::InvalidOperation(format!(
+                "Operation {} failed and cannot be undone",
+                operation.id
+            )));
+        }
+
+        if operation.undone {
+            return Err(IiError::InvalidOperation(format!(
+                "Operation {} is already undone",
+                operation.id
+            )));
+        }
+
+        Ok(operation)
+    }
+
+    /// Resolve and validate an operation for redo.
+    pub fn get_redo_operation(&self, id: Option<i64>) -> Result<Operation, IiError> {
+        let operation = match id {
+            Some(operation_id) => self.get(operation_id)?,
+            None => self.get_last_undone()?.ok_or_else(|| {
+                IiError::InvalidOperation("No operation available to redo".to_string())
+            })?,
+        };
+
+        if !operation.success {
+            return Err(IiError::InvalidOperation(format!(
+                "Operation {} failed and cannot be redone",
+                operation.id
+            )));
+        }
+
+        if !operation.undone {
+            return Err(IiError::InvalidOperation(format!(
+                "Operation {} was not undone and cannot be redone",
+                operation.id
+            )));
+        }
+
+        Ok(operation)
+    }
+
+    /// Mark an operation as undone.
+    pub fn mark_undone(&self, id: i64, undone_by_id: i64) -> Result<(), IiError> {
+        let now = Utc::now().to_rfc3339();
+        self.db
+            .execute(
+                "UPDATE operations SET undone = 1, undone_at = ?, undone_by_id = ? WHERE id = ?",
+                rusqlite::params![now, undone_by_id, id],
+            )
+            .to_db_result()?;
+        Ok(())
+    }
+
+    /// Mark an operation as active again after redo.
+    pub fn mark_redone(&self, id: i64) -> Result<(), IiError> {
+        self.db
+            .execute(
+                "UPDATE operations SET undone = 0, undone_at = NULL, undone_by_id = NULL WHERE id = ?",
+                [id],
+            )
+            .to_db_result()?;
+        Ok(())
+    }
+
+    /// Record undo bookkeeping for a successfully executed undo.
+    pub fn record_undo(&self, operation: &Operation) -> Result<i64, IiError> {
+        let undo_action = operation.action.reverse()?;
+
+        let mut builder =
+            OperationMetaBuilder::new(operation.source.clone()).slot(operation.slot.clone());
+        if let Some(version) = &operation.version {
+            builder = builder.version(version.clone());
+        }
+        if let Some(details) = &operation.details {
+            builder = builder.details(details.clone());
+        }
+        builder = builder.output(format!("undo of operation {}", operation.id));
+
+        let undo_id =
+            self.record_with_meta(undo_action, &operation.package, true, builder.build())?;
+        self.mark_undone(operation.id, undo_id)?;
+        Ok(undo_id)
+    }
+
+    /// Record redo bookkeeping for a successfully executed redo.
+    pub fn record_redo(&self, operation: &Operation) -> Result<i64, IiError> {
+        let mut builder =
+            OperationMetaBuilder::new(operation.source.clone()).slot(operation.slot.clone());
+        if let Some(version) = &operation.version {
+            builder = builder.version(version.clone());
+        }
+        if let Some(details) = &operation.details {
+            builder = builder.details(details.clone());
+        }
+        builder = builder.output(format!("redo of operation {}", operation.id));
+
+        let redo_id =
+            self.record_with_meta(operation.action, &operation.package, true, builder.build())?;
+        self.mark_redone(operation.id)?;
+        Ok(redo_id)
+    }
+
+    /// Backward-compatible undo helper.
+    pub fn undo(&mut self, id: i64) -> Result<Operation, IiError> {
+        let operation = self.get_undo_operation(Some(id))?;
+        self.record_undo(&operation)?;
+        Ok(operation)
+    }
+
+    /// Redo helper.
+    pub fn redo(&mut self, id: Option<i64>) -> Result<Operation, IiError> {
+        let operation = self.get_redo_operation(id)?;
+        self.record_redo(&operation)?;
+        Ok(operation)
+    }
+
+    fn latest_install_details(
+        &self,
+        package: &str,
+        slot: &str,
+    ) -> Result<Option<OperationDetails>, IiError> {
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT details
+                 FROM operations
+                 WHERE package = ?
+                   AND slot = ?
+                   AND success = 1
+                   AND action IN ('install', 'install-sys', 'install-cross', 'install-git', 'install-appimage', 'install-flatpak')
+                 ORDER BY id DESC
+                 LIMIT 1",
+            )
+            .to_db_result()?;
+
+        let details_json = match stmt.query_row(rusqlite::params![package, slot], |row| {
+            row.get::<_, Option<String>>(0)
+        }) {
+            Ok(value) => value,
+            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+            Err(e) => return Err(IiError::DatabaseError(e)),
+        };
+
+        match details_json {
+            Some(raw) => Ok(Some(serde_json::from_str(&raw)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn ensure_operations_column(&self, column_name: &str, definition: &str) -> Result<(), IiError> {
+        let mut stmt = self
+            .db
+            .prepare("PRAGMA table_info(operations)")
+            .to_db_result()?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .to_db_result()?;
+
+        let mut has_column = false;
+        for column in columns {
+            if column.to_db_result()? == column_name {
+                has_column = true;
+                break;
+            }
+        }
+
+        if !has_column {
+            self.db
+                .execute(
+                    &format!(
+                        "ALTER TABLE operations ADD COLUMN {} {}",
+                        column_name, definition
+                    ),
+                    [],
+                )
+                .to_db_result()?;
+        }
+
+        Ok(())
+    }
+
+    /// Record an installed package with repo_name FK.
     #[allow(clippy::too_many_arguments)]
     pub fn record_package(
         &self,
@@ -355,7 +1040,7 @@ impl History {
         Ok(self.db.last_insert_rowid())
     }
 
-    /// Update package version after update
+    /// Update package version after update.
     pub fn update_package_version(&self, name: &str, new_version: &str) -> Result<(), IiError> {
         self.db
             .execute(
@@ -366,7 +1051,7 @@ impl History {
         Ok(())
     }
 
-    /// Update latest available version for a package
+    /// Update latest available version for a package.
     pub fn update_package_latest(&self, name: &str, latest_version: &str) -> Result<(), IiError> {
         self.db
             .execute(
@@ -377,10 +1062,10 @@ impl History {
         Ok(())
     }
 
-    /// Get all installed packages
+    /// Get all installed packages.
     pub fn list_packages(&self) -> Result<Vec<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
+        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
         FROM installed_packages ORDER BY name"
     ).to_db_result()?;
 
@@ -398,6 +1083,8 @@ impl History {
                     install_dir: row.get(8)?,
                     launcher_path: row.get(9)?,
                     desktop_entry_path: row.get(10)?,
+                    source: row.get(11)?,
+                    slot: row.get(12)?,
                 })
             })
             .to_db_result()?;
@@ -410,10 +1097,10 @@ impl History {
         Ok(packages)
     }
 
-    /// Get a specific package by name
+    /// Get a specific package by name.
     pub fn get_package(&self, name: &str) -> Result<Option<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path
+        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
         FROM installed_packages WHERE name = ?"
     ).to_db_result()?;
 
@@ -430,6 +1117,8 @@ impl History {
                 install_dir: row.get(8)?,
                 launcher_path: row.get(9)?,
                 desktop_entry_path: row.get(10)?,
+                source: row.get(11)?,
+                slot: row.get(12)?,
             })
         });
 
@@ -440,7 +1129,7 @@ impl History {
         }
     }
 
-    /// Remove a package record
+    /// Remove a package record.
     pub fn remove_package(&self, name: &str) -> Result<(), IiError> {
         self.db
             .execute("DELETE FROM installed_packages WHERE name = ?", [name])
@@ -449,7 +1138,97 @@ impl History {
     }
 }
 
-/// Version comparison result
+fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
+    let action_str: String = row.get(1)?;
+    let action = action_str.parse().map_err(|e: String| {
+        rusqlite::Error::FromSqlConversionFailure(
+            1,
+            Type::Text,
+            Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+        )
+    })?;
+
+    let source_str: String = row.get(3)?;
+    let source = source_str.parse().map_err(|e: String| {
+        rusqlite::Error::FromSqlConversionFailure(
+            3,
+            Type::Text,
+            Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+        )
+    })?;
+
+    let timestamp_str: String = row.get(7)?;
+    let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
+        rusqlite::Error::FromSqlConversionFailure(
+            7,
+            Type::Text,
+            Box::new(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                e.to_string(),
+            )),
+        )
+    })?;
+
+    let details_json: Option<String> = row.get(6)?;
+    let details = match details_json {
+        Some(raw) => Some(serde_json::from_str::<OperationDetails>(&raw).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(
+                6,
+                Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    e.to_string(),
+                )),
+            )
+        })?),
+        None => None,
+    };
+
+    let undone_at = match row.get::<_, Option<String>>(11)? {
+        Some(value) => Some(value.parse().map_err(|e: chrono::ParseError| {
+            rusqlite::Error::FromSqlConversionFailure(
+                11,
+                Type::Text,
+                Box::new(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    e.to_string(),
+                )),
+            )
+        })?),
+        None => None,
+    };
+
+    Ok(Operation {
+        id: row.get(0)?,
+        action,
+        package: row.get(2)?,
+        source,
+        slot: row.get(4)?,
+        version: row.get(5)?,
+        details,
+        timestamp,
+        success: row.get::<_, i32>(8)? != 0,
+        output: row.get(9)?,
+        undone: row.get::<_, i32>(10)? != 0,
+        undone_at,
+        undone_by_id: row.get(12)?,
+    })
+}
+
+fn source_to_db(source: &PackageSource) -> &'static str {
+    match source {
+        PackageSource::Native => "native",
+        PackageSource::CrossDeb => "cross-deb",
+        PackageSource::CrossRpm => "cross-rpm",
+        PackageSource::CrossTar => "cross-tar",
+        PackageSource::GitHub => "git-github",
+        PackageSource::GitLab => "git-gitlab",
+        PackageSource::AppImage => "appimage",
+        PackageSource::Flatpak => "flatpak",
+    }
+}
+
+/// Version comparison result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionCompare {
     /// First version is greater (update available)
@@ -460,7 +1239,7 @@ pub enum VersionCompare {
     Lesser,
 }
 
-/// Compare two version strings handling different package formats
+/// Compare two version strings handling different package formats.
 ///
 /// Supports:
 /// - RPM versions (with tilde and caret separators)
@@ -666,7 +1445,7 @@ fn compare_semver(current: &str, latest: &str) -> Option<VersionCompare> {
     None
 }
 
-/// Compare version strings using dpkg-style algorithm
+/// Compare version strings using dpkg-style algorithm.
 /// Returns: 0 if equal, >0 if a > b, <0 if a < b
 fn compare_version_strings(a: &str, b: &str) -> i32 {
     let a = a.trim();
@@ -727,48 +1506,61 @@ fn compare_version_strings(a: &str, b: &str) -> i32 {
     0
 }
 
-impl std::fmt::Display for Action {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Action::Install => write!(f, "install"),
-            Action::Remove => write!(f, "remove"),
-            Action::InstallSys => write!(f, "install-sys"),
-            Action::Purge => write!(f, "purge"),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn create_installed_packages_table(
+        history: &History,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        history.db.execute(
+            "CREATE TABLE IF NOT EXISTS installed_packages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            version TEXT NOT NULL,
+            repo_name TEXT,
+            install_mode TEXT NOT NULL,
+            install_date TEXT NOT NULL,
+            last_checked TEXT,
+            latest_available TEXT,
+            install_dir TEXT,
+            launcher_path TEXT,
+            desktop_entry_path TEXT,
+            source TEXT NOT NULL DEFAULT 'native',
+            slot TEXT NOT NULL DEFAULT 'default'
+            )",
+            [],
+        )?;
+        Ok(())
+    }
+
     #[test]
-    fn test_history_operations() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_history_operations_and_undo_redo() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
         let db_path = dir.path().join("test.db");
 
-        let mut history = History::new(&db_path)?;
+        let history = History::new(&db_path)?;
         history.init()?;
 
-        // Record an install operation
         let id = history.record_install("vim")?;
         assert!(id > 0);
 
-        // Record a remove operation
-        let _ = history.record_remove("vim")?;
+        let op = history.get_undo_operation(Some(id))?;
+        let undo_id = history.record_undo(&op)?;
+        assert!(undo_id > id);
 
-        // List operations
-        let ops = history.list(Some(10))?;
-        assert_eq!(ops.len(), 2);
+        let now_undone = history.get(id)?;
+        assert!(now_undone.undone);
+        assert_eq!(now_undone.undone_by_id, Some(undo_id));
 
-        // Get specific operation
-        let op = history.get(id)?;
-        assert_eq!(op.package, "vim");
+        let redo_target = history.get_redo_operation(Some(id))?;
+        let redo_id = history.record_redo(&redo_target)?;
+        assert!(redo_id > undo_id);
 
-        // Undo operation
-        let undo_op = history.undo(id)?;
-        assert_eq!(undo_op.package, "vim");
+        let redone = history.get(id)?;
+        assert!(!redone.undone);
+        assert!(redone.undone_by_id.is_none());
 
         Ok(())
     }
@@ -810,6 +1602,7 @@ mod tests {
         let op = history.get(id)?;
         assert!(!op.success);
         assert_eq!(op.output.as_deref(), Some("dependency error"));
+        assert_eq!(op.source, PackageSource::Native);
 
         let vim_ops = history.get_package_history("vim")?;
         assert_eq!(vim_ops.len(), 2);
@@ -820,33 +1613,125 @@ mod tests {
     }
 
     #[test]
+    fn test_history_list_filtered_applies_package_action_and_source_filters(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        history.init()?;
+
+        history.record_install("vim")?;
+        history.record_remove("vim")?;
+        history.record_install_appimage("bat", None, Some("1.0.0"), None)?;
+
+        let install_native = history.list_filtered(
+            Some(10),
+            Some("vim"),
+            Some(Action::Install),
+            Some(PackageSource::Native),
+        )?;
+        assert_eq!(install_native.len(), 1);
+        assert_eq!(install_native[0].package, "vim");
+        assert_eq!(install_native[0].action, Action::Install);
+        assert_eq!(install_native[0].source, PackageSource::Native);
+
+        let appimage_only = history.list_filtered(
+            Some(10),
+            None,
+            Some(Action::InstallAppImage),
+            Some(PackageSource::AppImage),
+        )?;
+        assert_eq!(appimage_only.len(), 1);
+        assert_eq!(appimage_only[0].package, "bat");
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_record_remove_for_installed_uses_install_details(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        history.init()?;
+        create_installed_packages_table(&history)?;
+
+        history.record_package(
+            "repo",
+            "bat",
+            "1.0.0",
+            "user",
+            Some("/opt/ii/apps/bat"),
+            Some("/usr/local/bin/bat"),
+            Some("/usr/local/share/applications/bat.desktop"),
+        )?;
+        history.db.execute(
+            "UPDATE installed_packages SET source = 'appimage', slot = 'nightly' WHERE name = 'bat'",
+            [],
+        )?;
+
+        history.record_install_appimage(
+            "bat",
+            Some("nightly"),
+            Some("1.0.0"),
+            Some(OperationDetails::appimage(
+                "https://example.com/bat.AppImage",
+                Some("/opt/ii/apps/bat.AppImage".to_string()),
+                Some("/usr/local/bin/bat".to_string()),
+                Some("/usr/local/share/applications/bat.desktop".to_string()),
+            )),
+        )?;
+
+        let remove_id = history.record_remove_for_installed("bat", Some("nightly"))?;
+        let remove_op = history.get(remove_id)?;
+
+        assert_eq!(remove_op.source, PackageSource::AppImage);
+        assert_eq!(remove_op.slot, "nightly");
+        assert!(matches!(
+            remove_op.details,
+            Some(OperationDetails::AppImage(_))
+        ));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_last_undoable_and_last_undone_helpers() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        history.init()?;
+
+        let id1 = history.record_install("a")?;
+        let id2 = history.record_install("b")?;
+        assert!(id2 > id1);
+
+        let last = history.get_last_undoable()?.unwrap();
+        assert_eq!(last.id, id2);
+
+        let undone = history.get_undo_operation(Some(id2))?;
+        history.record_undo(&undone)?;
+
+        let last_undone = history.get_last_undone()?.unwrap();
+        assert_eq!(last_undone.id, id2);
+
+        Ok(())
+    }
+
+    #[test]
     fn test_package_info_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
         let db_path = dir.path().join("test.db");
 
         let history = History::new(&db_path)?;
-
-        // Create the installed_packages table (normally done by SchemaManager)
-        history.db.execute(
-            "CREATE TABLE IF NOT EXISTS installed_packages (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        version TEXT NOT NULL,
-        repo_name TEXT NOT NULL,
-        install_mode TEXT NOT NULL,
-        install_date TEXT NOT NULL,
-        last_checked TEXT,
-        latest_available TEXT,
-        install_dir TEXT,
-        launcher_path TEXT,
-        desktop_entry_path TEXT
-        )",
-            [],
-        )?;
+        create_installed_packages_table(&history)?;
 
         // Record a package
         let id = history.record_package(
-            "test-repo", // repo_name
+            "test-repo",
             "vscode",
             "1.95.0",
             "user",
@@ -895,28 +1780,11 @@ mod tests {
         let db_path = dir.path().join("test.db");
 
         let history = History::new(&db_path)?;
-
-        // Create the installed_packages table
-        history.db.execute(
-            "CREATE TABLE IF NOT EXISTS installed_packages (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL,
-        version TEXT NOT NULL,
-        repo_name TEXT NOT NULL,
-        install_mode TEXT NOT NULL,
-        install_date TEXT NOT NULL,
-        last_checked TEXT,
-        latest_available TEXT,
-        install_dir TEXT,
-        launcher_path TEXT,
-        desktop_entry_path TEXT
-        )",
-            [],
-        )?;
+        create_installed_packages_table(&history)?;
 
         // Record packages from different repositories
         history.record_package(
-            "repo1", // repo 1
+            "repo1",
             "app1",
             "1.0.0",
             "user",
@@ -926,7 +1794,7 @@ mod tests {
         )?;
 
         history.record_package(
-            "repo2", // repo 2
+            "repo2",
             "app2",
             "2.0.0",
             "system",
@@ -935,11 +1803,9 @@ mod tests {
             None,
         )?;
 
-        // List all packages
         let packages = history.list_packages()?;
         assert_eq!(packages.len(), 2);
 
-        // Verify each package has correct repo_name
         let app1 = history.get_package("app1")?.unwrap();
         assert_eq!(app1.repo_name, "repo1");
         assert_eq!(app1.install_mode, "user");

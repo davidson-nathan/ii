@@ -1,3 +1,22 @@
+//! Render Module
+//!
+//! This module provides rendering components for professional output:
+//! - Template: Adaptive templates that show sections only when data is available
+//! - Table: Professional table rendering with fixed-width columns
+//! - Progress: Pacman-style progress bars with speed and ETA
+//! - Transaction: Transaction summary display
+
+pub mod progress;
+pub mod table;
+pub mod template;
+pub mod transaction;
+
+// Re-export main types for convenience
+pub use progress::{BarStyle, HybridProgress, PacmanProgress, ProgressConfig};
+pub use table::{Alignment, Cell, CellColor, Column, Row, Table};
+pub use template::{DepInfo, Template, TemplateSection};
+pub use transaction::{PackageInfo, TransactionDisplay, TransactionSummary, UpgradeInfo};
+
 /// Verbosity levels
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Verbosity {

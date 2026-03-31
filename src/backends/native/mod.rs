@@ -1,6 +1,17 @@
 use std::io;
 
 pub mod detect;
+
+/// Output capture module - DISABLED by default
+/// Use native library bindings for native package manager integration
+#[cfg(feature = "output-capture")]
+pub mod output_capture;
+
+#[cfg(feature = "output-capture")]
+use crate::app::output::OutputFormatter;
+
+#[cfg(feature = "output-capture")]
+use crate::backends::native::output_capture::get_parser;
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
@@ -148,9 +159,10 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            println!(
+            tracing::info!(
                 "[DRY RUN] Would install tarball '{}' to '{}'",
-                package, expanded_path
+                package,
+                expanded_path
             );
             return Ok(());
         }
@@ -371,7 +383,7 @@ impl PackageManagerExecutor {
         // Check for dry run mode
         if self.dry_run {
             let cmd_str = cmd_args.join(" ");
-            println!("Dry run: {}", cmd_str);
+            tracing::info!("Dry run: {}", cmd_str);
             return Ok(());
         }
 
@@ -481,7 +493,7 @@ impl PackageManagerExecutor {
         animator.show_silent(&mut stdout, message, duration);
     }
 
-    /// Install packages
+    /// Install packages with output capture
     pub async fn install(&self, packages: &[String]) -> Result<()> {
         // Validate all package names before execution
         for pkg in packages {
@@ -492,6 +504,87 @@ impl PackageManagerExecutor {
         let args = self.pm.install_command(&args);
         self.show_loading(&format!("Installing {} package(s)...", packages.len()), 2);
         self.execute_command(&args).await
+    }
+
+    /// Install packages and return parsed output
+    /// Only available when `output-capture` feature is enabled
+    #[cfg(feature = "output-capture")]
+    pub async fn install_with_output(&self, packages: &[String]) -> Result<String> {
+        // Validate all package names before execution
+        for pkg in packages {
+            validate_package_name(pkg)?;
+        }
+
+        let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+        let args = self.pm.install_command(&args);
+
+        if self.dry_run {
+            tracing::info!("[DRY RUN] Would install packages: {}", packages.join(", "));
+            return Ok("[DRY RUN]".to_string());
+        }
+
+        // Execute and capture output
+        let args_str: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let output = self.execute_command_capture(&args_str).await?;
+
+        // Parse and format output
+        let parser = get_parser(&self.pm);
+        let parsed = parser.parse_install(&output);
+        let formatter = OutputFormatter::new();
+        Ok(formatter.format_transaction(&parsed))
+    }
+
+    /// Execute command and capture output
+    #[allow(dead_code)]
+    async fn execute_command_capture(&self, cmd_args: &[&str]) -> Result<String> {
+        if cmd_args.is_empty() {
+            return Err(IiError::CommandFailed("No command specified".to_string()));
+        }
+
+        // Check against allowed_commands list if configured
+        if let Some(ref allowed) = self.allowed_commands {
+            if !allowed.is_empty() {
+                let cmd_name = cmd_args[0];
+                if !allowed.contains(&cmd_name.to_string()) {
+                    return Err(IiError::CommandNotAllowed(cmd_name.to_string()));
+                }
+            }
+        }
+
+        // Validate command binary
+        const VALID_PACKAGE_MANAGERS: &[&str] = &[
+            "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo",
+        ];
+
+        for (i, arg) in cmd_args.iter().enumerate() {
+            if i == 0 {
+                if !VALID_PACKAGE_MANAGERS.contains(arg) {
+                    return Err(IiError::CommandFailed(format!(
+                        "Invalid command binary: '{}'. Only package manager commands are allowed.",
+                        arg
+                    )));
+                }
+                continue;
+            }
+            Self::validate_package_arg(arg)?;
+        }
+
+        if self.sudo {
+            if !self.command_exists("sudo").await {
+                return Err(IiError::SudoExecutionFailed(
+                    "sudo command not found".to_string(),
+                ));
+            }
+
+            let mut sudo_args = vec!["sudo"];
+            sudo_args.extend(cmd_args);
+
+            self.executor.execute_capture("sudo", &sudo_args[1..]).await
+        } else {
+            self.executor
+                .execute_capture(cmd_args[0], &cmd_args[1..])
+                .await
+        }
     }
 
     /// Remove packages
@@ -559,7 +652,7 @@ impl PackageManagerExecutor {
         match output_res {
             Ok(_) => {
                 if self.dry_run {
-                    println!("[DRY RUN] Checked installed: {}", package);
+                    tracing::info!("[DRY RUN] Checked installed: {}", package);
                 }
                 Ok(true)
             }
@@ -592,7 +685,7 @@ impl PackageManagerExecutor {
         };
 
         if self.dry_run {
-            println!("[DRY RUN] Search {}", package);
+            tracing::info!("[DRY RUN] Search {}", package);
             return Ok(true);
         }
 
@@ -626,34 +719,40 @@ impl PackageManagerExecutor {
         self.execute_command(&args).await
     }
 
-    /// Install AppImage to specified path
-    pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
-        // Validate package name
-        validate_package_name(package)?;
-
-        // Expand ~ to home directory
-        let expanded_path = expand_tilde(install_path);
-
-        // Create install directory if it doesn't exist
-        std::fs::create_dir_all(&expanded_path).map_err(IiError::IoError)?;
-
-        self.show_loading(
-            &format!("Installing AppImage {} to {}...", package, expanded_path),
-            2,
+    /// Uninstall Flatpak with user/system mode.
+    pub async fn uninstall_flatpak(&self, package: &str, user_mode: bool) -> Result<()> {
+        let mut args = vec!["flatpak".to_string(), "uninstall".to_string()];
+        if user_mode {
+            args.push("--user".to_string());
+        } else {
+            args.push("--system".to_string());
+        }
+        args.push("-y".to_string());
+        args.push(
+            package
+                .strip_prefix("flatpak:")
+                .unwrap_or(package)
+                .to_string(),
         );
 
-        if self.dry_run {
-            println!(
-                "[DRY RUN] Would install AppImage '{}' to '{}'",
-                package, expanded_path
-            );
-            return Ok(());
-        }
+        self.show_loading(&format!("Uninstalling Flatpak package {}...", package), 2);
+        self.execute_command(&args).await
+    }
 
-        Err(IiError::PackageOperationFailed(
-            "AppImage installation is not fully implemented yet. This is a future feature."
-                .to_string(),
-        ))
+    /// Install AppImage to specified path
+    pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
+        let system_mode = install_path.starts_with('/');
+        let package_name = crate::app::cross_install::appimage::infer_package_name(package);
+        let handler = crate::app::cross_install::appimage::AppImageHandler::new(
+            &self.config,
+            system_mode,
+            self.dry_run,
+        );
+
+        self.show_loading(&format!("Installing AppImage {}...", package_name), 2);
+
+        handler.install(package, &package_name, None).await?;
+        Ok(())
     }
 
     /// Install cross-distro package to specified path
@@ -676,9 +775,10 @@ impl PackageManagerExecutor {
         );
 
         if self.dry_run {
-            println!(
+            tracing::info!(
                 "[DRY RUN] Would install cross-distro package '{}' to '{}'",
-                package, expanded_path
+                package,
+                expanded_path
             );
             return Ok(());
         }

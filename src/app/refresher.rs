@@ -119,7 +119,6 @@ impl VersionCache {
 /// Cross-distro repository refresher
 #[derive(Debug)]
 pub struct CrossRefresher {
-    config: Arc<Config>,
     repo_manager: RepoManager,
     rate_limiter: RateLimiter,
     version_cache: VersionCache,
@@ -128,14 +127,15 @@ pub struct CrossRefresher {
 impl CrossRefresher {
     /// Create a new cross-distro refresher
     pub fn new(config: Arc<Config>) -> Result<Self> {
-        let cache_path = config.cache_dir.join("version_cache.json");
+        let cache_path = crate::core::cache::CacheManager::new(config.cache_runtime_config())
+            .map(|manager| manager.repo_metadata_path().join("version_cache.json"))
+            .unwrap_or_else(|_| config.cache_dir.join("version_cache.json"));
         let version_cache = VersionCache::new(cache_path, 60)?; // 60 minute TTL
 
         Ok(Self {
             repo_manager: RepoManager::new(Arc::clone(&config)),
             rate_limiter: RateLimiter::new(),
             version_cache,
-            config,
         })
     }
 

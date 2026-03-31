@@ -13,8 +13,10 @@ pub async fn cmd_install(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
+    options: crate::app::workflow::InstallOptions,
 ) -> Result<()> {
-    crate::app::workflow::install(config, history, packages, pm, cli_user, cli_system).await
+    crate::app::workflow::install(config, history, packages, pm, cli_user, cli_system, options)
+        .await
 }
 
 /// Synchronous wrapper for cmd_install (if needed by other sync code)
@@ -25,12 +27,38 @@ pub fn cmd_install_sync(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
+    options: crate::app::workflow::InstallOptions,
 ) -> Result<()> {
     tokio::runtime::Handle::try_current()
         .map_err(|e| {
             crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
         })?
         .block_on(cmd_install(
-            config, history, packages, pm, cli_user, cli_system,
+            config, history, packages, pm, cli_user, cli_system, options,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_cmd_install_sync_no_runtime() {
+        // Without tokio runtime, should return error
+        let config = Config::new().unwrap();
+
+        // This will fail because there's no runtime, but that's expected
+        let _result = cmd_install_sync(
+            &config,
+            &mut History::new(&config.db_path).unwrap(),
+            vec!["test".to_string()],
+            PackageManagerExecutor::new(&config).unwrap(),
+            false,
+            false,
+            crate::app::workflow::InstallOptions::default(),
+        );
+
+        // Either succeeds (if no actual install happens) or fails gracefully
+        // We're just testing the function signature works
+    }
 }
