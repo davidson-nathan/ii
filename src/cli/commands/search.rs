@@ -1,5 +1,6 @@
 //! Search command handler
 
+use crate::app::output::search::{SearchOutput, SearchResultEntry};
 use crate::app::AppState;
 use crate::backends::cross::manager::RepoManager;
 use crate::cli::output::Output;
@@ -9,7 +10,7 @@ use crate::core::errors::Result;
 pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
     tracing::info!("Searching for package: {}", package);
     let config = &app_state.config;
-
+    let output = SearchOutput::new();
     let out = Output::new();
 
     // Use repository service from AppState - get Repository objects directly
@@ -17,15 +18,7 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
 
     let config_arc = std::sync::Arc::new(config.clone());
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config_arc));
-
-    out.print(format!(
-        "Searching for '{}' in {} configured repositories:",
-        package,
-        repos.len()
-    ));
-    out.separator();
-
-    let mut found = false;
+    let mut results = Vec::new();
 
     for repo in &repos {
         if !repo.enabled {
@@ -34,16 +27,18 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
 
         match repo_manager.search_repo(repo, package).await {
             Ok(Some(pkg_info)) => {
-                out.print(format!(
-                    "[{}] {} v{} ({})",
-                    repo.name, pkg_info.name, pkg_info.version, pkg_info.filename
-                ));
-                out.print(format!(" URL: {}", pkg_info.url));
+                let mut description = format!("asset: {}", pkg_info.filename);
                 if let Some(sha) = &pkg_info.sha256 {
-                    out.print(format!(" SHA256: {}", sha));
+                    description = format!("{} | sha256: {}", description, sha);
                 }
-                out.blank();
-                found = true;
+                results.push(SearchResultEntry {
+                    source: repo.name.clone(),
+                    package: pkg_info.name,
+                    version: pkg_info.version,
+                    description,
+                    exact_match: true,
+                    installed: false,
+                });
             }
             Ok(None) => {
                 // Not found in this repo, continue
@@ -62,16 +57,21 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
     }
 
     if pm.search(package).await? {
-        out.print("Found in native package manager.");
-        found = true;
+        results.push(SearchResultEntry {
+            source: "native".to_string(),
+            package: package.to_string(),
+            version: "available".to_string(),
+            description: "Found in native package manager index".to_string(),
+            exact_match: true,
+            installed: false,
+        });
     }
 
-    if !found {
-        out.print(format!(
-            "Package '{}' not found in any configured repository or native package manager.",
-            package
-        ));
-        out.print("");
+    output.show_results(package, &results);
+    output.show_summary(package, results.len());
+
+    if results.is_empty() {
+        out.blank();
         out.print("Tip: Add a repository using 'ii repo add <type> <name> <url>'");
     }
 

@@ -1,6 +1,7 @@
 //! Run command - Execute installed packages
 
 use crate::app::AppState;
+use crate::cli::output::Output;
 use crate::core::errors::{IiError, Result};
 use std::process::Command;
 
@@ -34,7 +35,8 @@ pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()
 
     match binary_path {
         Some(path) => {
-            println!("Running {}...", package_name);
+            let out = Output::new();
+            out.section_header(&format!("Running {}...", package_name));
 
             // Execute the binary
             let result = Command::new(&path).spawn();

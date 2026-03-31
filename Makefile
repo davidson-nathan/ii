@@ -12,10 +12,19 @@ PREFIX ?= /usr/local
 BINDIR := $(PREFIX)/bin
 MANDIR := $(PREFIX)/share/man/man1
 
-# Version management
-VERSION := $(shell [ -f VERSION ] && cat VERSION || echo 0.0.0)
+# Version generation - run script to generate version info
+VERSION_FILE := src/ii_version.rs
 
-# Git metadata
+# Generate version if script exists and file doesn't, or if requested
+$(VERSION_FILE):
+	@if [ -f scripts/generate_version.sh ]; then \
+		./scripts/generate_version.sh; \
+	else \
+		echo "v0.0.0-dev" > $(VERSION_FILE); \
+	fi
+
+# Git metadata (fallback if version file doesn't exist)
+VERSION := $(shell [ -f $(VERSION_FILE) ] && grep -m1 'VERSION:' $(VERSION_FILE) | sed 's/VERSION: *"\(.*\)".*/\1/' || echo "v0.0.0-dev")
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
@@ -58,13 +67,16 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-backend lint fmt check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak
+.PHONY: all build test test-backend lint fmt check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate
 
 # Default target
 all: build
 
+# Generate version info before building
+version-generate: $(VERSION_FILE)
+
 # Build release binary - removes old binary only, keeps library cache
-build:
+build: $(VERSION_FILE)
 	@printf "$(GREEN)Building ii v$(VERSION)...$(NC)\n"
 	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
 	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
@@ -72,35 +84,35 @@ build:
 	$(CARGO) build --release
 
 # Build with all backends
-build-backend:
+build-backend: $(VERSION_FILE)
 	@printf "$(GREEN)Building ii v$(VERSION) with all backends...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features backend
 
 # Build with specific backend
-build-alpm:
+build-alpm: $(VERSION_FILE)
 	@printf "$(GREEN)Building ii v$(VERSION) with alpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "alpm,flatpak"
 
-build-dpkg:
+build-dpkg: $(VERSION_FILE)
 	@printf "$(GREEN)Building ii v$(VERSION) with dpkg backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "dpkg,flatpak"
 
-build-rpm:
+build-rpm: $(VERSION_FILE)
 	@printf "$(GREEN)Building ii v$(VERSION) with rpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "rpm,flatpak"
 
-build-flatpak:
-	@printf "$(GREEN)Building ii v$(VERSION) with flatpak backend only...$(NC)\n"
+build-flatpak: $(VERSION_FILE)
+	@printf "$(GREEN)Building ii v$(VERSION) with flatpak only...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features flatpak
 
 # Build debug binary
-debug:
-	@printf "$(YELLOW)Building ii in debug mode...$(NC)\n"
+debug: $(VERSION_FILE)
+	@printf "$(YELLOW)Building ii in debug mode v$(VERSION)...$(NC)\n"
 	$(CARGO) build
 
 # Run tests

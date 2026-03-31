@@ -2,7 +2,9 @@
 
 use crate::cli::output::Output;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Import version from generated module
+#[allow(unused_imports)]
+use crate::ii_version::{BUILD_DATE, COMMIT, NUMERIC_VERSION, VERSION};
 
 /// Show version information
 pub fn cmd_version() {

@@ -7,6 +7,8 @@ REPO_NAME="ii"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 VERSION="${VERSION:-latest}"
 BUILD_FROM_SOURCE=false
+RESOLVED_VERSION=""
+PREV_BIN_BACKUP=""
 
 # System directories (require sudo)
 SYSTEM_CONFIG_DIR="/etc/ii"
@@ -64,10 +66,34 @@ curl_secure() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
 }
 
+resolve_version_tag() {
+    local requested="$1"
+    if [ "$requested" = "latest" ]; then
+        local latest_tag
+        latest_tag=$(curl_secure "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest" \
+            | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
+        if [ -z "$latest_tag" ]; then
+            echo "ERROR: Failed to resolve latest release tag." >&2
+            exit 1
+        fi
+        echo "$latest_tag"
+        return 0
+    fi
+
+    if [[ "$requested" == v* ]]; then
+        echo "$requested"
+    else
+        echo "v${requested}"
+    fi
+}
+
 # Download with mandatory checksum verification
 download_release() {
-    local version_tag="$1"
+    local requested_version="$1"
     local distro="$2"
+    local version_tag
+    version_tag=$(resolve_version_tag "$requested_version")
+    RESOLVED_VERSION="$version_tag"
     local base_url="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${version_tag}"
 
     # Map distro names to binary suffixes
@@ -80,32 +106,43 @@ download_release() {
         *)       suffix="static" ;;  # fallback to static
     esac
 
-    # Always download checksums first
+    # Always download checksums first.
     if ! curl_secure -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS" 2>/dev/null; then
         echo "ERROR: Cannot download checksums. Use -b flag to build from source locally." >&2
         exit 1
     fi
 
-    # Download binary for detected distro
-    curl_secure -o "$TMP_BIN" "${base_url}/ii-${version_tag}-x86_64-${suffix}.tar.gz"
+    local archive_name="ii-${version_tag}-x86_64-${suffix}.tar.gz"
+    local archive_path="$TMP_BASE/$archive_name"
 
-    # If specific distro binary not found, try static
-    if [ $? -ne 0 ]; then
+    if ! curl_secure -o "$archive_path" "${base_url}/${archive_name}"; then
         echo "Distro-specific binary not found, trying static build..." >&2
-        curl_secure -o "$TMP_BIN" "${base_url}/ii-${version_tag}-x86_64-static.tar.gz"
+        archive_name="ii-${version_tag}-x86_64-static.tar.gz"
+        archive_path="$TMP_BASE/$archive_name"
+        curl_secure -o "$archive_path" "${base_url}/${archive_name}"
     fi
 
-    # Extract from tarball if needed
-    if file "$TMP_BIN" | grep -q "gzip"; then
-        tar -xzf "$TMP_BIN" -C "$TMP_BASE"
-        TMP_BIN="$TMP_BASE/ii"
-    fi
-
-    # Verify checksum - capture output for better error reporting
-    if ! checksum_output=$(cd "$TMP_BASE" && sha256sum -c --ignore-missing checksums 2>&1); then
-        echo "ERROR: Checksum verification failed. Binary may be corrupted or tampered with." >&2
-        echo "Checksum output: $checksum_output" >&2
+    local expected_checksum
+    expected_checksum=$(awk -v f="$archive_name" '$2 == f || $2 == "*"f {print $1; exit}' "$TMP_CHECKSUMS")
+    if [ -z "$expected_checksum" ]; then
+        echo "ERROR: Missing checksum entry for ${archive_name} in SHA256SUMS." >&2
         exit 1
+    fi
+
+    local actual_checksum
+    actual_checksum=$(sha256sum "$archive_path" | awk '{print $1}')
+    if [ "$actual_checksum" != "$expected_checksum" ]; then
+        echo "ERROR: Checksum verification failed for ${archive_name}." >&2
+        echo "Expected: $expected_checksum" >&2
+        echo "Actual:   $actual_checksum" >&2
+        exit 1
+    fi
+
+    if file "$archive_path" | grep -q "gzip"; then
+        tar -xzf "$archive_path" -C "$TMP_BASE"
+        TMP_BIN="$TMP_BASE/ii"
+    else
+        TMP_BIN="$archive_path"
     fi
 }
 
@@ -135,6 +172,7 @@ build_from_source() {
 
     # Copy the built binary to temp location for consistency
     cp target/release/ii "$TMP_BIN"
+    RESOLVED_VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "${VERSION}")
     echo "Build completed successfully."
 }
 
@@ -199,13 +237,45 @@ create_user_directories() {
 
 # Install verified binary
 install_binary() {
+    local target="${INSTALL_DIR}/ii"
+    if [ -f "$target" ]; then
+        PREV_BIN_BACKUP="$TMP_BASE/ii.prev.backup"
+        cp "$target" "$PREV_BIN_BACKUP"
+    fi
+
     # Check if we need sudo for installation
     if [ -w "${INSTALL_DIR}" ]; then
-        install -m 755 "$TMP_BIN" "${INSTALL_DIR}/ii"
+        install -m 755 "$TMP_BIN" "$target"
     else
-        sudo install -m 755 "$TMP_BIN" "${INSTALL_DIR}/ii"
+        sudo install -m 755 "$TMP_BIN" "$target"
     fi
-    echo "Installed ii to ${INSTALL_DIR}/ii"
+    echo "Installed ii to $target"
+}
+
+rollback_install() {
+    local target="${INSTALL_DIR}/ii"
+    if [ -n "$PREV_BIN_BACKUP" ] && [ -f "$PREV_BIN_BACKUP" ]; then
+        if [ -w "${INSTALL_DIR}" ]; then
+            cp "$PREV_BIN_BACKUP" "$target"
+        else
+            sudo cp "$PREV_BIN_BACKUP" "$target"
+        fi
+    fi
+}
+
+register_self_package() {
+    local ii_bin="${INSTALL_DIR}/ii"
+    local repo_url="https://github.com/${REPO_OWNER}/${REPO_NAME}"
+
+    if ! "$ii_bin" internal-worker register-self \
+        --version "${RESOLVED_VERSION}" \
+        --binary-path "$ii_bin" \
+        --repository-url "$repo_url"; then
+        echo "ERROR: Installed binary but failed to register ii in database." >&2
+        echo "Rolling back binary installation..." >&2
+        rollback_install
+        exit 1
+    fi
 }
 
 main() {
@@ -239,6 +309,7 @@ main() {
     create_system_directories
     create_user_directories
     install_binary
+    register_self_package
 
     echo ""
     echo "Installation complete!"

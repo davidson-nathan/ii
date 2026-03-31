@@ -219,14 +219,6 @@ mod stubs {
             Self
         }
     }
-
-    pub fn format_parsed_output(
-        _parser: &dyn std::any::Any,
-        _output: &str,
-        _operation: i32,
-    ) -> Result<String, String> {
-        Err("output-capture feature not enabled".to_string())
-    }
 }
 
 // Re-export the appropriate implementation
