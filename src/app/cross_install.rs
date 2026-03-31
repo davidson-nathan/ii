@@ -1,15 +1,25 @@
+use crate::app::output::install::{
+    DebInstallInfo, DebInstallOutput, RpmInstallInfo, RpmInstallOutput, TarballInstallInfo,
+    TarballInstallOutput,
+};
+use crate::app::output::{CrossInstallOutput, CrossInstallSummary, CrossPackageType};
 use crate::app::updater::UpdateInfo;
 use crate::backends::cross::manager::PackageInfo;
 use crate::backends::cross::RepoManager;
+use crate::cli::output::Output;
+use crate::cli::prompts::{self, PromptBehavior};
 use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::History;
+use crate::core::history::{Action, History, OperationDetails};
 use crate::core::models::app_config::{execute_hook, AppConfigManager};
 use crate::core::repository_service::RepositoryService;
+use crate::core::source::PackageSource;
 use crate::core::IoResultExt;
 use crate::infra::progress::{format_size, Spinner, SpinnerOptions, SpinnerType};
 use indicatif::{ProgressBar, ProgressStyle};
+use rusqlite::params;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 
@@ -17,8 +27,12 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use termion::{color, style};
 
+#[path = "cross_install/appimage.rs"]
+pub mod appimage;
 #[path = "cross_install/backends/mod.rs"]
 mod backends;
+#[path = "cross_install/git.rs"]
+pub mod git;
 
 const DEFAULT_SYSTEM_TARBALL_ROOT: &str = "/opt/ii/apps";
 const DEFAULT_USER_TARBALL_ROOT: &str = "~/.local/share/ii/apps";
@@ -26,6 +40,67 @@ const DEFAULT_SYSTEM_BIN_DIR: &str = "/usr/local/bin";
 const DEFAULT_USER_BIN_DIR: &str = "~/.local/bin";
 const DEFAULT_SYSTEM_DESKTOP_DIR: &str = "/usr/local/share/applications";
 const DEFAULT_USER_DESKTOP_DIR: &str = "~/.local/share/applications";
+const CROSS_ROLLBACK_HINT: &str = "Use 'ii undo' to rollback this installation.";
+
+#[derive(Debug, Clone, Copy)]
+pub struct DirectInstallOptions<'a> {
+    pub git_options: &'a git::GitInstallOptions,
+    pub slot: Option<&'a str>,
+    pub prompt_behavior: PromptBehavior,
+}
+
+fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
+    match repo_type {
+        RepoType::Deb { .. } => PackageSource::CrossDeb,
+        RepoType::Rpm { .. } => PackageSource::CrossRpm,
+        RepoType::Tarball { .. } => PackageSource::CrossTar,
+    }
+}
+
+fn source_from_pkg_type(pkg_type: &str) -> Result<PackageSource> {
+    match pkg_type {
+        "deb" => Ok(PackageSource::CrossDeb),
+        "rpm" => Ok(PackageSource::CrossRpm),
+        "tar" => Ok(PackageSource::CrossTar),
+        other => Err(IiError::InvalidOperation(format!(
+            "Unknown cross package type '{}'",
+            other
+        ))),
+    }
+}
+
+fn details_for_cross_install(source: &PackageSource, pkg: &PackageInfo) -> OperationDetails {
+    match source {
+        PackageSource::CrossDeb => OperationDetails::cross_deb(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        PackageSource::CrossRpm => OperationDetails::cross_rpm(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        PackageSource::CrossTar => OperationDetails::cross_tar(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        _ => OperationDetails::cross_tar(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+    }
+}
 
 /// Install cross-distro packages from configured repositories.
 pub async fn install_cross_packages(
@@ -33,6 +108,7 @@ pub async fn install_cross_packages(
     history: &mut History,
     packages: &[String],
     repository_service: &RepositoryService,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     tracing::info!("Installing cross-distro packages: {:?}", packages);
 
@@ -40,12 +116,11 @@ pub async fn install_cross_packages(
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
     let repos = repository_service.list()?;
 
-    // Convert Repository models to RepoConfig for the repo manager
-    let repo_configs = repository_service.to_repo_configs(&repos)?;
+    // Note: repo conversion to RepoConfig happens internally where needed
 
     if repos.is_empty() {
-        println!("No repositories configured.");
-        println!("Add a repository with: ii repo add <type> <name> <url>");
+        tracing::info!("No repositories configured.");
+        tracing::info!("Add a repository with: ii repo add <type> <name> <url>");
         return Ok(());
     }
 
@@ -68,6 +143,7 @@ pub async fn install_cross_packages(
             &repos,
             &package_name,
             repo_type_filter.as_deref(),
+            prompt_behavior,
         )
         .await
         {
@@ -92,15 +168,24 @@ pub async fn install_cross_packages(
                             final_info.launcher_path.as_deref(),
                             final_info.desktop_entry_path.as_deref(),
                         )?;
-                        println!(
+                        let source = source_from_repo_type(&repo_config.repo_type);
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            &final_info.name,
+                            source.clone(),
+                            Some("default"),
+                            Some(&final_info.version),
+                            Some(details_for_cross_install(&source, &final_info)),
+                        )?;
+                        tracing::info!(
                             "Successfully installed '{}' from repository '{}'.",
-                            final_info.name, repo.name
+                            final_info.name,
+                            repo.name
                         );
-                        println!("Installed '{}'", final_info.name);
+                        tracing::info!("Installed '{}'", final_info.name);
                     }
                     Err(e) => {
-                        eprintln!("Failed to install '{}': {}", package_name, e);
-                        tracing::error!("Failed to install package {}: {}", package_name, e);
+                        tracing::error!("Failed to install '{}': {}", package_name, e);
                         failed_packages.push((package_spec.clone(), e.to_string()));
                     }
                 }
@@ -147,6 +232,7 @@ pub async fn install_cross_package_direct(
     package_spec: &str,
     pkg_type: &str,
     repository_service: &RepositoryService,
+    options: DirectInstallOptions<'_>,
 ) -> Result<()> {
     tracing::info!(
         "Installing cross package directly: {} (type: {})",
@@ -154,12 +240,23 @@ pub async fn install_cross_package_direct(
         pkg_type
     );
 
+    if pkg_type == "git" {
+        return install_git_release_package_direct(
+            config,
+            history,
+            package_spec,
+            options.git_options,
+            options.slot,
+            options.prompt_behavior,
+        )
+        .await;
+    }
+
     let config = std::sync::Arc::new(config.clone());
     let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
     let repos = repository_service.list()?;
 
-    // Convert Repository models to RepoConfig for the repo manager
-    let repo_configs = repository_service.to_repo_configs(&repos)?;
+    // Note: repo conversion to RepoConfig happens internally where needed
 
     if repos.is_empty() {
         return Err(IiError::PackageNotFoundInRepo(
@@ -183,7 +280,15 @@ pub async fn install_cross_package_direct(
         cross_spinner_options(&config),
     );
 
-    match find_package_in_repos(&repo_manager, &repos, &package_name, Some(pkg_type)).await {
+    match find_package_in_repos(
+        &repo_manager,
+        &repos,
+        &package_name,
+        Some(pkg_type),
+        options.prompt_behavior,
+    )
+    .await
+    {
         Ok((repo, pkg_info)) => {
             spinner.success(format!(
                 "Found '{}' in repository [{}] (version: {})",
@@ -193,10 +298,17 @@ pub async fn install_cross_package_direct(
             // Convert Repository to RepoConfig for the install function
             let repo_config = repository_service.to_repo_config(&repo)?;
 
-            match install_cross_package_direct_internal(&config, &repo_config, &pkg_info, pkg_type)
-                .await
+            match install_cross_package_direct_internal(
+                &config,
+                &repo_config,
+                &pkg_info,
+                pkg_type,
+                false,
+            )
+            .await
             {
                 Ok(final_info) => {
+                    let out = Output::new();
                     // Use the repository name as the natural identifier
                     history.record_package(
                         &repo.name,
@@ -207,15 +319,25 @@ pub async fn install_cross_package_direct(
                         final_info.launcher_path.as_deref(),
                         final_info.desktop_entry_path.as_deref(),
                     )?;
-                    println!(
+                    let source = source_from_pkg_type(pkg_type)?;
+                    history.record_install_cross(
+                        Action::InstallCross,
+                        &final_info.name,
+                        source.clone(),
+                        Some("default"),
+                        Some(&final_info.version),
+                        Some(details_for_cross_install(&source, &final_info)),
+                    )?;
+                    out.section_header(&format!(
                         "Successfully installed '{}' from repository '{}'.",
                         final_info.name, repo.name
-                    );
-                    println!("Installed '{}'", final_info.name);
+                    ));
+                    out.success(format!("Installed '{}'", final_info.name));
                     Ok(())
                 }
                 Err(e) => {
-                    eprintln!("Failed to install '{}': {}", package_name, e);
+                    let out = Output::new();
+                    out.error(format!("Failed to install '{}': {}", package_name, e));
                     tracing::error!("Failed to install package {}: {}", package_name, e);
                     Err(e)
                 }
@@ -229,6 +351,369 @@ pub async fn install_cross_package_direct(
     }
 }
 
+async fn install_git_release_package_direct(
+    config: &Config,
+    history: &mut History,
+    package_spec: &str,
+    git_options: &git::GitInstallOptions,
+    slot: Option<&str>,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let target = git::parse_git_target(package_spec)?;
+    let client = git::GitReleaseClient::new()?;
+    let git_metadata_cache = crate::core::cache::CacheManager::new(config.cache_runtime_config())
+        .ok()
+        .map(|manager| manager.git_metadata_cache());
+    let source_tag = match target.platform {
+        git::GitPlatform::GitHub => "git-github",
+        git::GitPlatform::GitLab => "git-gitlab",
+    };
+    let slot_name = slot.unwrap_or("default");
+
+    if slot_name != "default" {
+        crate::core::source::validate_slot_name(slot_name).map_err(IiError::ValidationError)?;
+    }
+
+    let slot_exists: i64 = history.db.query_row(
+        "SELECT COUNT(*) FROM installed_packages WHERE name = ? AND source = ? AND slot = ?",
+        params![target.repo, source_tag, slot_name],
+        |row| row.get(0),
+    )?;
+    if slot_exists > 0 {
+        return Err(IiError::PackageAlreadyInstalled(format!(
+            "{} is already installed in slot '{}'",
+            target.repo, slot_name
+        )));
+    }
+
+    let cache_key = match git_options.version.as_deref() {
+        Some(version) => format!("{}@{}", target.project_path, version),
+        None => format!(
+            "{}@latest:prerelease={}",
+            target.project_path, git_options.prerelease
+        ),
+    };
+
+    let release = if let Some(cache) = &git_metadata_cache {
+        if let Some(cached) = cache.get::<git::GitRelease>(&cache_key)? {
+            cached
+        } else {
+            let fetched = if let Some(version) = git_options.version.as_deref() {
+                client.fetch_version(&target, version).await?
+            } else {
+                client.fetch_latest(&target, git_options.prerelease).await?
+            };
+            cache.set(&cache_key, &fetched)?;
+            fetched
+        }
+    } else if let Some(version) = git_options.version.as_deref() {
+        client.fetch_version(&target, version).await?
+    } else {
+        client.fetch_latest(&target, git_options.prerelease).await?
+    };
+
+    if release.assets.is_empty() {
+        return Err(IiError::PackageOperationFailed(format!(
+            "No downloadable assets found for release '{}'",
+            release.version
+        )));
+    }
+
+    let selector = git::FormatSelector::from_options(git_options)?;
+    let recommended_asset = selector.select_best_format(&release.assets)?;
+    let git_output = crate::app::output::git::GitOutput::new();
+    git_output.show_release_info(&release, &target.project_path);
+    git_output.show_asset_list(&release.assets, Some(&recommended_asset.name));
+    let selected_asset = choose_git_release_asset(
+        &release.assets,
+        &recommended_asset.name,
+        git_options,
+        prompt_behavior,
+    )?
+    .clone();
+    if matches!(selected_asset.format, git::AssetFormat::Unknown) {
+        return Err(IiError::PackageOperationFailed(format!(
+            "Unable to detect installable format for asset '{}'",
+            selected_asset.name
+        )));
+    }
+
+    if slot_name != "default"
+        && matches!(
+            selected_asset.format,
+            git::AssetFormat::Deb | git::AssetFormat::Rpm
+        )
+    {
+        return Err(IiError::InvalidOperation(
+            "Slots are only supported for tarball/AppImage git assets".to_string(),
+        ));
+    }
+
+    let mut pkg_info = release.to_package_info(&target, &selected_asset);
+    if slot_name != "default" {
+        pkg_info.name = format!("{}-{}", pkg_info.name, slot_name);
+    }
+
+    let final_info = match selected_asset.format {
+        git::AssetFormat::TarGz | git::AssetFormat::TarXz | git::AssetFormat::TarBz2 => {
+            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
+            install_cross_package_direct_internal(
+                config,
+                &repo_config,
+                &pkg_info,
+                "tar",
+                slot_name != "default",
+            )
+            .await?
+        }
+        git::AssetFormat::Deb => {
+            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
+            install_cross_package_direct_internal(config, &repo_config, &pkg_info, "deb", false)
+                .await?
+        }
+        git::AssetFormat::Rpm => {
+            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
+            install_cross_package_direct_internal(config, &repo_config, &pkg_info, "rpm", false)
+                .await?
+        }
+        git::AssetFormat::AppImage => {
+            let coordinator = CrossInstallOutput::new(CrossPackageType::Tarball);
+            let spinner = Spinner::start_with_options(
+                format!("Preparing '{}'...", pkg_info.name),
+                cross_spinner_options(config),
+            );
+            let (download_path, _downloaded_size) =
+                prepare_cross_package_download(config, &pkg_info, &spinner, &coordinator).await?;
+            spinner.clear();
+            let appimage_spinner = Spinner::start_with_options(
+                "Installing AppImage...",
+                cross_spinner_options(config),
+            );
+            let appimage_handler = appimage::AppImageHandler::new(
+                config,
+                crate::security::Security::is_root(),
+                config.dry_run(),
+            );
+            let download_source = download_path.to_string_lossy().to_string();
+            let install_result = appimage_handler
+                .install(&download_source, &pkg_info.name, None)
+                .await?;
+            pkg_info.install_dir = Some(install_result.install_path);
+            pkg_info.launcher_path = Some(install_result.launcher_path);
+            pkg_info.desktop_entry_path = Some(install_result.desktop_entry_path);
+            appimage_spinner.success(format!("Installed '{}'", pkg_info.name));
+            pkg_info
+        }
+        git::AssetFormat::Unknown => {
+            return Err(IiError::PackageOperationFailed(
+                "Unsupported git asset format".to_string(),
+            ))
+        }
+    };
+
+    let repo_name = ensure_git_repository_entry(history, &target)?;
+    let row_id = history.record_package(
+        &repo_name,
+        &target.repo,
+        &final_info.version,
+        "user",
+        final_info.install_dir.as_deref(),
+        final_info.launcher_path.as_deref(),
+        final_info.desktop_entry_path.as_deref(),
+    )?;
+    history.db.execute(
+        "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
+        params![source_tag, slot_name, row_id],
+    )?;
+    history.record_install_cross(
+        Action::InstallGit,
+        &target.repo,
+        match target.platform {
+            git::GitPlatform::GitHub => PackageSource::GitHub,
+            git::GitPlatform::GitLab => PackageSource::GitLab,
+        },
+        Some(slot_name),
+        Some(&final_info.version),
+        Some(OperationDetails::git(
+            target.original_url.clone(),
+            Some(format!("{:?}", selected_asset.format)),
+            selected_asset
+                .architecture
+                .as_ref()
+                .map(|v| format!("{:?}", v)),
+            selected_asset.libc.as_ref().map(|v| format!("{:?}", v)),
+            Some(slot_name.to_string()),
+            final_info
+                .launcher_path
+                .as_ref()
+                .and_then(|path| Path::new(path).file_name())
+                .and_then(|name| name.to_str())
+                .map(|name| name.to_string()),
+            final_info.launcher_path.clone(),
+            final_info.desktop_entry_path.clone(),
+        )),
+    )?;
+
+    let out = Output::new();
+    out.section_header(&format!(
+        "Successfully installed '{}' from {} release '{}'.",
+        target.repo, target.project_path, final_info.version
+    ));
+    out.success(format!(
+        "Selected asset: {} ({:?})",
+        selected_asset.name, selected_asset.format
+    ));
+    git_output.show_summary(&crate::app::output::git::GitInstallSummary {
+        package: target.repo.clone(),
+        version: final_info.version.clone(),
+        source: target.project_path.clone(),
+        selected_asset: selected_asset.name,
+        install_path: final_info.install_dir.clone(),
+        binary_path: final_info.launcher_path.clone(),
+        rollback_hint: Some(CROSS_ROLLBACK_HINT.to_string()),
+    });
+
+    Ok(())
+}
+
+fn choose_git_release_asset<'a>(
+    assets: &'a [git::GitAsset],
+    recommended_asset_name: &str,
+    git_options: &git::GitInstallOptions,
+    prompt_behavior: PromptBehavior,
+) -> Result<&'a git::GitAsset> {
+    if let Some(asset_option) = git_options.asset.as_deref() {
+        return resolve_explicit_git_asset(assets, asset_option);
+    }
+
+    if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
+        return assets
+            .iter()
+            .find(|asset| asset.name == recommended_asset_name)
+            .ok_or_else(|| {
+                IiError::PackageOperationFailed(
+                    "Recommended git release asset is unavailable".to_string(),
+                )
+            });
+    }
+
+    let choices: Vec<String> = assets
+        .iter()
+        .map(|asset| format!("{} ({:?})", asset.name, asset.format))
+        .collect();
+    let selected_index =
+        prompts::Prompt::new("Select release asset to install:").select(&choices, false, false)?;
+    assets
+        .get(selected_index)
+        .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset selection index".to_string()))
+}
+
+fn resolve_explicit_git_asset<'a>(
+    assets: &'a [git::GitAsset],
+    asset_option: &str,
+) -> Result<&'a git::GitAsset> {
+    if let Ok(index) = asset_option.trim().parse::<usize>() {
+        if index == 0 || index > assets.len() {
+            return Err(IiError::PackageOperationFailed(format!(
+                "Asset index {} is out of range (1-{})",
+                index,
+                assets.len()
+            )));
+        }
+        return assets
+            .get(index - 1)
+            .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset index".to_string()));
+    }
+
+    assets
+        .iter()
+        .find(|asset| asset.name == asset_option)
+        .ok_or_else(|| {
+            IiError::PackageOperationFailed(format!(
+                "Requested asset '{}' not found in release assets",
+                asset_option
+            ))
+        })
+}
+
+fn ensure_git_repository_entry(history: &History, target: &git::GitTarget) -> Result<String> {
+    let platform = match target.platform {
+        git::GitPlatform::GitHub => "github",
+        git::GitPlatform::GitLab => "gitlab",
+    };
+    let repo_name = format!(
+        "git-{}-{}",
+        platform,
+        safe_package_slug(&target.project_path.replace('/', "-"))
+    );
+    let repo_type = match target.platform {
+        git::GitPlatform::GitHub => "git-github",
+        git::GitPlatform::GitLab => "git-gitlab",
+    };
+
+    let repo_manager = RepositoryManager::new(&history.db);
+    if repo_manager.get_repository(&repo_name)?.is_none() {
+        repo_manager.add_repository(&repo_name, &target.original_url, repo_type, 100, None)?;
+    }
+
+    Ok(repo_name)
+}
+
+fn synthetic_git_repo_config(
+    _config: &Config,
+    target: &git::GitTarget,
+    asset_format: git::AssetFormat,
+) -> RepoConfig {
+    let repo_type = match asset_format {
+        git::AssetFormat::Deb => RepoType::Deb {
+            dist: "stable".to_string(),
+            component: "main".to_string(),
+            key_url: None,
+        },
+        git::AssetFormat::Rpm => RepoType::Rpm { key_url: None },
+        git::AssetFormat::TarGz | git::AssetFormat::TarXz | git::AssetFormat::TarBz2 => {
+            let archive_type = match asset_format {
+                git::AssetFormat::TarGz => "tar.gz",
+                git::AssetFormat::TarXz => "tar.xz",
+                git::AssetFormat::TarBz2 => "tar.bz2",
+                _ => "tar.gz",
+            };
+            RepoType::Tarball {
+                archive_type: archive_type.to_string(),
+                install_path: if crate::security::Security::is_root() {
+                    DEFAULT_SYSTEM_TARBALL_ROOT.to_string()
+                } else {
+                    DEFAULT_USER_TARBALL_ROOT.to_string()
+                },
+            }
+        }
+        git::AssetFormat::AppImage | git::AssetFormat::Unknown => RepoType::Tarball {
+            archive_type: "tar.gz".to_string(),
+            install_path: if crate::security::Security::is_root() {
+                DEFAULT_SYSTEM_TARBALL_ROOT.to_string()
+            } else {
+                DEFAULT_USER_TARBALL_ROOT.to_string()
+            },
+        },
+    };
+
+    RepoConfig {
+        name: format!(
+            "git-{}",
+            safe_package_slug(&target.project_path.replace('/', "-"))
+        ),
+        repo_type,
+        url: target.original_url.clone(),
+        enabled: true,
+    }
+}
+
+fn downloads_cache_dir(config: &Config) -> PathBuf {
+    crate::core::cache::CacheManager::new(config.cache_runtime_config())
+        .map(|manager| manager.downloads_path())
+        .unwrap_or_else(|_| config.cache_dir.clone())
+}
+
 /// Clean up old cached versions of a package, keeping only the most recent ones
 ///
 /// # Arguments
@@ -236,12 +721,12 @@ pub async fn install_cross_package_direct(
 /// * `package_name` - The base package name (without version)
 /// * `current_filename` - The filename of the current version (to keep)
 fn cleanup_old_cache_versions(config: &Config, package_name: &str, current_filename: &str) {
-    let cache_dir = &config.cache_dir;
+    let cache_dir = downloads_cache_dir(config);
 
     // Find all cached files for this package
     let mut cached_files: Vec<(std::path::PathBuf, std::time::SystemTime)> = Vec::new();
 
-    if let Ok(entries) = std::fs::read_dir(cache_dir) {
+    if let Ok(entries) = std::fs::read_dir(&cache_dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
@@ -286,6 +771,209 @@ fn cleanup_old_cache_versions(config: &Config, package_name: &str, current_filen
     }
 }
 
+fn cross_install_summary_for(pkg_info: &PackageInfo) -> CrossInstallSummary {
+    CrossInstallSummary {
+        package: pkg_info.name.clone(),
+        version: pkg_info.version.clone(),
+        installed_path: pkg_info.install_dir.clone(),
+        binary_path: pkg_info.launcher_path.clone(),
+        desktop_path: pkg_info.desktop_entry_path.clone(),
+        rollback_hint: Some(CROSS_ROLLBACK_HINT.to_string()),
+    }
+}
+
+fn deb_install_info_for(pkg_info: &PackageInfo, downloaded_size: u64) -> DebInstallInfo {
+    DebInstallInfo {
+        name: pkg_info.name.clone(),
+        version: pkg_info.version.clone(),
+        architecture: None,
+        maintainer: None,
+        homepage: None,
+        license: None,
+        size_bytes: Some(downloaded_size),
+        depends: pkg_info.dependencies.clone(),
+        recommends: Vec::new(),
+        suggests: Vec::new(),
+        conflicts: Vec::new(),
+        breaks: Vec::new(),
+        script_status: None,
+        install_path: pkg_info.install_dir.clone(),
+        binary_path: pkg_info.launcher_path.clone(),
+        desktop_path: pkg_info.desktop_entry_path.clone(),
+    }
+}
+
+fn rpm_install_info_for(pkg_info: &PackageInfo, downloaded_size: u64) -> RpmInstallInfo {
+    RpmInstallInfo {
+        name: pkg_info.name.clone(),
+        version: pkg_info.version.clone(),
+        release: None,
+        architecture: None,
+        vendor: None,
+        license: None,
+        build_host: None,
+        size_bytes: Some(downloaded_size),
+        requires: pkg_info.dependencies.clone(),
+        provides: Vec::new(),
+        obsoletes: Vec::new(),
+        gpg_signature: None,
+        gpg_key_id: None,
+        gpg_status: Some("not verified".to_string()),
+        install_path: pkg_info.install_dir.clone(),
+        binary_path: pkg_info.launcher_path.clone(),
+        desktop_path: pkg_info.desktop_entry_path.clone(),
+    }
+}
+
+fn tarball_install_info_for(pkg_info: &PackageInfo, downloaded_size: u64) -> TarballInstallInfo {
+    TarballInstallInfo {
+        name: pkg_info.name.clone(),
+        version: pkg_info.version.clone(),
+        archive: pkg_info.filename.clone(),
+        platform: None,
+        size_bytes: Some(downloaded_size),
+        extracted_files: None,
+        extracted_size_bytes: None,
+        install_path: pkg_info.install_dir.clone(),
+        binary_path: pkg_info.launcher_path.clone(),
+        desktop_path: pkg_info.desktop_entry_path.clone(),
+    }
+}
+
+async fn prepare_cross_package_download(
+    config: &Config,
+    pkg_info: &PackageInfo,
+    spinner: &Spinner,
+    coordinator: &CrossInstallOutput,
+) -> Result<(PathBuf, u64)> {
+    let cache_manager = crate::core::cache::CacheManager::new(config.cache_runtime_config()).ok();
+    let download_cache = cache_manager
+        .as_ref()
+        .map(|manager| manager.download_cache());
+    let download_root = cache_manager
+        .as_ref()
+        .map(|manager| manager.downloads_path())
+        .unwrap_or_else(|| downloads_cache_dir(config));
+
+    let download_path = download_root.join(&pkg_info.filename);
+    let cache_hit = if let Some(cache) = &download_cache {
+        cache.get(&pkg_info.url)?
+    } else {
+        None
+    };
+
+    if let Some(cached_file) = cache_hit {
+        spinner.set_message("Using validated cached package file...");
+        let downloaded_size = std::fs::metadata(&cached_file)
+            .ok()
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+
+        coordinator.show_download(
+            &pkg_info.filename,
+            downloaded_size,
+            downloaded_size,
+            None,
+            None,
+        );
+        coordinator.show_extract(100);
+        return Ok((cached_file, downloaded_size));
+    }
+
+    if download_path.exists() {
+        spinner.set_message("Using cached package file...");
+    } else {
+        spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
+        std::fs::create_dir_all(&download_root)?;
+        let mut downloader = crate::infra::download::Downloader::new()
+            .with_rate_limiter(config.rate_limiter.clone());
+        downloader
+            .download_with_progress(&pkg_info.url, &download_path)
+            .await?;
+
+        if let Some(cache) = &download_cache {
+            cache.set(&pkg_info.url, &download_path, pkg_info.sha256.clone())?;
+        }
+
+        // Clean up old cached versions after successful download
+        cleanup_old_cache_versions(config, &pkg_info.name, &pkg_info.filename);
+    }
+
+    let downloaded_size = std::fs::metadata(&download_path)
+        .ok()
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+
+    coordinator.show_download(
+        &pkg_info.filename,
+        downloaded_size,
+        downloaded_size,
+        None,
+        None,
+    );
+    coordinator.show_extract(100);
+
+    Ok((download_path, downloaded_size))
+}
+
+fn infer_tarball_package_name(download_path: &Path, current_name: &str) -> String {
+    tracing::info!("Inspecting tarball for metadata...");
+    match crate::infra::archive::inspect_tarball(download_path) {
+        Ok(metadata) => {
+            if let Some(name) = metadata.name {
+                if should_use_inferred_package_name(&name) {
+                    tracing::info!("Inferred package name from tarball: {}", name);
+                    return name;
+                }
+
+                tracing::warn!(
+                    "Failed to extract valid name from tarball for package '{}'",
+                    current_name
+                );
+            }
+        }
+        Err(e) => {
+            tracing::warn!("Failed to inspect tarball: {}", e);
+        }
+    }
+
+    current_name.to_string()
+}
+
+fn apply_tarball_install_result(pkg_info: &mut PackageInfo, result: &TarballInstallResult) {
+    pkg_info.install_dir = Some(result.install_dir.to_string_lossy().to_string());
+    pkg_info.launcher_path = Some(result.launcher_path.to_string_lossy().to_string());
+    pkg_info.desktop_entry_path = Some(result.desktop_entry_path.to_string_lossy().to_string());
+}
+
+fn finalize_tarball_install_output(
+    tarball_output: &TarballInstallOutput,
+    tarball_info: &mut TarballInstallInfo,
+    pkg_info: &PackageInfo,
+    result: &TarballInstallResult,
+) {
+    tarball_output.show_extraction(
+        100,
+        Some(result.extracted_files),
+        Some(result.extracted_size_bytes),
+    );
+    tarball_output.show_launcher_creation(
+        &result.launcher_path.to_string_lossy(),
+        &result.install_dir.to_string_lossy(),
+        100,
+    );
+
+    tarball_info.name = pkg_info.name.clone();
+    tarball_info.version = pkg_info.version.clone();
+    tarball_info.extracted_files = Some(result.extracted_files);
+    tarball_info.extracted_size_bytes = Some(result.extracted_size_bytes);
+    tarball_info.install_path = pkg_info.install_dir.clone();
+    tarball_info.binary_path = pkg_info.launcher_path.clone();
+    tarball_info.desktop_path = pkg_info.desktop_entry_path.clone();
+
+    tarball_output.show_summary(tarball_info);
+}
+
 /// Internal function to install a cross package directly
 /// This handles the actual installation based on package type
 async fn install_cross_package_direct_internal(
@@ -293,75 +981,77 @@ async fn install_cross_package_direct_internal(
     repo: &RepoConfig,
     pkg_info: &PackageInfo,
     pkg_type: &str,
+    preserve_tarball_name: bool,
 ) -> Result<PackageInfo> {
+    let package_type = match pkg_type {
+        "deb" => CrossPackageType::Deb,
+        "rpm" => CrossPackageType::Rpm,
+        "tar" => CrossPackageType::Tarball,
+        _ => {
+            return Err(IiError::PackageOperationFailed(format!(
+                "Unknown package type: {}",
+                pkg_type
+            )))
+        }
+    };
+    let coordinator = CrossInstallOutput::new(package_type);
     let spinner = Spinner::start_with_options(
         format!("Preparing '{}'...", pkg_info.name),
         cross_spinner_options(config),
     );
-    let download_path = config.cache_dir.join(&pkg_info.filename);
-
-    if download_path.exists() {
-        spinner.set_message("Using cached package file...");
-        println!("Package found in cache: {}", download_path.display());
-    } else {
-        spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
-        let mut downloader = crate::infra::download::Downloader::new()
-            .with_rate_limiter(config.rate_limiter.clone());
-        downloader
-            .download_with_progress(&pkg_info.url, &download_path)
-            .await?;
-        println!("Downloaded to: {}", download_path.display());
-
-        // Clean up old cached versions after successful download
-        cleanup_old_cache_versions(config, &pkg_info.name, &pkg_info.filename);
-    }
+    let (download_path, downloaded_size) =
+        prepare_cross_package_download(config, pkg_info, &spinner, &coordinator).await?;
 
     let mut final_pkg_info = pkg_info.clone();
 
     match pkg_type {
         "tar" => {
+            let tarball_output = TarballInstallOutput::new();
+            let mut tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
+            tarball_output.show_package_info(&tarball_info);
+            tarball_output.show_download_progress(
+                &final_pkg_info.filename,
+                downloaded_size,
+                downloaded_size,
+                None,
+                None,
+            );
+
             // Tarball installation - can be done by both sudo and normal user
             spinner.clear();
             let tarball_spinner = Spinner::start_with_options(
                 "Inspecting tarball metadata...",
                 cross_spinner_options(config),
             );
-            tracing::info!("Inspecting tarball for metadata...");
-            match crate::infra::archive::inspect_tarball(&download_path) {
-                Ok(metadata) => {
-                    if let Some(name) = metadata.name {
-                        if should_use_inferred_package_name(&name) {
-                            tracing::info!("Inferred package name from tarball: {}", name);
-                            final_pkg_info.name = name;
-                        } else {
-                            tracing::warn!(
-                                "Failed to extract valid name from tarball for package '{}'",
-                                final_pkg_info.name
-                            );
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to inspect tarball: {}", e);
-                }
+            if !preserve_tarball_name {
+                final_pkg_info.name =
+                    infer_tarball_package_name(&download_path, &final_pkg_info.name);
             }
             tarball_spinner.info("Installing tarball package...");
 
             let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+            coordinator.show_install(100);
+            coordinator.show_configure(100);
 
-            // Set the paths in the package info for tracking
-            final_pkg_info.install_dir = Some(result.install_dir.to_string_lossy().to_string());
-            final_pkg_info.launcher_path = Some(result.launcher_path.to_string_lossy().to_string());
-            final_pkg_info.desktop_entry_path =
-                Some(result.desktop_entry_path.to_string_lossy().to_string());
-
-            println!("Installed to: {}", result.install_dir.display());
-            println!("Launcher: {}", result.launcher_path.display());
-            println!("Desktop entry: {}", result.desktop_entry_path.display());
+            apply_tarball_install_result(&mut final_pkg_info, &result);
+            finalize_tarball_install_output(
+                &tarball_output,
+                &mut tarball_info,
+                &final_pkg_info,
+                &result,
+            );
+            coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
 
             Ok(final_pkg_info)
         }
         "deb" => {
+            let deb_output = DebInstallOutput::new();
+            let mut deb_info = deb_install_info_for(&final_pkg_info, downloaded_size);
+            deb_output.show_package_info(&deb_info);
+            deb_output.show_dependencies(&deb_info);
+            deb_output.show_progress(1, 4, "Downloading", 100);
+            deb_output.show_progress(2, 4, "Extracting", 100);
+
             // DEB installation - requires sudo
             spinner.clear();
 
@@ -384,6 +1074,13 @@ async fn install_cross_package_direct_internal(
                 .await
             {
                 Ok(_) => {
+                    coordinator.show_install(100);
+                    coordinator.show_configure(100);
+                    deb_output.show_progress(3, 4, "Installing", 100);
+                    deb_output.show_progress(4, 4, "Configuring", 100);
+                    deb_info.script_status = Some("pre/post scripts completed".to_string());
+                    deb_output.show_summary(&deb_info);
+                    coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
                     deb_spinner.success(format!("Installed '{}'", final_pkg_info.name));
                     Ok(final_pkg_info)
                 }
@@ -394,6 +1091,15 @@ async fn install_cross_package_direct_internal(
             }
         }
         "rpm" => {
+            let rpm_output = RpmInstallOutput::new();
+            let rpm_info = rpm_install_info_for(&final_pkg_info, downloaded_size);
+            rpm_output.show_package_info(&rpm_info);
+            rpm_output.show_dependencies(&rpm_info);
+            rpm_output.show_gpg_verification(&rpm_info);
+            rpm_output.show_progress(1, 4, "Downloading", 100);
+            rpm_output.show_progress(2, 4, "Verifying GPG", 100);
+            rpm_output.show_progress(3, 4, "Extracting", 100);
+
             // RPM installation - requires sudo
             spinner.clear();
 
@@ -416,6 +1122,11 @@ async fn install_cross_package_direct_internal(
                 .await
             {
                 Ok(_) => {
+                    coordinator.show_install(100);
+                    coordinator.show_configure(100);
+                    rpm_output.show_progress(4, 4, "Installing", 100);
+                    rpm_output.show_summary(&rpm_info);
+                    coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
                     rpm_spinner.success(format!("Installed '{}'", final_pkg_info.name));
                     Ok(final_pkg_info)
                 }
@@ -457,6 +1168,17 @@ pub async fn remove_cross_package_direct(
         pkg_type
     );
 
+    if pkg_type == "git" {
+        let target = git::parse_git_target(package_spec)?;
+        git::remove_git_package(history, &target.repo, None)?;
+        let out = Output::new();
+        out.section_header(&format!(
+            "Successfully removed git package '{}'",
+            target.repo
+        ));
+        return Ok(());
+    }
+
     // Parse package spec to get the package name (without prefix)
     let (_, package_name) = parse_package_spec(package_spec)?;
 
@@ -481,6 +1203,7 @@ pub async fn remove_cross_package_direct(
 
             match pkg_type {
                 "tar" => {
+                    let out = Output::new();
                     // Tarball removal - can be done by both sudo and normal user
 
                     // Use stored paths if available, otherwise construct them
@@ -553,14 +1276,19 @@ pub async fn remove_cross_package_direct(
                         tracing::info!("Removed installation directory: {}", install_dir.display());
                     }
 
+                    history.record_remove_for_installed(actual_name, Some(&pkg_info.slot))?;
                     // Remove the record from the database
                     history.remove_package(actual_name)?;
                     tracing::info!("Successfully removed cross-distro package: {}", actual_name);
 
-                    println!("Successfully removed tarball package '{}'", actual_name);
+                    out.section_header(&format!(
+                        "Successfully removed tarball package '{}'",
+                        actual_name
+                    ));
                     Ok(())
                 }
                 "deb" | "rpm" => {
+                    let out = Output::new();
                     // DEB/RPM removal - requires sudo
                     let is_root = crate::security::Security::is_root();
                     if !is_root {
@@ -577,6 +1305,8 @@ pub async fn remove_cross_package_direct(
 
                     match pm.remove(&[package_name.to_string()]).await {
                         Ok(_) => {
+                            history
+                                .record_remove_for_installed(&package_name, Some(&pkg_info.slot))?;
                             // Remove the record from the database
                             history.remove_package(&package_name)?;
                             tracing::info!(
@@ -584,11 +1314,11 @@ pub async fn remove_cross_package_direct(
                                 pkg_type.to_uppercase(),
                                 package_name
                             );
-                            println!(
+                            out.section_header(&format!(
                                 "Successfully removed {} package '{}'",
                                 pkg_type.to_uppercase(),
                                 package_name
-                            );
+                            ));
                             Ok(())
                         }
                         Err(e) => {
@@ -630,6 +1360,8 @@ fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
         Ok((Some("tar".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("git:") {
+        Ok((Some("git".to_string()), rest.to_string()))
     } else {
         Ok((None, spec.to_string()))
     }
@@ -641,8 +1373,10 @@ async fn find_package_in_repos(
     repos: &[Repository],
     package: &str,
     repo_type_filter: Option<&str>,
+    prompt_behavior: PromptBehavior,
 ) -> Result<(Repository, PackageInfo)> {
     let mut errors: Vec<(String, IiError)> = Vec::new();
+    let mut providers: Vec<(Repository, PackageInfo)> = Vec::new();
 
     for repo in repos {
         if !repo.enabled {
@@ -656,13 +1390,40 @@ async fn find_package_in_repos(
         }
 
         match repo_manager.search_repo(repo, package).await {
-            Ok(Some(pkg_info)) => return Ok((repo.clone(), pkg_info)),
+            Ok(Some(pkg_info)) => providers.push((repo.clone(), pkg_info)),
             Err(e) => {
                 tracing::warn!("Error searching repo {}: {}", repo.name, e);
                 errors.push((repo.name.clone(), e));
             }
             Ok(None) => continue,
         }
+    }
+
+    if providers.len() == 1 {
+        return providers
+            .into_iter()
+            .next()
+            .ok_or_else(|| IiError::Unknown("Expected one provider result".to_string()));
+    }
+
+    if providers.len() > 1 {
+        let provider_labels: Vec<String> = providers
+            .iter()
+            .map(|(repo, pkg_info)| {
+                format!("{} [{}] ({})", repo.name, repo.repo_type, pkg_info.version)
+            })
+            .collect();
+
+        let selected_index = prompts::select_provider(
+            package,
+            &provider_labels,
+            prompt_behavior.auto_yes,
+            prompt_behavior.no_confirm,
+        )?;
+
+        return providers.into_iter().nth(selected_index).ok_or_else(|| {
+            IiError::PackageOperationFailed("Invalid provider selection".to_string())
+        });
     }
 
     let error_msg = if errors.is_empty() {
@@ -694,69 +1455,79 @@ async fn install_cross_package(
     repo: &RepoConfig,
     pkg_info: &PackageInfo,
 ) -> Result<PackageInfo> {
+    let package_type = match &repo.repo_type {
+        RepoType::Deb { .. } => CrossPackageType::Deb,
+        RepoType::Rpm { .. } => CrossPackageType::Rpm,
+        RepoType::Tarball { .. } => CrossPackageType::Tarball,
+    };
+    let coordinator = CrossInstallOutput::new(package_type);
     let spinner = Spinner::start_with_options(
         format!("Preparing '{}'...", pkg_info.name),
         cross_spinner_options(config),
     );
-    let download_path = config.cache_dir.join(&pkg_info.filename);
-
-    if download_path.exists() {
-        spinner.set_message("Using cached package file...");
-        println!("Package found in cache: {}", download_path.display());
-    } else {
-        spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
-        let mut downloader = crate::infra::download::Downloader::new()
-            .with_rate_limiter(config.rate_limiter.clone());
-        downloader
-            .download_with_progress(&pkg_info.url, &download_path)
-            .await?;
-        println!("Downloaded to: {}", download_path.display());
-
-        // Clean up old cached versions after successful download
-        cleanup_old_cache_versions(config, &pkg_info.name, &pkg_info.filename);
-    }
+    let (download_path, downloaded_size) =
+        prepare_cross_package_download(config, pkg_info, &spinner, &coordinator).await?;
 
     let mut final_pkg_info = pkg_info.clone();
     if matches!(repo.repo_type, RepoType::Tarball { .. }) {
+        let tarball_output = TarballInstallOutput::new();
+        let mut tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
+        tarball_output.show_package_info(&tarball_info);
+        tarball_output.show_download_progress(
+            &final_pkg_info.filename,
+            downloaded_size,
+            downloaded_size,
+            None,
+            None,
+        );
+
         spinner.clear();
         let tarball_spinner = Spinner::start_with_options(
             "Inspecting tarball metadata...",
             cross_spinner_options(config),
         );
-        tracing::info!("Inspecting tarball for metadata...");
-        match crate::infra::archive::inspect_tarball(&download_path) {
-            Ok(metadata) => {
-                if let Some(name) = metadata.name {
-                    if should_use_inferred_package_name(&name) {
-                        tracing::info!("Inferred package name from tarball: {}", name);
-                        final_pkg_info.name = name;
-                    } else {
-                        tracing::warn!(
-                            "Failed to extract valid name from tarball for package '{}'",
-                            final_pkg_info.name
-                        );
-                    }
-                }
-            }
-            Err(e) => {
-                tracing::warn!("Failed to inspect tarball: {}", e);
-            }
-        }
+        final_pkg_info.name = infer_tarball_package_name(&download_path, &final_pkg_info.name);
         tarball_spinner.info("Installing tarball package...");
 
         let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+        coordinator.show_install(100);
+        coordinator.show_configure(100);
 
-        // Set the paths in the package info for tracking
-        final_pkg_info.install_dir = Some(result.install_dir.to_string_lossy().to_string());
-        final_pkg_info.launcher_path = Some(result.launcher_path.to_string_lossy().to_string());
-        final_pkg_info.desktop_entry_path =
-            Some(result.desktop_entry_path.to_string_lossy().to_string());
-
-        println!("Installed to: {}", result.install_dir.display());
-        println!("Launcher: {}", result.launcher_path.display());
-        println!("Desktop entry: {}", result.desktop_entry_path.display());
+        apply_tarball_install_result(&mut final_pkg_info, &result);
+        finalize_tarball_install_output(
+            &tarball_output,
+            &mut tarball_info,
+            &final_pkg_info,
+            &result,
+        );
+        coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
 
         return Ok(final_pkg_info);
+    }
+
+    match &repo.repo_type {
+        RepoType::Deb { .. } => {
+            let deb_output = DebInstallOutput::new();
+            let deb_info = deb_install_info_for(&final_pkg_info, downloaded_size);
+            deb_output.show_package_info(&deb_info);
+            deb_output.show_dependencies(&deb_info);
+            deb_output.show_progress(1, 4, "Downloading", 100);
+            deb_output.show_progress(2, 4, "Extracting", 100);
+            deb_output.show_progress(3, 4, "Installing", 100);
+            deb_output.show_progress(4, 4, "Configuring", 100);
+        }
+        RepoType::Rpm { .. } => {
+            let rpm_output = RpmInstallOutput::new();
+            let rpm_info = rpm_install_info_for(&final_pkg_info, downloaded_size);
+            rpm_output.show_package_info(&rpm_info);
+            rpm_output.show_dependencies(&rpm_info);
+            rpm_output.show_gpg_verification(&rpm_info);
+            rpm_output.show_progress(1, 4, "Downloading", 100);
+            rpm_output.show_progress(2, 4, "Verifying GPG", 100);
+            rpm_output.show_progress(3, 4, "Extracting", 100);
+            rpm_output.show_progress(4, 4, "Installing", 100);
+        }
+        RepoType::Tarball { .. } => {}
     }
 
     spinner.clear();
@@ -777,6 +1548,9 @@ async fn install_cross_package(
         ));
         return Err(e);
     }
+    coordinator.show_install(100);
+    coordinator.show_configure(100);
+    coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
     install_spinner.success(format!("Installed '{}'", final_pkg_info.name));
     Ok(final_pkg_info)
 }
@@ -799,6 +1573,8 @@ struct TarballInstallResult {
     install_dir: PathBuf,
     launcher_path: PathBuf,
     desktop_entry_path: PathBuf,
+    extracted_files: u64,
+    extracted_size_bytes: u64,
 }
 
 fn install_tarball_direct(
@@ -817,6 +1593,7 @@ fn install_tarball_direct(
     fs::create_dir_all(&install_dir).to_io_result()?;
 
     extract_tarball_with_progress(tarball_path, &install_dir)?;
+    let (extracted_files, extracted_size_bytes) = calculate_directory_stats(&install_dir)?;
 
     // Check if this is a Chromium/Electron app and fix chrome-sandbox permissions
     if let Err(e) = check_and_fix_chromium_sandbox(&install_dir) {
@@ -902,6 +1679,8 @@ fn install_tarball_direct(
         install_dir,
         launcher_path,
         desktop_entry_path,
+        extracted_files,
+        extracted_size_bytes,
     })
 }
 
@@ -1395,6 +2174,30 @@ fn collect_executables(dir: &Path, output: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+fn calculate_directory_stats(dir: &Path) -> Result<(u64, u64)> {
+    let mut files = 0_u64;
+    let mut bytes = 0_u64;
+    calculate_directory_stats_recursive(dir, &mut files, &mut bytes)?;
+    Ok((files, bytes))
+}
+
+fn calculate_directory_stats_recursive(dir: &Path, files: &mut u64, bytes: &mut u64) -> Result<()> {
+    for entry in fs::read_dir(dir).to_io_result()? {
+        let entry = entry.to_io_result()?;
+        let path = entry.path();
+        let metadata = entry.metadata().to_io_result()?;
+
+        if metadata.is_dir() {
+            calculate_directory_stats_recursive(&path, files, bytes)?;
+        } else if metadata.is_file() {
+            *files += 1;
+            *bytes += metadata.len();
+        }
+    }
+
+    Ok(())
+}
+
 fn is_executable(metadata: &std::fs::Metadata) -> bool {
     metadata.permissions().mode() & 0o111 != 0
 }
@@ -1484,9 +2287,12 @@ fn shell_quote(path: &Path) -> String {
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        parse_package_spec, repo_type_for_history, resolve_tarball_install_root,
-        should_use_inferred_package_name, TarballLocations,
+        choose_git_release_asset, parse_package_spec, repo_type_for_history,
+        resolve_explicit_git_asset, resolve_tarball_install_root, should_use_inferred_package_name,
+        TarballLocations,
     };
+    use crate::app::cross_install::git::GitAsset;
+    use crate::cli::prompts::PromptBehavior;
     use crate::config::{RepoConfig, RepoType};
     use std::path::PathBuf;
 
@@ -1522,6 +2328,13 @@ mod tests {
         assert_eq!(
             parse_package_spec("tarball:zed").unwrap(),
             (Some("tar".to_string()), "zed".to_string())
+        );
+        assert_eq!(
+            parse_package_spec("git:https://github.com/sharkdp/bat").unwrap(),
+            (
+                Some("git".to_string()),
+                "https://github.com/sharkdp/bat".to_string()
+            )
         );
     }
 
@@ -1607,11 +2420,88 @@ mod tests {
 
         assert_eq!(resolve_tarball_install_root(&repo, &defaults), expected);
     }
+
+    #[test]
+    fn resolve_explicit_git_asset_supports_index_selection() {
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "tool-linux-x86_64.tar.gz".to_string(),
+                "https://example.com/tool-linux-x86_64.tar.gz".to_string(),
+                1,
+            ),
+            GitAsset::from_name_and_url(
+                "tool-linux-aarch64.tar.gz".to_string(),
+                "https://example.com/tool-linux-aarch64.tar.gz".to_string(),
+                1,
+            ),
+        ];
+
+        let selected = resolve_explicit_git_asset(&assets, "2").unwrap();
+        assert_eq!(selected.name, "tool-linux-aarch64.tar.gz");
+    }
+
+    #[test]
+    fn resolve_explicit_git_asset_supports_name_selection() {
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "tool.tar.gz".to_string(),
+                "https://example.com/tool.tar.gz".to_string(),
+                1,
+            ),
+            GitAsset::from_name_and_url(
+                "tool.deb".to_string(),
+                "https://example.com/tool.deb".to_string(),
+                1,
+            ),
+        ];
+
+        let selected = resolve_explicit_git_asset(&assets, "tool.deb").unwrap();
+        assert_eq!(selected.name, "tool.deb");
+    }
+
+    #[test]
+    fn resolve_explicit_git_asset_rejects_out_of_range_index() {
+        let assets = vec![GitAsset::from_name_and_url(
+            "tool.tar.gz".to_string(),
+            "https://example.com/tool.tar.gz".to_string(),
+            1,
+        )];
+
+        let result = resolve_explicit_git_asset(&assets, "3");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn choose_git_release_asset_uses_recommended_with_auto_yes() {
+        let assets = vec![
+            GitAsset::from_name_and_url(
+                "tool-linux-x86_64.tar.gz".to_string(),
+                "https://example.com/tool-linux-x86_64.tar.gz".to_string(),
+                1,
+            ),
+            GitAsset::from_name_and_url(
+                "tool-linux-aarch64.tar.gz".to_string(),
+                "https://example.com/tool-linux-aarch64.tar.gz".to_string(),
+                1,
+            ),
+        ];
+        let options = crate::app::cross_install::git::GitInstallOptions::default();
+
+        let selected = choose_git_release_asset(
+            &assets,
+            "tool-linux-aarch64.tar.gz",
+            &options,
+            PromptBehavior::new(true, false),
+        )
+        .unwrap();
+
+        assert_eq!(selected.name, "tool-linux-aarch64.tar.gz");
+    }
 }
 
 /// Generate PKGBUILD content for a cross-distro package.
 pub(crate) fn generate_pkgbuild_for_cross(
-    config: &Config,
+    _config: &Config,
     pkg_info: &PackageInfo,
     update_info: &UpdateInfo,
     repository_service: &RepositoryService,

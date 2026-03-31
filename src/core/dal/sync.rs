@@ -515,7 +515,11 @@ mod tests {
             apps_dir: root.join("apps.d"),
             system_dir: root.join("system.d"),
             user_dir: root.join("user.d"),
-            cache_dir: cache,
+            cache_dir: cache.clone(),
+            cache: crate::core::cache::CacheConfig {
+                directory: Some(cache),
+                ..crate::core::cache::CacheConfig::default()
+            },
             keyrings_dir: root.join("keyrings"),
             db_path: data.join("ii.db"),
             log_path: root.join("ii.log"),
@@ -529,6 +533,7 @@ mod tests {
             rate_limiter: std::sync::Arc::new(crate::infra::rate_limit::RateLimiter::new()),
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
+            git_format_preference: None,
         }
     }
 
@@ -826,7 +831,7 @@ component = "main"
 
         // Add repo directly to DB (no config file)
         let repo_mgr = RepositoryManager::new(&db);
-        let repo_id = repo_mgr
+        let _repo_id = repo_mgr
             .add_repository(
                 "orphan-candidate",
                 "https://example.com/candidate",

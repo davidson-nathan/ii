@@ -1,16 +1,27 @@
+use crate::app::slots::SlotManager;
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
+use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::History;
+use crate::core::history::{Action, History, OperationDetails};
 use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
 use crate::core::repository_service::RepositoryService;
+use crate::core::source::PackageSource;
+use rusqlite::params;
 use std::sync::{Arc, Mutex};
 
 use crate::infra::progress::formatter::TerminalFormatter;
 use crate::infra::progress::Spinner;
 use crate::infra::progress::StageTracker;
+
+#[derive(Debug, Clone, Default)]
+pub struct InstallOptions {
+    pub slot: Option<String>,
+    pub git: crate::app::cross_install::git::GitInstallOptions,
+    pub prompt: PromptBehavior,
+}
 
 /// Parse package specification to extract prefix and package name
 ///
@@ -22,10 +33,36 @@ fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
         (Some("deb"), rest)
     } else if let Some(rest) = spec.strip_prefix("rpm:") {
         (Some("rpm"), rest)
+    } else if let Some(rest) = spec.strip_prefix("git:") {
+        (Some("git"), rest)
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         (Some("tar"), rest)
     } else {
         (None, spec)
+    }
+}
+
+/// Determine the package source based on package type and prefix
+fn detect_package_source(prefix: Option<&str>, package_type: &PackageType) -> PackageSource {
+    if let Some(pkg_type) = prefix {
+        match pkg_type {
+            "tar" => PackageSource::CrossTar,
+            "deb" => PackageSource::CrossDeb,
+            "rpm" => PackageSource::CrossRpm,
+            "git" => PackageSource::GitHub,
+            _ => PackageSource::Native,
+        }
+    } else {
+        match package_type {
+            PackageType::Native => PackageSource::Native,
+            PackageType::Flatpak => PackageSource::Flatpak,
+            PackageType::AppImage => PackageSource::AppImage,
+            PackageType::CrossDistro => PackageSource::CrossDeb, // Default, will be detected properly
+            PackageType::Build => PackageSource::CrossTar,
+            PackageType::Tarball => PackageSource::CrossTar,
+            PackageType::DebFile => PackageSource::CrossDeb,
+            PackageType::RpmFile => PackageSource::CrossRpm,
+        }
     }
 }
 
@@ -54,6 +91,10 @@ mod tests {
             (Some("rpm"), "nginx")
         );
         assert_eq!(
+            parse_cross_package_prefix("git:https://github.com/sharkdp/bat"),
+            (Some("git"), "https://github.com/sharkdp/bat")
+        );
+        assert_eq!(
             parse_cross_package_prefix("tarball:zed"),
             (Some("tar"), "zed")
         );
@@ -62,6 +103,34 @@ mod tests {
     #[test]
     fn parse_cross_package_prefix_leaves_plain_package_names_unchanged() {
         assert_eq!(parse_cross_package_prefix("vim"), (None, "vim"));
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_tarball_alias() {
+        // tarball: should be converted to tar
+        assert_eq!(
+            parse_cross_package_prefix("tarball:vscode"),
+            (Some("tar"), "vscode")
+        );
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_empty_package_name() {
+        // Edge case: just a prefix
+        assert_eq!(parse_cross_package_prefix("deb:"), (Some("deb"), ""));
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_special_chars_in_name() {
+        // Package names with special characters
+        assert_eq!(
+            parse_cross_package_prefix("deb:package-name"),
+            (Some("deb"), "package-name")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("rpm:package_name"),
+            (Some("rpm"), "package_name")
+        );
     }
 }
 
@@ -73,15 +142,24 @@ pub async fn install(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
+    options: InstallOptions,
 ) -> Result<()> {
+    let slot = options.slot;
+    let git_options = options.git;
+    let prompt_behavior = options.prompt;
     let is_root = is_running_as_root();
 
     tracing::info!("Installing packages: {:?}", packages);
 
     // Create repository service with a new connection to the same database
-    let db_conn =
-        rusqlite::Connection::open(&config.db_path).map_err(|e| IiError::DatabaseError(e))?;
-    let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+    let db_conn = rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+    let db_arc = Arc::new(Mutex::new(db_conn));
+    let repository_service = RepositoryService::new(Arc::clone(&db_arc));
+
+    // Create slot manager for slot handling (use separate connection)
+    let slot_db_conn =
+        rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+    let slot_manager = SlotManager::new(slot_db_conn);
 
     let distro = Distro::detect()?;
     let _can_build = matches!(distro, Distro::Arch | Distro::Manjaro | Distro::EndeavourOS);
@@ -91,10 +169,22 @@ pub async fn install(
     let formatter = TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_info(&format!("Installing {} package(s)", packages.len()))
     );
+
+    if !prompts::confirm_install(
+        &packages,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!(
+            "{}",
+            formatter.format_warning("Installation cancelled by user.")
+        );
+        return Ok(());
+    }
 
     let mut failed_packages: Vec<(String, String)> = Vec::new();
 
@@ -111,6 +201,11 @@ pub async fn install(
                 package,
                 pkg_type,
                 &repository_service,
+                crate::app::cross_install::DirectInstallOptions {
+                    git_options: &git_options,
+                    slot: slot.as_deref(),
+                    prompt_behavior,
+                },
             )
             .await
             {
@@ -128,10 +223,37 @@ pub async fn install(
         }
 
         // Extract package name early for better spinner messages
-        let package_name = crate::core::models::package::PackageType::extract_package_name(package);
+        let mut package_name =
+            crate::core::models::package::PackageType::extract_package_name(package).to_string();
 
         // Detect package type
         let package_type = PackageType::detect(package)?;
+        if package_type == PackageType::AppImage {
+            package_name = crate::app::cross_install::appimage::infer_package_name(package);
+        }
+
+        // Detect package source
+        let source = detect_package_source(prefix, &package_type);
+
+        // Handle slot detection for the package
+        let mut slot_name = "default".to_string();
+        if let Some(ref requested_slot) = slot {
+            // Validate slot name if provided
+            if let Err(e) = SlotManager::validate_slot_name(requested_slot) {
+                tracing::error!("Invalid slot name: {}", e);
+                failed_packages.push((package.clone(), "invalid slot name".to_string()));
+                continue;
+            }
+            // Check if source supports slots
+            if !source.supports_slots() {
+                tracing::warn!(
+                    "Package source '{}' does not support slots, ignoring --slot flag",
+                    source
+                );
+            } else {
+                slot_name = requested_slot.clone();
+            }
+        }
 
         // Determine install mode
         let context = InstallContext::determine(&package_type, cli_user, cli_system, is_root)?;
@@ -149,11 +271,28 @@ pub async fn install(
             )
         };
 
+        // Check for conflicts (only for packages that support slots) - after spinner is created
+        if source.supports_slots() {
+            // Determine the slot to use
+            match slot_manager.determine_slot(&package_name, &source, slot.as_deref()) {
+                Ok(determined_slot) => {
+                    slot_name = determined_slot;
+                }
+                Err(e) => {
+                    spinner.clear();
+                    tracing::error!("{}", e);
+                    failed_packages.push((package.clone(), "conflict".to_string()));
+                    spinner.fail(format!("Failed to install '{}'", package_name));
+                    continue;
+                }
+            }
+        };
+
         // Show warning if needed
         if let Some(warning) = context.should_warn() {
             spinner.clear();
-            eprintln!("{}", formatter.format_warning(warning));
-            eprintln!(
+            tracing::warn!("{}", formatter.format_warning(warning));
+            tracing::warn!(
                 "{}",
                 formatter.format_info(&format!(
                     "Installing to {} (system-wide)",
@@ -161,20 +300,11 @@ pub async fn install(
                 ))
             );
 
-            // Prompt user for confirmation
-            eprint!("{}", formatter.format_prompt("Do you want to continue?"));
-            use std::io::{self, Write};
-            if let Err(e) = io::stdout().flush() {
-                return Err(IiError::IoError(e));
-            }
-
-            let mut input = String::new();
-            if let Err(e) = io::stdin().read_line(&mut input) {
-                return Err(IiError::IoError(e));
-            }
-            let input = input.trim().to_lowercase();
-            if input != "y" && input != "yes" {
-                eprintln!(
+            let proceed = Prompt::new("Do you want to continue?")
+                .default_no()
+                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+            if !proceed {
+                tracing::warn!(
                     "{}",
                     formatter.format_warning("Installation cancelled by user.")
                 );
@@ -186,7 +316,7 @@ pub async fn install(
         // Show installation info
         if package_type != PackageType::CrossDistro {
             spinner.clear();
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_info(&format!(
                     "Installing {} to {} ({})",
@@ -210,7 +340,7 @@ pub async fn install(
                 spinner.set_message("Installing via native package manager...");
                 match ctx_pm.install(std::slice::from_ref(package)).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_native(package, None, None)?;
                         tracing::info!(
                             "Successfully installed {} via native package manager",
                             package
@@ -230,7 +360,11 @@ pub async fn install(
                 spinner.set_message("Installing Flatpak package...");
                 match ctx_pm.install_flatpak(package, user_mode).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_flatpak(
+                            package,
+                            None,
+                            Some(OperationDetails::flatpak("flathub", "stable")),
+                        )?;
                         tracing::info!("Successfully installed Flatpak package {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -243,17 +377,59 @@ pub async fn install(
             }
             PackageType::AppImage => {
                 spinner.set_message("Installing AppImage...");
-                match ctx_pm
-                    .install_appimage(package, &context.install_path)
+                let system_mode = context.mode == InstallMode::System;
+                let appimage_handler = crate::app::cross_install::appimage::AppImageHandler::new(
+                    config,
+                    system_mode,
+                    config.dry_run(),
+                );
+
+                match appimage_handler
+                    .install(package, &package_name, Some(&slot_name))
                     .await
                 {
-                    Ok(_) => {
-                        history.record_install(package)?;
-                        tracing::info!("Successfully installed AppImage {}", package);
-                        spinner.success(format!("Installed '{}'", package));
+                    Ok(install_result) => {
+                        let row_id = history.record_package(
+                            "appimage",
+                            &install_result.package_name,
+                            &install_result.version,
+                            if system_mode { "system" } else { "user" },
+                            Some(&install_result.install_path),
+                            Some(&install_result.launcher_path),
+                            Some(&install_result.desktop_entry_path),
+                        )?;
+
+                        history.db.execute(
+                            "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
+                            params!["appimage", install_result.slot.as_str(), row_id],
+                        )?;
+                        history.record_install_appimage(
+                            &install_result.package_name,
+                            Some(install_result.slot.as_str()),
+                            Some(&install_result.version),
+                            Some(OperationDetails::appimage(
+                                install_result
+                                    .source_url
+                                    .clone()
+                                    .unwrap_or_else(|| package.clone()),
+                                Some(install_result.install_path.clone()),
+                                Some(install_result.launcher_path.clone()),
+                                Some(install_result.desktop_entry_path.clone()),
+                            )),
+                        )?;
+
+                        tracing::info!(
+                            "Successfully installed AppImage {} (slot: {})",
+                            install_result.package_name,
+                            slot_name
+                        );
+                        spinner.success(format!(
+                            "Installed '{}@{}'",
+                            install_result.package_name, slot_name
+                        ));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install AppImage {}: {}", package, e);
+                        tracing::error!("Failed to install AppImage {}: {}", package_name, e);
                         failed_packages.push((package.clone(), "AppImage".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
@@ -263,7 +439,20 @@ pub async fn install(
                 spinner.set_message("Installing tarball...");
                 match ctx_pm.install_tarball(package, &context.install_path).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::CrossTar,
+                            Some(&slot_name),
+                            None,
+                            Some(OperationDetails::cross_tar(
+                                package.clone(),
+                                Some(context.install_path.clone()),
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
                         tracing::info!("Successfully installed tarball {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -282,6 +471,7 @@ pub async fn install(
                     history,
                     std::slice::from_ref(package),
                     &repository_service,
+                    prompt_behavior,
                 )
                 .await
                 {
@@ -310,7 +500,20 @@ pub async fn install(
                 spinner.set_message("Installing local .deb file...");
                 match crate::backends::cross::install_deb_file(config, package).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::CrossDeb,
+                            Some("default"),
+                            None,
+                            Some(OperationDetails::cross_deb(
+                                package.clone(),
+                                None,
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
                         tracing::info!("Successfully installed .deb file {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -325,7 +528,20 @@ pub async fn install(
                 spinner.set_message("Installing local .rpm file...");
                 match crate::backends::cross::install_rpm_file(config, package).await {
                     Ok(_) => {
-                        history.record_install(package)?;
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::CrossRpm,
+                            Some("default"),
+                            None,
+                            Some(OperationDetails::cross_rpm(
+                                package.clone(),
+                                None,
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
                         tracing::info!("Successfully installed .rpm file {}", package);
                         spinner.success(format!("Installed '{}'", package));
                     }
@@ -345,7 +561,7 @@ pub async fn install(
             .map(|(pkg, msg)| format!("{} (failed to install via {})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        eprintln!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", formatter.format_error(&error_msg));
         return Err(IiError::PackageNotFoundInRepo(
             failed_packages[0].0.clone(),
             error_msg,
@@ -353,7 +569,7 @@ pub async fn install(
     }
 
     // Show success message
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_success(&format!(
             "Successfully installed {} package(s)",
@@ -364,18 +580,43 @@ pub async fn install(
     Ok(())
 }
 
+/// Parse package name and optional slot from input
+/// Supports: "package" -> (package, None), "package@slot" -> (package, Some(slot))
+fn parse_package_and_slot(input: &str) -> (String, Option<String>) {
+    if let Some((name, slot)) = input.split_once('@') {
+        (name.to_string(), Some(slot.to_string()))
+    } else {
+        (input.to_string(), None)
+    }
+}
+
 /// Remove packages workflow
-pub async fn remove(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+pub async fn remove(
+    config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+    all_slots: bool,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
 
     // Initialize formatter
     let formatter = TerminalFormatter::with_colors(true);
 
     // Print initial message
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_info(&format!("Removing {} package(s)", packages.len()))
     );
+
+    if !prompts::confirm_remove(
+        &packages,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!("{}", formatter.format_warning("Removal cancelled by user."));
+        return Ok(());
+    }
 
     let mut successfully_removed = 0;
     let mut failed_packages: Vec<(String, String)> = Vec::new();
@@ -406,36 +647,280 @@ pub async fn remove(config: &Config, history: &mut History, packages: Vec<String
             }
         }
 
-        // Extract the actual package name by stripping any prefix (tar:, deb:, etc.)
-        let package_name = crate::core::models::package::PackageType::extract_package_name(package);
+        // Parse package and slot from input (e.g., firefox@nightly)
+        let (package_name, slot) = parse_package_and_slot(package);
 
-        // For native packages, use the package manager
-        let mut pm = PackageManagerExecutor::new(config)?
-            .with_animation(config.loading_animation())
-            .with_silent();
-        if config.dry_run() {
-            pm = pm.with_dry_run();
-        }
+        // Handle slot-specific removal or --all-slots
+        let db_conn =
+            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let slot_manager = SlotManager::new(db_conn);
 
-        match pm.remove(&[package_name.to_string()]).await {
-            Ok(_) => {
-                history.record_remove(package_name)?;
-                tracing::info!("Successfully removed {}", package_name);
-                successfully_removed += 1;
+        if all_slots {
+            // Remove all slots for this package
+            let slots = slot_manager.get_slots(&package_name)?;
+            if slots.is_empty() {
+                tracing::warn!("Package {} is not installed", package_name);
+                continue;
             }
-            Err(e) => {
-                tracing::error!("Failed to remove {}: {}", package_name, e);
-                failed_packages.push((
-                    package_name.to_string(),
-                    "native package manager".to_string(),
-                ));
+
+            for slot_info in slots {
+                if matches!(
+                    slot_info.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_info.slot),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if slot_info.source == PackageSource::AppImage {
+                    match crate::app::cross_install::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some(&slot_info.slot),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+
+                // Use the package manager to remove each slot
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_silent();
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
+                }
+
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history
+                            .record_remove_for_installed(&package_name, Some(&slot_info.slot))?;
+                        tracing::info!(
+                            "Successfully removed {} (slot: {})",
+                            package_name,
+                            slot_info.slot
+                        );
+                        successfully_removed += 1;
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            "Failed to remove {} (slot: {}): {}",
+                            package_name,
+                            slot_info.slot,
+                            e
+                        );
+                        failed_packages
+                            .push((package_name.clone(), "slot removal failed".to_string()));
+                    }
+                }
+            }
+        } else if let Some(slot_name) = slot {
+            // Remove specific slot
+            if let Some(slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
+                if matches!(
+                    slot_info.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_name),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if slot_info.source == PackageSource::AppImage {
+                    match crate::app::cross_install::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some(&slot_name),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_silent();
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
+                }
+
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history.record_remove_for_installed(&package_name, Some(&slot_name))?;
+                        tracing::info!(
+                            "Successfully removed {} (slot: {})",
+                            package_name,
+                            slot_name
+                        );
+                        successfully_removed += 1;
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            "Failed to remove {} (slot: {}): {}",
+                            package_name,
+                            slot_name,
+                            e
+                        );
+                        failed_packages
+                            .push((package_name.clone(), "slot removal failed".to_string()));
+                    }
+                }
+            } else {
+                tracing::error!(
+                    "Slot '{}' not found for package '{}'",
+                    slot_name,
+                    package_name
+                );
+                failed_packages.push((package_name.clone(), "slot not found".to_string()));
+            }
+        } else {
+            // Remove default slot only
+            if let Some(default_slot) = slot_manager.get_default_slot(&package_name)? {
+                if matches!(
+                    default_slot.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::cross_install::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some("default"),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            failed_packages
+                                .push((package_name.to_string(), "git package".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if default_slot.source == PackageSource::AppImage {
+                    match crate::app::cross_install::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some("default"),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            failed_packages
+                                .push((package_name.to_string(), "appimage package".to_string()));
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            let mut pm = PackageManagerExecutor::new(config)?
+                .with_animation(config.loading_animation())
+                .with_silent();
+            if config.dry_run() {
+                pm = pm.with_dry_run();
+            }
+
+            match pm.remove(&[package_name.to_string()]).await {
+                Ok(_) => {
+                    history.record_remove_for_installed(&package_name, Some("default"))?;
+                    tracing::info!("Successfully removed {}", package_name);
+                    successfully_removed += 1;
+                }
+                Err(e) => {
+                    tracing::error!("Failed to remove {}: {}", package_name, e);
+                    failed_packages.push((
+                        package_name.to_string(),
+                        "native package manager".to_string(),
+                    ));
+                }
             }
         }
     }
 
     // Print success message with appropriate color for removal
     if successfully_removed > 0 {
-        println!(
+        tracing::info!(
             "{}",
             formatter.format_removed(&format!(
                 "Successfully removed {} package(s)",
@@ -450,7 +935,7 @@ pub async fn remove(config: &Config, history: &mut History, packages: Vec<String
             .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        eprintln!("{}", formatter.format_error(&error_msg));
+        tracing::error!("{}", formatter.format_error(&error_msg));
     }
 
     Ok(())
@@ -484,7 +969,11 @@ pub async fn purge(config: &Config, history: &History, packages: Vec<String>) ->
 }
 
 /// Update all packages workflow
-pub async fn update(config: &Config, history: &History) -> Result<()> {
+pub async fn update(
+    config: &Config,
+    history: &History,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
@@ -495,20 +984,30 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
     let formatter = TerminalFormatter::with_colors(true);
 
     tracing::info!("Updating all packages");
-    println!(
+    tracing::info!(
         "{}",
         formatter.format_info("Starting full system upgrade...")
     );
 
+    let update_targets = vec!["all installed packages".to_string()];
+    if !prompts::confirm_update(
+        &update_targets,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!("{}", formatter.format_warning("Update cancelled by user."));
+        return Ok(());
+    }
+
     match pm.update().await {
         Ok(_) => {
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_info("Package lists updated successfully")
             );
         }
         Err(e) => {
-            eprintln!(
+            tracing::error!(
                 "{}",
                 formatter.format_error(&format!("Failed to update: {}", e))
             );
@@ -518,19 +1017,14 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
 
     match pm.upgrade().await {
         Ok(_) => {
-            history.record(
-                crate::core::history::Action::Install,
-                "system-upgrade",
-                true,
-                None,
-            )?;
-            println!(
+            history.record_update("system-upgrade", None)?;
+            tracing::info!(
                 "{}",
                 formatter.format_success("Successfully upgraded all packages")
             );
         }
         Err(e) => {
-            eprintln!(
+            tracing::error!(
                 "{}",
                 formatter.format_error(&format!("Failed to upgrade: {}", e))
             );
@@ -542,37 +1036,26 @@ pub async fn update(config: &Config, history: &History) -> Result<()> {
 }
 
 /// Refresh package manager cache workflow
-pub async fn refresh(config: &Config) -> Result<()> {
+pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
     let is_root = is_running_as_root();
     let formatter = TerminalFormatter::with_colors(true);
 
     // Check if running as root and warn user
     if is_root {
-        eprintln!(
+        tracing::warn!(
             "{}",
             formatter.format_warning("The 'refresh' command should NOT be run as root/sudo.")
         );
-        eprintln!(
+        tracing::warn!(
             "{}",
             formatter
                 .format_warning("Running refresh as root is unnecessary and may cause issues.")
         );
-        eprint!(
-            "{}",
-            formatter.format_prompt("Do you want to continue anyway?")
-        );
-        use std::io::{self, Write};
-        if let Err(e) = io::stdout().flush() {
-            return Err(IiError::IoError(e));
-        }
-
-        let mut input = String::new();
-        if let Err(e) = io::stdin().read_line(&mut input) {
-            return Err(IiError::IoError(e));
-        }
-        let input = input.trim().to_lowercase();
-        if input != "y" && input != "yes" {
-            eprintln!("{}", formatter.format_warning("Refresh cancelled by user."));
+        let proceed = Prompt::new("Do you want to continue anyway?")
+            .default_no()
+            .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+        if !proceed {
+            tracing::warn!("{}", formatter.format_warning("Refresh cancelled by user."));
             return Err(IiError::PrivilegeError(
                 "Refresh cancelled: Running as root is not recommended for refresh command"
                     .to_string(),
@@ -586,17 +1069,17 @@ pub async fn refresh(config: &Config) -> Result<()> {
     }
 
     tracing::info!("Refreshing package cache");
-    println!("{}", formatter.format_info("Refreshing package cache..."));
+    tracing::info!("{}", formatter.format_info("Refreshing package cache..."));
 
     match pm.refresh().await {
         Ok(_) => {
-            println!(
+            tracing::info!(
                 "{}",
                 formatter.format_success("Successfully refreshed package cache")
             );
         }
         Err(e) => {
-            eprintln!(
+            tracing::error!(
                 "{}",
                 formatter.format_error(&format!("Failed to refresh: {}", e))
             );

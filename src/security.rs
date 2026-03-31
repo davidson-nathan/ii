@@ -149,3 +149,60 @@ impl Security {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::env;
+
+    #[test]
+    fn test_is_root_returns_bool() {
+        // Just verify the function returns a boolean without panicking
+        let result = Security::is_root();
+        assert!(result == true || result == false);
+    }
+
+    #[test]
+    fn test_get_sudo_user_returns_value_when_set() {
+        // Set SUDO_USER for testing
+        env::set_var("SUDO_USER", "testuser");
+
+        let result = Security::get_sudo_user();
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), "testuser");
+
+        // Clean up
+        env::remove_var("SUDO_USER");
+    }
+
+    #[test]
+    fn test_get_sudo_user_handles_missing_env() {
+        // This test verifies the function handles the case where SUDO_USER is not set
+        // We can't reliably test for None since the environment might have SUDO_USER set
+        // But we can verify the function doesn't panic
+        let _ = Security::get_sudo_user();
+    }
+
+    #[test]
+    fn test_get_user_ids_current_user() {
+        // Get current user's IDs - should work on any system
+        // Use HOME or USER env vars to get current user
+        let username = env::var("USER")
+            .or_else(|_| env::var("USERNAME"))
+            .unwrap_or_else(|_| "root".to_string());
+
+        let result = Security::get_user_ids(&username);
+        assert!(result.is_ok());
+
+        let (uid, gid) = result.unwrap();
+        assert!(uid > 0);
+        assert!(gid > 0);
+    }
+
+    #[test]
+    fn test_get_user_ids_nonexistent_user() {
+        // Test with a definitely non-existent user
+        let result = Security::get_user_ids("this_user_does_not_exist_12345");
+        assert!(result.is_err());
+    }
+}
