@@ -11,5 +11,10 @@ pub async fn execute(task: WorkerTask) -> Result<()> {
             sha256,
         } => Worker::download(&url, &target, sha256).await,
         WorkerTask::Extract { source, target } => Worker::extract(&source, &target).await,
+        WorkerTask::RegisterSelf {
+            version,
+            binary_path,
+            repository_url,
+        } => Worker::register_self(&version, &binary_path, &repository_url),
     }
 }

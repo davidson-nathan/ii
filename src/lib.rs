@@ -25,7 +25,7 @@ pub mod worker;
 mod ii_version;
 
 // Re-export version constants for use throughout the crate
-pub use ii_version::{VERSION, COMMIT, BUILD_DATE, NUMERIC_VERSION};
+pub use ii_version::{BUILD_DATE, COMMIT, NUMERIC_VERSION, VERSION};
 
 pub mod app;
 pub mod backends;
@@ -37,7 +37,7 @@ pub mod infra;
 pub mod test_utils;
 
 // Re-export CLI types
-pub use cli::{Cli, Commands, RepoAction, RepoTypeArg};
+pub use cli::{Cli, Commands, RepoAction, RepoTypeArg, TarAction};
 
 // Re-export output API
 pub use crate::cli::output::{

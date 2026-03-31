@@ -1,0 +1,44 @@
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+use crate::core::errors::IiError;
+
+pub mod cleanup;
+pub mod downloader;
+pub mod installer;
+pub mod registry;
+pub mod runner;
+pub mod slot_manager;
+pub mod verifier;
+
+#[derive(Debug, Error)]
+pub enum TarInstallError {
+    #[error("tar install failed: {0}")]
+    Install(String),
+    #[error("checksum verification failed: {0}")]
+    Checksum(String),
+    #[error("invalid tar package metadata: {0}")]
+    InvalidMetadata(String),
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Ii(#[from] IiError),
+}
+
+pub type TarInstallResult<T> = std::result::Result<T, TarInstallError>;
+
+#[derive(Debug, Clone)]
+pub struct TarInstallConfig {
+    pub package: String,
+    pub version: String,
+    pub slot: String,
+    pub source_url: String,
+    pub checksum: Option<String>,
+    pub checksum_url: Option<String>,
+    pub install_root: PathBuf,
+    pub bin_dir: PathBuf,
+    pub set_default: bool,
+}
