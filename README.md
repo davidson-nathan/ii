@@ -129,6 +129,7 @@ See the [full roadmap](docs/roadmap.md) for complete details.
 - [Configuration Guide](docs/configuration.md) - Configuration options
 - [Output System](docs/output.md) - Unified output API and themes
 - [Git Releases](docs/git-releases.md) - `git:` URL installs and asset selection
+- [Cross Install (Arch)](docs/cross-install-arch.md) - Arch-focused DEB/RPM/TAR cross-install scenarios
 - [Slots](docs/slots.md) - Multi-version install slots
 - [AppImage](docs/appimage.md) - AppImage install/remove workflow
 - [Full Roadmap](docs/roadmap.md) - Detailed feature roadmap
