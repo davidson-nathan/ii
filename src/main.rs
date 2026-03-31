@@ -1,9 +1,11 @@
 use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
-    cmd_app_config, cmd_build, cmd_cross, cmd_history, cmd_install, cmd_purge, cmd_refresh,
-    cmd_remove, cmd_repo, cmd_search, cmd_undo, cmd_update, cmd_version, cmd_worker,
+    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
+    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update,
+    cmd_version, cmd_worker,
 };
+use ii::cli::output::{self, Output, Verbosity};
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
@@ -96,22 +98,22 @@ fn cmd_demo(cli: &Cli) {
     let animator = LoadingAnimator::new(animation);
     animator.show(&mut stdout, &format!("Demo: {} process", cli.process), 3);
 
-    // Print greeting
+    // Print greeting using Output API
+    let out = Output::new();
     if let Some(name) = &cli.name {
-        println!("Hello, {}!", name);
+        out.print(format!("Hello, {}!", name));
     } else {
-        println!("Hello, world!");
+        out.print("Hello, world!");
     }
 
     // Print verbose info if enabled
     if cli.verbose {
-        println!("Verbose mode enabled.");
-        println!(
+        out.normal("Verbose mode enabled.");
+        out.normal(format!(
             "Animation: {}",
             cli.animation.as_deref().unwrap_or("random")
-        );
-
-        println!("Process type: {}", cli.process);
+        ));
+        out.normal(format!("Process type: {}", cli.process));
     }
 }
 
@@ -134,7 +136,7 @@ fn main() -> Result<()> {
     let config_mode = determine_config_mode(&cli)?;
 
     // Initialize AppState with the determined mode
-    let app_state = match config_mode {
+    let mut app_state = match config_mode {
         ConfigMode::System => {
             // Try system config first, fall back to user if not accessible
             match get_app_state_with_mode(ConfigMode::System) {
@@ -157,11 +159,21 @@ fn main() -> Result<()> {
         }
     };
 
+    app_state.config.apply_cache_cli_overrides(
+        cli.cache_dir.clone(),
+        if cli.no_auto_cleanup {
+            Some(false)
+        } else {
+            None
+        },
+        cli.cache_threshold.as_deref(),
+    )?;
+
     let config = &app_state.config;
 
     // Set loading animation from CLI argument
     if let Some(animation_arg) = cli.animation.as_deref() {
-        if let Ok(animation) = animation_arg.parse::<LoadingAnimation>() {
+        if let Ok(_animation) = animation_arg.parse::<LoadingAnimation>() {
             // Note: config is immutable in AppState, so we can't change it
             // This would need to be handled differently if runtime animation changes are needed
             tracing::info!(
@@ -169,11 +181,11 @@ fn main() -> Result<()> {
                 animation_arg
             );
         } else {
-            eprintln!(
+            output::error(format!(
                 "Invalid animation type '{}'. Using current configured animation '{}'.",
                 animation_arg,
                 config.loading_animation()
-            );
+            ));
         }
     }
 
@@ -186,31 +198,77 @@ fn main() -> Result<()> {
     // Initialize logging with file and console output
     init_logging(config, cli.verbose)?;
 
+    // Initialize global output with verbosity
+    let verbosity = if cli.verbose {
+        Verbosity::Verbose
+    } else {
+        Verbosity::Normal
+    };
+    output::init(verbosity);
+
     tracing::info!("ii v{} starting", VERSION);
     tracing::info!("Loading animation: {}", config.loading_animation());
     tracing::info!("Configuration mode: {:?}", config.mode);
 
+    // Use Output API for user-facing messages
+    let out = Output::with_verbosity(verbosity);
     if cli.verbose {
-        println!("Verbose mode enabled.");
+        out.normal("Verbose mode enabled.");
     }
 
     if cli.dry_run {
-        println!("Dry run mode enabled - commands will not be executed.");
+        out.normal("Dry run mode enabled - commands will not be executed.");
     }
 
     // Initialize history database from AppState
     let mut history = History::new(&config.db_path)?;
     history.init()?;
+    let prompt_behavior = ii::cli::prompts::PromptBehavior::new(cli.yes, cli.no_confirm);
+    let skip_auto_cleanup = matches!(
+        &cli.command,
+        Commands::Cleanup { .. } | Commands::InternalWorker { .. }
+    );
+
+    if !skip_auto_cleanup {
+        ii::app::cleanup::check_auto_cleanup(config, prompt_behavior)?;
+    }
 
     // Dispatch commands
     match cli.command {
-        Commands::Install { packages } => {
+        Commands::Install {
+            packages,
+            format,
+            asset,
+            prerelease,
+            version,
+            arch,
+            libc,
+        } => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
+
+            let git_options = ii::app::cross_install::git::GitInstallOptions {
+                format: format.or_else(|| {
+                    config
+                        .git_format_preference()
+                        .map(std::string::ToString::to_string)
+                }),
+                asset,
+                prerelease,
+                version,
+                arch,
+                libc,
+            };
+            let install_options = ii::app::workflow::InstallOptions {
+                slot: cli.slot.clone(),
+                git: git_options,
+                prompt: prompt_behavior,
+            };
+
             rt.block_on(cmd_install(
                 config,
                 &mut history,
@@ -218,19 +276,32 @@ fn main() -> Result<()> {
                 pm,
                 cli.user,
                 cli.system,
+                install_options,
             ))?;
         }
-        Commands::Remove { packages } => {
-            rt.block_on(cmd_remove(config, &mut history, packages))?;
+        Commands::Remove {
+            packages,
+            all_slots,
+        } => {
+            rt.block_on(cmd_remove(
+                config,
+                &mut history,
+                packages,
+                all_slots,
+                prompt_behavior,
+            ))?;
+        }
+        Commands::Run { package, slot } => {
+            rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
         }
         Commands::Purge { packages } => {
             rt.block_on(cmd_purge(config, &history, packages))?;
         }
         Commands::Update => {
-            rt.block_on(cmd_update(config, &history))?;
+            rt.block_on(cmd_update(config, &history, prompt_behavior))?;
         }
         Commands::Refresh => {
-            rt.block_on(cmd_refresh(config))?;
+            rt.block_on(cmd_refresh(config, prompt_behavior))?;
         }
         Commands::Ri { packages } => {
             let mut pm = PackageManagerExecutor::new(config)?
@@ -239,7 +310,7 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_refresh(config))?;
+            rt.block_on(cmd_refresh(config, prompt_behavior))?;
             rt.block_on(cmd_install(
                 config,
                 &mut history,
@@ -247,19 +318,47 @@ fn main() -> Result<()> {
                 pm,
                 cli.user,
                 cli.system,
+                ii::app::workflow::InstallOptions {
+                    slot: cli.slot.clone(),
+                    git: ii::app::cross_install::git::GitInstallOptions::default(),
+                    prompt: prompt_behavior,
+                },
             ))?;
         }
-        Commands::History { limit } => {
-            cmd_history(&history, limit)?;
+        Commands::History {
+            limit,
+            package,
+            operation,
+            source,
+        } => {
+            cmd_history(
+                &history,
+                limit,
+                package.as_deref(),
+                operation.as_deref(),
+                source.as_deref(),
+            )?;
+        }
+        Commands::Cleanup {
+            all,
+            expired,
+            downloads,
+            git,
+            repo,
+        } => {
+            cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
         }
         Commands::Undo { id } => {
             rt.block_on(cmd_undo(config, &mut history, id))?;
+        }
+        Commands::Redo { id } => {
+            rt.block_on(cmd_redo(config, &mut history, id))?;
         }
         Commands::Repo { action } => {
             rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;
         }
         Commands::Cross { action } => {
-            rt.block_on(cmd_cross(&app_state, &mut history, action))?;
+            rt.block_on(cmd_cross(&app_state, &mut history, action, prompt_behavior))?;
         }
         Commands::Version => {
             cmd_version();

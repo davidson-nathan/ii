@@ -5,6 +5,7 @@ use crate::backends::cross::{
     extract_repo_info_from_url_sync, has_deb_signature, has_repomd_signature, try_find_deb_key,
     try_find_rpm_key,
 };
+use crate::cli::output::Output;
 use crate::cli::{RepoAction, RepoTypeArg};
 use crate::config::{RepoConfig, RepoType};
 use crate::core::dal::sync::{ConfigSync, DriftReport, SyncReport};
@@ -16,6 +17,8 @@ use std::io::{self, Write};
 /// Repository management
 pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -> Result<()> {
     let config = &app_state.config;
+    let out = Output::new();
+
     match action {
         RepoAction::Add {
             repo_type,
@@ -40,10 +43,10 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
             // Check if repository already exists FIRST (before any network operations)
             if config.repo_exists(&name) {
-                eprintln!("Repository '{}' already exists!", name);
-                eprintln!("Existing repository will be overwritten with the new configuration.");
-                eprintln!();
-                eprint!("Do you want to continue? [y/N]: ");
+                out.error(format!("Repository '{}' already exists!", name));
+                out.print("Existing repository will be overwritten with the new configuration.");
+                out.blank();
+                print!("Do you want to continue? [y/N]: ");
                 io::stdout().flush().map_err(IiError::IoError)?;
 
                 let mut input = String::new();
@@ -52,7 +55,7 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     .map_err(IiError::IoError)?;
                 let input = input.trim().to_lowercase();
                 if input != "y" && input != "yes" {
-                    eprintln!("Repository addition cancelled by user.");
+                    out.error("Repository addition cancelled by user.");
                     return Err(IiError::AbortedByUser);
                 }
             }
@@ -66,24 +69,24 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
             if repo_type == RepoTypeArg::Rpm && url.ends_with(".repo") {
                 spinner.set_message("Detecting .repo file...");
                 if verbose {
-                    println!(
+                    out.print(format!(
                         "Detected .repo file URL, attempting to extract repository information..."
-                    );
+                    ));
                 }
                 match extract_repo_info_from_url_sync(&url) {
                     Ok((baseurl, gpgkey)) => {
                         if verbose {
-                            println!("Extracted baseurl: {}", baseurl);
+                            out.print(format!("Extracted baseurl: {}", baseurl));
                             if let Some(ref key) = gpgkey {
-                                println!("Extracted GPG key URL: {}", key);
+                                out.print(format!("Extracted GPG key URL: {}", key));
                             }
                         }
                         url = baseurl;
                         auto_detected_key = gpgkey;
                     }
                     Err(e) => {
-                        eprintln!("Warning: Failed to parse .repo file: {}", e);
-                        eprintln!("Falling back to using the URL directly.");
+                        out.warning(format!("Failed to parse .repo file: {}", e));
+                        out.print("Falling back to using the URL directly.");
                         // Continue with original URL
                     }
                 }
@@ -138,25 +141,25 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if key_url.is_none() {
                         spinner.set_message("Auto-detecting GPG key...");
                         if verbose {
-                            println!(
+                            out.print(format!(
                                 "Attempting to auto-detect GPG key from DEB repository metadata..."
-                            );
+                            ));
                         }
 
                         // Check for InRelease or Release.gpg signature
                         if has_deb_signature(&url, &dist_value).await {
                             if verbose {
-                                println!(
+                                out.print(format!(
                                     "Found signed Release/InRelease file, searching for GPG key..."
-                                );
+                                ));
                             }
                             if let Some(detected_key) = try_find_deb_key(&url, &dist_value).await {
                                 key_url = Some(detected_key);
                                 if verbose {
-                                    println!(
+                                    out.print(format!(
                                         "Auto-detected GPG key: {}",
                                         key_url.as_ref().unwrap()
-                                    );
+                                    ));
                                 }
                             }
                         }
@@ -173,9 +176,11 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
                     // Show warning if --no-key is used
                     if no_key {
-                        eprintln!("WARNING: Adding repository without GPG key verification!");
-                        eprintln!("   This is a SECURITY RISK - packages from this repository will not be verified.");
-                        eprintln!("   Only use this for trusted repositories or testing purposes.");
+                        out.warning("Adding repository without GPG key verification!");
+                        out.warning("   This is a SECURITY RISK - packages from this repository will not be verified.");
+                        out.warning(
+                            "   Only use this for trusted repositories or testing purposes.",
+                        );
                     }
 
                     // Download GPG key if key_url is provided (manual or auto-detected)
@@ -184,11 +189,11 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                             .set_message(format!("Downloading GPG key from {}...", key_url_value));
                         match gpg::download_key(key_url_value, &name).await {
                             Ok(key_path) => {
-                                println!("GPG key saved to: {:?}", key_path);
+                                out.print(format!("GPG key saved to: {:?}", key_path));
                             }
                             Err(e) => {
-                                eprintln!("Warning: Failed to download GPG key: {}", e);
-                                eprintln!("The repository will be added, but signature verification may not work.");
+                                out.warning(format!("Failed to download GPG key: {}", e));
+                                out.print("The repository will be added, but signature verification may not work.");
                             }
                         }
                     }
@@ -204,9 +209,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if key_url.is_none() {
                         spinner.set_message("Auto-detecting GPG key...");
                         if verbose {
-                            println!(
+                            out.print(format!(
                                 "Attempting to auto-detect GPG key from repository metadata..."
-                            );
+                            ));
                         }
 
                         // Check for repomd.xml signature
@@ -216,17 +221,17 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
                         if has_sig {
                             if verbose {
-                                println!(
+                                out.print(format!(
                                     "Found repomd.xml.asc signature, searching for GPG key..."
-                                );
+                                ));
                             }
                             if let Some(detected_key) = try_find_rpm_key(&url).await {
                                 key_url = Some(detected_key);
                                 if verbose {
-                                    println!(
+                                    out.print(format!(
                                         "Auto-detected GPG key: {}",
                                         key_url.as_ref().unwrap()
-                                    );
+                                    ));
                                 }
                             } else {
                                 tracing::warn!("repomd.xml.asc signature found, but no GPG key could be located");
@@ -249,9 +254,11 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
                     // Show warning if --no-key is used
                     if no_key {
-                        eprintln!("WARNING: Adding repository without GPG key verification!");
-                        eprintln!("   This is a SECURITY RISK - packages from this repository will not be verified.");
-                        eprintln!("   Only use this for trusted repositories or testing purposes.");
+                        out.warning("Adding repository without GPG key verification!");
+                        out.warning("   This is a SECURITY RISK - packages from this repository will not be verified.");
+                        out.warning(
+                            "   Only use this for trusted repositories or testing purposes.",
+                        );
                     }
 
                     // Download GPG key if key_url is provided (manual or auto-detected)
@@ -260,11 +267,11 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                             .set_message(format!("Downloading GPG key from {}...", key_url_value));
                         match gpg::download_key(key_url_value, &name).await {
                             Ok(key_path) => {
-                                println!("GPG key saved to: {:?}", key_path);
+                                out.print(format!("GPG key saved to: {:?}", key_path));
                             }
                             Err(e) => {
-                                eprintln!("Warning: Failed to download GPG key: {}", e);
-                                eprintln!("The repository will be added, but signature verification may not work.");
+                                out.warning(format!("Failed to download GPG key: {}", e));
+                                out.print("The repository will be added, but signature verification may not work.");
                             }
                         }
                     }
@@ -289,11 +296,11 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
         RepoAction::List => {
             let repos = config.list_repos()?;
 
-            println!("Configured Repositories:");
-            println!("------------------------");
+            out.subheader("Configured Repositories:");
+            out.separator();
 
             for repo in &repos {
-                println!("- {} ({:?})", repo.name, repo.repo_type);
+                out.print(format!("- {} ({:?})", repo.name, repo.repo_type));
             }
 
             tracing::info!("Found {} configured repositories", repos.len());
@@ -345,75 +352,88 @@ async fn cmd_repo_status(app_state: &AppState) -> Result<()> {
 
 /// Print a sync report to the console
 fn print_sync_report(report: &SyncReport) {
+    let out = Output::new();
+
     if report.is_empty() {
-        println!("No changes needed. Repositories are in sync.");
+        out.print("No changes needed. Repositories are in sync.");
         return;
     }
 
-    println!("Repository Synchronization Report");
-    println!("==================================");
+    out.header("Repository Synchronization Report");
 
     if !report.added.is_empty() {
-        println!("\nAdded repositories:");
+        out.print("");
+        out.subheader("Added repositories:");
         for name in &report.added {
-            println!("  + {}", name);
+            out.print(format!("  + {}", name));
         }
     }
 
     if !report.updated.is_empty() {
-        println!("\nUpdated repositories:");
+        out.print("");
+        out.subheader("Updated repositories:");
         for name in &report.updated {
-            println!("  ~ {}", name);
+            out.print(format!("  ~ {}", name));
         }
     }
 
     if !report.removed.is_empty() {
-        println!("\nRemoved repositories:");
+        out.print("");
+        out.subheader("Removed repositories:");
         for name in &report.removed {
-            println!("  - {}", name);
+            out.print(format!("  - {}", name));
         }
     }
 
     if !report.orphaned.is_empty() {
-        println!("\nOrphaned repositories (marked for cleanup):");
+        out.print("");
+        out.subheader("Orphaned repositories (marked for cleanup):");
         for name in &report.orphaned {
-            println!("  ! {} (has installed packages)", name);
+            out.print(format!("  ! {} (has installed packages)", name));
         }
     }
 
-    println!();
+    out.blank();
 }
 
 /// Print a drift report to the console
 fn print_drift_report(report: &DriftReport) {
+    let out = Output::new();
+
     if !report.has_drift() {
-        println!("No drift detected. Config and database are in sync.");
+        out.print("No drift detected. Config and database are in sync.");
         return;
     }
 
-    println!("Configuration Drift Detected");
-    println!("============================");
+    out.header("Configuration Drift Detected");
 
     if !report.config_only.is_empty() {
-        println!("\nRepositories in config but not in database:");
+        out.print("");
+        out.subheader("Repositories in config but not in database:");
         for name in &report.config_only {
-            println!("  + {} (will be added on sync)", name);
+            out.print(format!("  + {} (will be added on sync)", name));
         }
     }
 
     if !report.db_only.is_empty() {
-        println!("\nRepositories in database but not in config:");
+        out.print("");
+        out.subheader("Repositories in database but not in config:");
         for name in &report.db_only {
-            println!("  - {} (will be removed/marked orphaned on sync)", name);
+            out.print(format!(
+                "  - {} (will be removed/marked orphaned on sync)",
+                name
+            ));
         }
     }
 
     if !report.modified.is_empty() {
-        println!("\nRepositories with different fields:");
+        out.print("");
+        out.subheader("Repositories with different fields:");
         for (name, fields) in &report.modified {
-            println!("  ~ {} (changed: {})", name, fields.join(", "));
+            out.print(format!("  ~ {} (changed: {})", name, fields.join(", ")));
         }
     }
 
-    println!("\nRun 'ii repo sync' to synchronize.");
+    out.print("");
+    out.print("Run 'ii repo sync' to synchronize.");
 }

@@ -35,7 +35,7 @@ impl DownloadProgressBar {
                 .expect("invalid progress template")
                 .progress_chars("▓░"),
         );
-        bar.set_prefix("Downloading");
+        bar.set_prefix("[TEST] Downloading");
         bar.set_message(name.to_string());
 
         Self {
