@@ -2,15 +2,21 @@ use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
-    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update,
-    cmd_version, cmd_worker,
+    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_tar, cmd_undo,
+    cmd_update, cmd_version, cmd_worker,
 };
-use ii::cli::output::{self, Output, Verbosity};
+use ii::cli::output::{self, Output, OutputStyle, Verbosity};
+use ii::cli::theme::{ThemeConfig, ThemeName};
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
 
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+// Version module - auto-generated from git tags at build time
+mod ii_version;
+
+// Version from generated module (set at build time via git tags)
+#[allow(unused_imports)]
+use crate::ii_version::{BUILD_DATE, COMMIT, NUMERIC_VERSION, VERSION};
 
 /// Safely check if the current process is running as root (effective user ID 0)
 fn is_running_as_root() -> bool {
@@ -204,11 +210,21 @@ fn main() -> Result<()> {
     } else {
         Verbosity::Normal
     };
-    output::init(verbosity);
+    let selected_theme = if let Some(theme) = cli.theme.as_deref() {
+        theme
+            .parse::<ThemeName>()
+            .map_err(IiError::ConfigParseError)?
+    } else {
+        config.theme()
+    };
+    let output_theme = ThemeConfig::load(selected_theme);
+    let use_colors = ThemeConfig::should_use_colors();
+    output::configure_with_theme(verbosity, use_colors, OutputStyle::Default, output_theme);
 
     tracing::info!("ii v{} starting", VERSION);
     tracing::info!("Loading animation: {}", config.loading_animation());
     tracing::info!("Configuration mode: {:?}", config.mode);
+    tracing::info!("CLI output theme: {}", selected_theme);
 
     // Use Output API for user-facing messages
     let out = Output::with_verbosity(verbosity);
@@ -297,8 +313,8 @@ fn main() -> Result<()> {
         Commands::Purge { packages } => {
             rt.block_on(cmd_purge(config, &history, packages))?;
         }
-        Commands::Update => {
-            rt.block_on(cmd_update(config, &history, prompt_behavior))?;
+        Commands::Update { packages } => {
+            rt.block_on(cmd_update(config, &history, packages, prompt_behavior))?;
         }
         Commands::Refresh => {
             rt.block_on(cmd_refresh(config, prompt_behavior))?;
@@ -368,6 +384,9 @@ fn main() -> Result<()> {
         }
         Commands::Search { package } => {
             rt.block_on(cmd_search(&app_state, &package))?;
+        }
+        Commands::Tar { action } => {
+            rt.block_on(cmd_tar(&app_state, action, prompt_behavior))?;
         }
         Commands::InternalWorker { task } => {
             // Worker commands don't use the standard config loading/logging path usually,
