@@ -2,8 +2,8 @@ use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
-    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_undo, cmd_update,
-    cmd_version, cmd_worker,
+    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_tar, cmd_undo,
+    cmd_update, cmd_version, cmd_worker,
 };
 use ii::cli::output::{self, Output, OutputStyle, Verbosity};
 use ii::cli::theme::{ThemeConfig, ThemeName};
@@ -313,8 +313,8 @@ fn main() -> Result<()> {
         Commands::Purge { packages } => {
             rt.block_on(cmd_purge(config, &history, packages))?;
         }
-        Commands::Update => {
-            rt.block_on(cmd_update(config, &history, prompt_behavior))?;
+        Commands::Update { packages } => {
+            rt.block_on(cmd_update(config, &history, packages, prompt_behavior))?;
         }
         Commands::Refresh => {
             rt.block_on(cmd_refresh(config, prompt_behavior))?;
@@ -384,6 +384,9 @@ fn main() -> Result<()> {
         }
         Commands::Search { package } => {
             rt.block_on(cmd_search(&app_state, &package))?;
+        }
+        Commands::Tar { action } => {
+            rt.block_on(cmd_tar(&app_state, action, prompt_behavior))?;
         }
         Commands::InternalWorker { task } => {
             // Worker commands don't use the standard config loading/logging path usually,
