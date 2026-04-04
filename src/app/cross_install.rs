@@ -1620,8 +1620,11 @@ fn install_tarball_direct(
         .as_ref()
         .and_then(|m| m.load(package_name).ok().flatten());
 
-    // Use package name directly as display name (no custom name override)
-    let display_name = package_name.to_string();
+    // Use custom name if configured, otherwise fall back to package name
+    let display_name = app_config
+        .as_ref()
+        .and_then(|c| c.custom_name.clone())
+        .unwrap_or_else(|| package_name.to_string());
 
     // Use custom desktop file if configured, otherwise generate default
     if let Some(custom_desktop) = app_config.as_ref().and_then(|c| c.custom_desktop.as_ref()) {
