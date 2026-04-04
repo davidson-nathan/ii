@@ -113,7 +113,7 @@ impl Config {
             log_path,
             build_root: root_dir.join("build"),
             journal_dir: data_dir.join("journal"),
-            loading_animation: LoadingAnimation::Moon,
+            loading_animation: LoadingAnimation::MovingDots,
             spinner_theme: SpinnerTheme::Ocean,
             theme: ThemeName::Default,
             spinner_min_message_interval_ms: 500,
@@ -800,7 +800,7 @@ impl Default for Config {
             log_path: PathBuf::from("~/.config/ii/ii.log"),
             build_root: PathBuf::from("~/.config/ii/build"),
             journal_dir: PathBuf::from("~/.local/share/ii/journal"),
-            loading_animation: LoadingAnimation::Moon,
+            loading_animation: LoadingAnimation::MovingDots,
             spinner_theme: SpinnerTheme::Ocean,
             theme: ThemeName::Default,
             spinner_min_message_interval_ms: 500,
@@ -1146,7 +1146,7 @@ mod tests {
             log_path: root.join("ii.log"),
             build_root: root.join("build"),
             journal_dir: data.join("journal"),
-            loading_animation: LoadingAnimation::Moon,
+            loading_animation: LoadingAnimation::MovingDots,
             spinner_theme: SpinnerTheme::Ocean,
             theme: ThemeName::Default,
             spinner_min_message_interval_ms: 500,
@@ -1437,7 +1437,7 @@ min_message_interval_ms = 5
 
         config.load_main_config().unwrap();
 
-        assert_eq!(config.loading_animation(), LoadingAnimation::Moon);
+        assert_eq!(config.loading_animation(), LoadingAnimation::MovingDots);
         assert!(matches!(config.spinner_theme(), SpinnerTheme::Ocean));
         assert_eq!(config.spinner_min_message_interval_ms(), 50);
         assert!(config.dry_run());

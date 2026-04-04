@@ -634,6 +634,11 @@ impl PackageManagerExecutor {
         self.execute_command(&args).await
     }
 
+    /// Check if update command already performs upgrade (e.g., pacman -Syu, dnf update)
+    pub fn update_includes_upgrade(&self) -> bool {
+        self.pm.update_includes_upgrade()
+    }
+
     /// Check if a package is installed
     pub async fn check_installed(&self, package: &str) -> Result<bool> {
         let args = self.pm.check_installed_command(package);

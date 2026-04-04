@@ -209,7 +209,7 @@ impl Downloader {
                 apply_spinner_style(
                     &pb,
                     SpinnerOptions::for_loading_animation(
-                        crate::infra::loading_animations::LoadingAnimation::Moon,
+                        crate::infra::loading_animations::LoadingAnimation::MovingDots,
                     ),
                 );
                 pb.set_message(format!(
