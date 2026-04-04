@@ -236,7 +236,7 @@ ii app-config delete <package>
 # Example: ii app-config delete vscode
 ```
 
-**Note:** App configuration is currently only supported for tarball packages. DEB and RPM packages have scaffolds in place but are not fully implemented yet.
+**Note:** App configuration supports tarball, DEB, and RPM package customization flows.
 
 **Hook Execution:** Hooks are executed on both initial installation and subsequent updates. You can set up hooks before installing a package by:
 1. Adding the repository first
