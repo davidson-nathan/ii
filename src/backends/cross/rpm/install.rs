@@ -70,6 +70,15 @@ pub async fn install_rpm_file(config: &Config, package_path: &str) -> Result<()>
     install_rpm_native(&local_path).await?;
     spinner.success(".rpm installation completed");
 
+    // Extract package name for customizations
+    let package_name =
+        extract_package_name_from_rpm(&local_path).unwrap_or_else(|| "unknown".to_string());
+
+    // Apply app customizations (custom name, desktop, hooks)
+    spinner.set_message("Applying customizations...");
+    apply_rpm_customizations(config, &package_name, None)?;
+    spinner.success("Customizations applied");
+
     Ok(())
 }
 
@@ -353,4 +362,25 @@ pub fn apply_rpm_customizations(
     install_dir: Option<&Path>,
 ) -> Result<()> {
     crate::backends::cross::apply_package_customizations(config, "RPM", package_name, install_dir)
+}
+
+/// Extract package name from .rpm file metadata
+fn extract_package_name_from_rpm(rpm_path: &Path) -> Option<String> {
+    // Use rpm command to query package name
+    let output = std::process::Command::new("rpm")
+        .arg("-qp")
+        .arg("--queryformat")
+        .arg("%{NAME}")
+        .arg(rpm_path)
+        .output()
+        .ok()?;
+
+    if output.status.success() {
+        let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+
+    None
 }

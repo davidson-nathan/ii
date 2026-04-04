@@ -72,6 +72,15 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
     install_deb_native(&local_path).await?;
     spinner.success(".deb installation completed");
 
+    // Extract package name for customizations
+    let package_name =
+        extract_package_name_from_deb(&local_path).unwrap_or_else(|| "unknown".to_string());
+
+    // Apply app customizations (custom name, desktop, hooks)
+    spinner.set_message("Applying customizations...");
+    apply_deb_customizations(config, &package_name, None)?;
+    spinner.success("Customizations applied");
+
     Ok(())
 }
 
@@ -404,4 +413,59 @@ pub fn apply_deb_customizations(
     install_dir: Option<&Path>,
 ) -> Result<()> {
     crate::backends::cross::apply_package_customizations(config, "DEB", package_name, install_dir)
+}
+
+/// Extract package name from .deb file control information
+fn extract_package_name_from_deb(deb_path: &Path) -> Option<String> {
+    // Use ar to extract and parse control.tar.gz
+    let temp_dir = match create_temp_dir() {
+        Ok(d) => d,
+        Err(_) => return None,
+    };
+
+    // List contents to find control archive
+    let output = std::process::Command::new("ar")
+        .arg("t")
+        .arg(deb_path)
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    let contents = String::from_utf8_lossy(&output.stdout);
+    let control_file = contents
+        .lines()
+        .find(|line| line.starts_with("control.tar."))?;
+
+    // Extract control archive
+    let control_archive = temp_dir.path().join("control");
+    let _ = std::process::Command::new("ar")
+        .arg("x")
+        .arg(deb_path)
+        .arg(control_file)
+        .current_dir(temp_dir.path())
+        .output();
+
+    // Extract to get control file
+    let extract_dir = temp_dir.path().join("extract");
+    std::fs::create_dir_all(&extract_dir).ok()?;
+    let _ = std::process::Command::new("tar")
+        .arg("xf")
+        .arg(&control_archive)
+        .current_dir(&extract_dir)
+        .output();
+
+    // Read control file and parse package name
+    let control_path = extract_dir.join("./control");
+    let content = std::fs::read_to_string(&control_path).ok()?;
+
+    for line in content.lines() {
+        if let Some(name) = line.strip_prefix("Package: ") {
+            return Some(name.trim().to_string());
+        }
+    }
+
+    None
 }
