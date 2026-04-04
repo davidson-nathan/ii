@@ -88,47 +88,13 @@ cargo install ii
 
 User directories are created automatically on first run. For system-wide installation, use the install script.
 
-## Roadmap
-
-### Completed Features
-
-- [x] Migration to Rust
-- [x] Install packages
-- [x] Remove packages
-- [x] Update packages
-- [x] Refresh packages
-- [x] History feature with SQLite database
-- [x] Undo capability
-- [x] Foreign repository support (DEB, RPM, tarball)
-- [x] Automatic package building (Arch Linux PKGBUILD)
-- [x] Tarball installation
-
-### In Progress
-
-- [ ] Repository metadata caching
-- [ ] Parallel package downloads
-
-### Future Plans
-
-- [ ] TUI mode
-- [ ] Flatpak support
-- [ ] Snap support
-- [ ] AppImage support
-- [ ] Additional distribution support (Gentoo, Void, Slackware, BSD)
-- [ ] Package dependency resolution
-- [ ] Package conflict detection
-- [ ] Interactive package selection
-- [ ] Package search with fuzzy matching
-- [ ] Automated security updates
-
-See the [full roadmap](docs/roadmap.md) for complete details.
-
 ## Documentation
 
 - [Command Reference](docs/commands.md) - Complete command documentation
 - [Configuration Guide](docs/configuration.md) - Configuration options
 - [Output System](docs/output.md) - Unified output API and themes
 - [Git Releases](docs/git-releases.md) - `git:` URL installs and asset selection
+- [Cross Install (Arch)](docs/cross-install-arch.md) - Arch-focused DEB/RPM/TAR cross-install scenarios
 - [Slots](docs/slots.md) - Multi-version install slots
 - [AppImage](docs/appimage.md) - AppImage install/remove workflow
 - [Full Roadmap](docs/roadmap.md) - Detailed feature roadmap
