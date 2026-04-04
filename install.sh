@@ -263,21 +263,6 @@ rollback_install() {
     fi
 }
 
-register_self_package() {
-    local ii_bin="${INSTALL_DIR}/ii"
-    local repo_url="https://github.com/${REPO_OWNER}/${REPO_NAME}"
-
-    if ! "$ii_bin" internal-worker register-self \
-        --version "${RESOLVED_VERSION}" \
-        --binary-path "$ii_bin" \
-        --repository-url "$repo_url"; then
-        echo "ERROR: Installed binary but failed to register ii in database." >&2
-        echo "Rolling back binary installation..." >&2
-        rollback_install
-        exit 1
-    fi
-}
-
 main() {
     # Detect distro for release downloads
     local distro
@@ -309,7 +294,6 @@ main() {
     create_system_directories
     create_user_directories
     install_binary
-    register_self_package
 
     echo ""
     echo "Installation complete!"

@@ -1074,17 +1074,24 @@ pub async fn update(
         }
     }
 
-    match pm.upgrade().await {
-        Ok(_) => {
-            history.record_update("system-upgrade", None)?;
-            tracing::info!("Successfully upgraded all packages");
-            out.success("Successfully upgraded all packages");
+    // For package managers where update already includes upgrade (pacman, dnf), skip separate upgrade
+    if !pm.update_includes_upgrade() {
+        match pm.upgrade().await {
+            Ok(_) => {
+                history.record_update("system-upgrade", None)?;
+                tracing::info!("Successfully upgraded all packages");
+                out.success("Successfully upgraded all packages");
+            }
+            Err(e) => {
+                tracing::error!("Failed to upgrade: {}", e);
+                out.error(format!("Failed to upgrade: {}", e));
+                return Err(e);
+            }
         }
-        Err(e) => {
-            tracing::error!("Failed to upgrade: {}", e);
-            out.error(format!("Failed to upgrade: {}", e));
-            return Err(e);
-        }
+    } else {
+        history.record_update("system-upgrade", None)?;
+        tracing::info!("Successfully upgraded all packages");
+        out.success("Successfully upgraded all packages");
     }
 
     Ok(())

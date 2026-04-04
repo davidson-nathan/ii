@@ -275,6 +275,11 @@ impl PackageManager {
         }
     }
 
+    /// Check if update command already performs upgrade (e.g., pacman -Syu, dnf update)
+    pub fn update_includes_upgrade(&self) -> bool {
+        matches!(self, PackageManager::Pacman | PackageManager::Dnf)
+    }
+
     /// Generate the command to update all packages
     pub fn update_command(&self) -> Vec<String> {
         match self {

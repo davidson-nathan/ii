@@ -166,7 +166,7 @@ impl LoadingAnimator {
 
 impl Default for LoadingAnimator {
     fn default() -> Self {
-        Self::new(LoadingAnimation::Moon)
+        Self::new(LoadingAnimation::MovingDots)
     }
 }
 
@@ -213,7 +213,7 @@ impl AsyncLoadingAnimator {
 
 impl Default for AsyncLoadingAnimator {
     fn default() -> Self {
-        Self::new(LoadingAnimation::Moon)
+        Self::new(LoadingAnimation::MovingDots)
     }
 }
 
@@ -449,22 +449,22 @@ pub fn loading_moving_dots<W: Write>(
     duration: u64,
     show_completion: bool,
 ) {
-    let field_width = 50;
+    // Braille pattern characters for smooth animation
+    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    
     let start = Instant::now();
+    let mut frame_index = 0;
+    
     while start.elapsed() < Duration::from_secs(duration) {
-        let progress = start.elapsed().as_secs_f64() / duration as f64;
-        let pos = (progress * field_width as f64).min(field_width as f64 - 1.0) as usize;
-        let mut field = vec![' '; field_width];
-        field[pos] = '.';
-        if pos + 1 < field_width {
-            field[pos + 1] = '.';
-        }
-        write!(writer, "\r{} {}", message, field.iter().collect::<String>()).unwrap();
+        write!(writer, "\r{} {}", message, frames[frame_index]).unwrap();
         writer.flush().unwrap();
+        
+        frame_index = (frame_index + 1) % frames.len();
         std::thread::sleep(Duration::from_millis(100));
     }
+    
     if show_completion {
-        writeln!(writer, "\rDone!").unwrap();
+        writeln!(writer, "\r{} {}", message, frames[0]).unwrap();
     } else {
         writeln!(writer).unwrap();
     }
@@ -597,21 +597,21 @@ pub async fn async_loading_snake(message: &str, duration: u64) {
 
 /// Async moving dots loading animation
 pub async fn async_loading_moving_dots(message: &str, duration: u64) {
-    let field_width = 50;
+    // Braille pattern characters for smooth animation
+    let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    
     let start = Instant::now();
+    let mut frame_index = 0;
+    
     while start.elapsed() < Duration::from_secs(duration) {
-        let progress = start.elapsed().as_secs_f64() / duration as f64;
-        let pos = (progress * field_width as f64).min(field_width as f64 - 1.0) as usize;
-        let mut field = vec![' '; field_width];
-        field[pos] = '.';
-        if pos + 1 < field_width {
-            field[pos + 1] = '.';
-        }
-        print!("\r{} {}", message, field.iter().collect::<String>());
+        print!("\r{} {}", message, frames[frame_index]);
         std::io::stdout().flush().unwrap();
+        
+        frame_index = (frame_index + 1) % frames.len();
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    println!("\rDone!");
+    
+    println!("\r{} {}", message, frames[0]);
 }
 
 #[cfg(test)]
@@ -650,7 +650,7 @@ mod tests {
     #[test]
     fn test_animator_default() {
         let animator = LoadingAnimator::default();
-        assert_eq!(animator.animation, LoadingAnimation::Moon);
+        assert_eq!(animator.animation, LoadingAnimation::MovingDots);
     }
 
     #[test]
@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn test_async_animator_default() {
         let animator = AsyncLoadingAnimator::default();
-        assert_eq!(animator.animation, LoadingAnimation::Moon);
+        assert_eq!(animator.animation, LoadingAnimation::MovingDots);
     }
 
     #[test]

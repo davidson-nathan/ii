@@ -1019,7 +1019,7 @@ impl History {
         let install_date = Utc::now().to_rfc3339();
 
         let mut stmt = self.db.prepare(
-        "INSERT INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path)
+        "INSERT OR REPLACE INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).to_db_result()?;
 

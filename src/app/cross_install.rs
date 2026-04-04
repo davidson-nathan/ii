@@ -1348,6 +1348,16 @@ pub async fn remove_cross_package_direct(
     }
 }
 
+/// Check if repo type matches filter (handles "tar" vs "tarball" equivalence)
+fn repo_types_match(repo_type: &str, filter: &str) -> bool {
+    // Handle tar/tarball equivalence
+    if (repo_type == "tar" || repo_type == "tarball") && (filter == "tar" || filter == "tarball") {
+        return true;
+    }
+    // Exact match for other types
+    repo_type == filter
+}
+
 /// Parse package specification to extract optional prefix and package name.
 ///
 /// Returns `(optional_repo_type_filter, package_name)`.
@@ -1384,7 +1394,8 @@ async fn find_package_in_repos(
         }
 
         if let Some(filter) = repo_type_filter {
-            if repo.repo_type != filter {
+            // Normalize repo types for comparison (e.g., "tar" matches "tarball")
+            if !repo_types_match(&repo.repo_type, filter) {
                 continue;
             }
         }
@@ -1595,11 +1606,6 @@ fn install_tarball_direct(
     extract_tarball_with_progress(tarball_path, &install_dir)?;
     let (extracted_files, extracted_size_bytes) = calculate_directory_stats(&install_dir)?;
 
-    // Check if this is a Chromium/Electron app and fix chrome-sandbox permissions
-    if let Err(e) = check_and_fix_chromium_sandbox(&install_dir) {
-        tracing::warn!("Failed to check/fix chrome-sandbox permissions: {}", e);
-    };
-
     let executable = find_best_executable(&install_dir, &package_slug)?.ok_or_else(|| {
         IiError::PackageOperationFailed("No executable found in tarball".to_string())
     })?;
@@ -1653,6 +1659,12 @@ fn install_tarball_direct(
             &install_dir,
         )?;
     }
+
+    // Check if this is a Chromium/Electron app and fix chrome-sandbox permissions
+    // This must be done AFTER all files are in their final location
+    if let Err(e) = check_and_fix_chromium_sandbox(&install_dir) {
+        tracing::warn!("Failed to check/fix chrome-sandbox permissions: {}", e);
+    };
 
     // Execute post hook if configured
     if let Some(app_cfg) = app_config {
@@ -1794,7 +1806,7 @@ fn prompt_for_sandbox_fix() -> Result<bool> {
     use crate::cli::prompts;
 
     print!(
-        "{}Would you like to apply this fix automatically?{} ",
+        "{}Would you like to apply this fix automatically? [y/N]{} ",
         color::Fg(color::Yellow),
         color::Fg(color::Reset)
     );
@@ -1804,7 +1816,7 @@ fn prompt_for_sandbox_fix() -> Result<bool> {
     let input = prompts::read_line()?;
     let input = input.trim().to_lowercase();
 
-    Ok(input.is_empty() || input == "y" || input == "yes")
+    Ok(input == "y" || input == "yes")
 }
 
 /// Search for chrome-sandbox file in the install directory
@@ -1885,28 +1897,25 @@ fn fix_sandbox_permissions_with_sudo(sandbox_path: &Path) -> Result<()> {
     // Use sudo to change ownership and permissions
     let sandbox_str = sandbox_path.to_string_lossy();
 
-    // Try with sudo -n (non-interactive) first
-    let output = std::process::Command::new("sudo")
-        .arg("-n")
+    // Try sudo without -n to allow interactive password prompt
+    let status = std::process::Command::new("sudo")
         .arg("sh")
         .arg("-c")
         .arg(format!(
             "chown root:root '{}' && chmod 4755 '{}'",
             sandbox_str, sandbox_str
         ))
-        .output();
+        .status();
 
-    match output {
-        Ok(output) if output.status.success() => {
+    match status {
+        Ok(status) if status.success() => {
             tracing::info!("chrome-sandbox permissions fixed via sudo");
             Ok(())
         }
-        Ok(output) => {
-            // sudo failed, might need password or not be available
-            let stderr = String::from_utf8_lossy(&output.stderr);
+        Ok(status) => {
             Err(IiError::CommandFailed(format!(
-                "Failed to fix chrome-sandbox permissions via sudo: {}",
-                stderr.trim()
+                "Failed to fix chrome-sandbox permissions via sudo: exit code {:?}",
+                status.code()
             )))
         }
         Err(e) => Err(IiError::CommandFailed(format!(
@@ -2230,9 +2239,10 @@ fn write_desktop_entry(
     install_dir: &Path,
 ) -> Result<()> {
     let escaped_exec = launcher_path.to_string_lossy();
+    let capitalized_name = smart_capitalize(package_name);
     let content = format!(
         "[Desktop Entry]\nType=Application\nName={}\nExec=\"{}\" %U\nTerminal=false\nCategories=Utility;\nPath={}\n",
-        package_name,
+        capitalized_name,
         escaped_exec,
         install_dir.display()
     );
@@ -2244,6 +2254,160 @@ fn write_desktop_entry(
         fs::set_permissions(path, perms).to_io_result()?;
     }
     Ok(())
+}
+
+/// Smart capitalization for package names
+/// - "firefox" -> "Firefox"
+/// - "vscode" -> "VSCode"
+/// - "gimp" -> "GIMP"
+/// - "pdfsam" -> "PDFsam"
+/// - "libreoffice" -> "LibreOffice"
+pub fn smart_capitalize(name: &str) -> String {
+    if name.is_empty() {
+        return name.to_string();
+    }
+
+    // Split by common separators and process each part
+    let words: Vec<&str> = name.split(&['-', '_', ' '][..]).collect();
+    let result: Vec<String> = words.iter().map(|word| capitalize_word(word)).collect();
+    result.join("_")
+}
+
+/// Smart capitalization for a single word
+fn capitalize_word(word: &str) -> String {
+    if word.is_empty() {
+        return word.to_string();
+    }
+
+    let chars: Vec<char> = word.chars().collect();
+    let len = chars.len();
+
+    // Short words (1-3 chars) are acronyms -> ALL CAPS
+    if len <= 3 {
+        return word.to_uppercase();
+    }
+
+    // Check if starts with 2-3 consonants followed by vowel (acronym + word pattern)
+    // Examples: "vscode" (vs=2 consonants + o=vowel), "pdfsam" (pdf=3 consonants + a=vowel)
+    let acronym_len = find_initial_acronym(&chars);
+
+    if acronym_len > 0 {
+        // We found an initial acronym
+        let mut result = String::with_capacity(len);
+
+        // Capitalize the acronym part (ALL CAPS)
+        for i in 0..acronym_len {
+            result.extend(chars[i].to_uppercase());
+        }
+
+        // Add the rest with first letter capitalized
+        if acronym_len < len {
+            let rest: String = chars[acronym_len..].iter().collect();
+            result.push_str(&capitalize_first(&rest));
+        }
+
+        return result;
+    }
+
+    // Default: just capitalize first letter
+    capitalize_first(word)
+}
+
+/// Find the length of an initial acronym (2-3 consonants at start)
+/// Returns 0 if no acronym found
+fn find_initial_acronym(chars: &[char]) -> usize {
+    // Must have at least 4 characters total
+    if chars.len() < 4 {
+        return 0;
+    }
+
+    // Check for 2-3 consonant acronyms at the start
+    for acronym_len in 2..=3 {
+        if chars.len() <= acronym_len {
+            continue;
+        }
+
+        // Check if first N chars are all consonants
+        let all_consonants = chars[..acronym_len].iter().all(|c| is_consonant(*c));
+
+        if all_consonants {
+            // Found an acronym
+            return acronym_len;
+        }
+    }
+
+    0
+}
+
+/// Find a good split point for compound words
+/// Returns Some(index) if a split is found, None otherwise
+fn find_compound_word_split(chars: &[char]) -> Option<usize> {
+    // Look for patterns like "libreoffice" where both parts have multiple vowels
+    let len = chars.len();
+
+    // Try splitting at each position
+    for split_pos in 3..len.saturating_sub(3) {
+        let first_part = &chars[..split_pos];
+        let second_part = &chars[split_pos..];
+
+        // Both parts should be reasonably long and contain vowels
+        if first_part.len() >= 3 && second_part.len() >= 3 {
+            let first_has_vowel = first_part.iter().any(|c| is_vowel(*c));
+            let second_has_vowel = second_part.iter().any(|c| is_vowel(*c));
+
+            if first_has_vowel && second_has_vowel {
+                // Also check that the split point makes sense
+                // (not in the middle of a vowel cluster)
+                if is_good_split_point(chars, split_pos) {
+                    return Some(split_pos);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Check if a position is a good point to split a compound word
+fn is_good_split_point(chars: &[char], pos: usize) -> bool {
+    if pos == 0 || pos >= chars.len() {
+        return false;
+    }
+
+    // Don't split in the middle of multiple consonants
+    let prev = chars[pos - 1];
+    let curr = chars[pos];
+
+    // Good split: consonant followed by vowel or vice versa
+    is_consonant(prev) != is_consonant(curr)
+}
+
+/// Check if a character is a vowel
+fn is_vowel(c: char) -> bool {
+    matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u')
+}
+
+/// Check if a character is a consonant
+fn is_consonant(c: char) -> bool {
+    c.is_alphabetic() && !is_vowel(c)
+}
+
+/// Capitalize only the first letter of a word
+fn capitalize_first(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+    if chars.is_empty() {
+        return word.to_string();
+    }
+
+    let mut result = String::with_capacity(word.len());
+    for (i, c) in chars.iter().enumerate() {
+        if i == 0 {
+            result.extend(c.to_uppercase());
+        } else {
+            result.push(*c);
+        }
+    }
+    result
 }
 
 fn safe_package_slug(input: &str) -> String {

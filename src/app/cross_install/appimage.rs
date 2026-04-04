@@ -1,6 +1,7 @@
 //! AppImage installation and lifecycle support.
 
 use crate::app::output::appimage::{AppImageOutput, AppImageSummary};
+use crate::app::cross_install::smart_capitalize;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, History, VersionCompare};
@@ -271,7 +272,10 @@ impl AppImageHandler {
         };
 
         AppInfo {
-            display_name: metadata.name.unwrap_or_else(|| package_name.to_string()),
+            display_name: metadata.name.unwrap_or_else(|| {
+                // Apply smart capitalization to package name
+                smart_capitalize(package_name)
+            }),
             binary_name,
             version: metadata.version.unwrap_or_else(|| "unknown".to_string()),
             icon: metadata
