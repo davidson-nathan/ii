@@ -13,6 +13,33 @@ use crate::core::errors::{IiError, Result};
 use crate::infra::gpg;
 use crate::infra::progress::Spinner;
 use std::io::{self, Write};
+use std::path::Path;
+
+/// Quickly detect repo type by scanning file content without full TOML parsing
+/// This is much faster than loading and parsing the entire config
+fn quick_detect_repo_type(path: &Path) -> &'static str {
+    match std::fs::read_to_string(path) {
+        Ok(content) => {
+            // Quick keyword search without parsing
+            if content.contains("[tarball]") {
+                return "tarball";
+            } else if content.contains("[deb]") {
+                return "deb";
+            } else if content.contains("[rpm]") {
+                return "rpm";
+            } else if content.contains("type = \"tarball\"") || content.contains("type=\"tarball\"")
+            {
+                return "tarball";
+            } else if content.contains("type = \"deb\"") || content.contains("type=\"deb\"") {
+                return "deb";
+            } else if content.contains("type = \"rpm\"") || content.contains("type=\"rpm\"") {
+                return "rpm";
+            }
+            "unknown"
+        }
+        Err(_) => "error",
+    }
+}
 
 /// Repository management
 pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -> Result<()> {
@@ -294,16 +321,35 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
             tracing::info!("Added repository: {}", name);
         }
         RepoAction::List => {
-            let repos = config.list_repos()?;
-
+            // Show header immediately for better perceived performance
             out.subheader("Configured Repositories:");
             out.separator();
 
-            for repo in &repos {
-                out.print(format!("- {} ({:?})", repo.name, repo.repo_type));
+            let repos_dir = &config.repos_dir;
+            let mut count = 0;
+
+            // Check if repos directory exists
+            if repos_dir.exists() {
+                // Just list files without parsing - much faster
+                for entry in std::fs::read_dir(repos_dir).map_err(IiError::IoError)? {
+                    let entry = entry.map_err(IiError::IoError)?;
+                    let path = entry.path();
+
+                    // Only process .conf files
+                    if path.extension().and_then(|s| s.to_str()) == Some("conf") {
+                        if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+                            // Quick type detection by scanning file content without full TOML parsing
+                            let repo_type = quick_detect_repo_type(&path);
+                            out.print(format!("- {} ({})", name, repo_type));
+                            // Flush output immediately
+                            io::stdout().flush().map_err(IiError::IoError)?;
+                            count += 1;
+                        }
+                    }
+                }
             }
 
-            tracing::info!("Found {} configured repositories", repos.len());
+            tracing::info!("Found {} configured repositories", count);
         }
         RepoAction::Remove { name } => {
             config.remove_repo(&name)?;
