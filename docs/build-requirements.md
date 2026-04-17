@@ -204,12 +204,6 @@ See `build.rs` in the project root for implementation details.
 
 After installing dependencies:
 
-1. Run `cargo build` to compile
-2. Run `cargo test` to verify
+1. Run `make build` to compile
+2. Run `make test` to verify
 3. Run `make check` for full validation
-
-For implementation details of each library wrapper, see:
-- [phase-2B-alpm.md](../dev/plans/unified-output-system/phase-2B-alpm.md)
-- [phase-2B-dpkg.md](../dev/plans/unified-output-system/phase-2B-dpkg.md)
-- [phase-2B-rpm.md](../dev/plans/unified-output-system/phase-2B-rpm.md)
-- [phase-2B-flatpak.md](../dev/plans/unified-output-system/phase-2B-flatpak.md)
