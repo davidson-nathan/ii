@@ -1,0 +1,19 @@
+# Rust formatter configuration for ii package manager
+# Edition: Rust 2021
+# Max line length: 100 characters
+
+edition = "2021"
+max_width = 100
+hard_tabs = false
+tab_spaces = 4
+
+# Imports
+reorder_imports = true
+
+# Code structure
+use_field_init_shorthand = true
+use_try_shorthand = true
+
+# Misc
+merge_derives = true
+use_small_heuristics = "Default"
