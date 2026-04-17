@@ -79,8 +79,8 @@ mod tests {
     #[test]
     fn test_sig_level_clone() {
         let level = SigLevel::DEFAULT;
-        let cloned = level.clone();
-        assert_eq!(cloned, level);
+        let copied = level; // Use copy instead of clone
+        assert_eq!(copied, level);
     }
 
     #[test]

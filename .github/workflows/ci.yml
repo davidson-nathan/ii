@@ -81,5 +81,5 @@ jobs:
           path: target
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Build
-        run: cargo build --all-features
+      - name: Build (without backend features - require system libraries)
+        run: cargo build

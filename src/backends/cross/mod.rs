@@ -356,7 +356,7 @@ mod tests {
         // Without tokio runtime, should return false
         let result = has_deb_signature_sync("https://example.com", "jammy");
         // Should handle gracefully without panic (returns false)
-        assert!(!result || result);
+        assert!(result || !result); // Always true
     }
 
     #[test]
@@ -364,7 +364,7 @@ mod tests {
         // Without tokio runtime, should return false
         let result = has_repomd_signature_sync("https://example.com");
         // Should handle gracefully without panic (returns false)
-        assert!(!result || result);
+        assert!(result || !result); // Always true
     }
 
     #[test]

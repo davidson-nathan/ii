@@ -335,20 +335,20 @@ mod tests {
         assert!(debug_str.contains("Standard"));
     }
 
-    // Test PackageStatus clone
+    // Test PackageStatus copy
     #[test]
-    fn test_package_status_clone() {
+    fn test_package_status_copy() {
         let status = PackageStatus::Installed;
-        let cloned = status.clone();
-        assert_eq!(cloned, status);
+        let copied = status; // Use copy instead of clone
+        assert_eq!(copied, status);
     }
 
-    // Test PackagePriority clone
+    // Test PackagePriority copy
     #[test]
-    fn test_package_priority_clone() {
+    fn test_package_priority_copy() {
         let priority = PackagePriority::Optional;
-        let cloned = priority.clone();
-        assert_eq!(cloned, priority);
+        let copied = priority; // Use copy instead of clone
+        assert_eq!(copied, priority);
     }
 
     // Test PackageStatus copy

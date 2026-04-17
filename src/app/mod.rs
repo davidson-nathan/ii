@@ -325,7 +325,7 @@ component = "main"
 
         // Verify repo was synced to database using RepositoryManager
         let db = app_state.db();
-        let repo_mgr = RepositoryManager::new(&*db);
+        let repo_mgr = RepositoryManager::new(&db);
         let repos = repo_mgr.list_repositories().unwrap();
         assert_eq!(repos.len(), 1);
         assert_eq!(repos[0].name, "test-repo");
@@ -342,7 +342,7 @@ component = "main"
 
         // Verify we can access the database
         let db = app_state.db();
-        let repo_mgr = RepositoryManager::new(&*db);
+        let repo_mgr = RepositoryManager::new(&db);
         let repos = repo_mgr.list_repositories().unwrap();
         assert!(repos.is_empty());
 
@@ -399,7 +399,7 @@ component = "main"
         // First initialization
         let app_state1 = initialize_app(config.clone()).unwrap();
         let db1 = app_state1.db();
-        let repo_mgr1 = RepositoryManager::new(&*db1);
+        let repo_mgr1 = RepositoryManager::new(&db1);
         let repos1 = repo_mgr1.list_repositories().unwrap();
         assert!(repos1.is_empty());
         drop(db1); // Release lock before next init
@@ -420,7 +420,7 @@ component = "main"
         // Second initialization should pick up the new repo
         let app_state2 = initialize_app(config).unwrap();
         let db2 = app_state2.db();
-        let repo_mgr2 = RepositoryManager::new(&*db2);
+        let repo_mgr2 = RepositoryManager::new(&db2);
         let repos2 = repo_mgr2.list_repositories().unwrap();
         assert_eq!(repos2.len(), 1);
         assert_eq!(repos2[0].name, "test-repo");
@@ -450,7 +450,7 @@ component = "main"
         // Second initialization should preserve the repo
         let app_state2 = initialize_app(config).unwrap();
         let db = app_state2.db();
-        let repo_mgr = RepositoryManager::new(&*db);
+        let repo_mgr = RepositoryManager::new(&db);
         let repos = repo_mgr.list_repositories().unwrap();
         assert_eq!(repos.len(), 1);
         assert_eq!(repos[0].name, "existing-repo");

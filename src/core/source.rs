@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Package source enumeration
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PackageSource {
     /// Native package manager (apt, dnf, pacman, zypper, apk)
+    #[default]
     Native,
     /// Cross-installed DEB package
     CrossDeb,
@@ -75,12 +76,6 @@ impl PackageSource {
             PackageSource::AppImage => "appimage",
             PackageSource::Flatpak => "Flatpak",
         }
-    }
-}
-
-impl Default for PackageSource {
-    fn default() -> Self {
-        PackageSource::Native
     }
 }
 
