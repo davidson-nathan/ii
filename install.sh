@@ -1,43 +1,363 @@
 #!/bin/bash
-set -euo pipefail
+#
+# ii - Installation Script
+#
+# This script installs ii on Linux systems. It can:
+#   - Download and install pre-built binaries
+#   - Build from source using cargo
+#   - Uninstall ii from the system
+#
+# Requirements:
+#   - curl (for downloading releases)
+#   - cargo (only for --build option)
+#   - sudo (optional, for system-wide installation)
+#
+# Usage: ./install.sh [OPTIONS] [VERSION]
+# Run with --help for full usage information.
+#
+#
 
-# Configuration
-REPO_OWNER="nathansandev"
-REPO_NAME="ii"
+# ==============================================================================
+# STRICT MODE & ERROR HANDLING
+# ==============================================================================
+
+set -euo pipefail
+IFS=$'\n\t'
+
+# ==============================================================================
+# SCRIPT METADATA
+# ==============================================================================
+
+readonly SCRIPT_NAME="ii Installer"
+readonly REPO_OWNER="nathansandev"
+readonly REPO_NAME="ii"
+readonly MIN_BASH_VERSION=4
+
+# Compute version from git tags (same logic as generate_version.sh)
+compute_script_version() {
+    # Check if we're in a git repo
+    if ! git rev-parse --git-dir > /dev/null 2>&1; then
+        echo "v0.0.0-dev"
+        return
+    fi
+
+    # Try to find an exact tag match
+    if tag=$(git describe --tags --exact-match --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null); then
+        echo "$tag"
+        return
+    fi
+
+    # Try to find the most recent tag
+    if base=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null); then
+        count=$(git rev-list --count "$base"..HEAD 2>/dev/null || echo "0")
+        sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+        base_num=$(echo "$base" | sed 's/^v//')
+        echo "v${base_num}-dev+${count}.${sha}"
+        return
+    fi
+
+    # No tags exist - compute commits from initial commit
+    count=$(git rev-list --count HEAD 2>/dev/null || echo "0")
+    sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+    echo "v0.0.0-dev+${count}.${sha}"
+}
+
+# Get script version from git
+SCRIPT_VERSION=$(compute_script_version)
+
+# ==============================================================================
+# EXIT CODES
+# ==============================================================================
+
+readonly EXIT_SUCCESS=0
+readonly EXIT_GENERAL_ERROR=1
+readonly EXIT_INVALID_ARGS=2
+readonly EXIT_DEPENDENCY_MISSING=3
+readonly EXIT_NETWORK_ERROR=4
+readonly EXIT_PERMISSION_DENIED=5
+readonly EXIT_INSTALLATION_FAILED=6
+readonly EXIT_USER_CANCELLED=130
+
+# ==============================================================================
+# CONFIGURATION DEFAULTS
+# ==============================================================================
+
+# Installation settings (can be overridden via environment or arguments)
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 VERSION="${VERSION:-latest}"
 BUILD_FROM_SOURCE=false
 BUILD_FEATURES="${BUILD_FEATURES:-backend}"
 RESOLVED_VERSION=""
 PREV_BIN_BACKUP=""
-HAS_SUDO=false
 INSTALLATION_FAILED=false
 UNINSTALL_MODE=false
+USER_CANCELLED=false
+
+# Logging settings
+VERBOSE=false
+QUIET=false
+LOG_FILE=""
+NO_COLOR=false
+
+# Sudo detection
+HAS_SUDO=false
+
+# ==============================================================================
+# SYSTEM DIRECTORIES
+# ==============================================================================
 
 # System directories (require sudo)
-SYSTEM_CONFIG_DIR="/etc/ii"
-SYSTEM_DATA_DIR="/var/lib/ii"
-SYSTEM_CACHE_DIR="/var/cache/ii"
-SYSTEM_LOG_DIR="/var/log/ii"
+readonly SYSTEM_CONFIG_DIR="/etc/ii"
+readonly SYSTEM_DATA_DIR="/var/lib/ii"
+readonly SYSTEM_CACHE_DIR="/var/cache/ii"
+readonly SYSTEM_LOG_DIR="/var/log/ii"
 
 # User directories (no sudo required)
-USER_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ii"
-USER_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ii"
-USER_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/ii"
+readonly USER_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ii"
+readonly USER_DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ii"
+readonly USER_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/ii"
 
-# Secure temp directory creation
-TMP_BASE=$(mktemp -d /tmp/ii-install.XXXXXX)
-trap 'cleanup_on_error' EXIT INT TERM
-TMP_BIN="$TMP_BASE/ii-bin"
-TMP_CHECKSUMS="$TMP_BASE/checksums"
+# ==============================================================================
+# TEMPORARY FILES
+# ==============================================================================
+
+TMP_BASE=""
+TMP_BIN=""
+TMP_CHECKSUMS=""
+
+# ==============================================================================
+# COLOR DEFINITIONS
+# ==============================================================================
+
+# Check if colors should be disabled
+if [[ -t 1 ]] && [[ "${NO_COLOR:-}" != "true" ]] && [[ ! "${TERM:-}" =~ ^(dumb|unknown)$ ]]; then
+    readonly COLOR_RESET='\033[0m'
+    readonly COLOR_BOLD='\033[1m'
+    readonly COLOR_RED='\033[0;31m'
+    readonly COLOR_GREEN='\033[0;32m'
+    readonly COLOR_YELLOW='\033[0;33m'
+    readonly COLOR_BLUE='\033[0;34m'
+    readonly COLOR_MAGENTA='\033[0;35m'
+    readonly COLOR_CYAN='\033[0;36m'
+    readonly COLOR_WHITE='\033[0;37m'
+    readonly COLOR_BOLD_RED='\033[1;31m'
+    readonly COLOR_BOLD_GREEN='\033[1;32m'
+    readonly COLOR_BOLD_YELLOW='\033[1;33m'
+else
+    readonly COLOR_RESET=''
+    readonly COLOR_BOLD=''
+    readonly COLOR_RED=''
+    readonly COLOR_GREEN=''
+    readonly COLOR_YELLOW=''
+    readonly COLOR_BLUE=''
+    readonly COLOR_MAGENTA=''
+    readonly COLOR_CYAN=''
+    readonly COLOR_WHITE=''
+    readonly COLOR_BOLD_RED=''
+    readonly COLOR_BOLD_GREEN=''
+    readonly COLOR_BOLD_YELLOW=''
+fi
+
+# ==============================================================================
+# OUTPUT FUNCTIONS
+# ==============================================================================
+
+# Print a formatted message
+# Usage: print_message <level> <message>
+print_message() {
+    local level="$1"
+    shift
+    local message="$*"
+    local prefix=""
+    local color=""
+    
+    case "$level" in
+        error)
+            prefix="[ERROR]"
+            color="$COLOR_BOLD_RED"
+            ;;
+        warn)
+            prefix="[WARN]"
+            color="$COLOR_YELLOW"
+            ;;
+        success)
+            prefix="[OK]"
+            color="$COLOR_GREEN"
+            ;;
+        info)
+            prefix="[INFO]"
+            color="$COLOR_CYAN"
+            ;;
+        debug)
+            if [[ "$VERBOSE" != "true" ]]; then
+                return
+            fi
+            prefix="[DEBUG]"
+            color="$COLOR_MAGENTA"
+            ;;
+        step)
+            prefix="→"
+            color="$COLOR_BLUE"
+            ;;
+        *)
+            prefix=""
+            color=""
+            ;;
+    esac
+    
+    # Format output
+    if [[ -n "$prefix" ]]; then
+        printf "${color}%s${COLOR_RESET} %s\n" "$prefix" "$message"
+    else
+        printf "%s\n" "$message"
+    fi
+    
+    # Log to file if enabled
+    if [[ -n "$LOG_FILE" ]]; then
+        local timestamp
+        timestamp=$(date '+%Y-%m-%d %H:%M:%S')
+        echo "[$timestamp] [$level] $message" >> "$LOG_FILE"
+    fi
+}
+
+# Print error message and exit
+# Usage: die <exit_code> <message>
+die() {
+    local exit_code="$1"
+    shift
+    print_message error "$*"
+    exit "$exit_code"
+}
+
+# Print section header
+# Usage: print_header <title>
+print_header() {
+    local title="$1"
+    local width=60
+    local padding=$(( (width - ${#title} - 2) / 2 ))
+    
+    echo ""
+    printf "${COLOR_BOLD}${COLOR_CYAN}%${width}s${COLOR_RESET}\n" | tr ' ' '='
+    printf "${COLOR_BOLD}${COLOR_CYAN}%${padding}s %s %${padding}s${COLOR_RESET}\n" "" "$title" ""
+    printf "${COLOR_BOLD}${COLOR_CYAN}%${width}s${COLOR_RESET}\n" | tr ' ' '='
+    echo ""
+}
+
+# Print a progress step
+# Usage: print_step <message>
+print_step() {
+    print_message step "$*"
+}
+
+# Print success message
+# Usage: print_success <message>
+print_success() {
+    print_message success "$*"
+}
+
+# Print warning message
+# Usage: print_warning <message>
+print_warning() {
+    print_message warn "$*"
+}
+
+# Print info message (respects quiet mode)
+# Usage: print_info <message>
+print_info() {
+    if [[ "$QUIET" != "true" ]]; then
+        print_message info "$*"
+    fi
+}
+
+# Print debug message (only in verbose mode)
+# Usage: print_debug <message>
+print_debug() {
+    print_message debug "$*"
+}
+
+# ==============================================================================
+# UTILITY FUNCTIONS
+# ==============================================================================
+
+# Check if a command exists
+# Usage: command_exists <command>
+command_exists() {
+    command -v "$1" &>/dev/null
+}
+
+# Check Bash version compatibility
+check_bash_version() {
+    if [[ "${BASH_VERSINFO[0]}" -lt "$MIN_BASH_VERSION" ]]; then
+        die "$EXIT_DEPENDENCY_MISSING" \
+            "Bash version $MIN_BASH_VERSION or higher is required. Current: ${BASH_VERSION}"
+    fi
+}
+
+# Initialize temporary directory
+init_temp_dir() {
+    TMP_BASE=$(mktemp -d /tmp/ii-install.XXXXXX)
+    TMP_BIN="$TMP_BASE/ii-bin"
+    TMP_CHECKSUMS="$TMP_BASE/checksums"
+    print_debug "Created temporary directory: $TMP_BASE"
+}
+
+# ==============================================================================
+# CLEANUP & SIGNAL HANDLING
+# ==============================================================================
+
+# Handle user interruption (Ctrl+C, etc.)
+handle_interrupt() {
+    USER_CANCELLED=true
+    echo ""
+    print_warning "Installation cancelled by user."
+    print_info "Cleaning up temporary files..."
+    [[ -n "$TMP_BASE" ]] && rm -rf "$TMP_BASE"
+    exit "$EXIT_USER_CANCELLED"
+}
+
+# Cleanup on error or exit
+cleanup_on_exit() {
+    local exit_code=$?
+    
+    # Skip cleanup if user cancelled (already handled)
+    if [[ "$exit_code" -eq "$EXIT_USER_CANCELLED" ]]; then
+        return
+    fi
+    
+    # Rollback on failure
+    if [[ "$exit_code" -ne 0 ]] && [[ "$INSTALLATION_FAILED" = false ]] && [[ "$USER_CANCELLED" = false ]]; then
+        rollback_install
+    fi
+    
+    # Clean temp directory
+    [[ -n "$TMP_BASE" ]] && rm -rf "$TMP_BASE"
+}
+
+# Set up signal handlers
+setup_signal_handlers() {
+    trap handle_interrupt INT TERM
+    trap cleanup_on_exit EXIT
+}
+
+# ==============================================================================
+# SYSTEM DETECTION FUNCTIONS
+# ==============================================================================
 
 # Detect system architecture
+# Returns: x86_64 or unsupported
 detect_architecture() {
     local arch
     arch=$(uname -m)
+    
     case "$arch" in
-        x86_64)
+        x86_64|amd64)
             echo "x86_64"
+            ;;
+        aarch64|arm64)
+            echo "aarch64"
+            ;;
+        armv7l|armv7)
+            echo "armv7"
             ;;
         *)
             echo "unsupported"
@@ -46,51 +366,64 @@ detect_architecture() {
 }
 
 # Detect Linux distribution
+# Returns: arch, debian, fedora, opensuse, or unknown
 detect_distro() {
-    if [ -f /etc/os-release ]; then
-        . /etc/os-release
+    if [[ -f /etc/os-release ]]; then
+        source /etc/os-release
         case "$ID" in
-            arch|manjaro|endeavouros)
+            arch|manjaro|endeavouros|garuda)
                 echo "arch"
                 ;;
-            debian|ubuntu|linuxmint|pop)
+            debian|ubuntu|linuxmint|pop|elementary|kali)
                 echo "debian"
                 ;;
-            fedora|rhel|centos|rocky|alma)
+            fedora|rhel|centos|rocky|alma|ol)
                 echo "fedora"
                 ;;
-            opensuse|sles)
+            opensuse*|sles|sled)
                 echo "opensuse"
                 ;;
             *)
                 echo "unknown"
                 ;;
         esac
-    elif [ -f /etc/arch-release ]; then
+    elif [[ -f /etc/arch-release ]]; then
         echo "arch"
-    elif [ -f /etc/debian_version ]; then
+    elif [[ -f /etc/debian_version ]]; then
         echo "debian"
-    elif [ -f /etc/fedora-release ]; then
+    elif [[ -f /etc/fedora-release ]]; then
         echo "fedora"
-    elif [ -f /etc/SuSE-release ]; then
+    elif [[ -f /etc/SuSE-release ]]; then
         echo "opensuse"
     else
         echo "unknown"
     fi
 }
 
-# Check if sudo is available
+# Check if sudo is available and user has permissions
 check_sudo_availability() {
-    if command -v sudo >/dev/null 2>&1; then
-        HAS_SUDO=true
+    if command_exists sudo; then
+        # Test if user can use sudo (may prompt for password)
+        if sudo -n true 2>/dev/null || [[ $EUID -eq 0 ]]; then
+            HAS_SUDO=true
+        else
+            HAS_SUDO=true  # sudo exists, will prompt when needed
+        fi
     else
         HAS_SUDO=false
     fi
+    
+    print_debug "Sudo available: $HAS_SUDO"
 }
 
 # Run command with sudo if available
+# Usage: run_sudo <command> [args...]
 run_sudo() {
-    if [ "$HAS_SUDO" = true ]; then
+    if [[ "$USER_CANCELLED" = true ]]; then
+        return 1
+    fi
+    
+    if [[ "$HAS_SUDO" = true ]]; then
         sudo "$@"
     else
         "$@"
@@ -99,111 +432,70 @@ run_sudo() {
 
 # Require sudo for critical operations
 require_sudo() {
-    if [ "$HAS_SUDO" = false ]; then
-        echo "ERROR: sudo is required for this operation but is not available." >&2
-        echo "Please install sudo or run this script as root." >&2
-        exit 1
+    if [[ "$USER_CANCELLED" = true ]]; then
+        handle_interrupt
+    fi
+    
+    if [[ "$HAS_SUDO" = false ]]; then
+        die "$EXIT_PERMISSION_DENIED" \
+            "This operation requires sudo. Please install sudo or run as root."
     fi
 }
 
-# Show comprehensive help information
-show_help() {
-    cat <<EOF
-ii Installation Script
+# ==============================================================================
+# NETWORK FUNCTIONS
+# ==============================================================================
 
-USAGE:
-    install.sh [OPTIONS] [VERSION]
-
-OPTIONS:
-    -b, --build              Build from source instead of downloading release
-    -f, --features <FLAGS>   Specify build features (default: backend)
-    -h, --help               Show this help message
-    --install-dir <PATH>     Override installation directory (default: /usr/local/bin)
-    --uninstall              Uninstall ii from the system
-
-ARGUMENTS:
-    VERSION                  Version to install (default: latest)
-                             Can be a version number (e.g., 1.0.0) or 'latest'
-
-ENVIRONMENT VARIABLES:
-    INSTALL_DIR              Override installation directory
-    VERSION                  Override version to install
-    BUILD_FEATURES           Override build features when using --build
-
-EXAMPLES:
-    # Install latest release
-    install.sh
-
-    # Install specific version
-    install.sh 1.0.0
-
-    # Build from source
-    install.sh --build
-
-    # Build from source with custom features
-    install.sh --build --features "backend,ui"
-
-    # Install to custom directory
-    install.sh --install-dir ~/.local/bin
-
-    # Uninstall ii
-    install.sh --uninstall
-
-SUPPORTED ARCHITECTURES:
-    Pre-built binaries: x86_64 (AMD64)
-    Build from source: Any architecture supported by Rust
-
-For more information, visit: https://github.com/${REPO_OWNER}/${REPO_NAME}
-EOF
-}
-
-# Explicit TLS 1.2+ for all curl operations
+# Secure curl wrapper with TLS 1.2+
+# Usage: curl_secure <url> [curl_options...]
 curl_secure() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
 }
 
+# Resolve version tag from GitHub
+# Usage: resolve_version_tag <version>
 resolve_version_tag() {
     local requested="$1"
-    if [ "$requested" = "latest" ]; then
+    
+    if [[ "$requested" == "latest" ]]; then
+        local api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
         local api_response_file="$TMP_BASE/api-response.json"
-
-        # Use curl directly without -f so we can handle HTTP errors ourselves
+        
+        print_debug "Fetching latest release from GitHub API..."
+        
         local http_status
         http_status=$(curl --proto '=https' --tlsv1.2 -sSL \
             -w "%{http_code}" \
             -o "$api_response_file" \
-            "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest" 2>/dev/null) || true
-
-        if [ -z "$http_status" ]; then
-            echo "ERROR: Failed to connect to GitHub API." >&2
-            exit 1
+            "$api_url" 2>/dev/null) || true
+        
+        if [[ -z "$http_status" ]]; then
+            die "$EXIT_NETWORK_ERROR" "Failed to connect to GitHub API. Check your internet connection."
         fi
-
-        if [ "$http_status" = "403" ]; then
-            echo "ERROR: GitHub API rate limit exceeded." >&2
-            echo "" >&2
-            echo "Solutions:" >&2
-            echo "  1. Wait for the rate limit to reset (typically 1 hour)" >&2
-            echo "  2. Specify an explicit version (e.g., install.sh 1.0.0)" >&2
-            echo "  3. Build from source using --build flag" >&2
-            exit 1
-        elif [ "$http_status" != "200" ]; then
-            echo "ERROR: GitHub API returned HTTP $http_status." >&2
-            exit 1
+        
+        if [[ "$http_status" == "403" ]]; then
+            die "$EXIT_NETWORK_ERROR" \
+                "GitHub API rate limit exceeded." \
+                "Solutions:" \
+                "  1. Wait for rate limit reset (typically 1 hour)" \
+                "  2. Specify explicit version: install.sh 1.0.0" \
+                "  3. Build from source: install.sh --build"
+        elif [[ "$http_status" != "200" ]]; then
+            die "$EXIT_NETWORK_ERROR" "GitHub API returned HTTP $http_status."
         fi
-
+        
         local latest_tag
         latest_tag=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$api_response_file" | head -n1)
-
-        if [ -z "$latest_tag" ]; then
-            echo "ERROR: Failed to resolve latest release tag." >&2
-            exit 1
+        
+        if [[ -z "$latest_tag" ]]; then
+            die "$EXIT_GENERAL_ERROR" "Failed to parse latest release tag from GitHub API response."
         fi
-
+        
         echo "$latest_tag"
         return 0
     fi
-
+    
+    # Add 'v' prefix if not present
     if [[ "$requested" == v* ]]; then
         echo "$requested"
     else
@@ -211,381 +503,500 @@ resolve_version_tag() {
     fi
 }
 
-# Download with mandatory checksum verification
+# ==============================================================================
+# DOWNLOAD & VERIFICATION FUNCTIONS
+# ==============================================================================
+
+# Download and verify release binary
+# Usage: download_release <version> <distro> <architecture>
 download_release() {
     local requested_version="$1"
     local distro="$2"
     local architecture="$3"
+    
+    print_header "Downloading Release"
+    
+    # Resolve version
     local version_tag
     version_tag=$(resolve_version_tag "$requested_version")
     RESOLVED_VERSION="$version_tag"
-    local base_url="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${version_tag}"
-
-    # Check for unsupported architecture
-    if [ "$architecture" = "unsupported" ]; then
-        echo "ERROR: Unsupported architecture for pre-built binaries: $(uname -m)" >&2
-        echo "" >&2
-        echo "Pre-built binaries are only available for:" >&2
-        echo "  - x86_64 (AMD64)" >&2
-        echo "" >&2
-        echo "However, you can build ii from source on any architecture supported by Rust." >&2
-        echo "" >&2
-        echo "To install on this system, build from source:" >&2
-        echo "  install.sh --build" >&2
-        echo "" >&2
-        echo "Build from source works on any architecture where Rust is available:" >&2
-        echo "  - aarch64 (ARM64)" >&2
-        echo "  - armv7l (ARMv7)" >&2
-        echo "  - And others supported by the Rust toolchain" >&2
-        exit 1
+    print_info "Version: $RESOLVED_VERSION"
+    
+    # Check architecture support
+    if [[ "$architecture" == "unsupported" ]]; then
+        print_warning "Unsupported architecture: $(uname -m)"
+        print_info "Pre-built binaries available for: x86_64, aarch64, armv7"
+        print_info "You can build from source instead: install.sh --build"
+        die "$EXIT_INSTALLATION_FAILED" "No pre-built binary available for $(uname -m)"
     fi
-
-    # Map distro names to binary suffixes
-    local suffix=""
+    
+    # Map distro to binary suffix
+    local suffix
     case "$distro" in
-        arch)    suffix="arch" ;;
-        debian)  suffix="debian" ;;
-        fedora)  suffix="fedora" ;;
-        opensuse) suffix="opensuse" ;;
-        *)       suffix="static" ;;  # fallback to static
+        arch)      suffix="arch" ;;
+        debian)    suffix="debian" ;;
+        fedora)    suffix="fedora" ;;
+        opensuse)  suffix="opensuse" ;;
+        *)         suffix="static" ;;
     esac
-
-    # Always download checksums first.
-    # 2>/dev/null is appropriate here for testing optional downloads
+    
+    local base_url="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${version_tag}"
+    
+    # Download checksums
+    print_step "Downloading checksums..."
     if ! curl_secure -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS" 2>/dev/null; then
-        echo "ERROR: Cannot download checksums. Use -b flag to build from source locally." >&2
-        exit 1
+        die "$EXIT_NETWORK_ERROR" \
+            "Failed to download checksums." \
+            "Try building from source: install.sh --build"
     fi
-
+    
+    # Try distro-specific binary, fallback to static
     local archive_name="ii-${version_tag}-${architecture}-${suffix}.tar.gz"
     local archive_path="$TMP_BASE/$archive_name"
-
+    
+    print_step "Downloading binary for $distro..."
     if ! curl_secure -o "$archive_path" "${base_url}/${archive_name}"; then
-        echo "Distro-specific binary not found, trying static build..." >&2
+        print_info "Distro-specific binary not found, trying static build..."
         archive_name="ii-${version_tag}-${architecture}-static.tar.gz"
         archive_path="$TMP_BASE/$archive_name"
         curl_secure -o "$archive_path" "${base_url}/${archive_name}"
     fi
-
+    
+    # Verify checksum
+    print_step "Verifying checksum..."
     local expected_checksum
     expected_checksum=$(awk -v f="$archive_name" '$2 == f || $2 == "*"f {print $1; exit}' "$TMP_CHECKSUMS")
-    if [ -z "$expected_checksum" ]; then
-        echo "ERROR: Missing checksum entry for ${archive_name} in SHA256SUMS." >&2
-        exit 1
+    
+    if [[ -z "$expected_checksum" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" "Missing checksum for ${archive_name} in SHA256SUMS."
     fi
-
+    
     local actual_checksum
     actual_checksum=$(sha256sum "$archive_path" | awk '{print $1}')
-    if [ "$actual_checksum" != "$expected_checksum" ]; then
-        echo "ERROR: Checksum verification failed for ${archive_name}." >&2
-        echo "Expected: $expected_checksum" >&2
-        echo "Actual:   $actual_checksum" >&2
-        exit 1
+    
+    if [[ "$actual_checksum" != "$expected_checksum" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" \
+            "Checksum verification failed!" \
+            "Expected: $expected_checksum" \
+            "Actual:   $actual_checksum"
     fi
-
+    
+    print_success "Checksum verified"
+    
+    # Extract archive
+    print_step "Extracting archive..."
     if file "$archive_path" | grep -q "gzip"; then
         tar -xzf "$archive_path" -C "$TMP_BASE"
-
-        # Critical: Verify extracted binary exists and is valid
-        if [ ! -f "$TMP_BASE/ii" ]; then
-            echo "ERROR: Expected binary not found after extraction." >&2
-            echo "Archive contents:" >&2
-            tar -tzf "$archive_path" >&2
-            exit 1
+        
+        # Verify extracted binary
+        if [[ ! -f "$TMP_BASE/ii" ]]; then
+            die "$EXIT_INSTALLATION_FAILED" \
+                "Binary not found after extraction." \
+                "Archive contents: $(tar -tzf "$archive_path" | tr '\n' ' ')"
         fi
-
-        if [ ! -s "$TMP_BASE/ii" ]; then
-            echo "ERROR: Extracted binary is empty." >&2
-            exit 1
+        
+        if [[ ! -s "$TMP_BASE/ii" ]]; then
+            die "$EXIT_INSTALLATION_FAILED" "Extracted binary is empty."
         fi
-
-        # Make the binary executable
+        
         chmod +x "$TMP_BASE/ii"
         TMP_BIN="$TMP_BASE/ii"
     else
         TMP_BIN="$archive_path"
     fi
-
-    # Final verification: ensure TMP_BIN exists and is not empty
-    if [ ! -f "$TMP_BIN" ]; then
-        echo "ERROR: Installation binary not found at expected location." >&2
-        exit 1
-    fi
-
-    if [ ! -s "$TMP_BIN" ]; then
-        echo "ERROR: Installation binary is empty." >&2
-        exit 1
-    fi
+    
+    print_success "Binary downloaded and verified"
 }
+
+# ==============================================================================
+# BUILD FUNCTIONS
+# ==============================================================================
 
 # Build from source using cargo
 build_from_source() {
-    echo "Building ii from source..."
+    print_header "Building from Source"
 
-    # Check if cargo is available
-    # 2>/dev/null is appropriate for testing command existence
-    if ! command -v cargo >/dev/null 2>&1; then
-        echo "ERROR: cargo not found. Please install Rust toolchain first." >&2
-        echo "Visit: https://rustup.rs/" >&2
-        exit 1
+    # Check for cargo
+    if ! command_exists cargo; then
+        die "$EXIT_DEPENDENCY_MISSING" \
+            "cargo not found. Install Rust toolchain: https://rustup.rs/"
     fi
 
-    # Detect distro for appropriate features
-    local distro=$(detect_distro)
+    local distro
+    distro=$(detect_distro)
 
-    echo "Detected distro: $distro"
-    echo "Build features: $BUILD_FEATURES"
+    print_info "Distribution: $distro"
+    print_info "Build features: $BUILD_FEATURES"
+    print_info "Version: $SCRIPT_VERSION"
+    echo ""
 
-    # Build release version with appropriate features
-    echo "Running: cargo build --release --features $BUILD_FEATURES"
+    # Run cargo build and show all output
+    print_step "Running: cargo build --release --features $BUILD_FEATURES"
+    echo ""
+
     if ! cargo build --release --features "$BUILD_FEATURES"; then
-        echo "ERROR: Build failed. Please check the error messages above." >&2
-        exit 1
+        die "$EXIT_INSTALLATION_FAILED" "Build failed. Check error messages above."
     fi
 
-    # Copy the built binary to temp location for consistency
+    # Copy binary to temp location
     cp target/release/ii "$TMP_BIN"
 
-    # Determine version with proper fallback
-    if [ -d .git ]; then
-        # Git repository exists - use git describe
-        RESOLVED_VERSION=$(git describe --tags --abbrev=0 2>/dev/null || echo "dev-$(git rev-parse --short HEAD)")
-    else
-        # No git repository - use local development marker
-        RESOLVED_VERSION="dev-local"
-    fi
+    # Use the same version logic as the script
+    RESOLVED_VERSION="$SCRIPT_VERSION"
 
-    echo "Build completed successfully (version: $RESOLVED_VERSION)."
+    echo ""
+    print_success "Build completed successfully"
+    print_info "Binary: target/release/ii"
+    print_info "Version: $RESOLVED_VERSION"
 }
 
-# Create system directories with sudo
-create_system_directories() {
-    echo "Creating system directories..."
+# ==============================================================================
+# DIRECTORY MANAGEMENT FUNCTIONS
+# ==============================================================================
 
-    # Check if sudo is available
-    if [ "$HAS_SUDO" = false ]; then
-        echo "WARNING: sudo not found. System directories will not be created." >&2
-        echo "Please create system directories manually or run as root." >&2
+# Create system directories (requires sudo)
+create_system_directories() {
+    print_header "Creating System Directories"
+    
+    if [[ "$HAS_SUDO" = false ]]; then
+        print_warning "sudo not available. Skipping system directories."
+        print_info "Create manually or run as root for system-wide installation."
         return 0
     fi
-
-    # Create system directories
-    run_sudo mkdir -p "$SYSTEM_CONFIG_DIR"
-    run_sudo mkdir -p "$SYSTEM_DATA_DIR"
-    run_sudo mkdir -p "$SYSTEM_CACHE_DIR"
-    run_sudo mkdir -p "$SYSTEM_LOG_DIR"
-
-    # Set permissions (0o755 - readable/executable by all, writable by owner)
-    run_sudo chmod 755 "$SYSTEM_CONFIG_DIR"
-    run_sudo chmod 755 "$SYSTEM_DATA_DIR"
-    run_sudo chmod 755 "$SYSTEM_CACHE_DIR"
-    run_sudo chmod 755 "$SYSTEM_LOG_DIR"
-
-    # Set ownership to root:ii (create ii group if it doesn't exist)
-    GROUP_OWNER="root:root"
-    # 2>/dev/null is appropriate for testing group existence
-    if ! getent group ii >/dev/null 2>&1; then
-        # 2>/dev/null is appropriate for testing optional group creation
+    
+    print_step "Creating directories..."
+    
+    for dir in "$SYSTEM_CONFIG_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_LOG_DIR"; do
+        run_sudo mkdir -p "$dir"
+        run_sudo chmod 755 "$dir"
+    done
+    
+    # Set up ii group for shared access
+    local group_owner="root:root"
+    if ! getent group ii &>/dev/null; then
         if run_sudo groupadd -r ii 2>/dev/null; then
-            GROUP_OWNER="root:ii"
+            group_owner="root:ii"
         else
-            echo "Warning: Could not create 'ii' group. Using root ownership." >&2
+            print_warning "Could not create 'ii' group. Using root ownership."
         fi
     else
-        GROUP_OWNER="root:ii"
+        group_owner="root:ii"
     fi
-    run_sudo chown "$GROUP_OWNER" "$SYSTEM_CONFIG_DIR" 2>/dev/null || run_sudo chown root:root "$SYSTEM_CONFIG_DIR"
-    run_sudo chown "$GROUP_OWNER" "$SYSTEM_DATA_DIR" 2>/dev/null || run_sudo chown root:root "$SYSTEM_DATA_DIR"
-    run_sudo chown "$GROUP_OWNER" "$SYSTEM_CACHE_DIR" 2>/dev/null || run_sudo chown root:root "$SYSTEM_CACHE_DIR"
-    run_sudo chown "$GROUP_OWNER" "$SYSTEM_LOG_DIR" 2>/dev/null || run_sudo chown root:root "$SYSTEM_LOG_DIR"
-
-    echo "System directories created successfully."
+    
+    for dir in "$SYSTEM_CONFIG_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_LOG_DIR"; do
+        run_sudo chown "$group_owner" "$dir" 2>/dev/null || \
+            run_sudo chown root:root "$dir"
+    done
+    
+    print_success "System directories created"
 }
 
-# Create user directories without sudo
+# Create user directories (no sudo required)
 create_user_directories() {
-    echo "Creating user directories..."
-
-    # Create user directories
-    mkdir -p "$USER_CONFIG_DIR"
-    mkdir -p "$USER_DATA_DIR"
-    mkdir -p "$USER_CACHE_DIR"
-
-    # Set permissions (0o755 - readable/executable by all, writable by owner)
-    chmod 755 "$USER_CONFIG_DIR"
-    chmod 755 "$USER_DATA_DIR"
-    chmod 755 "$USER_CACHE_DIR"
-
-    echo "User directories created successfully."
+    print_header "Creating User Directories"
+    
+    print_step "Creating directories..."
+    
+    for dir in "$USER_CONFIG_DIR" "$USER_DATA_DIR" "$USER_CACHE_DIR"; do
+        mkdir -p "$dir"
+        chmod 755 "$dir"
+    done
+    
+    print_success "User directories created"
 }
 
-# Install verified binary
-install_binary() {
-    local target="${INSTALL_DIR}/ii"
+# ==============================================================================
+# INSTALLATION FUNCTIONS
+# ==============================================================================
 
-    # Verify/create install directory if needed
-    if [ ! -d "$INSTALL_DIR" ]; then
-        echo "Creating install directory: $INSTALL_DIR"
-        if [ -w "$(dirname "$INSTALL_DIR")" ]; then
+# Install the binary
+install_binary() {
+    print_header "Installing Binary"
+    
+    local target="${INSTALL_DIR}/ii"
+    
+    # Create install directory if needed
+    if [[ ! -d "$INSTALL_DIR" ]]; then
+        print_step "Creating install directory: $INSTALL_DIR"
+        if [[ -w "$(dirname "$INSTALL_DIR")" ]]; then
             mkdir -p "$INSTALL_DIR"
         else
             run_sudo mkdir -p "$INSTALL_DIR"
         fi
     fi
-
-    if [ -f "$target" ]; then
+    
+    # Backup existing binary
+    if [[ -f "$target" ]]; then
         PREV_BIN_BACKUP="$TMP_BASE/ii.prev.backup"
         cp "$target" "$PREV_BIN_BACKUP"
+        print_info "Backed up existing binary"
     fi
-
-    # Check if we need sudo for installation
-    if [ -w "${INSTALL_DIR}" ]; then
+    
+    # Install binary
+    print_step "Installing to $target..."
+    if [[ -w "$INSTALL_DIR" ]]; then
         install -m 755 "$TMP_BIN" "$target"
     else
         run_sudo install -m 755 "$TMP_BIN" "$target"
     fi
-    echo "Installed ii to $target"
-}
-
-# Uninstall binary and directories
-uninstall_binary() {
-    local target="${INSTALL_DIR}/ii"
-
-    echo "This will uninstall ii from: $target"
-    echo "It will also attempt to remove empty ii directories."
-    echo ""
-    read -p "Continue? (y/N) " -n 1 -r
-    echo
-
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        echo "Uninstall cancelled."
-        exit 0
-    fi
-
-    # Remove the binary
-    if [ -f "$target" ]; then
-        echo "Removing binary: $target"
-        if [ -w "$(dirname "$target")" ]; then
-            rm -f "$target"
-        else
-            run_sudo rm -f "$target"
-        fi
-    else
-        echo "Binary not found at: $target"
-    fi
-
-    # Remove empty system directories (using rmdir to only remove empty ones)
-    echo "Removing empty system directories (if any)..."
-    for dir in "$SYSTEM_LOG_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CONFIG_DIR"; do
-        if [ -d "$dir" ]; then
-            if [ -w "$(dirname "$dir")" ]; then
-                rmdir "$dir" 2>/dev/null && echo "  Removed: $dir" || true
-            else
-                run_sudo rmdir "$dir" 2>/dev/null && echo "  Removed: $dir" || true
-            fi
-        fi
-    done
-
-    # Remove empty user directories
-    echo "Removing empty user directories (if any)..."
-    for dir in "$USER_CACHE_DIR" "$USER_DATA_DIR" "$USER_CONFIG_DIR"; do
-        if [ -d "$dir" ]; then
-            rmdir "$dir" 2>/dev/null && echo "  Removed: $dir" || true
-        fi
-    done
-
-    echo ""
-    echo "Uninstall complete!"
-    echo "Note: Non-empty directories were preserved."
+    
+    print_success "Binary installed to $target"
 }
 
 # Rollback installation on failure
 rollback_install() {
     local target="${INSTALL_DIR}/ii"
-
-    echo "Rolling back installation..." >&2
-
-    if [ -n "$PREV_BIN_BACKUP" ] && [ -f "$PREV_BIN_BACKUP" ]; then
-        echo "Restoring previous binary from backup..." >&2
-        if [ -w "${INSTALL_DIR}" ]; then
+    
+    print_warning "Rolling back installation..."
+    
+    if [[ -n "$PREV_BIN_BACKUP" ]] && [[ -f "$PREV_BIN_BACKUP" ]]; then
+        print_info "Restoring previous binary..."
+        if [[ -w "$INSTALL_DIR" ]]; then
             cp "$PREV_BIN_BACKUP" "$target"
         else
             run_sudo cp "$PREV_BIN_BACKUP" "$target"
         fi
-        echo "Previous binary restored." >&2
-    elif [ -f "$target" ]; then
-        echo "Removing partially installed binary..." >&2
-        if [ -w "${INSTALL_DIR}" ]; then
+        print_info "Previous binary restored"
+    elif [[ -f "$target" ]]; then
+        print_info "Removing partially installed binary..."
+        if [[ -w "$INSTALL_DIR" ]]; then
             rm -f "$target"
         else
             run_sudo rm -f "$target"
         fi
-        echo "Partial installation removed." >&2
     else
-        echo "No installation to roll back." >&2
+        print_info "No installation to roll back"
     fi
 }
 
-# Cleanup on error or successful exit
-cleanup_on_error() {
-    local exit_code=$?
+# ==============================================================================
+# UNINSTALL FUNCTIONS
+# ==============================================================================
 
-    # Only rollback if installation failed
-    if [ "$exit_code" -ne 0 ] && [ "$INSTALLATION_FAILED" = false ]; then
-        rollback_install
+# Uninstall ii from the system
+uninstall_binary() {
+    print_header "Uninstalling ii"
+    
+    local target="${INSTALL_DIR}/ii"
+    
+    print_info "This will remove:"
+    print_info "  - Binary: $target"
+    print_info "  - Empty ii directories (if any)"
+    echo ""
+    
+    # Confirm uninstallation
+    if [[ "$QUIET" != "true" ]]; then
+        read -p "Continue? (y/N) " -n 1 -r
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            print_info "Uninstall cancelled"
+            exit "$EXIT_SUCCESS"
+        fi
     fi
-
-    # Always clean up temp directory
-    rm -rf "$TMP_BASE"
+    
+    # Remove binary
+    if [[ -f "$target" ]]; then
+        print_step "Removing binary: $target"
+        if [[ -w "$(dirname "$target")" ]]; then
+            rm -f "$target"
+        else
+            run_sudo rm -f "$target"
+        fi
+        print_success "Binary removed"
+    else
+        print_warning "Binary not found at: $target"
+    fi
+    
+    # Remove empty system directories
+    print_step "Removing empty system directories..."
+    for dir in "$SYSTEM_LOG_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CONFIG_DIR"; do
+        if [[ -d "$dir" ]]; then
+            if [[ -w "$(dirname "$dir")" ]]; then
+                rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
+            else
+                run_sudo rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
+            fi
+        fi
+    done
+    
+    # Remove empty user directories
+    print_step "Removing empty user directories..."
+    for dir in "$USER_CACHE_DIR" "$USER_DATA_DIR" "$USER_CONFIG_DIR"; do
+        if [[ -d "$dir" ]]; then
+            rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
+        fi
+    done
+    
+    print_success "Uninstall complete"
+    print_info "Non-empty directories were preserved"
 }
+
+# ==============================================================================
+# HELP & USAGE
+# ==============================================================================
+
+# Show comprehensive help information
+show_help() {
+    cat <<EOF
+${COLOR_BOLD}${SCRIPT_NAME} v${SCRIPT_VERSION}${COLOR_RESET}
+
+${COLOR_BOLD}USAGE${COLOR_RESET}
+    install.sh [OPTIONS] [VERSION]
+
+${COLOR_BOLD}OPTIONS${COLOR_RESET}
+    -b, --build              Build from source instead of downloading release
+    -f, --features <FLAGS>   Specify build features (default: backend)
+    -h, --help               Show this help message
+    -v, --verbose            Enable verbose output
+    -q, --quiet              Suppress non-essential output
+    --install-dir <PATH>     Override installation directory
+                             (default: /usr/local/bin)
+    --log-file <PATH>        Log installation details to file
+    --no-color               Disable colored output
+    --uninstall              Uninstall ii from the system
+
+${COLOR_BOLD}ARGUMENTS${COLOR_RESET}
+    VERSION                  Version to install (default: latest)
+                             Can be a version number (e.g., 1.0.0) or 'latest'
+
+${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
+    INSTALL_DIR              Override installation directory
+    VERSION                  Override version to install
+    BUILD_FEATURES           Override build features when using --build
+    NO_COLOR                 Disable colored output (set to 'true')
+
+${COLOR_BOLD}EXAMPLES${COLOR_RESET}
+    ${COLOR_CYAN}# Install latest release${COLOR_RESET}
+    install.sh
+
+    ${COLOR_CYAN}# Install specific version${COLOR_RESET}
+    install.sh 1.0.0
+
+    ${COLOR_CYAN}# Build from source${COLOR_RESET}
+    install.sh --build
+
+    ${COLOR_CYAN}# Build with custom features${COLOR_RESET}
+    install.sh --build --features "backend,ui"
+
+    ${COLOR_CYAN}# Install to custom directory${COLOR_RESET}
+    install.sh --install-dir ~/.local/bin
+
+    ${COLOR_CYAN}# Verbose installation with logging${COLOR_RESET}
+    install.sh --verbose --log-file install.log
+
+    ${COLOR_CYAN}# Uninstall ii${COLOR_RESET}
+    install.sh --uninstall
+
+${COLOR_BOLD}SUPPORTED ARCHITECTURES${COLOR_RESET}
+    Pre-built binaries: x86_64 (AMD64), aarch64 (ARM64), armv7
+    Build from source:  Any architecture supported by Rust
+
+${COLOR_BOLD}DIRECTORIES${COLOR_RESET}
+    System (require sudo):
+      Config: $SYSTEM_CONFIG_DIR
+      Data:   $SYSTEM_DATA_DIR
+      Cache:  $SYSTEM_CACHE_DIR
+      Logs:   $SYSTEM_LOG_DIR
+
+    User (no sudo required):
+      Config: $USER_CONFIG_DIR
+      Data:   $USER_DATA_DIR
+      Cache:  $USER_CACHE_DIR
+
+${COLOR_BOLD}INTERRUPTION${COLOR_RESET}
+    Press Ctrl+C at any time to cancel. Temporary files will be cleaned up.
+
+${COLOR_BOLD}MORE INFORMATION${COLOR_RESET}
+    Repository: https://github.com/${REPO_OWNER}/${REPO_NAME}
+    Issues:    https://github.com/${REPO_OWNER}/${REPO_NAME}/issues
+
+EOF
+}
+
+# Show version information
+show_version() {
+    echo "$SCRIPT_NAME v$SCRIPT_VERSION"
+}
+
+# ==============================================================================
+# MAIN FUNCTION
+# ==============================================================================
 
 main() {
-    # Detect system information
-    local distro
-    local architecture
+    # Initialize
+    check_bash_version
+    setup_signal_handlers
+    init_temp_dir
+    
+    # Detect system
+    local distro architecture
     distro=$(detect_distro)
     architecture=$(detect_architecture)
-
-    # Check sudo availability early
+    
+    # Check sudo availability
     check_sudo_availability
-
+    
     # Parse arguments
     while [[ $# -gt 0 ]]; do
         case $1 in
             -h|--help)
                 show_help
-                exit 0
+                exit "$EXIT_SUCCESS"
+                ;;
+            -V|--version)
+                show_version
+                exit "$EXIT_SUCCESS"
+                ;;
+            -v|--verbose)
+                VERBOSE=true
+                shift
+                ;;
+            -q|--quiet)
+                QUIET=true
+                shift
                 ;;
             -b|--build)
                 BUILD_FROM_SOURCE=true
                 shift
                 ;;
             -f|--features)
-                if [ -z "${2:-}" ] || [[ "${2:-}" == -* ]]; then
-                    echo "ERROR: --features requires an argument." >&2
-                    echo "Example: --features \"backend,frontend\"" >&2
-                    exit 1
+                if [[ -z "${2:-}" ]] || [[ "${2:-}" == -* ]]; then
+                    die "$EXIT_INVALID_ARGS" \
+                        "--features requires an argument." \
+                        "Example: --features \"backend,frontend\""
                 fi
                 BUILD_FEATURES="$2"
                 shift 2
                 ;;
             --install-dir)
-                if [ -z "${2:-}" ] || [[ "${2:-}" == -* ]]; then
-                    echo "ERROR: --install-dir requires a path argument." >&2
-                    echo "Example: --install-dir /usr/local/bin" >&2
-                    exit 1
+                if [[ -z "${2:-}" ]] || [[ "${2:-}" == -* ]]; then
+                    die "$EXIT_INVALID_ARGS" \
+                        "--install-dir requires a path argument." \
+                        "Example: --install-dir /usr/local/bin"
                 fi
                 INSTALL_DIR="$2"
                 shift 2
+                ;;
+            --log-file)
+                if [[ -z "${2:-}" ]] || [[ "${2:-}" == -* ]]; then
+                    die "$EXIT_INVALID_ARGS" \
+                        "--log-file requires a path argument."
+                fi
+                LOG_FILE="$2"
+                shift 2
+                ;;
+            --no-color)
+                NO_COLOR=true
+                shift
                 ;;
             --uninstall)
                 UNINSTALL_MODE=true
                 shift
                 ;;
             -*)
-                echo "ERROR: Unknown option: $1" >&2
-                echo "Use --help for usage information." >&2
-                exit 1
+                die "$EXIT_INVALID_ARGS" \
+                    "Unknown option: $1" \
+                    "Use --help for usage information."
                 ;;
             *)
                 VERSION="$1"
@@ -593,52 +1004,68 @@ main() {
                 ;;
         esac
     done
-
+    
     # Handle uninstall mode
-    if [ "$UNINSTALL_MODE" = true ]; then
+    if [[ "$UNINSTALL_MODE" = true ]]; then
         uninstall_binary
-        exit 0
+        exit "$EXIT_SUCCESS"
     fi
-
-    # Display detected information
-    echo "Detected distribution: $distro"
-    echo "Detected architecture: $architecture"
-    echo ""
-
-    # Build or download binary first (before asking for sudo)
-    if [ "$BUILD_FROM_SOURCE" = true ]; then
+    
+    # Display header
+    print_header "$SCRIPT_NAME v$SCRIPT_VERSION"
+    
+    # Display system information
+    print_info "Distribution: $distro"
+    print_info "Architecture: $architecture"
+    print_info "Install directory: $INSTALL_DIR"
+    
+    if [[ "$VERBOSE" = true ]]; then
+        print_info "Verbose mode: enabled"
+    fi
+    
+    # Build or download
+    if [[ "$BUILD_FROM_SOURCE" = true ]]; then
         build_from_source
     else
         download_release "$VERSION" "$distro" "$architecture"
     fi
-
-    # Create directories and install (sudo only needed here)
+    
+    # Create directories and install
     create_system_directories
     create_user_directories
     install_binary
-
-    # Mark installation as successful
+    
+    # Mark success
     INSTALLATION_FAILED=false
-
+    
+    # Show completion summary
+    print_header "Installation Complete"
+    
+    print_success "ii $RESOLVED_VERSION installed successfully!"
     echo ""
-    echo "Installation complete!"
+    
+    print_info "System directories (require sudo):"
+    print_info "  Config: $SYSTEM_CONFIG_DIR"
+    print_info "  Data:   $SYSTEM_DATA_DIR"
+    print_info "  Cache:  $SYSTEM_CACHE_DIR"
+    print_info "  Logs:   $SYSTEM_LOG_DIR"
     echo ""
-    echo "Version: $RESOLVED_VERSION"
+    
+    print_info "User directories (no sudo required):"
+    print_info "  Config: $USER_CONFIG_DIR"
+    print_info "  Data:   $USER_DATA_DIR"
+    print_info "  Cache:  $USER_CACHE_DIR"
     echo ""
-    echo "System-wide directories (require sudo):"
-    echo "  Configuration: $SYSTEM_CONFIG_DIR"
-    echo "  Data:         $SYSTEM_DATA_DIR"
-    echo "  Cache:        $SYSTEM_CACHE_DIR"
-    echo "  Logs:         $SYSTEM_LOG_DIR"
-    echo ""
-    echo "User-local directories (no sudo required):"
-    echo "  Configuration: $USER_CONFIG_DIR"
-    echo "  Data:         $USER_DATA_DIR"
-    echo "  Cache:        $USER_CACHE_DIR"
-    echo ""
-    echo "Use --system flag for system-wide operations (requires root/sudo)"
-    echo "Use --user flag for user-local operations (no sudo required)"
-    echo "Without flags, ii auto-detects: system mode when running as root, user mode otherwise"
+    
+    print_info "Run 'ii --help' to get started"
+    
+    if [[ -n "$LOG_FILE" ]]; then
+        print_info "Installation log saved to: $LOG_FILE"
+    fi
 }
+
+# ==============================================================================
+# SCRIPT ENTRY POINT
+# ==============================================================================
 
 main "$@"

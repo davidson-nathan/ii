@@ -476,7 +476,7 @@ impl PackageManagerExecutor {
 
     /// Check if a command exists
     async fn command_exists(&self, cmd: &str) -> bool {
-        self.executor.execute("which", &[cmd]).await.is_ok()
+        self.executor.execute_silent("which", &[cmd]).await.is_ok()
     }
 
     /// Show a loading animation for the specified duration
