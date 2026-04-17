@@ -70,17 +70,6 @@ compute_version() {
     echo "v0.0.0-dev+${count}.${sha}"
 }
 
-# Compute commit SHA
-compute_commit() {
-    cd "$PROJECT_DIR"
-    git rev-parse --short HEAD 2>/dev/null || echo "unknown"
-}
-
-# Compute build date (UTC)
-compute_build_date() {
-    date -u +%Y-%m-%dT%H:%M:%SZ
-}
-
 # Compute numeric version for pkg-config (e.g., "1.2.3" from "v1.2.3-dev+5.abc123")
 compute_numeric_version() {
     local version="$1"
@@ -90,21 +79,15 @@ compute_numeric_version() {
 # Main
 main() {
     log_info "Generating version information..."
-    
+
     # Ensure output directory exists
     mkdir -p "$OUTPUT_DIR"
-    
+
     # Compute version components
     VERSION=$(compute_version)
-    COMMIT=$(compute_commit)
-    BUILD_DATE=$(compute_build_date)
-    NUMERIC_VERSION=$(compute_numeric_version "$VERSION")
-    
+
     log_info "Version: $VERSION"
-    log_info "Commit: $COMMIT"
-    log_info "Build Date: $BUILD_DATE"
-    log_info "Numeric: $NUMERIC_VERSION"
-    
+
     # Generate version.rs file
     cat > "$VERSION_FILE" << EOF
 // ii - Version Information
@@ -113,15 +96,6 @@ main() {
 
 /// Full version string (e.g., "v1.2.3-dev+5.abc123")
 pub const VERSION: &str = "$VERSION";
-
-/// Numeric version for pkg-config (e.g., "1.2.3")
-pub const NUMERIC_VERSION: &str = "$NUMERIC_VERSION";
-
-/// Short git commit SHA
-pub const COMMIT: &str = "$COMMIT";
-
-/// Build timestamp (UTC)
-pub const BUILD_DATE: &str = "$BUILD_DATE";
 EOF
 
     log_info "Generated $VERSION_FILE"

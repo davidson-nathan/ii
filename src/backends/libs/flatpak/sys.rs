@@ -31,19 +31,6 @@ pub struct GCancellable {
     _private: [u8; 0],
 }
 
-/// GAsyncResult
-#[repr(C)]
-pub struct GAsyncResult {
-    _private: [u8; 0],
-}
-
-/// GAsyncReadyCallback
-pub type GAsyncReadyCallback =
-    Option<unsafe extern "C" fn(*mut GObject, *mut GAsyncResult, *mut c_void)>;
-
-/// GDestroyNotify
-pub type GDestroyNotify = Option<unsafe extern "C" fn(*mut c_void)>;
-
 /// GList
 #[repr(C)]
 pub struct GList {
@@ -92,18 +79,6 @@ pub struct FlatpakRef {
     _private: [u8; 0],
 }
 
-/// FlatpakInstance
-#[repr(C)]
-pub struct FlatpakInstance {
-    _private: [u8; 0],
-}
-
-/// FlatpakRelatedRef
-#[repr(C)]
-pub struct FlatpakRelatedRef {
-    _private: [u8; 0],
-}
-
 // ============================================================================
 // Enumerations
 // ============================================================================
@@ -111,15 +86,6 @@ pub struct FlatpakRelatedRef {
 /// Reference kind
 pub const FLATPAK_REF_KIND_APP: c_int = 0;
 pub const FLATPAK_REF_KIND_RUNTIME: c_int = 1;
-
-/// Installation kind
-pub const FLATPAK_INSTALLATION_SYSTEM: c_int = 0;
-pub const FLATPAK_INSTALLATION_USER: c_int = 1;
-
-/// Remote type
-pub const FLATPAK_REMOTE_TYPE_STATIC: c_int = 0;
-pub const FLATPAK_REMOTE_TYPE_USB: c_int = 1;
-pub const FLATPAK_REMOTE_TYPE_LAN: c_int = 2;
 
 /// Transaction operation type
 pub const FLATPAK_TRANSACTION_OPERATION_INSTALL: c_int = 0;
@@ -142,14 +108,6 @@ extern "C" {
     pub fn g_object_unref(object: *mut GObject);
     pub fn g_error_free(error: *mut GError);
     pub fn g_list_free(list: *mut GList);
-    pub fn g_list_free_full(list: *mut GList, free_func: GDestroyNotify);
-    pub fn g_list_length(list: *mut GList) -> u32;
-    pub fn g_list_nth_data(list: *mut GList, n: u32) -> *mut c_void;
-    pub fn g_cancellable_new() -> *mut GCancellable;
-    pub fn g_cancellable_cancel(cancellable: *mut GCancellable);
-    pub fn g_cancellable_is_cancelled(cancellable: *mut GCancellable) -> bool;
-    pub fn g_object_ref_sink(object: *mut GObject) -> *mut GObject;
-    pub fn g_strdup(str: *const c_char) -> *mut c_char;
     pub fn g_free(mem: *mut c_void);
 }
 
@@ -168,16 +126,7 @@ extern "C" {
         error: *mut *mut GError,
     ) -> *mut FlatpakInstallation;
 
-    pub fn flatpak_installation_new_for_path(
-        path: *mut c_void, // GFile
-        user: bool,
-        cancellable: *mut GCancellable,
-        error: *mut *mut GError,
-    ) -> *mut FlatpakInstallation;
-
     pub fn flatpak_installation_get_is_user(installation: *mut FlatpakInstallation) -> bool;
-
-    pub fn flatpak_installation_get_path(installation: *mut FlatpakInstallation) -> *mut c_void; // GFile
 
     pub fn flatpak_installation_get_id(installation: *mut FlatpakInstallation) -> *const c_char;
 
@@ -222,45 +171,6 @@ extern "C" {
         cancellable: *mut GCancellable,
         error: *mut *mut GError,
     ) -> *mut FlatpakRemote;
-
-    pub fn flatpak_installation_update(
-        installation: *mut FlatpakInstallation,
-        flags: c_int,
-        kind: c_int,
-        name: *const c_char,
-        arch: *const c_char,
-        branch: *const c_char,
-        progress: *mut c_void, // FlatpakProgressCallback
-        progress_data: *mut c_void,
-        cancellable: *mut GCancellable,
-        error: *mut *mut GError,
-    ) -> *mut FlatpakInstalledRef;
-
-    pub fn flatpak_installation_update_full(
-        installation: *mut FlatpakInstallation,
-        flags: c_int,
-        kind: c_int,
-        name: *const c_char,
-        arch: *const c_char,
-        branch: *const c_char,
-        subpaths: *mut *mut c_char,
-        progress: *mut c_void,
-        progress_data: *mut c_void,
-        cancellable: *mut GCancellable,
-        error: *mut *mut GError,
-    ) -> *mut FlatpakInstalledRef;
-
-    pub fn flatpak_installation_uninstall(
-        installation: *mut FlatpakInstallation,
-        kind: c_int,
-        name: *const c_char,
-        arch: *const c_char,
-        branch: *const c_char,
-        progress: *mut c_void,
-        progress_data: *mut c_void,
-        cancellable: *mut GCancellable,
-        error: *mut *mut GError,
-    ) -> bool;
 }
 
 // ============================================================================
@@ -274,7 +184,6 @@ extern "C" {
     pub fn flatpak_ref_get_commit(ref_: *mut FlatpakRef) -> *const c_char;
     pub fn flatpak_ref_get_kind(ref_: *mut FlatpakRef) -> c_int;
     pub fn flatpak_ref_format_ref(ref_: *mut FlatpakRef) -> *mut c_char;
-    pub fn flatpak_ref_parse(ref_: *const c_char, error: *mut *mut GError) -> *mut FlatpakRef;
 }
 
 // ============================================================================
@@ -304,18 +213,6 @@ extern "C" {
     pub fn flatpak_installed_ref_get_appdata_license(
         ref_: *mut FlatpakInstalledRef,
     ) -> *const c_char;
-
-    pub fn flatpak_installed_ref_load_appdata(
-        ref_: *mut FlatpakInstalledRef,
-        cancellable: *mut GCancellable,
-        error: *mut *mut GError,
-    ) -> *mut c_char;
-
-    pub fn flatpak_installed_ref_load_metadata(
-        ref_: *mut FlatpakInstalledRef,
-        cancellable: *mut GCancellable,
-        error: *mut *mut GError,
-    ) -> *mut c_void; // GBytes
 }
 
 // ============================================================================
@@ -377,8 +274,6 @@ extern "C" {
     ) -> bool;
 
     pub fn flatpak_transaction_abort(transaction: *mut FlatpakTransaction);
-
-    pub fn flatpak_transaction_get_operations(transaction: *mut FlatpakTransaction) -> *mut GList;
 }
 
 #[cfg(test)]
@@ -389,7 +284,5 @@ mod tests {
     fn test_constants() {
         assert_eq!(FLATPAK_REF_KIND_APP, 0);
         assert_eq!(FLATPAK_REF_KIND_RUNTIME, 1);
-        assert_eq!(FLATPAK_INSTALLATION_SYSTEM, 0);
-        assert_eq!(FLATPAK_INSTALLATION_USER, 1);
     }
 }

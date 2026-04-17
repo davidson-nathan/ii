@@ -20,11 +20,17 @@ $(VERSION_FILE):
 	@if [ -f scripts/generate_version.sh ]; then \
 		./scripts/generate_version.sh; \
 	else \
-		echo "v0.0.0-dev" > $(VERSION_FILE); \
+		echo "pub const VERSION: &str = \"v0.0.0-dev\";" > $(VERSION_FILE); \
 	fi
 
-# Git metadata (fallback if version file doesn't exist)
-VERSION := $(shell [ -f $(VERSION_FILE) ] && grep -m1 'VERSION:' $(VERSION_FILE) | sed 's/VERSION: *"\(.*\)".*/\1/' || echo "v0.0.0-dev")
+# Compute version from git tags (same logic as generate_version.sh)
+VERSION := $(shell git describe --tags --exact-match --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null || \
+	(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null | \
+		sed 's/^v//' | \
+		xargs -I {} printf "v{}-dev+%s.%s" \
+		$$(git rev-list --count $$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null)..HEAD 2>/dev/null || echo "0") \
+		$$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")) || \
+	printf "v0.0.0-dev+%s.%s" $$(git rev-list --count HEAD 2>/dev/null || echo "0") $$(git rev-parse --short HEAD 2>/dev/null || echo "unknown"))
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 

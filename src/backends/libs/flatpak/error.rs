@@ -89,46 +89,6 @@ pub unsafe fn gerror_to_error(error: *mut GError) -> Error {
     }
 }
 
-/// Convert a GError to Result, clearing the error
-///
-/// # Safety
-/// The error pointer must be valid or null
-pub unsafe fn gerror_to_result<T>(error: *mut *mut GError, success: bool) -> Result<T> {
-    if success {
-        // Return a dummy value - caller should replace this
-        return Err(Error::Other("Placeholder error".to_string()));
-    }
-
-    if error.is_null() || (*error).is_null() {
-        return Err(Error::Other("Unknown error".to_string()));
-    }
-
-    let err = gerror_to_error(*error);
-
-    // Free the error
-    g_error_free(*error);
-    *error = std::ptr::null_mut();
-
-    Err(err)
-}
-
-/// Check if a raw pointer is null and convert to Result
-///
-/// # Safety
-/// The pointer must be valid or null
-pub unsafe fn ptr_to_result<T>(ptr: *mut T, error: *mut GError) -> Result<*mut T> {
-    if ptr.is_null() {
-        if !error.is_null() {
-            let err = gerror_to_error(error as *mut GError);
-            g_error_free(error as *mut GError);
-            return Err(err);
-        }
-        return Err(Error::OutOfMemory);
-    }
-
-    Ok(ptr)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
