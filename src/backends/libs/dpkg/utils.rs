@@ -93,10 +93,10 @@ mod tests {
     }
 
     #[test]
-    fn test_version_relation_clone() {
+    fn test_version_relation_copy() {
         let rel = VersionRelation::EQ;
-        let cloned = rel.clone();
-        assert_eq!(rel, cloned);
+        let copied = rel; // Use copy instead of clone
+        assert_eq!(rel, copied);
     }
 
     #[test]

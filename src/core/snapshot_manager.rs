@@ -88,10 +88,10 @@ impl<'a> SnapshotManager<'a> {
     fn ensure_snapshots_dir(&self) -> Result<(), IiError> {
         if !self.snapshots_dir.exists() {
             fs::create_dir_all(&self.snapshots_dir).map_err(|e| {
-                IiError::IoError(std::io::Error::other(format!(
-                    "Failed to create snapshots directory: {}",
-                    e
-                )))
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("Failed to create snapshots directory: {}", e),
+                ))
             })?;
         }
         Ok(())
@@ -113,10 +113,10 @@ impl<'a> SnapshotManager<'a> {
 
         // Serialize package state
         let state_json = serde_json::to_string(&package_state).map_err(|e| {
-            IiError::IoError(std::io::Error::other(format!(
-                "Failed to serialize package state: {}",
-                e
-            )))
+            IiError::IoError(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to serialize package state: {}", e),
+            ))
         })?;
 
         // Create file backup if requested
@@ -189,20 +189,20 @@ impl<'a> SnapshotManager<'a> {
     fn create_file_backup(&self, snapshot_name: &str) -> Result<String, IiError> {
         let backup_dir = self.snapshots_dir.join(snapshot_name);
         fs::create_dir_all(&backup_dir).map_err(|e| {
-            IiError::IoError(std::io::Error::other(format!(
-                "Failed to create backup directory: {}",
-                e
-            )))
+            IiError::IoError(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to create backup directory: {}", e),
+            ))
         })?;
 
         // Backup system files (configurations, etc.)
         // This is a simplified version - in production, you'd backup more files
         let config_backup = backup_dir.join("configs");
         fs::create_dir_all(&config_backup).map_err(|e| {
-            IiError::IoError(std::io::Error::other(format!(
-                "Failed to create config backup directory: {}",
-                e
-            )))
+            IiError::IoError(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to create config backup directory: {}", e),
+            ))
         })?;
 
         Ok(backup_dir.to_string_lossy().to_string())
@@ -232,10 +232,10 @@ impl<'a> SnapshotManager<'a> {
         }
 
         let total_size = calculate_dir_size(path).map_err(|e| {
-            IiError::IoError(std::io::Error::other(format!(
-                "Failed to calculate storage size: {}",
-                e
-            )))
+            IiError::IoError(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                format!("Failed to calculate storage size: {}", e),
+            ))
         })?;
 
         Ok(Some(total_size))
@@ -329,10 +329,10 @@ impl<'a> SnapshotManager<'a> {
             let path = Path::new(backup_path);
             if path.exists() {
                 fs::remove_dir_all(path).map_err(|e| {
-                    IiError::IoError(std::io::Error::other(format!(
-                        "Failed to delete backup directory: {}",
-                        e
-                    )))
+                    IiError::IoError(std::io::Error::new(
+                        std::io::ErrorKind::Other,
+                        format!("Failed to delete backup directory: {}", e),
+                    ))
                 })?;
             }
         }
