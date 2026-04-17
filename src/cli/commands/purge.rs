@@ -13,15 +13,12 @@ pub async fn cmd_purge(config: &Config, history: &History, packages: Vec<String>
 mod tests {
     use super::*;
 
+    type PurgeFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>;
+
     #[test]
     fn test_cmd_purge_function_exists() {
         // Just verify the function type exists
-        let _fn_type: fn(
-            &Config,
-            &History,
-            Vec<String>,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<()>> + Send>,
-        > = |_, _, _| Box::pin(async { Ok(()) });
+        let _fn_type: fn(&Config, &History, Vec<String>) -> PurgeFuture =
+            |_, _, _| Box::pin(async { Ok(()) });
     }
 }

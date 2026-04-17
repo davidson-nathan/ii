@@ -96,9 +96,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
             if repo_type == RepoTypeArg::Rpm && url.ends_with(".repo") {
                 spinner.set_message("Detecting .repo file...");
                 if verbose {
-                    out.print(format!(
-                        "Detected .repo file URL, attempting to extract repository information..."
-                    ));
+                    out.print(
+                        "Detected .repo file URL, attempting to extract repository information...",
+                    );
                 }
                 match extract_repo_info_from_url_sync(&url) {
                     Ok((baseurl, gpgkey)) => {
@@ -168,17 +168,17 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if key_url.is_none() {
                         spinner.set_message("Auto-detecting GPG key...");
                         if verbose {
-                            out.print(format!(
-                                "Attempting to auto-detect GPG key from DEB repository metadata..."
-                            ));
+                            out.print(
+                                "Attempting to auto-detect GPG key from DEB repository metadata...",
+                            );
                         }
 
                         // Check for InRelease or Release.gpg signature
                         if has_deb_signature(&url, &dist_value).await {
                             if verbose {
-                                out.print(format!(
-                                    "Found signed Release/InRelease file, searching for GPG key..."
-                                ));
+                                out.print(
+                                    "Found signed Release/InRelease file, searching for GPG key...",
+                                );
                             }
                             if let Some(detected_key) = try_find_deb_key(&url, &dist_value).await {
                                 key_url = Some(detected_key);
@@ -236,9 +236,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if key_url.is_none() {
                         spinner.set_message("Auto-detecting GPG key...");
                         if verbose {
-                            out.print(format!(
-                                "Attempting to auto-detect GPG key from repository metadata..."
-                            ));
+                            out.print(
+                                "Attempting to auto-detect GPG key from repository metadata...",
+                            );
                         }
 
                         // Check for repomd.xml signature
@@ -248,9 +248,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
                         if has_sig {
                             if verbose {
-                                out.print(format!(
-                                    "Found repomd.xml.asc signature, searching for GPG key..."
-                                ));
+                                out.print(
+                                    "Found repomd.xml.asc signature, searching for GPG key...",
+                                );
                             }
                             if let Some(detected_key) = try_find_rpm_key(&url).await {
                                 key_url = Some(detected_key);

@@ -365,12 +365,10 @@ impl CrossUpdater {
                 } else {
                     true
                 }
+            } else if let Ok(metadata) = std::fs::metadata(&download_path) {
+                metadata.len() == 0
             } else {
-                if let Ok(metadata) = std::fs::metadata(&download_path) {
-                    metadata.len() == 0
-                } else {
-                    true
-                }
+                true
             }
         } else {
             true

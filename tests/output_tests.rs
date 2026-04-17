@@ -8,7 +8,6 @@ use ii::cli::commands::cleanup::cmd_cleanup;
 use ii::cli::output::{Output, OutputStyle};
 use ii::cli::prompts::{Prompt, PromptBehavior};
 use ii::cli::theme::{ThemeConfig, ThemeName};
-use ii::config::Config;
 use ii::core::source::PackageSource;
 use ii::Cli;
 use std::str::FromStr;
@@ -57,8 +56,10 @@ fn test_cleanup_command() {
     std::fs::create_dir_all(cache_dir.join("downloads")).unwrap();
     std::fs::write(cache_dir.join("downloads").join("artifact.tar.gz"), b"test").unwrap();
 
-    let mut config = Config::default();
-    config.cache_dir = cache_dir.clone();
+    let mut config = ii::Config {
+        cache_dir: cache_dir.clone(),
+        ..Default::default()
+    };
     config.cache.directory = Some(cache_dir.clone());
 
     cmd_cleanup(

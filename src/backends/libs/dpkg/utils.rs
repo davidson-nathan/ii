@@ -98,11 +98,4 @@ mod tests {
         let copied = rel; // Use copy instead of clone
         assert_eq!(rel, copied);
     }
-
-    #[test]
-    fn test_version_relation_copy() {
-        let rel = VersionRelation::EQ;
-        let copied = rel;
-        assert_eq!(rel, copied);
-    }
 }

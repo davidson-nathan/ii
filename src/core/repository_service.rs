@@ -43,7 +43,7 @@ impl RepositoryService {
     pub fn list(&self) -> Result<Vec<Repository>> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.list_repositories().map_err(|e| e)
+            manager.list_repositories()
         })
     }
 
@@ -51,7 +51,7 @@ impl RepositoryService {
     pub fn list_enabled(&self) -> Result<Vec<Repository>> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.list_enabled_repositories().map_err(|e| e)
+            manager.list_enabled_repositories()
         })
     }
 
@@ -59,7 +59,7 @@ impl RepositoryService {
     pub fn get_by_name(&self, name: &str) -> Result<Option<Repository>> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.get_repository(name).map_err(|e| e)
+            manager.get_repository(name)
         })
     }
 
@@ -67,7 +67,7 @@ impl RepositoryService {
     pub fn get_by_id(&self, id: i64) -> Result<Option<Repository>> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.get_repository_by_id(id).map_err(|e| e)
+            manager.get_repository_by_id(id)
         })
     }
 
@@ -114,9 +114,7 @@ impl RepositoryService {
             }
 
             // Create new repository
-            manager
-                .add_repository(name, url, repo_type, priority, None)
-                .map_err(|e| e)
+            manager.add_repository(name, url, repo_type, priority, None)
         })
     }
 
@@ -133,9 +131,7 @@ impl RepositoryService {
     ) -> Result<i64> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager
-                .upsert_repository(name, url, repo_type, priority, None, config_path)
-                .map_err(|e| e)
+            manager.upsert_repository(name, url, repo_type, priority, None, config_path)
         })
     }
 
@@ -143,7 +139,7 @@ impl RepositoryService {
     pub fn remove(&self, name: &str) -> Result<()> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.remove_repository(name).map_err(|e| e)
+            manager.remove_repository(name)
         })
     }
 
@@ -151,7 +147,7 @@ impl RepositoryService {
     pub fn enable(&self, name: &str) -> Result<()> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.enable_repository(name).map_err(|e| e)
+            manager.enable_repository(name)
         })
     }
 
@@ -159,7 +155,7 @@ impl RepositoryService {
     pub fn disable(&self, name: &str) -> Result<()> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.disable_repository(name).map_err(|e| e)
+            manager.disable_repository(name)
         })
     }
 
@@ -167,7 +163,7 @@ impl RepositoryService {
     pub fn update_refresh_status(&self, name: &str, status: Option<&str>) -> Result<()> {
         self.with_db(|db| {
             let manager = RepositoryManager::new(db);
-            manager.update_refresh_status(name, status).map_err(|e| e)
+            manager.update_refresh_status(name, status)
         })
     }
 }

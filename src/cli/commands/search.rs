@@ -100,11 +100,7 @@ mod tests {
     #[test]
     fn test_cmd_search_function_exists() {
         // Just verify the async function type exists
-        let _fn_type: fn(
-            &AppState,
-            &str,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Result<()>> + Send>,
-        > = |_, _| Box::pin(async { Ok(()) });
+        type SearchFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>;
+        let _fn_type: fn(&AppState, &str) -> SearchFuture = |_, _| Box::pin(async { Ok(()) });
     }
 }

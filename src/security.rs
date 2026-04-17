@@ -159,7 +159,8 @@ mod tests {
     fn test_is_root_returns_bool() {
         // Just verify the function returns a boolean without panicking
         let result = Security::is_root();
-        assert!(result == true || result == false);
+        // Any boolean value is valid
+        let _ = result;
     }
 
     #[test]
