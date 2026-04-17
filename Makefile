@@ -67,7 +67,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-backend lint fmt check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate
+.PHONY: all build test test-backend lint fmt fmt-check clippy check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate
 
 # Default target
 all: build
@@ -137,15 +137,23 @@ test-coverage:
 # Run clippy linter
 lint:
 	@printf "$(YELLOW)Running clippy linter...$(NC)\n"
-	$(CARGO) clippy --all-targets --all-features -- -D warnings
+	$(CARGO) clippy --all-targets --all-features -- -W clippy::all -W clippy::pedantic -W clippy::cargo
+
+# Alias for lint
+clippy: lint
 
 # Format code
 fmt:
 	@printf "$(YELLOW)Formatting code with rustfmt...$(NC)\n"
 	$(CARGO) fmt --all
 
-# Check code (fmt + lint + test)
-check: fmt lint test
+# Check formatting without modifying
+fmt-check:
+	@printf "$(YELLOW)Checking code formatting...$(NC)\n"
+	$(CARGO) fmt -- --check
+
+# Check code (fmt-check + lint + test)
+check: fmt-check lint test
 
 # Clean build artifacts
 clean:

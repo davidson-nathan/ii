@@ -1,0 +1,17 @@
+# Clippy configuration for ii package manager
+# Enforce strict linting standards for portfolio-quality code
+
+# Threshold for complexity warnings
+cognitive-complexity-threshold = 30
+type-complexity-threshold = 250
+
+# Disallow certain patterns
+disallowed-methods = []
+disallowed-types = []
+
+# Suppress specific lints (use sparingly)
+# [allow]
+# reason = "Temporary suppression, needs refactoring"
+
+# Pedantic lints - catch potential issues
+warn-on-all-wildcard-imports = true

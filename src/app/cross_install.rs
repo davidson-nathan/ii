@@ -1487,7 +1487,7 @@ async fn install_cross_package(
         if makepkg {
             // Use makepkg flow for tarball packages (when --makepkg flag is set)
             let tarball_output = TarballInstallOutput::new();
-            let mut tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
+            let tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
             tarball_output.show_package_info(&tarball_info);
             tarball_output.show_download_progress(
                 &final_pkg_info.filename,
@@ -2412,49 +2412,6 @@ fn find_initial_acronym(chars: &[char]) -> usize {
     0
 }
 
-/// Find a good split point for compound words
-/// Returns Some(index) if a split is found, None otherwise
-fn find_compound_word_split(chars: &[char]) -> Option<usize> {
-    // Look for patterns like "libreoffice" where both parts have multiple vowels
-    let len = chars.len();
-
-    // Try splitting at each position
-    for split_pos in 3..len.saturating_sub(3) {
-        let first_part = &chars[..split_pos];
-        let second_part = &chars[split_pos..];
-
-        // Both parts should be reasonably long and contain vowels
-        if first_part.len() >= 3 && second_part.len() >= 3 {
-            let first_has_vowel = first_part.iter().any(|c| is_vowel(*c));
-            let second_has_vowel = second_part.iter().any(|c| is_vowel(*c));
-
-            if first_has_vowel && second_has_vowel {
-                // Also check that the split point makes sense
-                // (not in the middle of a vowel cluster)
-                if is_good_split_point(chars, split_pos) {
-                    return Some(split_pos);
-                }
-            }
-        }
-    }
-
-    None
-}
-
-/// Check if a position is a good point to split a compound word
-fn is_good_split_point(chars: &[char], pos: usize) -> bool {
-    if pos == 0 || pos >= chars.len() {
-        return false;
-    }
-
-    // Don't split in the middle of multiple consonants
-    let prev = chars[pos - 1];
-    let curr = chars[pos];
-
-    // Good split: consonant followed by vowel or vice versa
-    is_consonant(prev) != is_consonant(curr)
-}
-
 /// Check if a character is a vowel
 fn is_vowel(c: char) -> bool {
     matches!(c.to_ascii_lowercase(), 'a' | 'e' | 'i' | 'o' | 'u')
@@ -2784,7 +2741,7 @@ pub(crate) fn generate_pkgbuild_for_cross(
         _ => ("()".to_string(), "()".to_string(), String::new()),
     };
 
-let content = format!(
+    let content = format!(
         r#"# Maintainer: ii-cross-generator
 pkgname={}
 pkgver={}
@@ -2804,7 +2761,14 @@ package() {{
 {}
 }}
 "#,
-        pkgname, pkgver, pkg_info.name, update_info.repo_name, depends, makedepends, source_url, package_func
+        pkgname,
+        pkgver,
+        pkg_info.name,
+        update_info.repo_name,
+        depends,
+        makedepends,
+        source_url,
+        package_func
     );
 
     Ok(content)

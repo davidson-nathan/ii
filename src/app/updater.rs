@@ -36,12 +36,7 @@ impl CrossUpdater {
         let mut updates = Vec::with_capacity(installed_packages.len());
 
         for (index, pkg) in installed_packages.iter().enumerate() {
-            println!(
-                "==> Checking {}/{}: {}",
-                index + 1,
-                total,
-                pkg.name
-            );
+            println!("==> Checking {}/{}: {}", index + 1, total, pkg.name);
 
             let repo_info = repo_mgr.get_by_name(&pkg.repo_name).ok().flatten();
             if let Some(repo_info) = repo_info {
@@ -204,7 +199,7 @@ impl CrossUpdater {
         Ok(results)
     }
 
-/// Perform the actual update operation
+    /// Perform the actual update operation
     pub async fn perform_update(&self, update_info: &UpdateInfo) -> Result<()> {
         // For tarball packages, use direct extraction (like install)
         if update_info.repo_type == "tarball" {
@@ -264,7 +259,8 @@ impl CrossUpdater {
 
         // Extract tarball
         println!("==> Extracting package...");
-        let extract_result = crate::app::cross_install::extract_tarball_with_progress(&download_path, &install_dir);
+        let extract_result =
+            crate::app::cross_install::extract_tarball_with_progress(&download_path, &install_dir);
 
         // If extraction failed, restore backup
         if let Err(e) = extract_result {
@@ -284,7 +280,8 @@ impl CrossUpdater {
         }
 
         // Fix chrome-sandbox permissions if needed
-        let sandbox_result = crate::app::cross_install::check_and_fix_chromium_sandbox(&install_dir);
+        let sandbox_result =
+            crate::app::cross_install::check_and_fix_chromium_sandbox(&install_dir);
         if let Err(e) = sandbox_result {
             eprintln!("warning: Failed to fix chrome-sandbox permissions: {}", e);
             // Don't fail the whole update for this
@@ -294,13 +291,15 @@ impl CrossUpdater {
         let bin_dir = if is_root {
             std::path::PathBuf::from("/usr/local/bin")
         } else {
-            dirs::executable_dir()
-                .unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+            dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
         };
         std::fs::create_dir_all(&bin_dir)?;
 
-        let executable = crate::app::cross_install::find_best_executable(&install_dir, &update_info.name)?
-            .ok_or_else(|| IiError::PackageOperationFailed("No executable found".to_string()))?;
+        let executable =
+            crate::app::cross_install::find_best_executable(&install_dir, &update_info.name)?
+                .ok_or_else(|| {
+                    IiError::PackageOperationFailed("No executable found".to_string())
+                })?;
 
         let launcher_path = bin_dir.join(&update_info.name);
         crate::app::cross_install::write_launcher_script(&launcher_path, &executable)?;
@@ -354,7 +353,7 @@ impl CrossUpdater {
                     if metadata.len() == 0 {
                         true
                     } else {
-                        let mut downloader = crate::infra::download::Downloader::new();
+                        let downloader = crate::infra::download::Downloader::new();
                         match downloader.verify_sha256(&download_path, expected_sha256) {
                             Ok(true) => false,
                             _ => {
@@ -379,8 +378,14 @@ impl CrossUpdater {
 
         if need_download {
             std::fs::create_dir_all(&downloads_dir)?;
-            println!("==> Downloading source ({} MiB)...",
-                download_path.metadata().map(|m| m.len() / 1_048_576).unwrap_or(0).max(1));
+            println!(
+                "==> Downloading source ({} MiB)...",
+                download_path
+                    .metadata()
+                    .map(|m| m.len() / 1_048_576)
+                    .unwrap_or(0)
+                    .max(1)
+            );
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
             downloader
@@ -388,11 +393,12 @@ impl CrossUpdater {
                 .await?;
 
             if let Some(expected_sha256) = &update_info.package_info.sha256 {
-                let mut downloader = crate::infra::download::Downloader::new();
+                let downloader = crate::infra::download::Downloader::new();
                 if let Ok(false) = downloader.verify_sha256(&download_path, expected_sha256) {
-                    return Err(IiError::VerificationFailed(
-                        format!("Downloaded file {} has invalid hash", update_info.package_info.filename)
-                    ));
+                    return Err(IiError::VerificationFailed(format!(
+                        "Downloaded file {} has invalid hash",
+                        update_info.package_info.filename
+                    )));
                 }
             }
 
@@ -476,7 +482,8 @@ impl CrossUpdater {
     ) -> Result<UpdateResult> {
         let update_info = UpdateInfo {
             name: package_name.to_string(),
-            current_version: history.get_package(package_name)?
+            current_version: history
+                .get_package(package_name)?
                 .map(|p| p.version)
                 .unwrap_or_else(|| "unknown".to_string()),
             latest_version: pkg_info.version.clone(),
