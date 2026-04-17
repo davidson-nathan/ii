@@ -97,7 +97,7 @@ User directories are created automatically on first run. For system-wide install
 - [Cross Install (Arch)](docs/cross-install-arch.md) - Arch-focused DEB/RPM/TAR cross-install scenarios
 - [Slots](docs/slots.md) - Multi-version install slots
 - [AppImage](docs/appimage.md) - AppImage install/remove workflow
-- [Full Roadmap](docs/roadmap.md) - Detailed feature roadmap
+- [Feature Matrix](docs/feature-matrix.md) - Feature status and implementation progress
 
 ## License
 
