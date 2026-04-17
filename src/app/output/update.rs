@@ -34,9 +34,16 @@ impl UpdateOutput {
         }
     }
 
-    pub fn show_available_updates(&self, updates: &[UpdatePackage]) {
-        self.output.section_header("Checking for updates...");
+    /// Format download size, showing "N/A" for unknown sizes
+    fn format_download_size(bytes: u64) -> String {
+        if bytes == 0 {
+            "N/A".to_string()
+        } else {
+            format_size(bytes)
+        }
+    }
 
+    pub fn show_available_updates(&self, updates: &[UpdatePackage]) {
         if updates.is_empty() {
             self.output.print("All packages are up to date.");
             return;
@@ -58,7 +65,7 @@ impl UpdateOutput {
                     .cell(update.name.as_str())
                     .cell(update.current_version.as_str())
                     .cell(update.new_version.as_str())
-                    .cell(format_size(update.download_bytes)),
+                    .cell(Self::format_download_size(update.download_bytes)),
             );
         }
 
@@ -97,11 +104,11 @@ impl UpdateOutput {
         ));
         self.output.print(format!(
             "Total download:       {}",
-            format_size(summary.total_download_bytes)
+            Self::format_download_size(summary.total_download_bytes)
         ));
         self.output.print(format!(
             "Total install:        {}",
-            format_size(summary.total_install_bytes)
+            Self::format_download_size(summary.total_install_bytes)
         ));
 
         if summary.failed > 0 {

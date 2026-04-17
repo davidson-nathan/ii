@@ -471,6 +471,7 @@ pub async fn install(
                     std::slice::from_ref(package),
                     &repository_service,
                     prompt_behavior,
+                    false, // makepkg flag - not supported in workflow
                 )
                 .await
                 {

@@ -1062,6 +1062,21 @@ impl History {
         Ok(())
     }
 
+    /// Update latest available version for all packages from a specific repository.
+    pub fn update_packages_by_repo_latest(
+        &self,
+        repo_name: &str,
+        latest_version: &str,
+    ) -> Result<(), IiError> {
+        self.db
+            .execute(
+                "UPDATE installed_packages SET latest_available = ?, last_checked = ? WHERE repo_name = ?",
+                rusqlite::params![latest_version, Utc::now().to_rfc3339(), repo_name],
+            )
+            .to_db_result()?;
+        Ok(())
+    }
+
     /// Get all installed packages.
     pub fn list_packages(&self) -> Result<Vec<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
@@ -1813,6 +1828,66 @@ mod tests {
         let app2 = history.get_package("app2")?.unwrap();
         assert_eq!(app2.repo_name, "repo2");
         assert_eq!(app2.install_mode, "system");
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_packages_by_repo_latest() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+
+        let history = History::new(&db_path)?;
+        create_installed_packages_table(&history)?;
+
+        // Record multiple packages from the same repository
+        history.record_package(
+            "vscode-repo",
+            "vscode",
+            "1.95.0",
+            "user",
+            Some("/opt/vscode"),
+            None,
+            None,
+        )?;
+
+        history.record_package(
+            "vscode-repo",
+            "code-insiders",
+            "1.95.0",
+            "user",
+            Some("/opt/code-insiders"),
+            None,
+            None,
+        )?;
+
+        // Record a package from a different repository
+        history.record_package(
+            "other-repo",
+            "other-package",
+            "1.0.0",
+            "user",
+            Some("/opt/other"),
+            None,
+            None,
+        )?;
+
+        // Update all packages from vscode-repo
+        history.update_packages_by_repo_latest("vscode-repo", "1.96.0")?;
+
+        // Verify that packages from vscode-repo were updated
+        let vscode = history.get_package("vscode")?.unwrap();
+        assert_eq!(vscode.latest_available.as_deref(), Some("1.96.0"));
+        assert!(vscode.has_update());
+
+        let code_insiders = history.get_package("code-insiders")?.unwrap();
+        assert_eq!(code_insiders.latest_available.as_deref(), Some("1.96.0"));
+        assert!(code_insiders.has_update());
+
+        // Verify that package from other-repo was NOT updated
+        let other = history.get_package("other-package")?.unwrap();
+        assert!(other.latest_available.is_none());
+        assert!(!other.has_update());
 
         Ok(())
     }

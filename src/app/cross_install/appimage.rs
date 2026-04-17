@@ -1,7 +1,7 @@
 //! AppImage installation and lifecycle support.
 
-use crate::app::output::appimage::{AppImageOutput, AppImageSummary};
 use crate::app::cross_install::smart_capitalize;
+use crate::app::output::appimage::{AppImageOutput, AppImageSummary};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, History, VersionCompare};

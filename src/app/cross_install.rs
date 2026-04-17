@@ -109,6 +109,7 @@ pub async fn install_cross_packages(
     packages: &[String],
     repository_service: &RepositoryService,
     prompt_behavior: PromptBehavior,
+    makepkg: bool,
 ) -> Result<()> {
     tracing::info!("Installing cross-distro packages: {:?}", packages);
 
@@ -156,7 +157,7 @@ pub async fn install_cross_packages(
                 // Convert Repository to RepoConfig for install_cross_package
                 let repo_config = repository_service.to_repo_config(&repo)?;
 
-                match install_cross_package(&config, &repo_config, &pkg_info).await {
+                match install_cross_package(&config, &repo_config, &pkg_info, makepkg).await {
                     Ok(final_info) => {
                         // Use the repository name as the natural identifier
                         history.record_package(
@@ -1465,6 +1466,7 @@ async fn install_cross_package(
     config: &Config,
     repo: &RepoConfig,
     pkg_info: &PackageInfo,
+    makepkg: bool,
 ) -> Result<PackageInfo> {
     let package_type = match &repo.repo_type {
         RepoType::Deb { .. } => CrossPackageType::Deb,
@@ -1481,39 +1483,112 @@ async fn install_cross_package(
 
     let mut final_pkg_info = pkg_info.clone();
     if matches!(repo.repo_type, RepoType::Tarball { .. }) {
-        let tarball_output = TarballInstallOutput::new();
-        let mut tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
-        tarball_output.show_package_info(&tarball_info);
-        tarball_output.show_download_progress(
-            &final_pkg_info.filename,
-            downloaded_size,
-            downloaded_size,
-            None,
-            None,
-        );
+        // Check if we should use makepkg flow or direct extraction
+        if makepkg {
+            // Use makepkg flow for tarball packages (when --makepkg flag is set)
+            let tarball_output = TarballInstallOutput::new();
+            let mut tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
+            tarball_output.show_package_info(&tarball_info);
+            tarball_output.show_download_progress(
+                &final_pkg_info.filename,
+                downloaded_size,
+                downloaded_size,
+                None,
+                None,
+            );
 
-        spinner.clear();
-        let tarball_spinner = Spinner::start_with_options(
-            "Inspecting tarball metadata...",
-            cross_spinner_options(config),
-        );
-        final_pkg_info.name = infer_tarball_package_name(&download_path, &final_pkg_info.name);
-        tarball_spinner.info("Installing tarball package...");
+            spinner.clear();
+            let tarball_spinner = Spinner::start_with_options(
+                "Installing tarball package using makepkg...",
+                cross_spinner_options(config),
+            );
+            final_pkg_info.name = infer_tarball_package_name(&download_path, &final_pkg_info.name);
 
-        let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
-        coordinator.show_install(100);
-        coordinator.show_configure(100);
+            // Use makepkg flow: generate PKGBUILD and build
+            let update_info = crate::app::updater::UpdateInfo {
+                name: final_pkg_info.name.clone(),
+                current_version: "0".to_string(),
+                latest_version: final_pkg_info.version.clone(),
+                repo_name: repo.name.clone(),
+                repo_type: "tarball".to_string(),
+                package_info: final_pkg_info.clone(),
+            };
 
-        apply_tarball_install_result(&mut final_pkg_info, &result);
-        finalize_tarball_install_output(
-            &tarball_output,
-            &mut tarball_info,
-            &final_pkg_info,
-            &result,
-        );
-        coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
+            // Use the makepkg update flow
+            let config_arc = std::sync::Arc::new(config.clone());
+            let updater = crate::app::updater::CrossUpdater::new(config_arc);
+            let result = updater.perform_update(&update_info).await;
 
-        return Ok(final_pkg_info);
+            tarball_spinner.clear();
+
+            if result.is_ok() {
+                // Fix chrome-sandbox permissions after makepkg install
+                let is_root = crate::security::Security::is_root();
+                let install_root = if is_root {
+                    std::path::PathBuf::from("/opt/ii/apps")
+                } else {
+                    dirs::data_local_dir()
+                        .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+                        .join("ii/apps")
+                };
+                let install_dir = install_root.join(&final_pkg_info.name);
+
+                if install_dir.exists() {
+                    match check_and_fix_chromium_sandbox(&install_dir) {
+                        Ok(_) => {
+                            println!("==> Fixed chrome-sandbox permissions");
+                        }
+                        Err(e) => {
+                            tracing::warn!("Failed to fix chrome-sandbox permissions: {}", e);
+                        }
+                    }
+                }
+
+                coordinator.show_install(100);
+                coordinator.show_configure(100);
+                coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
+            } else if let Err(e) = result {
+                tarball_spinner.fail(format!("Failed to install: {}", e));
+                return Err(e);
+            }
+
+            return Ok(final_pkg_info);
+        } else {
+            // Default: use direct extraction flow
+            let tarball_output = TarballInstallOutput::new();
+            let mut tarball_info = tarball_install_info_for(&final_pkg_info, downloaded_size);
+            tarball_output.show_package_info(&tarball_info);
+            tarball_output.show_download_progress(
+                &final_pkg_info.filename,
+                downloaded_size,
+                downloaded_size,
+                None,
+                None,
+            );
+
+            spinner.clear();
+            let tarball_spinner = Spinner::start_with_options(
+                "Inspecting tarball metadata...",
+                cross_spinner_options(config),
+            );
+            final_pkg_info.name = infer_tarball_package_name(&download_path, &final_pkg_info.name);
+            tarball_spinner.info("Installing tarball package...");
+
+            let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+            coordinator.show_install(100);
+            coordinator.show_configure(100);
+
+            apply_tarball_install_result(&mut final_pkg_info, &result);
+            finalize_tarball_install_output(
+                &tarball_output,
+                &mut tarball_info,
+                &final_pkg_info,
+                &result,
+            );
+            coordinator.show_summary(&cross_install_summary_for(&final_pkg_info));
+
+            return Ok(final_pkg_info);
+        }
     }
 
     match &repo.repo_type {
@@ -1706,7 +1781,7 @@ fn install_tarball_direct(
 ///
 /// This function searches for chrome-sandbox in the install directory, checks if permissions
 /// need to be fixed, and prompts the user before attempting the fix.
-fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
+pub fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
     // Search for chrome-sandbox in the install directory
     let Some(sandbox_path) = find_chrome_sandbox(install_dir) else {
         return Ok(());
@@ -1912,12 +1987,10 @@ fn fix_sandbox_permissions_with_sudo(sandbox_path: &Path) -> Result<()> {
             tracing::info!("chrome-sandbox permissions fixed via sudo");
             Ok(())
         }
-        Ok(status) => {
-            Err(IiError::CommandFailed(format!(
-                "Failed to fix chrome-sandbox permissions via sudo: exit code {:?}",
-                status.code()
-            )))
-        }
+        Ok(status) => Err(IiError::CommandFailed(format!(
+            "Failed to fix chrome-sandbox permissions via sudo: exit code {:?}",
+            status.code()
+        ))),
         Err(e) => Err(IiError::CommandFailed(format!(
             "Failed to execute sudo: {}",
             e
@@ -1965,7 +2038,7 @@ fn resolve_tarball_install_root(repo: &RepoConfig, defaults: &TarballLocations) 
     }
 }
 
-fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) -> Result<()> {
+pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) -> Result<()> {
     let (total_entries, common_root) = analyze_archive(archive_path)?;
 
     // Use spinner for small archives, progress bar for large ones
@@ -2143,7 +2216,7 @@ fn strip_common_root(path: &Path, common_root: Option<&str>) -> PathBuf {
     path.to_path_buf()
 }
 
-fn find_best_executable(dir: &Path, package_slug: &str) -> Result<Option<PathBuf>> {
+pub fn find_best_executable(dir: &Path, package_slug: &str) -> Result<Option<PathBuf>> {
     let mut executables = Vec::new();
     collect_executables(dir, &mut executables)?;
     if executables.is_empty() {
@@ -2219,7 +2292,7 @@ fn is_executable(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 
-fn write_launcher_script(path: &Path, executable: &Path) -> Result<()> {
+pub fn write_launcher_script(path: &Path, executable: &Path) -> Result<()> {
     let command = shell_quote(executable);
     let content = format!("#!/bin/sh\nexec {} \"$@\"\n", command);
     fs::write(path, content).to_io_result()?;
@@ -2232,7 +2305,7 @@ fn write_launcher_script(path: &Path, executable: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_desktop_entry(
+pub fn write_desktop_entry(
     path: &Path,
     package_name: &str,
     launcher_path: &Path,
@@ -2711,7 +2784,7 @@ pub(crate) fn generate_pkgbuild_for_cross(
         _ => ("()".to_string(), "()".to_string(), String::new()),
     };
 
-    let content = format!(
+let content = format!(
         r#"# Maintainer: ii-cross-generator
 pkgname={}
 pkgver={}
@@ -2722,7 +2795,7 @@ url="{}"
 license=('unknown')
 depends={}
 makedepends={}
-options=('!strip' '!debug')
+options=('!strip' '!debug' '!emptydirs' '!zipman')
 PKGEXT='.pkg.tar'
 source=("{}")
 sha256sums=('SKIP')
@@ -2731,14 +2804,7 @@ package() {{
 {}
 }}
 "#,
-        pkgname,
-        pkgver,
-        pkg_info.name,
-        update_info.repo_name,
-        depends,
-        makedepends,
-        source_url,
-        package_func
+        pkgname, pkgver, pkg_info.name, update_info.repo_name, depends, makedepends, source_url, package_func
     );
 
     Ok(content)
