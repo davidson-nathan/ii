@@ -40,8 +40,8 @@ bin/
 # Others
 tmp
 /dev
-
-# Shiji (project data)
+!dev/docs/
+!dev/docs/**
 .shiji/*
 !.shiji/
 !.shiji/shiji.conf
@@ -53,8 +53,6 @@ tmp
 .shiji/snapshots/
 .shiji/index.db
 .shiji/session.db
-
-# Shiji (project docs)
 dev/shiji/SDD.md
 dev/shiji/PLAN.md
 dev/shiji/SPEC.md
