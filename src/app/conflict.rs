@@ -58,23 +58,23 @@ impl ConflictDetector {
             ConflictPolicy::Block => {
                 // Block any installation if package exists
                 let _existing_info = &existing[0];
-                return Ok(Some(IiError::PackageAlreadyInstalled(format!(
+                Ok(Some(IiError::PackageAlreadyInstalled(format!(
                     "{} is already installed",
                     package_name
-                ))));
+                ))))
             }
             ConflictPolicy::Slot => {
                 // Check if we can use slots to resolve
                 if self.can_use_slot(&existing, source, slot) {
-                    return Ok(None);
+                    Ok(None)
+                } else {
+                    // Cannot resolve via slots
+                    let _existing_info = &existing[0];
+                    Ok(Some(IiError::PackageAlreadyInstalled(format!(
+                        "{} is already installed",
+                        package_name
+                    ))))
                 }
-
-                // Cannot resolve via slots
-                let _existing_info = &existing[0];
-                return Ok(Some(IiError::PackageAlreadyInstalled(format!(
-                    "{} is already installed",
-                    package_name
-                ))));
             }
         }
     }

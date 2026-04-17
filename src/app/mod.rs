@@ -73,7 +73,7 @@ impl AppState {
         F: FnOnce(&Connection) -> R,
     {
         let guard = self.db.lock().unwrap();
-        f(&*guard)
+        f(&guard)
     }
 }
 
