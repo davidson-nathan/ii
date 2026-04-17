@@ -2,27 +2,77 @@
 
 Complete command documentation for ii v2.0.
 
+## Global Options
+
+These options can be used with any command:
+
+| Option | Description |
+| --- | --- |
+| `-a`, `--animation <ANIMATION>` | Loading animation type (dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random) |
+| `--demo` | Run loading animation demo |
+| `-p`, `--process <TYPE>` | Choose process type for demo: fetch, install, compute (default: fetch) |
+| `-n`, `--name <NAME>` | Set a custom name for demo greeting |
+| `-v`, `--verbose` | Verbose output |
+| `--dry-run` | Dry run mode (show commands without executing) |
+| `--system` | Force system-wide mode (requires root/sudo). Note: Native packages always require system-wide mode. Flatpak and AppImage prefer user-local mode. |
+| `--user` | Force user-local mode (no sudo required). Note: Not valid for native packages (apt/pacman/dnf). Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro. |
+| `-y`, `--yes` | Auto-answer yes to all prompts |
+| `--no-confirm` | Skip all prompts (for scripts) |
+| `--cache-dir <PATH>` | Override cache directory for this run |
+| `--no-auto-cleanup` | Disable startup auto-cleanup for this run |
+| `--cache-threshold <SIZE>` | Override startup cleanup threshold (for example: 500MB, 2GB) |
+| `--theme <THEME>` | Override theme (default, dark, light, monochrome) |
+| `--concurrent <N>` | Max concurrent downloads (1-16, default: 4) |
+| `--no-parallel` | Disable parallel downloads (same as --concurrent 1) |
+| `--slot <SLOT>` | Install to a specific slot (for multiple versions). Example: ii install firefox --slot nightly |
+| `-h`, `--help` | Display help information |
+| `-V`, `--version` | Display version information |
+
+---
+
 ## Installation Commands
 
 ### install
 
-Install packages from native or configured repositories.
+Install one or more packages.
 
 ```bash
-ii install <package> [package...]
+ii install <package> [package...] [options]
 ```
+
+**Install Options:**
+
+| Option | Description |
+| --- | --- |
+| `--format <FORMAT>` | Preferred release asset format for git installs. Supported: tar.gz, tar.xz, tar.bz2, rpm, deb, appimage |
+| `--asset <NUMBER\|NAME>` | Release asset selection for git installs (1-based index or exact file name) |
+| `--prerelease` | Include pre-release versions when selecting the latest git release |
+| `--version <VERSION>` | Install a specific git release tag/version (for git: URLs) |
+| `--arch <ARCH>` | Override architecture detection for git asset matching (x86_64, aarch64, armv7l, armhf, i686) |
+| `--libc <LIBC>` | Override libc detection for git asset matching (gnu or musl) |
 
 **Examples:**
 
 ```bash
+# Native packages
 ii install htop
 ii install htop git curl
-ii install --verbose htop
+
+# Local files
 ii install ./package.deb
 ii install https://example.com/downloads/package.deb
+
+# Repository-specific installs
 ii install deb:vscode
 ii install tar:vscode
 ii install rpm:vscode
+
+# Git releases
+ii install git:https://github.com/sharkdp/bat --format tar.gz
+ii install git:https://github.com/neovim/neovim --slot nightly --prerelease
+
+# With slot
+ii install firefox --slot nightly
 ```
 
 ### remove
@@ -30,20 +80,54 @@ ii install rpm:vscode
 Remove installed packages.
 
 ```bash
-ii remove <package> [package...]
+ii remove <package> [package...] [options]
 ```
+
+**Remove Options:**
+
+| Option | Description |
+| --- | --- |
+| `--all-slots` | Remove all slots for the package(s) |
+
+**Examples:**
+
+```bash
+ii remove htop
+ii remove firefox --all-slots
+ii remove neovim@nightly
+```
+
+### purge
+
+Purge one or more packages (remove including configuration files).
+
+```bash
+ii purge <package> [package...]
+```
+
+**Note:** This command removes the package and its configuration files. Use with caution.
 
 ### update
 
-Update all installed packages to their latest versions.
+Update installed packages.
 
 ```bash
+ii update [package...]
+```
+
+**Examples:**
+
+```bash
+# Update all packages
 ii update
+
+# Update specific package
+ii update ii
 ```
 
 ### refresh
 
-Refresh package cache from configured repositories.
+Refresh package manager cache.
 
 ```bash
 ii refresh
@@ -57,6 +141,8 @@ Refresh and install packages in one command.
 ii ri <package> [package...]
 ```
 
+**Note:** This is equivalent to running `ii refresh` followed by `ii install`.
+
 ---
 
 ## Repository Commands
@@ -69,30 +155,45 @@ Add a new repository to the configuration.
 ii repo add <type> <name> <url> [options]
 ```
 
+**Add Options:**
+
+| Option | Description |
+| --- | --- |
+| `-d`, `--dist <DIST>` | Distribution (for DEB repos) |
+| `-c`, `--component <COMPONENT>` | Component (for DEB repos) |
+| `--key-url <URL>` | GPG key URL (for DEB/RPM repos) |
+| `--no-key` | Skip GPG key verification (DANGEROUS) |
+| `-a`, `--archive-type <TYPE>` | Archive type (for tarball repos) |
+| `-i`, `--install-path <PATH>` | Install path (for tarball repos) |
+
 **DEB Repository:**
 
 ```bash
-ii repo add deb <name> <url> <dist> <component>
-# Example: ii repo add deb vscode https://packages.microsoft.com/repos/vscode stable main
+# Using positional arguments
+ii repo add deb vscode https://packages.microsoft.com/repos/vscode stable main
+
+# Using flags
+ii repo add deb vscode https://packages.microsoft.com/repos/vscode --dist stable --component main
+
+# With GPG key
+ii repo add deb my-repo https://deb.example.com --dist jammy --component main --key-url https://example.com/key.asc
 ```
 
 **RPM Repository:**
 
 ```bash
-ii repo add rpm <name> <url>
-# Example: ii repo add rpm fedora https://download.fedoraproject.org/pub/fedora/linux/releases
+ii repo add rpm fedora https://download.fedoraproject.org/pub/fedora/linux/releases
+
+# With GPG key
+ii repo add rpm fedora https://download.fedoraproject.org/pub/fedora/linux/releases --key-url https://example.com/key.asc
 ```
 
 **Tarball Repository:**
 
 ```bash
-ii repo add tarball <name> <url> [archive_type] [install_path]
-# Example: ii repo add tarball my-apps https://example.com/tarballs
-```
+ii repo add tarball my-apps https://example.com/tarballs --archive-type tar.gz --install-path /opt/my-apps
 
-**Note:** Quote URLs containing special characters (`&`, `?`, spaces):
-
-```bash
+# Note: Quote URLs containing special characters (&, ?, spaces)
 ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64'
 ```
 
@@ -120,37 +221,219 @@ Search for packages in configured repositories.
 ii repo search <package>
 ```
 
+### repo sync
+
+Synchronize repositories between config and database.
+
+```bash
+ii repo sync
+```
+
+This command syncs the repository configuration files with the database state. It will add new repos, update changed repos, and remove orphaned repos.
+
+### repo status
+
+Show drift status between config and database.
+
+```bash
+ii repo status
+```
+
+This command displays any differences between the repository configuration files and the database state without making any changes.
+
 ---
 
 ## Cross-Distro Commands
 
 ### cross list
 
-List all configured cross-distro packages with their status.
+List all installed cross-distro packages and their update status.
 
 ```bash
-ii cross list
+ii cross list [options]
 ```
+
+**List Options:**
+
+| Option | Description |
+| --- | --- |
+| `--slots` | Show slots for packages |
+| `--package <PACKAGE>` | Filter by package name |
 
 ### cross refresh
 
-Refresh metadata from DEB/RPM repos and check tarball latest versions.
+Refresh metadata from all configured repositories (DEB/RPM metadata, tarball latest versions).
 
 ```bash
 ii cross refresh
 ```
 
-Rate limiting is applied (1 request per 2 seconds per domain).
+**Note:** Rate limiting is applied (1 request per 2 seconds per domain).
 
 ### cross update
 
-Update cross-distro packages to their latest versions.
+Update a specific cross-distro package.
 
 ```bash
-ii cross update [package]
-# Update all: ii cross update
-# Update specific: ii cross update vscode
+ii cross update [package] [options]
 ```
+
+**Update Options:**
+
+| Option | Description |
+| --- | --- |
+| `--overwrite` | Reinstall even if already at the latest version |
+
+**Examples:**
+
+```bash
+# Update all cross-distro packages
+ii cross update
+
+# Update specific package
+ii cross update vscode
+
+# Force reinstall
+ii cross update vscode --overwrite
+```
+
+### cross search
+
+Search for a package in configured repositories.
+
+```bash
+ii cross search <package>
+```
+
+### cross install
+
+Install a package from configured repositories.
+
+```bash
+ii cross install <package> [package...] [options]
+```
+
+**Install Options:**
+
+| Option | Description |
+| --- | --- |
+| `--makepkg` | Build and install using makepkg instead of direct extraction (for tarball packages) |
+
+**Package Prefixes:**
+
+Packages can be specified with a prefix to explicitly select the repository type:
+
+- `rpm:package-name` - Search only RPM repositories
+- `deb:package-name` - Search only DEB repositories
+- `tar:package-name` or `tarball:package-name` - Search only tarball repositories
+- `package-name` - Search all repository types (default)
+
+**Examples:**
+
+```bash
+# Search all repos
+ii cross install vim
+
+# Search specific repo type
+ii cross install rpm:nginx
+ii cross install deb:curl
+ii cross install tar:vscode
+
+# Build with makepkg
+ii cross install tar:vscode --makepkg
+```
+
+### cross remove
+
+Remove one or more installed cross-distro packages.
+
+```bash
+ii cross remove <package> [package...]
+```
+
+**Note:** You can pass either the installed package name or the repository name.
+
+---
+
+## Tarball Tool Management Commands
+
+### tar install
+
+Install a tar-managed tool (go, nodejs, rust, python, etc.).
+
+```bash
+ii tar install <package> [options]
+```
+
+**Install Options:**
+
+| Option | Description |
+| --- | --- |
+| `--version <VERSION>` | Tool version (required) |
+| `--slot <SLOT>` | Slot name (defaults to major.minor) |
+| `--url <URL>` | Override download URL |
+| `--checksum <SHA256>` | Explicit SHA256 checksum |
+| `--checksum-url <URL>` | URL to checksum file/content |
+| `--no-default` | Do not set this slot as default |
+
+**Examples:**
+
+```bash
+ii tar install go --version 1.21.5
+ii tar install nodejs --version 20.10.0 --slot lts
+ii tar install rust --version 1.75.0 --slot stable --no-default
+```
+
+### tar list
+
+List installed tar-managed tools.
+
+```bash
+ii tar list [package]
+```
+
+### tar run
+
+Run a tar-managed tool from default slot or package@slot.
+
+```bash
+ii tar run <package> [args...]
+```
+
+**Examples:**
+
+```bash
+ii tar run go --version
+ii tar run node@20 --version
+```
+
+### tar default
+
+Set default slot for a package.
+
+```bash
+ii tar default <package> <slot>
+```
+
+**Example:**
+
+```bash
+ii tar default go 1.21
+```
+
+### tar cleanup
+
+Cleanup orphaned tar slot artifacts or a specific slot.
+
+```bash
+ii tar cleanup [package] [options]
+```
+
+**Cleanup Options:**
+
+| Option | Description |
+| --- | --- |
+| `--slot <SLOT>` | Slot name (requires package) |
 
 ---
 
@@ -170,7 +453,12 @@ Show configuration for a specific package.
 
 ```bash
 ii app-config show <package>
-# Example: ii app-config show vscode
+```
+
+**Example:**
+
+```bash
+ii app-config show vscode
 ```
 
 ### app-config set
@@ -181,13 +469,13 @@ Set configuration for a package.
 ii app-config set <package> [options]
 ```
 
-**Options:**
+**Set Options:**
 
-| Option             | Description                   |
-| ------------------ | ----------------------------- |
-| `--custom-name`    | Custom display name           |
-| `--custom-desktop` | Custom desktop file path      |
-| `--post-hook`      | Post-installation hook script |
+| Option | Description |
+| --- | --- |
+| `--custom-name <NAME>` | Custom display name |
+| `--custom-desktop <PATH>` | Custom desktop file path |
+| `--post-hook <PATH>` | Post-installation hook script path |
 
 **Examples:**
 
@@ -224,7 +512,12 @@ Edit configuration for a package using the default editor.
 
 ```bash
 ii app-config edit <package>
-# Example: ii app-config edit vscode
+```
+
+**Example:**
+
+```bash
+ii app-config edit vscode
 ```
 
 ### app-config delete
@@ -233,15 +526,15 @@ Delete configuration for a package.
 
 ```bash
 ii app-config delete <package>
-# Example: ii app-config delete vscode
 ```
 
-**Note:** App configuration supports tarball, DEB, and RPM package customization flows.
+**Example:**
 
-**Hook Execution:** Hooks are executed on both initial installation and subsequent updates. You can set up hooks before installing a package by:
-1. Adding the repository first
-2. Setting up the app configuration with hooks
-3. Installing the package (hooks will run automatically)
+```bash
+ii app-config delete vscode
+```
+
+**Note:** App configuration supports tarball, DEB, and RPM package customization flows. Hooks are executed on both initial installation and subsequent updates.
 
 ---
 
@@ -252,8 +545,38 @@ ii app-config delete <package>
 Show operation history.
 
 ```bash
-ii history [--limit <n>]
-# Default limit: 20 entries
+ii history [options]
+```
+
+**History Options:**
+
+| Option | Description |
+| --- | --- |
+| `-l`, `--limit <N>` | Limit number of entries |
+| `--package <PACKAGE>` | Filter history by package name |
+| `--operation <TYPE>` | Filter history by operation type (install, remove, update, purge, ...) |
+| `--source <TYPE>` | Filter history by source type (native, git-github, appimage, ...) |
+
+**Examples:**
+
+```bash
+# Show last 20 entries
+ii history
+
+# Show last 50 entries
+ii history --limit 50
+
+# Filter by package
+ii history --package bat
+
+# Filter by operation type
+ii history --operation install
+
+# Filter by source type
+ii history --source git-github
+
+# Combine filters
+ii history --package vscode --operation update --limit 10
 ```
 
 ### undo
@@ -261,7 +584,35 @@ ii history [--limit <n>]
 Reverse a previous operation.
 
 ```bash
-ii undo <id>
+ii undo [id]
+```
+
+**Examples:**
+
+```bash
+# Undo last operation
+ii undo
+
+# Undo specific operation by ID
+ii undo 5
+```
+
+### redo
+
+Redo the last undone operation, or a specific operation by ID.
+
+```bash
+ii redo [id]
+```
+
+**Examples:**
+
+```bash
+# Redo last undone operation
+ii redo
+
+# Redo specific operation by ID
+ii redo 5
 ```
 
 ---
@@ -273,7 +624,23 @@ ii undo <id>
 Build a package from a PKGBUILD file.
 
 ```bash
-ii build <path> [--install]
+ii build <path> [options]
+```
+
+**Build Options:**
+
+| Option | Description |
+| --- | --- |
+| `-i`, `--install` | Install after building |
+
+**Examples:**
+
+```bash
+# Build only
+ii build /path/to/PKGBUILD
+
+# Build and install
+ii build /path/to/PKGBUILD --install
 ```
 
 ---
@@ -288,6 +655,69 @@ Search for packages across all repositories.
 ii search <package>
 ```
 
+### run
+
+Run an installed package.
+
+```bash
+ii run <package> [options]
+```
+
+**Run Options:**
+
+| Option | Description |
+| --- | --- |
+| `--slot <SLOT>` | Slot to run (alternative to @syntax) |
+
+**Examples:**
+
+```bash
+# Run default slot
+ii run firefox
+
+# Run specific slot using @syntax
+ii run firefox@nightly
+
+# Run specific slot using flag
+ii run firefox --slot nightly
+```
+
+### cleanup
+
+Clean cache entries.
+
+```bash
+ii cleanup [options]
+```
+
+**Cleanup Options:**
+
+| Option | Description |
+| --- | --- |
+| `--all` | Clean all cache entries |
+| `--expired` | Clean only expired entries |
+| `--downloads` | Clean download cache only |
+| `--git` | Clean git metadata cache only |
+| `--repo` | Clean repository metadata cache only |
+
+**Examples:**
+
+```bash
+# Clean all cache
+ii cleanup --all
+
+# Clean only expired entries
+ii cleanup --expired
+
+# Clean specific cache types
+ii cleanup --downloads
+ii cleanup --git
+ii cleanup --repo
+
+# Combine options
+ii cleanup --expired --downloads --git
+```
+
 ### version
 
 Display version information.
@@ -298,38 +728,50 @@ ii version
 
 ---
 
-## Global Options
-
-| Option            | Description               |
-| ----------------- | ------------------------- |
-| `--verbose`, `-v` | Enable verbose output     |
-| `--quiet`, `-q`   | Suppress non-error output |
-| `--help`, `-h`    | Display help information  |
-
----
-
 ## Environment Variables
 
-| Variable        | Description                                     |
-| --------------- | ----------------------------------------------- |
-| `RUST_LOG`      | Logging level (error, warn, info, debug, trace) |
-| `II_CONFIG_DIR` | Custom configuration directory                  |
+| Variable | Description | Default |
+| --- | --- | --- |
+| `RUST_LOG` | Logging level (error, warn, info, debug, trace) | `info` |
+| `II_CONFIG_DIR` | Custom configuration directory | `~/.config/ii/` |
+| `II_THEME` | Override theme (default, dark, light, monochrome) | `default` |
+| `II_CACHE_DIR` | Override cache directory | `~/.cache/ii/` |
+| `II_CACHE_DOWNLOAD_TTL` | Cache download TTL duration | `7d` |
+| `II_CACHE_GIT_METADATA_TTL` | Git metadata cache TTL duration | `1h` |
+| `II_CACHE_REPO_METADATA_TTL` | Repository metadata cache TTL duration | `4h` |
+| `II_CACHE_AUTO_CLEANUP` | Enable/disable auto cleanup | `true` |
+| `II_CACHE_AUTO_CLEANUP_THRESHOLD` | Auto cleanup threshold size | `500MB` |
+| `II_CACHE_MAX_CACHE_SIZE` | Maximum cache size | `5GB` |
+| `NO_COLOR` | Disable colored output | (unset) |
+| `TERM` | Terminal type for color detection | (auto) |
+| `COLORTERM` | Enable true color support | (auto) |
+
+**Examples:**
 
 ```bash
-RUST_LOG=debug ii install htop
-II_CONFIG_DIR=/custom/path ii install htop
+# Enable debug logging
+RUST_LOG=debug ii install vim
+
+# Use custom config directory
+II_CONFIG_DIR=/custom/path ii install vim
+
+# Set theme
+II_THEME=dark ii install vim
+
+# Set cache directory
+II_CACHE_DIR=/tmp/ii-cache ii install vim
 ```
 
 ---
 
 ## Exit Codes
 
-| Code | Description         |
-| ---- | ------------------- |
-| 0    | Success             |
-| 1    | General error       |
-| 2    | Invalid usage       |
-| 3    | Package not found   |
-| 4    | Build failed        |
-| 5    | Download failed     |
-| 6    | Verification failed |
+| Code | Description |
+| --- | --- |
+| 0 | Success |
+| 1 | General error |
+| 2 | Invalid usage |
+| 3 | Package not found |
+| 4 | Build failed |
+| 5 | Download failed |
+| 6 | Verification failed |
