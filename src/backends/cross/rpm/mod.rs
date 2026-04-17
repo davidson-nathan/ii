@@ -716,13 +716,11 @@ impl RpmParser {
                         }
                     }
                 }
-                Ok(Event::End(ref e)) => {
-                    if e.name().into_inner() == b"package" {
-                        if let Some(pkg) = current_package.take() {
-                            packages.push(pkg);
-                        }
-                        in_package = false;
+                Ok(Event::End(ref e)) if e.name().into_inner() == b"package" => {
+                    if let Some(pkg) = current_package.take() {
+                        packages.push(pkg);
                     }
+                    in_package = false;
                 }
                 Ok(Event::Eof) => break,
                 Err(e) => return Err(IiError::XmlParseError(e)),

@@ -88,6 +88,22 @@ main() {
 
     log_info "Version: $VERSION"
 
+    # Extract simple semver version for Cargo.toml (e.g., "0.1.0" from "v0.1.0-dev+104.620e5c9")
+    SIMPLE_VERSION=$(compute_numeric_version "$VERSION")
+
+    # Update Cargo.toml with simple version
+    CARGO_TOML="${PROJECT_DIR}/Cargo.toml"
+    if [[ -f "$CARGO_TOML" ]]; then
+        log_info "Updating Cargo.toml to version: $SIMPLE_VERSION"
+        if sed -i "s/^version = \".*\"/version = \"$SIMPLE_VERSION\"/" "$CARGO_TOML" 2>/dev/null; then
+            log_info "Cargo.toml updated successfully"
+        else
+            log_warn "Failed to update Cargo.toml (sed command failed)"
+        fi
+    else
+        log_warn "Cargo.toml not found at $CARGO_TOML"
+    fi
+
     # Generate version.rs file
     cat > "$VERSION_FILE" << EOF
 // ii - Version Information

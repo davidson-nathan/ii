@@ -53,7 +53,7 @@ impl<'ts> Database<'ts> {
                 self.db,
                 RPMTAG_NAME,
                 name_cstr.as_ptr() as *const c_void,
-                name.as_bytes().len(),
+                name.len(),
             )
         };
 
