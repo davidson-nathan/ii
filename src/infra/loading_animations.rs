@@ -451,18 +451,18 @@ pub fn loading_moving_dots<W: Write>(
 ) {
     // Braille pattern characters for smooth animation
     let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-    
+
     let start = Instant::now();
     let mut frame_index = 0;
-    
+
     while start.elapsed() < Duration::from_secs(duration) {
         write!(writer, "\r{} {}", message, frames[frame_index]).unwrap();
         writer.flush().unwrap();
-        
+
         frame_index = (frame_index + 1) % frames.len();
         std::thread::sleep(Duration::from_millis(100));
     }
-    
+
     if show_completion {
         writeln!(writer, "\r{} {}", message, frames[0]).unwrap();
     } else {
@@ -599,18 +599,18 @@ pub async fn async_loading_snake(message: &str, duration: u64) {
 pub async fn async_loading_moving_dots(message: &str, duration: u64) {
     // Braille pattern characters for smooth animation
     let frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-    
+
     let start = Instant::now();
     let mut frame_index = 0;
-    
+
     while start.elapsed() < Duration::from_secs(duration) {
         print!("\r{} {}", message, frames[frame_index]);
         std::io::stdout().flush().unwrap();
-        
+
         frame_index = (frame_index + 1) % frames.len();
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    
+
     println!("\r{} {}", message, frames[0]);
 }
 

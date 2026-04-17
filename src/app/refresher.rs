@@ -14,7 +14,6 @@ use crate::infra::rate_limit::RateLimiter;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -215,26 +214,9 @@ impl CrossRefresher {
             details: Vec::new(),
         };
 
-        // Get terminal width for progress bar
-        let terminal_width = termion::terminal_size()
-            .map(|(w, _)| w as usize)
-            .unwrap_or(80);
-        let bar_width = terminal_width.saturating_sub(40); // Leave space for text
-
         for (index, repo) in repos.iter().enumerate() {
-            // Update progress
-            let progress = ((index + 1) * 100) / total_repos;
-            let filled = (progress * bar_width / 100).min(bar_width);
-            let bar = "█".repeat(filled) + &" ".repeat(bar_width - filled);
-            print!(
-                "\rRefreshing metadata from {} repositories... [{}] {}% ({}/{})",
-                total_repos,
-                bar,
-                progress,
-                index + 1,
-                total_repos
-            );
-            std::io::stdout().flush().ok();
+            // Show which repository is being refreshed
+            println!("Refreshing {}/{}: {}", index + 1, total_repos, repo.name);
 
             match self.refresh_repo(repo, history).await {
                 Ok(detail) => {
@@ -257,13 +239,6 @@ impl CrossRefresher {
                 }
             }
         }
-
-        // Show final 100% progress
-        let bar = "█".repeat(bar_width);
-        println!(
-            "\rRefreshing metadata from {} repositories... [{}] 100% ({}/{})\n",
-            total_repos, bar, total_repos, total_repos
-        );
 
         Ok(result)
     }
@@ -311,20 +286,26 @@ impl CrossRefresher {
                 })
             }
             "tarball" | "tar" => {
-                // Check cache first
+                // Check cache first, but only if installed packages already match the cached version
                 if let Some(cached_version) = self.version_cache.get(&cache_key).await {
-                    // Update history with cached version
-                    // Note: This updates by repo name, but the new API updates by package name
-                    // We need to find packages from this repository and update them
-                    let _ = history.update_package_latest(&repo.name, &cached_version);
+                    let packages = history.list_packages()?;
+                    let needs_update = packages
+                        .iter()
+                        .any(|p| p.repo_name == repo.name && p.version != cached_version);
 
-                    return Ok(RefreshDetail {
-                        repo_name: repo.name.clone(),
-                        repo_type: "tarball".to_string(),
-                        version: Some(cached_version),
-                        cached: true,
-                        error: None,
-                    });
+                    if !needs_update {
+                        // All packages from this repo are already at the cached version
+                        let _ = history.update_packages_by_repo_latest(&repo.name, &cached_version);
+
+                        return Ok(RefreshDetail {
+                            repo_name: repo.name.clone(),
+                            repo_type: "tarball".to_string(),
+                            version: Some(cached_version),
+                            cached: true,
+                            error: None,
+                        });
+                    }
+                    // Installed version differs from cached version - fall through to check for updates
                 }
 
                 // Apply rate limiting
@@ -338,10 +319,8 @@ impl CrossRefresher {
                 // Cache the version
                 self.version_cache.set(cache_key, version.clone()).await;
 
-                // Update history with latest version
-                // Note: This updates by repo name, but the new API updates by package name
-                // We need to find packages from this repository and update them
-                let _ = history.update_package_latest(&repo.name, &version);
+                // Update history with latest version for all packages from this repository
+                let _ = history.update_packages_by_repo_latest(&repo.name, &version);
 
                 Ok(RefreshDetail {
                     repo_name: repo.name.clone(),

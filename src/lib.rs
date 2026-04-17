@@ -24,8 +24,8 @@ pub mod worker;
 // Version module - auto-generated from git tags at build time
 mod ii_version;
 
-// Re-export version constants for use throughout the crate
-pub use ii_version::{BUILD_DATE, COMMIT, NUMERIC_VERSION, VERSION};
+// Re-export version constant for use throughout the crate
+pub use ii_version::VERSION;
 
 pub mod app;
 pub mod backends;

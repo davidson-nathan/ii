@@ -405,6 +405,10 @@ pub enum CrossAction {
     Update {
         /// Package name to update
         package: Option<String>,
+
+        /// Reinstall even if already at the latest version
+        #[arg(long)]
+        overwrite: bool,
     },
 
     /// Search for a package in configured repositories
@@ -416,18 +420,22 @@ pub enum CrossAction {
     /// Install a package from configured repositories
     ///
     /// Packages can be specified with a prefix to explicitly select the repository type:
-    ///   - rpm:package-name  - Search only RPM repositories
-    ///   - deb:package-name  - Search only DEB repositories
-    ///   - tar:package-name  - Search only tarball repositories
-    ///   - package-name      - Search all repository types (default)
+    /// - rpm:package-name - Search only RPM repositories
+    /// - deb:package-name - Search only DEB repositories
+    /// - tar:package-name - Search only tarball repositories
+    /// - package-name - Search all repository types (default)
     ///
     /// Examples:
-    ///   ii cross install vim              - Search all repos for vim
-    ///   ii cross install rpm:nginx        - Search only RPM repos for nginx
-    ///   ii cross install deb:curl         - Search only DEB repos for curl
+    /// ii cross install vim - Search all repos for vim
+    /// ii cross install rpm:nginx - Search only RPM repos for nginx
+    /// ii cross install deb:curl - Search only DEB repos for curl
     Install {
         /// Package(s) to install (with optional rpm:/deb:/tar: prefix)
         packages: Vec<String>,
+
+        /// Build and install using makepkg instead of direct extraction (for tarball packages)
+        #[arg(long)]
+        makepkg: bool,
     },
 
     /// Remove one or more installed cross-distro packages
@@ -927,7 +935,7 @@ mod tests {
         ]);
         match cli.command {
             Commands::Cross { action } => match action {
-                CrossAction::Install { packages } => {
+                CrossAction::Install { packages, .. } => {
                     assert_eq!(
                         packages,
                         vec!["deb:curl", "rpm:nginx", "tar:vscode", "tarball:zed"]
