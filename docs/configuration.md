@@ -177,21 +177,127 @@ echo "Hook type: $II_HOOK_TYPE"
 ## Main Config (`ii.conf`)
 
 ```toml
-loading_animation = "moon"
+loading_animation = "moving_dots"
 dry_run = false
 worker_user = "nobody"
+
+[theme]
+name = "default"                 # default | dark | light | monochrome
 
 [spinner]
 theme = "ocean"                  # ocean | ember | mono
 min_message_interval_ms = 500    # clamps to 50..10000
+
+[git]
+format_preference = "tar.gz"     # Preferred format for git releases (tar.gz, tar.xz, tar.bz2, rpm, deb, appimage)
+
+[cache]
+directory = ""                   # Empty string uses default cache location
+download_ttl = "7d"              # Download cache time-to-live (e.g., 7d, 24h, 3600s)
+git_metadata_ttl = "1h"          # Git metadata cache time-to-live
+repo_metadata_ttl = "4h"         # Repository metadata cache time-to-live
+auto_cleanup = true              # Enable automatic cache cleanup on startup
+auto_cleanup_threshold = "500MB" # Cache size threshold for auto-cleanup
+max_cache_size = "5GB"           # Maximum total cache size
 ```
 
 ## Environment Variables
 
-| Variable        | Description             | Default         |
-| --------------- | ----------------------- | --------------- |
-| `II_CONFIG_DIR` | Custom config directory | `~/.config/ii/` |
-| `RUST_LOG`      | Logging level           | `info`          |
+### Configuration Directories
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `II_CONFIG_DIR` | Custom configuration directory | `~/.config/ii/` |
+
+### Cache Control
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `II_CACHE_DIR` | Override cache directory (empty string uses default) | `~/.cache/ii/` |
+| `II_CACHE_DOWNLOAD_TTL` | Download cache time-to-live | `7d` |
+| `II_CACHE_GIT_METADATA_TTL` | Git metadata cache time-to-live | `1h` |
+| `II_CACHE_REPO_METADATA_TTL` | Repository metadata cache time-to-live | `4h` |
+| `II_CACHE_AUTO_CLEANUP` | Enable/disable auto cleanup (true/false) | `true` |
+| `II_CACHE_AUTO_CLEANUP_THRESHOLD` | Auto cleanup threshold size | `500MB` |
+| `II_CACHE_MAX_CACHE_SIZE` | Maximum total cache size | `5GB` |
+
+**Examples:**
+
+```bash
+# Set custom cache directory
+II_CACHE_DIR=/tmp/ii-cache ii install vim
+
+# Set cache TTL durations
+II_CACHE_DOWNLOAD_TTL=14d ii install vim
+II_CACHE_GIT_METADATA_TTL=2h ii install vim
+
+# Disable auto cleanup
+II_CACHE_AUTO_CLEANUP=false ii install vim
+
+# Set cleanup threshold
+II_CACHE_AUTO_CLEANUP_THRESHOLD=1GB ii install vim
+
+# Set max cache size
+II_CACHE_MAX_CACHE_SIZE=10GB ii install vim
+```
+
+### Theme and Display
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `II_THEME` | Override theme (default, dark, light, monochrome) | `default` |
+| `NO_COLOR` | Disable colored output (set to any value) | (unset) |
+
+**Examples:**
+
+```bash
+# Set dark theme
+II_THEME=dark ii install vim
+
+# Disable colors
+NO_COLOR=1 ii install vim
+```
+
+### Logging
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `RUST_LOG` | Logging level (error, warn, info, debug, trace) | `info` |
+
+**Examples:**
+
+```bash
+# Enable debug logging
+RUST_LOG=debug ii install vim
+
+# Enable trace logging
+RUST_LOG=trace ii install vim
+```
+
+### Priority Order
+
+Configuration values are applied in the following priority order (highest to lowest):
+
+1. **CLI flags** (e.g., `--theme dark`, `--cache-dir /path`)
+2. **Environment variables** (e.g., `II_THEME=dark`)
+3. **Config file** (`ii.conf`)
+4. **Built-in defaults**
+
+**Example resolution for theme:**
+
+```bash
+# Built-in default is used
+ii install vim
+
+# Config file value is used (if set in ii.conf)
+II_THEME=light ii install vim
+
+# Environment variable overrides config file
+II_THEME=dark ii install vim
+
+# CLI flag overrides everything
+ii install vim --theme monochrome
+```
 
 ## Logging Levels
 
