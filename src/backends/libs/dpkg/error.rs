@@ -54,6 +54,12 @@ impl Error {
     }
 
     /// Create error from dpkg_error
+    ///
+    /// # Safety
+    ///
+    /// The `err` pointer must be either null or point to a valid `dpkg_error` struct.
+    /// If non-null, the `msg` field must be a valid pointer to a null-terminated C string
+    /// or be null.
     #[allow(dead_code)]
     pub unsafe fn from_dpkg_error(err: *const sys::dpkg_error) -> Self {
         if err.is_null() {

@@ -571,6 +571,7 @@ impl AptParser {
         Self
     }
 
+    #[allow(dead_code)]
     fn parse_package_line(&self, line: &str) -> Option<PackageInfo> {
         // APT format: "package-name version [arch] (repo)"
         let parts: Vec<&str> = line.split_whitespace().collect();

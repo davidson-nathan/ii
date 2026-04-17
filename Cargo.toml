@@ -24,7 +24,7 @@ module_name_repetitions = "allow"  # Repetition improves clarity
 
 [package]
 name = "ii"
-version = "0.1.0"
+version = "0.0.0"
 edition = "2021"
 description = "Install It - Universal Package Manager"
 authors = ["ii Contributors"]
