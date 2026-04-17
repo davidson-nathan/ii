@@ -325,6 +325,5 @@ This allows Go tools to detect they were launched via `ii`.
 
 ## See Also
 
-- [Tar Installation Guide](./tar-installation.md) - General tarball installation
-- [Slot System](./slot-system.md) - Managing multiple versions
-- [Security Verification](./security-verification.md) - How ii verifies downloads
+- [Slot System](./slots.md) - Managing multiple versions side-by-side
+- [Cross-Install Guide](./cross-install.md) - General cross-distro installation

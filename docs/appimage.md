@@ -1,6 +1,6 @@
 # AppImage Support
 
-`ii` supports AppImage install/remove flows with history tracking and slot-aware records.
+`ii` supports AppImage install and remove flows with history tracking, slot-aware records, and automatic desktop integration.
 
 ## Install
 
@@ -9,12 +9,12 @@ ii install https://example.com/MyTool-x86_64.AppImage
 ii install https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
-During install, `ii` can:
+During install, `ii`:
 
-- download the AppImage
-- install it into managed paths
-- create launcher/desktop entries when applicable
-- record install metadata in SQLite history
+- Downloads the AppImage to managed storage
+- Creates a launcher symlink in `PATH`
+- Generates a `.desktop` entry for desktop integration
+- Records install metadata in SQLite history
 
 ## Remove
 
@@ -24,17 +24,18 @@ ii remove mytool@nightly
 ii remove mytool --all-slots
 ```
 
-AppImage removals clean managed launchers/desktop entries and update history records.
+Removal cleans up the launcher, desktop entry, and managed storage, and updates history records.
 
 ## Output and Summary
 
 AppImage output is rendered through [`src/app/output/appimage.rs`](../src/app/output/appimage.rs):
 
-- download progress
-- stage progress lines
-- final installation summary
+- Download progress
+- Stage progress lines
+- Final installation summary
 
 ## Notes
 
-- Slot support depends on source behavior and validation.
-- Prefer non-root installs unless system mode is required.
+- Slot support depends on source behavior and validation
+- Prefer user-local installs unless system-wide mode is required
+- Git release AppImage assets also support slots via `git:` URLs (see [Git Releases](./git-releases.md))
