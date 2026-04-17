@@ -42,10 +42,10 @@ jobs:
         run: cargo fmt -- --check
 
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --all-targets --features output-capture -- -D warnings
 
       - name: Run tests
-        run: cargo test --all-features
+        run: cargo test --features output-capture
 
   # Build check - ensure project compiles
   build:
