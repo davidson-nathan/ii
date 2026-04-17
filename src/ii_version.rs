@@ -4,12 +4,3 @@
 
 /// Full version string (e.g., "v1.2.3-dev+5.abc123")
 pub const VERSION: &str = "v0.0.0-dev+88.df1da21";
-
-/// Numeric version for pkg-config (e.g., "1.2.3")
-pub const NUMERIC_VERSION: &str = "0.0.0";
-
-/// Short git commit SHA
-pub const COMMIT: &str = "df1da21";
-
-/// Build timestamp (UTC)
-pub const BUILD_DATE: &str = "2026-03-31T19:18:46Z";

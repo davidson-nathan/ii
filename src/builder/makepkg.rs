@@ -1,3 +1,4 @@
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -9,52 +10,74 @@ use crate::core::errors::{IiError, Result};
 pub struct MakepkgBuilder;
 
 impl MakepkgBuilder {
-    /// Build a package using makepkg
+    /// Build a package using makepkg (sandboxed)
     pub fn build(pkgbuild_path: &Path, noconfirm: bool) -> Result<PathBuf> {
+        Self::build_internal(pkgbuild_path, noconfirm, true)
+    }
+
+    /// Build a package using makepkg without sandboxing
+    pub fn build_unsandboxed(pkgbuild_path: &Path, noconfirm: bool) -> Result<PathBuf> {
+        Self::build_internal(pkgbuild_path, noconfirm, false)
+    }
+
+    fn build_internal(pkgbuild_path: &Path, noconfirm: bool, use_sandbox: bool) -> Result<PathBuf> {
         tracing::info!("Building package from: {}", pkgbuild_path.display());
 
         let build_dir = pkgbuild_path.parent().ok_or_else(|| {
             IiError::MakepkgFailed("PKGBUILD path has no parent directory".to_string())
         })?;
 
-        // Determine execution mode (Root vs User)
         let is_root = crate::security::Security::is_root();
 
-        // Initialize sandbox for makepkg
-        let mut sandbox = crate::sandbox::Sandbox::new("makepkg");
+        let status = if use_sandbox {
+            // Sandbox path (existing logic)
+            let mut sandbox = crate::sandbox::Sandbox::new("makepkg");
 
-        if is_root {
-            // We are root. We must drop privileges.
-            let sudo_user = crate::security::Security::get_sudo_user()
-                .ok_or_else(|| IiError::PrivilegeError("Running as root without sudo context (SUDO_USER). Cannot drop privileges safely.".to_string()))?;
+            if is_root {
+                let sudo_user = crate::security::Security::get_sudo_user()
+                    .ok_or_else(|| IiError::PrivilegeError("Running as root without sudo context (SUDO_USER). Cannot drop privileges safely.".to_string()))?;
 
-            tracing::info!(
-                "Running as root, dropping privileges to user '{}' for build (sandboxed)",
-                sudo_user
-            );
+                tracing::info!(
+                    "Running as root, dropping privileges to user '{}' for build (sandboxed)",
+                    sudo_user
+                );
 
-            // CRITICAL: Fix permissions so the dropped user can write to the build dir
-            // The build dir was likely created by us (root) just now.
-            crate::security::Security::fix_dir_ownership(build_dir, &sudo_user)?;
+                crate::security::Security::fix_dir_ownership(build_dir, &sudo_user)?;
 
-            // Get UID/GID for sandbox
-            let (uid, gid) = crate::security::Security::get_user_ids(&sudo_user)?;
-            sandbox = sandbox.uid(uid).gid(gid);
-        }
+                let (uid, gid) = crate::security::Security::get_user_ids(&sudo_user)?;
+                sandbox = sandbox.uid(uid).gid(gid);
+            }
 
-        if noconfirm {
-            sandbox = sandbox.arg("--noconfirm");
-        }
+            if noconfirm {
+                sandbox = sandbox.arg("--noconfirm");
+            }
 
-        // Run in the PKGBUILD directory
-        sandbox = sandbox.current_dir(build_dir);
+            sandbox = sandbox.current_dir(build_dir);
 
-        // Run the command and let it inherit stdout/stderr so the user sees progress
-        let mut cmd = sandbox.into_command();
+            let mut cmd = sandbox.into_command();
+            cmd.status()
+                .map_err(|e: std::io::Error| IiError::MakepkgFailed(e.to_string()))?
+        } else {
+            // Direct execution path (no sandbox)
+            let mut cmd = Command::new("makepkg");
 
-        let status = cmd
-            .status()
-            .map_err(|e: std::io::Error| IiError::MakepkgFailed(e.to_string()))?;
+            if noconfirm {
+                cmd.arg("--noconfirm");
+            }
+
+            cmd.current_dir(build_dir);
+
+            if is_root {
+                if let Some(sudo_user) = crate::security::Security::get_sudo_user() {
+                    crate::security::Security::fix_dir_ownership(build_dir, &sudo_user)?;
+                    let (uid, gid) = crate::security::Security::get_user_ids(&sudo_user)?;
+                    cmd.uid(uid).gid(gid);
+                }
+            }
+
+            cmd.status()
+                .map_err(|e: std::io::Error| IiError::MakepkgFailed(e.to_string()))?
+        };
 
         if !status.success() {
             return Err(IiError::MakepkgFailed(
@@ -62,7 +85,6 @@ impl MakepkgBuilder {
             ));
         }
 
-        // Find the built package
         let pkg_path = Self::find_built_package(build_dir)?;
 
         tracing::info!("Package built: {}", pkg_path.display());

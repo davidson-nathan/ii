@@ -187,8 +187,6 @@ impl Downloader {
         let progress_bar = if show_progress {
             if total_size > 0 {
                 let pb = ProgressBar::new(total_size);
-                // Professional template: single-line layout to prevent terminal flooding
-                // Uses calmer progress characters and cleaner formatting
                 let filename = dest
                     .file_name()
                     .unwrap_or_default()
@@ -216,7 +214,6 @@ impl Downloader {
                     "Downloading {}",
                     dest.file_name().unwrap_or_default().to_string_lossy()
                 ));
-                // Only update spinner occasionally to prevent flashing
                 pb.enable_steady_tick(std::time::Duration::from_millis(300));
                 Some(pb)
             }
