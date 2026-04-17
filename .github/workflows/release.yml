@@ -2,11 +2,8 @@ name: Release
 
 on:
   push:
-    branches: [main]
     tags:
       - "v*"
-  pull_request:
-    branches: [main]
 
 permissions:
   contents: write
@@ -16,17 +13,20 @@ jobs:
   build-arch:
     name: Build Arch
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install Rust
+      - name: Install system dependencies
         run: |
-          pacman -Sy --noconfirm rust
-          rustup default stable
+          pacman -Sy --noconfirm pacman-contrib rust
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
@@ -55,18 +55,21 @@ jobs:
   build-debian:
     name: Build Debian
     runs-on: ubuntu-latest
+    container:
+      image: debian:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install Rust Toolchain
-        uses: actions-rs/toolchain@v1
-        with:
-          profile: minimal
-          toolchain: stable
-          override: true
+      - name: Install system dependencies
+        run: |
+          apt-get update
+          apt-get install -y pkg-config libssl-dev build-essential
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
@@ -94,17 +97,21 @@ jobs:
   # Build for Fedora
   build-fedora:
     name: Build Fedora
-    runs-on: fedora:latest
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install Rust
+      - name: Install system dependencies
         run: |
-          dnf install -y rust
-          rustup default stable
+          dnf install -y gcc pkg-config openssl-devel
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
@@ -132,17 +139,21 @@ jobs:
   # Build for OpenSUSE
   build-opensuse:
     name: Build OpenSUSE
-    runs-on: opensuse:latest
+    runs-on: ubuntu-latest
+    container:
+      image: opensuse/leap:latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Install Rust
+      - name: Install system dependencies
         run: |
-          zypper install -y rust
-          rustup default stable
+          zypper install -y gcc pkg-config libopenssl-devel
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
@@ -177,13 +188,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Rust Toolchain
-        uses: actions-rs/toolchain@v1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          profile: minimal
-          toolchain: stable
-          target: x86_64-unknown-linux-musl
-          override: true
+          targets: x86_64-unknown-linux-musl
 
       - name: Install musl-tools
         run: |
@@ -195,7 +203,7 @@ jobs:
 
       - name: Build Binary
         run: |
-          cargo build --release --target x86_64-unknown-linux-musl --features backend
+          cargo build --release --target x86_64-unknown-linux-musl
           strip target/x86_64-unknown-linux-musl/release/ii
 
       - name: Prepare Release Asset

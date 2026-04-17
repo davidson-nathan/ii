@@ -123,13 +123,13 @@ mod tests {
     fn test_remote_type() {
         // Test that the function compiles
         // Actual testing requires a real Flatpak installation
-        assert!(true);
+        // This is a compile-time check only
     }
 
     #[test]
     fn test_disabled_flag() {
         // Test that the function compiles
         // Actual testing requires a real Flatpak installation
-        assert!(true);
+        // This is a compile-time check only
     }
 }

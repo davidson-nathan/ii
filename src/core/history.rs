@@ -149,26 +149,8 @@ impl OperationDetails {
         })
     }
 
-    pub fn git(
-        url: impl Into<String>,
-        format: Option<String>,
-        arch: Option<String>,
-        libc: Option<String>,
-        slot: Option<String>,
-        binary_name: Option<String>,
-        launcher_path: Option<String>,
-        desktop_entry_path: Option<String>,
-    ) -> Self {
-        Self::Git(GitDetails {
-            url: url.into(),
-            format,
-            arch,
-            libc,
-            slot,
-            binary_name,
-            launcher_path,
-            desktop_entry_path,
-        })
+    pub fn git(url: impl Into<String>) -> GitDetailsBuilder {
+        GitDetailsBuilder::new(url.into())
     }
 
     pub fn appimage(
@@ -235,6 +217,81 @@ pub struct GitDetails {
     pub binary_name: Option<String>,
     pub launcher_path: Option<String>,
     pub desktop_entry_path: Option<String>,
+}
+
+/// Builder for creating GitDetails with optional parameters
+pub struct GitDetailsBuilder {
+    url: String,
+    format: Option<String>,
+    arch: Option<String>,
+    libc: Option<String>,
+    slot: Option<String>,
+    binary_name: Option<String>,
+    launcher_path: Option<String>,
+    desktop_entry_path: Option<String>,
+}
+
+impl GitDetailsBuilder {
+    pub fn new(url: String) -> Self {
+        Self {
+            url,
+            format: None,
+            arch: None,
+            libc: None,
+            slot: None,
+            binary_name: None,
+            launcher_path: None,
+            desktop_entry_path: None,
+        }
+    }
+
+    pub fn format(mut self, format: String) -> Self {
+        self.format = Some(format);
+        self
+    }
+
+    pub fn arch(mut self, arch: String) -> Self {
+        self.arch = Some(arch);
+        self
+    }
+
+    pub fn libc(mut self, libc: String) -> Self {
+        self.libc = Some(libc);
+        self
+    }
+
+    pub fn slot(mut self, slot: String) -> Self {
+        self.slot = Some(slot);
+        self
+    }
+
+    pub fn binary_name(mut self, binary_name: String) -> Self {
+        self.binary_name = Some(binary_name);
+        self
+    }
+
+    pub fn launcher_path(mut self, launcher_path: String) -> Self {
+        self.launcher_path = Some(launcher_path);
+        self
+    }
+
+    pub fn desktop_entry_path(mut self, desktop_entry_path: String) -> Self {
+        self.desktop_entry_path = Some(desktop_entry_path);
+        self
+    }
+
+    pub fn build(self) -> PackageSource {
+        PackageSource::Git(GitDetails {
+            url: self.url,
+            format: self.format,
+            arch: self.arch,
+            libc: self.libc,
+            slot: self.slot,
+            binary_name: self.binary_name,
+            launcher_path: self.launcher_path,
+            desktop_entry_path: self.desktop_entry_path,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
