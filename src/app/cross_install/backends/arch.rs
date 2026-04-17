@@ -36,7 +36,7 @@ impl CrossRepoBackend for ArchBackend {
 
         // Create RepositoryService for generate_pkgbuild_for_cross
         let db_conn = rusqlite::Connection::open(&config.db_path)
-            .map_err(|e| crate::core::errors::IiError::DatabaseError(e))?;
+            .map_err(crate::core::errors::IiError::DatabaseError)?;
         let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
 
         let pkgbuild_content = super::super::generate_pkgbuild_for_cross(

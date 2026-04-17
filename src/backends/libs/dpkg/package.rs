@@ -351,22 +351,6 @@ mod tests {
         assert_eq!(copied, priority);
     }
 
-    // Test PackageStatus copy
-    #[test]
-    fn test_package_status_copy() {
-        let status = PackageStatus::Installed;
-        let copied = status;
-        assert_eq!(copied, status);
-    }
-
-    // Test PackagePriority copy
-    #[test]
-    fn test_package_priority_copy() {
-        let priority = PackagePriority::Optional;
-        let copied = priority;
-        assert_eq!(copied, priority);
-    }
-
     // Test Display trait for Package
     #[test]
     fn test_package_display_trait_implemented() {

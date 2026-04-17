@@ -2114,7 +2114,7 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
             count += 1;
 
             // Only update progress at intervals to prevent flashing
-            if count.is_multiple_of(update_interval) || count >= total_entries {
+            if count % update_interval == 0 || count >= total_entries {
                 pb.set_position(count);
             }
         }
@@ -2369,8 +2369,8 @@ fn capitalize_word(word: &str) -> String {
         let mut result = String::with_capacity(len);
 
         // Capitalize the acronym part (ALL CAPS)
-        for i in 0..acronym_len {
-            result.extend(chars[i].to_uppercase());
+        for ch in &chars[..acronym_len] {
+            result.extend(ch.to_uppercase());
         }
 
         // Add the rest with first letter capitalized

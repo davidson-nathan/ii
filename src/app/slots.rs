@@ -91,7 +91,7 @@ impl SlotManager {
 
     /// Validate a slot name
     pub fn validate_slot_name(name: &str) -> Result<()> {
-        validate_slot_name(name).map_err(|e| IiError::ValidationError(e))
+        validate_slot_name(name).map_err(IiError::ValidationError)
     }
 
     /// Generate binary name from package name and slot
@@ -168,18 +168,13 @@ impl SlotManager {
 }
 
 /// Conflict policy for handling package conflicts
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConflictPolicy {
     /// Use slots to resolve conflicts (default)
+    #[default]
     Slot,
     /// Block installation on conflicts
     Block,
-}
-
-impl Default for ConflictPolicy {
-    fn default() -> Self {
-        ConflictPolicy::Slot
-    }
 }
 
 impl std::str::FromStr for ConflictPolicy {
