@@ -259,7 +259,8 @@ pub async fn cmd_cross_update(
     match package {
         Some(pkg_name) => {
             tracing::info!("Updating cross-distro package: {}", pkg_name);
-            cmd_cross_update_single(app_state, history, &pkg_name, overwrite, prompt_behavior).await?;
+            cmd_cross_update_single(app_state, history, &pkg_name, overwrite, prompt_behavior)
+                .await?;
         }
         None => {
             tracing::info!("Updating all cross-distro packages");
@@ -275,7 +276,7 @@ pub async fn cmd_cross_update_single(
     history: &mut History,
     pkg_name: &str,
     overwrite: bool,
-    prompt_behavior: PromptBehavior,
+    _prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();
     let config = std::sync::Arc::new(app_state.config.clone());
@@ -317,11 +318,14 @@ pub async fn cmd_cross_update_single(
                 let repos = app_state.repository_service.list()?;
                 let repo = repos.iter().find(|r| r.name == installed_pkg.repo_name);
                 if let Some(repo) = repo {
-                    let repo_manager = crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
+                    let repo_manager =
+                        crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
                     match repo_manager.search_repo(repo, pkg_name).await? {
                         Some(pkg_info) => {
                             // Perform reinstall using direct extraction for tarball
-                            let result = updater.reinstall_package(history, pkg_name, &pkg_info).await?;
+                            let result = updater
+                                .reinstall_package(history, pkg_name, &pkg_info)
+                                .await?;
                             if result.success {
                                 out.success(result.message);
                             } else {
@@ -329,11 +333,17 @@ pub async fn cmd_cross_update_single(
                             }
                         }
                         None => {
-                            out.error(format!("Could not find package '{}' in repository", pkg_name));
+                            out.error(format!(
+                                "Could not find package '{}' in repository",
+                                pkg_name
+                            ));
                         }
                     }
                 } else {
-                    out.error(format!("Repository '{}' not found", installed_pkg.repo_name));
+                    out.error(format!(
+                        "Repository '{}' not found",
+                        installed_pkg.repo_name
+                    ));
                 }
             } else {
                 out.print(format!(
@@ -394,7 +404,10 @@ pub async fn cmd_cross_update_all(
     if updates.is_empty() {
         // Show warning for each package (like pacman)
         for pkg in &packages {
-            eprintln!("warning: {}-{} is up to date -- reinstalling", pkg.name, pkg.version);
+            eprintln!(
+                "warning: {}-{} is up to date -- reinstalling",
+                pkg.name, pkg.version
+            );
         }
         eprintln!();
 
@@ -406,8 +419,7 @@ pub async fn cmd_cross_update_all(
         println!();
 
         // Interactive confirmation prompt (like pacman)
-        let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?")
-            .default_yes();
+        let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?").default_yes();
 
         let should_proceed = if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
             true
@@ -429,9 +441,12 @@ pub async fn cmd_cross_update_all(
             let repo = repos.iter().find(|r| r.name == pkg.repo_name);
             if let Some(repo) = repo {
                 let config = std::sync::Arc::new(app_state.config.clone());
-                let repo_manager = crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
+                let repo_manager =
+                    crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
                 if let Ok(Some(pkg_info)) = repo_manager.search_repo(repo, &pkg.name).await {
-                    let result = updater.reinstall_package(history, &pkg.name, &pkg_info).await?;
+                    let result = updater
+                        .reinstall_package(history, &pkg.name, &pkg_info)
+                        .await?;
                     if result.success {
                         println!("==> Successfully reinstalled {}", pkg.name);
                     } else {
@@ -448,89 +463,13 @@ pub async fn cmd_cross_update_all(
     if updates.is_empty() {
         // Show warning for each package (like pacman)
         for pkg in &packages {
-            eprintln!("warning: {}-{} is up to date -- reinstalling", pkg.name, pkg.version);
-}
-
-    // Determine which packages to update
-    let packages_to_update: Vec<String> = if overwrite {
-        // When overwrite is true, update all installed packages
-        packages.iter().map(|p| p.name.clone()).collect()
-    } else {
-        // Otherwise, only update packages with available updates
-        updates.iter().map(|u| u.name.clone()).collect()
-    };
-
-    // Show what we're going to update
-    let update_rows = updates
-        .iter()
-        .map(|update| UpdatePackage {
-            name: update.name.clone(),
-            current_version: update.current_version.clone(),
-            new_version: update.latest_version.clone(),
-            download_bytes: 0,
-            install_bytes: 0,
-            changelog_summary: None,
-            conflict: None,
-            dependency_change: None,
-        })
-        .collect::<Vec<_>>();
-    output.show_available_updates(&update_rows);
-
-    // Interactive confirmation prompt before proceeding
-    println!();
-    let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?")
-        .default_yes();
-
-    let should_proceed = if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
-        true
-    } else {
-        prompt.confirm().unwrap_or(false)
-    };
-
-    if !should_proceed {
-        out.print("Installation cancelled.");
-        return Ok(());
-    }
-
-    println!();
-
-        // Interactive confirmation prompt (like pacman)
-        let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?")
-            .default_yes();
-
-        let should_proceed = if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
-            true
-        } else {
-            prompt.confirm().unwrap_or(false)
-        };
-
-        if !should_proceed {
-            out.print("Installation cancelled.");
-            return Ok(());
+            eprintln!(
+                "warning: {}-{} is up to date -- reinstalling",
+                pkg.name, pkg.version
+            );
         }
-
-        // Continue with reinstall
-        println!();
-
-        // Reinstall all packages
-        for (index, pkg) in packages.iter().enumerate() {
-            let repos = app_state.repository_service.list()?;
-            let repo = repos.iter().find(|r| r.name == pkg.repo_name);
-            if let Some(repo) = repo {
-                let config = std::sync::Arc::new(app_state.config.clone());
-                let repo_manager = crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
-                if let Ok(Some(pkg_info)) = repo_manager.search_repo(repo, &pkg.name).await {
-                    let result = updater.reinstall_package(history, &pkg.name, &pkg_info).await?;
-                    if result.success {
-                        println!("==> Successfully reinstalled {}", pkg.name);
-                    } else {
-                        eprintln!("error: {}", result.message);
-                    }
-                }
-            }
-        }
-
-        return Ok(());
+        eprintln!();
+        // Continue to reinstall flow below if needed
     }
 
     // Determine which packages to update
@@ -560,8 +499,7 @@ pub async fn cmd_cross_update_all(
 
     // Interactive confirmation prompt before proceeding
     println!();
-    let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?")
-        .default_yes();
+    let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?").default_yes();
 
     let should_proceed = if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
         true
