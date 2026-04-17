@@ -838,7 +838,7 @@ uninstall_binary() {
 # Show comprehensive help information
 show_help() {
     cat <<EOF
-${COLOR_BOLD}${SCRIPT_NAME} v${SCRIPT_VERSION}${COLOR_RESET}
+${COLOR_BOLD}${SCRIPT_NAME} ${SCRIPT_VERSION}${COLOR_RESET}
 
 ${COLOR_BOLD}USAGE${COLOR_RESET}
     install.sh [OPTIONS] [VERSION]
@@ -915,7 +915,7 @@ EOF
 
 # Show version information
 show_version() {
-    echo "$SCRIPT_NAME v$SCRIPT_VERSION"
+    echo "$SCRIPT_NAME $SCRIPT_VERSION"
 }
 
 # ==============================================================================
@@ -1012,7 +1012,7 @@ main() {
     fi
     
     # Display header
-    print_header "$SCRIPT_NAME v$SCRIPT_VERSION"
+    print_header "$SCRIPT_NAME $SCRIPT_VERSION"
     
     # Display system information
     print_info "Distribution: $distro"
