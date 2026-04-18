@@ -112,7 +112,7 @@ main() {
 pkgname = ii
 pkgbase = ii
 pkgver = ${VERSION}-1
-pkgdesc = Install It - Universal Package Manager
+pkgdesc = Install It - A unified package management interface for Linux
 url = https://github.com/nathansandev/ii
 builddate = $(date +%s)
 packager = ii CI
