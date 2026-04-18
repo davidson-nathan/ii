@@ -57,7 +57,9 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-v*-*-arch.*
+          files: |
+            ii-v*-*-arch.tar.gz
+            ii-v*-*-arch.pkg.tar.zst
           draft: false
           prerelease: false
         env:
@@ -114,7 +116,9 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-v*-*-debian.*
+          files: |
+            ii-v*-*-debian.tar.gz
+            ii-v*-*-debian.deb
           draft: false
           prerelease: false
         env:
@@ -169,7 +173,9 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-v*-*-ubuntu.*
+          files: |
+            ii-v*-*-ubuntu.tar.gz
+            ii-v*-*-ubuntu.deb
           draft: false
           prerelease: false
         env:
@@ -225,7 +231,9 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-v*-*-fedora.*
+          files: |
+            ii-v*-*-fedora.tar.gz
+            ii-v*-*-fedora.rpm
           draft: false
           prerelease: false
         env:
@@ -240,7 +248,7 @@ jobs:
     steps:
       - name: Install basic utilities
         run: |
-          zypper install -y bash coreutils tar gzip
+          zypper install -y bash coreutils tar gzip sh
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -285,7 +293,9 @@ jobs:
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-v*-*-opensuse.*
+          files: |
+            ii-v*-*-opensuse.tar.gz
+            ii-v*-*-opensuse.rpm
           draft: false
           prerelease: false
         env:
