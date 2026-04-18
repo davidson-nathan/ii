@@ -74,7 +74,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo -e "${YELLOW}╔═══════════════════════════════════════╗${NC}"
-echo -e "${YELLOW}║        ii - Install It Uninstaller    ║${NC}"
+echo -e "${YELLOW}║ ii - Install It - Uninstaller         ║${NC}"
 echo -e "${YELLOW}╚═══════════════════════════════════════╝${NC}"
 echo ""
 

@@ -1,11 +1,11 @@
 #!/bin/bash
 #
-# ii - Installation Script
+# ii - Install It
 #
-# This script installs ii on Linux systems. It can:
-#   - Download and install pre-built binaries
-#   - Build from source using cargo
-#   - Uninstall ii from the system
+# Installation script for Linux systems.
+# - Download and install pre-built binaries
+# - Build from source using cargo
+# - Uninstall from the system
 #
 # Requirements:
 #   - curl (for downloading releases)
@@ -28,7 +28,7 @@ IFS=$'\n\t'
 # SCRIPT METADATA
 # ==============================================================================
 
-readonly SCRIPT_NAME="ii Installer"
+readonly SCRIPT_NAME="Install It"
 readonly REPO_OWNER="nathansandev"
 readonly REPO_NAME="ii"
 readonly MIN_BASH_VERSION=4

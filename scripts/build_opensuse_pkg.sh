@@ -118,7 +118,7 @@ main() {
 Name:           ii
 Version:        ${VERSION}
 Release:        1
-Summary:        Install It - Universal Package Manager
+Summary: Install It - A unified package management interface for Linux
 
 License:        GPL-3.0
 URL:            https://github.com/nathansandev/ii
