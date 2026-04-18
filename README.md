@@ -28,13 +28,13 @@ sudo make install
 | Command                      | Description                         |
 | ---------------------------- | ----------------------------------- |
 | `ii install <pkg>`           | Install package(s)                  |
-| `ii install tar:<pkg>`       | Install tarball package             |
-| `ii install deb:<pkg>`       | Install DEB package                 |
-| `ii install rpm:<pkg>`       | Install RPM package                 |
-| `ii install git:<url>`       | Install from Git release            |
-| `ii cross install tar:<pkg>` | Cross-install tarball package       |
-| `ii cross install deb:<pkg>` | Cross-install DEB package           |
-| `ii cross install rpm:<pkg>` | Cross-install RPM package           |
+| `ii install tar:<pkg>`       | Cross-install tarball (short form)  |
+| `ii install deb:<pkg>`       | Cross-install DEB (short form)      |
+| `ii install rpm:<pkg>`       | Cross-install RPM (short form)      |
+| `ii install git:<url>`       | Cross-install from Git (short form) |
+| `ii cross install tar:<pkg>` | Cross-install tarball (long form)   |
+| `ii cross install deb:<pkg>` | Cross-install DEB (long form)       |
+| `ii cross install rpm:<pkg>` | Cross-install RPM (long form)       |
 | `ii remove <pkg>`            | Remove package(s)                   |
 | `ii update`                  | Update package lists                |
 | `ii upgrade`                 | Upgrade installed packages          |
