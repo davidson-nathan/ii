@@ -39,13 +39,13 @@ jobs:
 
       - name: Build Binary
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,alpm"
           strip target/release/ii
 
       - name: Build Arch Package
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           ./scripts/build_arch_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
@@ -96,13 +96,13 @@ jobs:
 
       - name: Build Binary
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,dpkg"
           strip target/release/ii
 
       - name: Build Debian Package
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           ./scripts/build_debian_pkg.sh target/release/ii target/release debian
 
       - name: Prepare Release Asset
@@ -151,13 +151,13 @@ jobs:
 
       - name: Build Binary
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,dpkg"
           strip target/release/ii
 
       - name: Build Ubuntu Package
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           ./scripts/build_ubuntu_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
@@ -190,7 +190,7 @@ jobs:
       - name: Install system dependencies
         run: |
           dnf install -y gcc pkg-config openssl-devel rpm-devel flatpak-devel \
-            ostree-devel glib2-devel xz-devel zstd-devel libarchive-devel \
+            ostree-devel glib2-devel xz-devel libzstd-devel libarchive-devel \
             rpm-build
 
       - name: Install Rust toolchain
@@ -207,13 +207,13 @@ jobs:
 
       - name: Build Binary
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,rpm"
           strip target/release/ii
 
       - name: Build Fedora Package
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           ./scripts/build_fedora_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
@@ -250,7 +250,7 @@ jobs:
       - name: Install system dependencies
         run: |
           zypper install -y gcc pkg-config libopenssl-devel rpm-devel flatpak-devel \
-            libostree-devel glib2-devel xz-devel zstd-devel libarchive-devel \
+            libostree-devel glib2-devel xz-devel libzstd-devel libarchive-devel \
             rpm-build bsdtar
 
       - name: Install Rust toolchain
@@ -267,13 +267,13 @@ jobs:
 
       - name: Build Binary
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,rpm"
           strip target/release/ii
 
       - name: Build OpenSUSE Package
         run: |
-          source "$HOME/.cargo/env"
+          . "$HOME/.cargo/env"
           ./scripts/build_opensuse_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
