@@ -13,13 +13,15 @@ use std::path::Path;
 ///
 /// # Example
 /// ```no_run
-/// use crate::infra::temp::create_temp_dir;
+/// use ii::infra::temp::create_temp_dir;
 ///
-/// let temp_dir = create_temp_dir()?;
-/// let path = temp_dir.path();
-/// // Use temp directory...
-/// // temp_dir is automatically deleted when it goes out of scope
-/// # Ok::<(), crate::core::errors::IiError>(())
+/// fn main() -> Result<(), ii::core::errors::IiError> {
+///     let temp_dir = create_temp_dir()?;
+///     let path = temp_dir.path();
+///     // Use temp directory...
+///     // temp_dir is automatically deleted when it goes out of scope
+///     Ok(())
+/// }
 /// ```
 pub fn create_temp_dir() -> Result<tempfile::TempDir> {
     tempfile::TempDir::new().map_err(IiError::IoError)
@@ -35,11 +37,13 @@ pub fn create_temp_dir() -> Result<tempfile::TempDir> {
 ///
 /// # Example
 /// ```no_run
-/// use crate::infra::temp::create_temp_dir_with_prefix;
+/// use ii::infra::temp::create_temp_dir_with_prefix;
 ///
-/// let temp_dir = create_temp_dir_with_prefix("myapp")?;
-/// println!("Created: {:?}", temp_dir.path());
-/// # Ok::<(), crate::core::errors::IiError>(())
+/// fn main() -> Result<(), ii::core::errors::IiError> {
+///     let temp_dir = create_temp_dir_with_prefix("myapp")?;
+///     println!("Created: {:?}", temp_dir.path());
+///     Ok(())
+/// }
 /// ```
 pub fn create_temp_dir_with_prefix(prefix: &str) -> Result<tempfile::TempDir> {
     tempfile::TempDir::with_prefix(prefix).map_err(IiError::IoError)
@@ -55,13 +59,15 @@ pub fn create_temp_dir_with_prefix(prefix: &str) -> Result<tempfile::TempDir> {
 ///
 /// # Example
 /// ```no_run
-/// use crate::infra::temp::create_temp_dir_in;
+/// use ii::infra::temp::create_temp_dir_in;
 /// use std::path::Path;
 ///
-/// let parent = Path::new("/tmp");
-/// let temp_dir = create_temp_dir_in(parent)?;
-/// println!("Created in /tmp: {:?}", temp_dir.path());
-/// # Ok::<(), crate::core::errors::IiError>(())
+/// fn main() -> Result<(), ii::core::errors::IiError> {
+///     let parent = Path::new("/tmp");
+///     let temp_dir = create_temp_dir_in(parent)?;
+///     println!("Created in /tmp: {:?}", temp_dir.path());
+///     Ok(())
+/// }
 /// ```
 pub fn create_temp_dir_in(parent: &Path) -> Result<tempfile::TempDir> {
     tempfile::TempDir::new_in(parent).map_err(IiError::IoError)
@@ -78,13 +84,15 @@ pub fn create_temp_dir_in(parent: &Path) -> Result<tempfile::TempDir> {
 ///
 /// # Example
 /// ```no_run
-/// use crate::infra::temp::create_temp_dir_with_prefix_in;
+/// use ii::infra::temp::create_temp_dir_with_prefix_in;
 /// use std::path::Path;
 ///
-/// let parent = Path::new("/tmp");
-/// let temp_dir = create_temp_dir_with_prefix_in("myapp", parent)?;
-/// println!("Created in /tmp with prefix: {:?}", temp_dir.path());
-/// # Ok::<(), crate::core::errors::IiError>(())
+/// fn main() -> Result<(), ii::core::errors::IiError> {
+///     let parent = Path::new("/tmp");
+///     let temp_dir = create_temp_dir_with_prefix_in("myapp", parent)?;
+///     println!("Created in /tmp with prefix: {:?}", temp_dir.path());
+///     Ok(())
+/// }
 /// ```
 pub fn create_temp_dir_with_prefix_in(prefix: &str, parent: &Path) -> Result<tempfile::TempDir> {
     tempfile::TempDir::with_prefix_in(prefix, parent).map_err(IiError::IoError)

@@ -35,7 +35,7 @@ pub struct RepoFileEntry {
 ///
 /// # Example
 /// ```no_run
-/// use ii::repo::rpm_repo_parser::parse_repo_file;
+/// use ii::backends::cross::rpm::parser::parse_repo_file;
 ///
 /// let content = r#"
 /// [mullvad]
