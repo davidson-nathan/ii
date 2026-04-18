@@ -11,7 +11,7 @@
 
 #[cfg(feature = "output-capture")]
 mod imp {
-    use crate::backends::native::output_capture::{OutputParser, ParsedOutput};
+    use crate::backends::cli::output_capture::{OutputParser, ParsedOutput};
     use crate::cli::output::{Output, Verbosity};
 
     /// Output formatter for converting parsed data to unified output
@@ -130,9 +130,9 @@ mod imp {
     pub fn format_parsed_output(
         parser: &dyn OutputParser,
         output: &str,
-        operation: crate::backends::native::output_capture::PackageOperation,
+        operation: crate::backends::cli::output_capture::PackageOperation,
     ) -> ParsedOutput {
-        use crate::backends::native::output_capture::PackageOperation;
+        use crate::backends::cli::output_capture::PackageOperation;
 
         match operation {
             PackageOperation::Install => parser.parse_install(output),
@@ -146,7 +146,7 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use crate::backends::native::output_capture::ParsedOutput;
+        use crate::backends::cli::output_capture::ParsedOutput;
         use crate::cli::render::transaction::PackageInfo;
 
         #[test]

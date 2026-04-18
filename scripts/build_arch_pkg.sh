@@ -103,7 +103,7 @@ main() {
         cp "$PROJECT_DIR/README.md" "$PKGDIR/usr/share/doc/ii/"
     else
         log_warn "README.md not found; creating placeholder"
-        echo "ii - Install It universal package manager." > "$PKGDIR/usr/share/doc/ii/README.md"
+        echo "ii - Install It Package Manager." > "$PKGDIR/usr/share/doc/ii/README.md"
     fi
 
     # Create .PKGINFO
