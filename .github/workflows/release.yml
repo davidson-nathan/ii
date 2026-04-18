@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   # Build for Arch Linux
   build-arch:
@@ -23,43 +27,52 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          pacman -Sy --noconfirm pacman-contrib base-devel flatpak
+          pacman -Syu --noconfirm --needed \
+            bash curl ca-certificates pacman-contrib base-devel flatpak zstd
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
+        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: ./scripts/generate_version.sh
+        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,alpm"
-          strip target/release/ii
+          strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Arch Package
         run: |
           . "$HOME/.cargo/env"
-          ./scripts/build_arch_pkg.sh target/release/ii target/release
+          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_arch_pkg.sh" \
+            "${GITHUB_WORKSPACE}/target/release/ii" \
+            "${GITHUB_WORKSPACE}/target/release"
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION="${GITHUB_REF_NAME}"
           ARCH=$(uname -m)
-          tar czf ii-${VERSION}-${ARCH}-arch.tar.gz -C target/release ii
+          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-arch.tar.gz" \
+            -C "${GITHUB_WORKSPACE}/target/release" ii
+
+      - name: Verify Artifact Filenames
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.tar.gz
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.pkg.tar.zst
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            ii-v*-*-arch.tar.gz
-            ii-v*-*-arch.pkg.tar.zst
+            ${{ github.workspace }}/target/release/ii-v*-*-arch.tar.gz
+            ${{ github.workspace }}/target/release/ii-v*-*-arch.pkg.tar.zst
           draft: false
           prerelease: false
         env:
@@ -80,45 +93,55 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential \
+          apt-get install -y \
+            bash curl ca-certificates pkg-config libssl-dev build-essential \
             libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
-            libzstd-dev libarchive-dev dpkg-dev bash
+            libzstd-dev libarchive-dev dpkg-dev
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
+        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: ./scripts/generate_version.sh
+        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,dpkg"
-          strip target/release/ii
+          strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Debian Package
         run: |
           . "$HOME/.cargo/env"
-          ./scripts/build_debian_pkg.sh target/release/ii target/release debian
+          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_debian_pkg.sh" \
+            "${GITHUB_WORKSPACE}/target/release/ii" \
+            "${GITHUB_WORKSPACE}/target/release" \
+            debian
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION="${GITHUB_REF_NAME}"
           ARCH=$(uname -m)
-          tar czf ii-${VERSION}-${ARCH}-debian.tar.gz -C target/release ii
+          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-debian.tar.gz" \
+            -C "${GITHUB_WORKSPACE}/target/release" ii
+
+      - name: Verify Artifact Filenames
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.tar.gz
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.deb
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            ii-v*-*-debian.tar.gz
-            ii-v*-*-debian.deb
+            ${{ github.workspace }}/target/release/ii-v*-*-debian.tar.gz
+            ${{ github.workspace }}/target/release/ii-v*-*-debian.deb
           draft: false
           prerelease: false
         env:
@@ -137,45 +160,54 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential \
+          sudo apt-get install -y \
+            bash curl ca-certificates pkg-config libssl-dev build-essential \
             libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
             libzstd-dev libarchive-dev dpkg-dev
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
+        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: ./scripts/generate_version.sh
+        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,dpkg"
-          strip target/release/ii
+          strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Ubuntu Package
         run: |
           . "$HOME/.cargo/env"
-          ./scripts/build_ubuntu_pkg.sh target/release/ii target/release
+          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_ubuntu_pkg.sh" \
+            "${GITHUB_WORKSPACE}/target/release/ii" \
+            "${GITHUB_WORKSPACE}/target/release"
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION="${GITHUB_REF_NAME}"
           ARCH=$(uname -m)
-          tar czf ii-${VERSION}-${ARCH}-ubuntu.tar.gz -C target/release ii
+          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-ubuntu.tar.gz" \
+            -C "${GITHUB_WORKSPACE}/target/release" ii
+
+      - name: Verify Artifact Filenames
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.tar.gz
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.deb
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            ii-v*-*-ubuntu.tar.gz
-            ii-v*-*-ubuntu.deb
+            ${{ github.workspace }}/target/release/ii-v*-*-ubuntu.tar.gz
+            ${{ github.workspace }}/target/release/ii-v*-*-ubuntu.deb
           draft: false
           prerelease: false
         env:
@@ -195,45 +227,54 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          dnf install -y gcc pkg-config openssl-devel rpm-devel flatpak-devel \
-            ostree-devel glib2-devel xz-devel libzstd-devel libarchive-devel \
-            rpm-build
+          dnf install -y \
+            bash curl ca-certificates gcc pkg-config openssl-devel rpm-devel \
+            flatpak-devel ostree-devel glib2-devel xz-devel libzstd-devel \
+            libarchive-devel rpm-build findutils tar gzip
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
+        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: ./scripts/generate_version.sh
+        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,rpm"
-          strip target/release/ii
+          strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Fedora Package
         run: |
           . "$HOME/.cargo/env"
-          ./scripts/build_fedora_pkg.sh target/release/ii target/release
+          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_fedora_pkg.sh" \
+            "${GITHUB_WORKSPACE}/target/release/ii" \
+            "${GITHUB_WORKSPACE}/target/release"
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION="${GITHUB_REF_NAME}"
           ARCH=$(uname -m)
-          tar czf ii-${VERSION}-${ARCH}-fedora.tar.gz -C target/release ii
+          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-fedora.tar.gz" \
+            -C "${GITHUB_WORKSPACE}/target/release" ii
+
+      - name: Verify Artifact Filenames
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.tar.gz
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.rpm
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            ii-v*-*-fedora.tar.gz
-            ii-v*-*-fedora.rpm
+            ${{ github.workspace }}/target/release/ii-v*-*-fedora.tar.gz
+            ${{ github.workspace }}/target/release/ii-v*-*-fedora.rpm
           draft: false
           prerelease: false
         env:
@@ -248,7 +289,8 @@ jobs:
     steps:
       - name: Install basic utilities
         run: |
-          zypper install -y bash coreutils tar gzip sh
+          zypper --non-interactive install -y \
+            bash coreutils tar gzip curl ca-certificates findutils
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -257,45 +299,54 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          zypper install -y gcc pkg-config libopenssl-devel rpm-devel flatpak-devel \
-            libostree-devel glib2-devel xz-devel libzstd-devel libarchive-devel \
-            rpm-build bsdtar
+          zypper --non-interactive install -y \
+            gcc pkg-config libopenssl-devel rpm-devel flatpak-devel \
+            libostree-devel glib2-devel xz-devel libzstd-devel \
+            libarchive-devel rpm-build bsdtar
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
+        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: ./scripts/generate_version.sh
+        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
           cargo build --release --features "flatpak,rpm"
-          strip target/release/ii
+          strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build OpenSUSE Package
         run: |
           . "$HOME/.cargo/env"
-          ./scripts/build_opensuse_pkg.sh target/release/ii target/release
+          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_opensuse_pkg.sh" \
+            "${GITHUB_WORKSPACE}/target/release/ii" \
+            "${GITHUB_WORKSPACE}/target/release"
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION="${GITHUB_REF_NAME}"
           ARCH=$(uname -m)
-          tar czf ii-${VERSION}-${ARCH}-opensuse.tar.gz -C target/release ii
+          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-opensuse.tar.gz" \
+            -C "${GITHUB_WORKSPACE}/target/release" ii
+
+      - name: Verify Artifact Filenames
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-opensuse.tar.gz
+          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-opensuse.rpm
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            ii-v*-*-opensuse.tar.gz
-            ii-v*-*-opensuse.rpm
+            ${{ github.workspace }}/target/release/ii-v*-*-opensuse.tar.gz
+            ${{ github.workspace }}/target/release/ii-v*-*-opensuse.rpm
           draft: false
           prerelease: false
         env:
@@ -322,26 +373,31 @@ jobs:
           sudo apt-get install -y musl-tools musl-dev
 
       - name: Make scripts executable
-        run: |
-          chmod +x scripts/*.sh
+        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: ./scripts/generate_version.sh
+        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
           cargo build --release --target x86_64-unknown-linux-musl
-          strip target/x86_64-unknown-linux-musl/release/ii
+          strip "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii"
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
-          tar czf ii-${VERSION}-x86_64-linux.tar.gz -C target/x86_64-unknown-linux-musl/release ii
+          VERSION="${GITHUB_REF_NAME}"
+          tar -czf "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${VERSION}-x86_64-linux.tar.gz" \
+            -C "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" ii
+
+      - name: Verify Artifact Filenames
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${TAG}-x86_64-linux.tar.gz"
 
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-linux.tar.gz
+          files: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
           draft: false
           prerelease: false
         env:
