@@ -362,25 +362,102 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: "*-artifacts"
           path: artifacts
           merge-multiple: true
 
       - name: Verify downloaded artifacts
         run: |
+          set -euo pipefail
+
           echo "Downloaded artifacts:"
           find artifacts -type f -name "ii-*" | sort
           test -n "$(find artifacts -type f -name 'ii-*' -print -quit)"
+
+          REQUIRED_PATTERNS=(
+            "ii-*-arch.tar.gz"
+            "ii-*-arch.pkg.tar.zst"
+            "ii-*-debian.tar.gz"
+            "ii-*-debian.deb"
+            "ii-*-ubuntu.tar.gz"
+            "ii-*-ubuntu.deb"
+            "ii-*-fedora.tar.gz"
+            "ii-*-fedora.rpm"
+            "ii-*-linux.tar.gz"
+          )
+
+          MISSING=0
+          for pattern in "${REQUIRED_PATTERNS[@]}"; do
+            if ! find artifacts -type f -name "$pattern" -print -quit | grep -q .; then
+              echo "Missing required artifact: $pattern" >&2
+              MISSING=1
+            fi
+          done
+
+          if [[ "$MISSING" -ne 0 ]]; then
+            exit 1
+          fi
+
+      - name: Generate release notes
+        run: |
+          set -euo pipefail
+
+          CURRENT_TAG="${GITHUB_REF_NAME}"
+          git fetch --force --tags
+
+          PREV_TAG="$(git tag --sort=-version:refname | grep '^v' | grep -Fxv "${CURRENT_TAG}" | head -n 1 || true)"
+
+          {
+            echo "## What's Changed"
+            echo
+
+            if [[ -n "${PREV_TAG}" ]]; then
+              git log --no-merges --pretty='- %s (%h)' "${PREV_TAG}..${CURRENT_TAG}"
+            else
+              git log --no-merges --pretty='- %s (%h)' -n 50 "${CURRENT_TAG}"
+            fi
+          } > release-notes.md
+
+          if ! grep -q '^- ' release-notes.md; then
+            echo "- No code changes in this release." >> release-notes.md
+          fi
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+
+          cd artifacts
+
+          find . -type f \
+            \( -name "*.tar.gz" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" \) \
+            -print0 \
+            | sort -z \
+            | xargs -0 sha256sum > SHA256SUMS
+
+          test -s SHA256SUMS
+          echo "Generated checksums:"
+          cat SHA256SUMS
 
       - name: Create Release and Upload All Assets
         uses: softprops/action-gh-release@v1
         with:
           files: |
-            artifacts/ii-*
+            artifacts/**/*.tar.gz
+            artifacts/**/*.deb
+            artifacts/**/*.rpm
+            artifacts/**/*.pkg.tar.zst
+            artifacts/SHA256SUMS
+          body_path: release-notes.md
           draft: false
           prerelease: false
-          generate_release_notes: true
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
