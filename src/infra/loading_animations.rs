@@ -5,6 +5,8 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 use termion::{color, cursor};
 
+use crate::infra::cursor::Cursor;
+
 /// Available loading animation types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoadingAnimation {
@@ -117,12 +119,20 @@ impl LoadingAnimator {
 
     /// Show a loading animation for the specified duration (sync version)
     pub fn show<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        // Hide cursor for animation
+        let _ = Cursor::hide_to_io();
         self.show_with_completion(writer, message, duration, true);
+        // Show cursor after animation
+        let _ = Cursor::show_to_io();
     }
 
     /// Show a loading animation for the specified duration without printing "Completed!"
     pub fn show_silent<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        // Hide cursor for animation
+        let _ = Cursor::hide_to_io();
         self.show_with_completion(writer, message, duration, false);
+        // Show cursor after animation
+        let _ = Cursor::show_to_io();
     }
 
     /// Show a loading animation for the specified duration with optional completion message
@@ -190,6 +200,9 @@ impl AsyncLoadingAnimator {
 
     /// Show a loading animation for the specified duration (async version)
     pub async fn show(&self, message: &str, duration: u64) {
+        // Hide cursor for animation
+        let _ = Cursor::hide_to_io();
+
         let animation = if self.animation == LoadingAnimation::Random {
             LoadingAnimation::random()
         } else {
@@ -208,6 +221,9 @@ impl AsyncLoadingAnimator {
             LoadingAnimation::MovingDots => async_loading_moving_dots(message, duration).await,
             LoadingAnimation::Random => async_loading_dots(message, duration).await, // Fallback to dots
         }
+
+        // Show cursor after animation completes
+        let _ = Cursor::show_to_io();
     }
 }
 
