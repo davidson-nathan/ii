@@ -179,8 +179,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   # Build static binary (x86_64)
-  build-static:
-    name: Build Static
+  build-musl:
+    name: Build Musl Tarball
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
