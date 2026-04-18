@@ -6,15 +6,23 @@
 
 A unified package management interface for Linux. Install packages from any source on any distribution.
 
-## Installation
+## Features
 
-**One-line install:**
+- **Cross-distribution support**: Works on Debian/Ubuntu, Fedora/RHEL, Arch Linux, openSUSE, and Alpine
+- **Universal package installation**: Install DEB, RPM, and tarball packages on any distribution
+- **Git release integration**: Install directly from GitHub/GitLab release assets
+- **Version management**: Keep multiple versions side-by-side (e.g., stable and nightly builds)
+- **AppImage support**: Install and manage AppImage packages with tracked metadata
+- **Repository management**: Add and manage DEB, RPM, and tarball repositories
+- **Operation history**: Track and undo package operations
+
+## Installation
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sudo bash
 ```
 
-**Build from source:**
+## Building from Source
 
 ```bash
 git clone https://github.com/nathansandev/ii.git
@@ -23,114 +31,92 @@ make build
 sudo make install
 ```
 
-## Basic Commands
+## Quick Start
 
-| Command | Description |
-| ------- | ----------- |
-| `ii install <pkg>` | Install package(s) |
-| `ii install tar:<pkg>` | Cross-install tarball (short form) |
-| `ii install deb:<pkg>` | Cross-install DEB (short form) |
-| `ii install rpm:<pkg>` | Cross-install RPM (short form) |
-| `ii install git:<url>` | Cross-install from Git (short form) |
-| `ii cross install tar:<pkg>` | Cross-install tarball (long form) |
-| `ii cross install deb:<pkg>` | Cross-install DEB (long form) |
-| `ii cross install rpm:<pkg>` | Cross-install RPM (long form) |
-| `ii remove <pkg>` | Remove package(s) |
-| `ii update` | Update package lists |
-| `ii upgrade` | Upgrade installed packages |
-| `ii search <query>` | Search for packages |
-| `ii info <pkg>` | Show package information |
-| `ii history` | View operation history |
-| `ii undo <id>` | Undo an operation |
-| `ii cache clean` | Clean cache |
-
-## Adding Repositories
-
-Add repositories to enable cross-distro package installation:
-
-| Repository Type | Command | Example |
-| --------------- | ------- | ------- |
-| **Tarball** | `ii repo add tarball <name> <url> --archive-type <type>` | `ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz` |
-| **DEB** | `ii repo add deb <name> <url> --dist <dist> --component <comp> --key-url <key>` | `ii repo add deb mozilla https://packages.mozilla.org/apt --dist mozilla --component main --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg` |
-| **RPM** | `ii repo add rpm <name> <url>` | `ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo` |
-
-After adding repositories, refresh metadata and install:
+### Basic Package Management
 
 ```bash
+# Install packages
+ii install neovim git
+
+# Remove packages
+ii remove package-name
+
+# Update package lists
+ii update
+
+# Upgrade all packages
+ii upgrade
+
+# Search for packages
+ii search query
+
+# View package information
+ii info package-name
+```
+
+### Cross-Distribution Installation
+
+Install packages from other distributions using prefix syntax:
+
+```bash
+# Install from tarball repositories
+ii install tar:vscode
+
+# Install DEB packages (e.g., on Fedora)
+ii install deb:firefox
+
+# Install RPM packages (e.g., on Ubuntu)
+ii install rpm:google-chrome-stable
+
+# Install from Git releases
+ii install git:https://github.com/user/repo
+```
+
+### Adding Repositories
+
+```bash
+# Add tarball repository
+ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz
+
+# Add DEB repository
+ii repo add deb mozilla https://packages.mozilla.org/apt --dist mozilla --component main --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg
+
+# Add RPM repository
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
+
 # Refresh repository metadata
 ii cross refresh
-
-# Install packages
-ii install tar:vscode
-ii install deb:firefox
-ii install rpm:google-chrome-stable
 ```
 
-## Features
-
-- **Multi-distribution support**: Debian/Ubuntu, Fedora/RHEL, Arch Linux, openSUSE, Alpine
-- **Cross-distro installation**: Install DEB and RPM packages on any distribution
-- **Git release installs**: Install directly from GitHub/GitLab release assets
-- **Slot-aware installs**: Keep multiple versions side-by-side (e.g., stable/nightly)
-- **AppImage workflow**: Install and manage AppImage packages with tracked metadata
-- **Repository management**: Add and manage DEB, RPM, and tarball repositories
-- **Operation history**: SQLite-based history with undo capability
-
-## Backend Architecture
-
-ii uses pluggable backends to interact with package managers:
-
-### Default CLI Backend (Recommended)
-
-The default backend executes package manager commands through the shell:
-
-- ✅ **No external dependencies**: Works out of the box
-- ✅ **Universal compatibility**: Supports all distributions
-- ✅ **Easy installation**: No compilation issues
-- ✅ **Full feature support**: Access to all package manager features
-
-### Optional Native Library Backends
-
-For performance-critical systems, ii supports native library bindings:
-
-| Backend | Distribution | Library | Build Command |
-| ------- | ------------ | ------- | ------------- |
-| **ALPM** | Arch/Manjaro | libalpm | `./install.sh -f alpm` |
-| **DPKG** | Debian/Ubuntu | libdpkg | `./install.sh -f dpkg` |
-| **RPM** | Fedora/RHEL | librpm | `./install.sh -f rpm` |
-| **Flatpak** | All distros | libflatpak | `./install.sh -f flatpak` |
-
-Native backends provide 1.5-2x performance but require system libraries.
-
-**Example (Arch Linux):**
+### Operation History
 
 ```bash
-# Install system dependencies
-sudo pacman -S alpm-devel
+# View operation history
+ii history
 
-# Build with ALPM backend
-./install.sh -f alpm
+# Undo an operation
+ii undo <operation-id>
 ```
-
-For complete backend documentation, see [Backend Architecture](docs/backends.md).
 
 ## Supported Distributions
 
-| Distribution | Native | Git | Cross Install |
-| ------------ | :----: | :-: | :-----------: |
-| Ubuntu/Debian | ✓ | ✓ | Limited |
-| Fedora/RHEL | ✓ | ✓ | Limited |
-| Arch Linux | ✓ | ✓ | ✓ |
+| Distribution  | Package Management | Git Releases | Cross-Install |
+| ------------- | :----------------: | :----------: | :-----------: |
+| Ubuntu/Debian |         ✓          |      ✓       |    Limited    |
+| Fedora/RHEL   |         ✓          |      ✓       |    Limited    |
+| Arch Linux    |         ✓          |      ✓       |       ✓       |
 
 ## Documentation
 
-- [Features](docs/features.md): Current implementation status
-- [Roadmap](docs/roadmap.md): Development direction and planned features
-- [Command Reference](docs/commands.md): CLI documentation
-- [Configuration Guide](docs/configuration.md): Configuration options
-- [Git Releases](docs/git-releases.md): Installing from GitHub releases
-- [Slots](docs/slots.md): Version management
-- [AppImage Workflow](docs/appimage.md): AppImage management
+For detailed usage information, see the [documentation](docs/):
+
+- [Command Reference](docs/commands.md) - Complete CLI documentation
+- [Configuration Guide](docs/configuration.md) - Configuration options
+- [Cross-Install Guide](docs/cross-install.md) - Installing packages from other distributions
+- [AppImage Workflow](docs/appimage.md) - AppImage package management
+- [Git Releases](docs/git-releases.md) - Installing from GitHub/GitLab releases
+- [Slots](docs/slots.md) - Version management
 
 ## License
 
