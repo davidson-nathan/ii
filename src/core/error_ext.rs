@@ -9,11 +9,14 @@ use crate::core::errors::{IiError, Result};
 ///
 /// # Example
 /// ```no_run
-/// use crate::core::error_ext::DbResultExt;
+/// use ii::core::DbResultExt;
 /// use rusqlite::Connection;
 ///
-/// let conn = Connection::open_in_memory()?;
-/// let stmt = conn.prepare("SELECT * FROM users").to_db_result()?;
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let conn = Connection::open_in_memory()?;
+///     let stmt = conn.prepare("SELECT * FROM users").to_db_result()?;
+///     Ok(())
+/// }
 /// ```
 pub trait DbResultExt<T> {
     /// Convert a [`rusqlite::Result`] to [`crate::core::errors::Result`]
@@ -32,10 +35,13 @@ impl<T> DbResultExt<T> for rusqlite::Result<T> {
 ///
 /// # Example
 /// ```no_run
-/// use crate::core::error_ext::IoResultExt;
+/// use ii::core::IoResultExt;
 /// use std::fs;
 ///
-/// let contents = fs::read_to_string("config.toml").to_io_result()?;
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let contents = fs::read_to_string("config.toml").to_io_result()?;
+///     Ok(())
+/// }
 /// ```
 pub trait IoResultExt<T> {
     /// Convert a [`std::io::Result`] to [`crate::core::errors::Result`]
@@ -54,11 +60,14 @@ impl<T> IoResultExt<T> for std::io::Result<T> {
 ///
 /// # Example
 /// ```no_run
-/// use crate::core::error_ext::CmdResultExt;
+/// use ii::core::CmdResultExt;
 /// use std::process::Command;
 ///
-/// let output = Command::new("ls").output()?;
-/// output.check_status("list files")?;
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let output = Command::new("ls").output()?;
+///     output.check_status("list files")?;
+///     Ok(())
+/// }
 /// ```
 pub trait CmdResultExt {
     /// Check if command succeeded and convert to error if not

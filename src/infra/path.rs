@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 ///
 /// # Example
 /// ```no_run
-/// use crate::infra::path::expand_tilde;
+/// use ii::infra::path::expand_tilde;
 ///
 /// let path = expand_tilde("~/Documents");
 /// assert!(path.contains("/home/"));
@@ -51,7 +51,7 @@ pub fn expand_tilde(path: &str) -> String {
 /// # Example
 /// ```no_run
 /// use std::path::Path;
-/// use crate::infra::path::expand_tilde_path;
+/// use ii::infra::path::expand_tilde_path;
 ///
 /// let path = Path::new("~/Documents");
 /// let expanded = expand_tilde_path(path);

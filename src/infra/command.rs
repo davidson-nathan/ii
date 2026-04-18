@@ -25,11 +25,14 @@ use crate::core::errors::{IiError, Result};
 /// # Example
 /// ```no_run
 /// use std::process::Command;
-/// use crate::infra::command::run_command_with_status;
+/// use ii::infra::command::run_command_with_status;
 ///
-/// let mut cmd = Command::new("apt-get");
-/// cmd.args(["install", "-y", "package"]);
-/// run_command_with_status(&mut cmd, "install package")?;
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let mut cmd = Command::new("apt-get");
+///     cmd.args(["install", "-y", "package"]);
+///     run_command_with_status(&mut cmd, "install package")?;
+///     Ok(())
+/// }
 /// ```
 pub fn run_command_with_status(cmd: &mut Command, action: &str) -> Result<()> {
     let output = cmd
@@ -72,10 +75,13 @@ pub fn run_command_with_status(cmd: &mut Command, action: &str) -> Result<()> {
 /// # Example
 /// ```no_run
 /// use std::path::Path;
-/// use crate::infra::command::find_package_file;
+/// use ii::infra::command::find_package_file;
 ///
-/// let dir = Path::new("/tmp/build");
-/// let package = find_package_file(dir, ".deb")?;
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     let dir = Path::new("/tmp/build");
+///     let package = find_package_file(dir, ".deb")?;
+///     Ok(())
+/// }
 /// ```
 pub fn find_package_file(dir: &Path, suffix: &str) -> Result<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
