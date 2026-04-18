@@ -8,7 +8,7 @@ use crate::ii_version::VERSION;
 pub fn cmd_version() {
     let out = Output::new();
     out.print(format!(
-        "ii {} - Install It Universal Package Manager",
+        "ii {} - Install It Package Manager",
         VERSION
     ));
 }
