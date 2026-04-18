@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ii - OpenSUSE RPM Package Builder
 # Builds an OpenSUSE RPM package (.rpm) from a compiled binary
 

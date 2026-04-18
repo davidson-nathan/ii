@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ii - Arch Linux Package Builder
 # Builds an Arch Linux package (.zst) from a compiled binary
 

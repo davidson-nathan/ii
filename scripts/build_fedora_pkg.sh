@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ii - Fedora RPM Package Builder
 # Builds a Fedora RPM package (.rpm) from a compiled binary
 

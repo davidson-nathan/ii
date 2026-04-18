@@ -8,18 +8,22 @@ on:
 permissions:
   contents: write
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  # Build for Arch Linux
   build-arch:
     name: Build Arch
     runs-on: ubuntu-latest
     container:
       image: archlinux:latest
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install basic utilities
+        shell: sh
+        run: |
+          pacman -Syu --noconfirm --needed \
+            bash coreutils tar gzip curl ca-certificates git
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -28,7 +32,7 @@ jobs:
       - name: Install system dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            bash curl ca-certificates pacman-contrib base-devel flatpak zstd
+            pacman-contrib base-devel flatpak zstd
 
       - name: Install Rust toolchain
         run: |
@@ -67,24 +71,31 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.pkg.tar.zst
 
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v1
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            ${{ github.workspace }}/target/release/ii-v*-*-arch.tar.gz
-            ${{ github.workspace }}/target/release/ii-v*-*-arch.pkg.tar.zst
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: arch-artifacts
+          path: |
+            ${{ github.workspace }}/target/release/ii-*-arch.tar.gz
+            ${{ github.workspace }}/target/release/ii-*-arch.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 1
 
-  # Build for Debian
   build-debian:
     name: Build Debian
     runs-on: ubuntu-latest
     container:
       image: debian:stable-slim
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install basic utilities
+        shell: sh
+        run: |
+          apt-get update
+          apt-get install -y bash coreutils tar gzip curl ca-certificates git
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -94,7 +105,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y \
-            bash curl ca-certificates pkg-config libssl-dev build-essential \
+            pkg-config libssl-dev build-essential \
             libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
             libzstd-dev libarchive-dev dpkg-dev
 
@@ -136,21 +147,22 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.deb
 
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v1
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            ${{ github.workspace }}/target/release/ii-v*-*-debian.tar.gz
-            ${{ github.workspace }}/target/release/ii-v*-*-debian.deb
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: debian-artifacts
+          path: |
+            ${{ github.workspace }}/target/release/ii-*-debian.tar.gz
+            ${{ github.workspace }}/target/release/ii-*-debian.deb
+          if-no-files-found: error
+          retention-days: 1
 
-  # Build for Ubuntu
   build-ubuntu:
     name: Build Ubuntu
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -202,24 +214,30 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.deb
 
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v1
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            ${{ github.workspace }}/target/release/ii-v*-*-ubuntu.tar.gz
-            ${{ github.workspace }}/target/release/ii-v*-*-ubuntu.deb
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: ubuntu-artifacts
+          path: |
+            ${{ github.workspace }}/target/release/ii-*-ubuntu.tar.gz
+            ${{ github.workspace }}/target/release/ii-*-ubuntu.deb
+          if-no-files-found: error
+          retention-days: 1
 
-  # Build for Fedora
   build-fedora:
     name: Build Fedora
     runs-on: ubuntu-latest
     container:
       image: fedora:latest
+    defaults:
+      run:
+        shell: bash
     steps:
+      - name: Install basic utilities
+        shell: sh
+        run: |
+          dnf install -y bash coreutils tar gzip curl ca-certificates findutils git
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -228,9 +246,9 @@ jobs:
       - name: Install system dependencies
         run: |
           dnf install -y \
-            bash curl ca-certificates gcc pkg-config openssl-devel rpm-devel \
+            gcc pkg-config openssl-devel rpm-devel \
             flatpak-devel ostree-devel glib2-devel xz-devel libzstd-devel \
-            libarchive-devel rpm-build findutils tar gzip
+            libarchive-devel rpm-build
 
       - name: Install Rust toolchain
         run: |
@@ -269,28 +287,30 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.rpm
 
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v1
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            ${{ github.workspace }}/target/release/ii-v*-*-fedora.tar.gz
-            ${{ github.workspace }}/target/release/ii-v*-*-fedora.rpm
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: fedora-artifacts
+          path: |
+            ${{ github.workspace }}/target/release/ii-*-fedora.tar.gz
+            ${{ github.workspace }}/target/release/ii-*-fedora.rpm
+          if-no-files-found: error
+          retention-days: 1
 
-  # Build for OpenSUSE
   build-opensuse:
     name: Build OpenSUSE
     runs-on: ubuntu-latest
     container:
       image: opensuse/leap:latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Install basic utilities
+        shell: sh
         run: |
           zypper --non-interactive install -y \
-            bash coreutils tar gzip curl ca-certificates findutils
+            bash coreutils tar gzip curl ca-certificates findutils git
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -341,21 +361,22 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-opensuse.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-opensuse.rpm
 
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v1
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
-            ${{ github.workspace }}/target/release/ii-v*-*-opensuse.tar.gz
-            ${{ github.workspace }}/target/release/ii-v*-*-opensuse.rpm
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: opensuse-artifacts
+          path: |
+            ${{ github.workspace }}/target/release/ii-*-opensuse.tar.gz
+            ${{ github.workspace }}/target/release/ii-*-opensuse.rpm
+          if-no-files-found: error
+          retention-days: 1
 
-  # Build static binary (x86_64)
   build-musl:
     name: Build Linux
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -394,11 +415,47 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           ls "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${TAG}-x86_64-linux.tar.gz"
 
-      - name: Upload Release Asset
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: musl-artifacts
+          path: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Create Release
+    needs:
+      - build-arch
+      - build-debian
+      - build-ubuntu
+      - build-fedora
+      - build-opensuse
+      - build-musl
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Verify downloaded artifacts
+        run: |
+          echo "Downloaded artifacts:"
+          find artifacts -type f -name "ii-*" | sort
+          test -n "$(find artifacts -type f -name 'ii-*' -print -quit)"
+
+      - name: Create Release and Upload All Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
+          files: |
+            artifacts/ii-*
           draft: false
           prerelease: false
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

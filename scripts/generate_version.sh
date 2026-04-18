@@ -1,11 +1,11 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ii - Version Generation Script
 # Generates version info from git tags
 # 
 # This script is called by the Makefile to generate version information
 # that gets baked into the binary at compile time.
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
