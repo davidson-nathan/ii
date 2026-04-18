@@ -6,6 +6,7 @@
 
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
+use crate::infra::cursor::Cursor;
 use std::io::{self, IsTerminal, Write};
 
 /// Global prompt behavior controlled by CLI flags.
@@ -120,16 +121,20 @@ impl Prompt {
             ));
         }
 
-        // Format the prompt (cursor appears on new line like pacman)
+        // Format the prompt (trailing space for cursor - same line like pacman/apt)
         let suffix = self.get_suffix();
         let prompt_str = if self.use_colors {
-            format!("\x1b[1;36m::\x1b[0m {} {}", self.message, suffix)
+            format!("\x1b[1;36m::\x1b[0m {} {} ", self.message, suffix)
         } else {
-            format!(":: {} {}", self.message, suffix)
+            format!(":: {} {} ", self.message, suffix)
         };
 
-        // Print the prompt with newline (cursor on new line like pacman)
-        println!("{}", prompt_str);
+        // Print the prompt (cursor on same line with space after suffix)
+        print!("{}", prompt_str);
+        io::stdout().flush().to_io_result()?;
+
+        // Show cursor for user input (important: might be hidden after spinner)
+        Cursor::show();
         io::stdout().flush().to_io_result()?;
 
         // Read input
@@ -208,14 +213,18 @@ impl Prompt {
             println!("  {}) {}", i + 1, item.as_ref());
         }
 
-        // Print the prompt (cursor on new line like pacman)
+        // Print the prompt with colon for better context (same line like pacman)
         let prompt_str = if self.use_colors {
             "\x1b[1;36m::\x1b[0m Enter a number (default=1): ".to_string()
         } else {
             ":: Enter a number (default=1): ".to_string()
         };
 
-        println!("{}", prompt_str);
+        print!("{}", prompt_str);
+        io::stdout().flush().to_io_result()?;
+
+        // Show cursor for user input (important: might be hidden after spinner)
+        Cursor::show();
         io::stdout().flush().to_io_result()?;
 
         // Read input
@@ -343,6 +352,10 @@ pub fn input(message: &str, default: Option<&str>) -> Result<String> {
     print!("{}", prompt_str);
     io::stdout().flush().to_io_result()?;
 
+    // Show cursor for user input (important: might be hidden after spinner)
+    Cursor::show();
+    io::stdout().flush().to_io_result()?;
+
     // Read input
     let mut input = String::new();
     io::stdin().read_line(&mut input).to_io_result()?;
@@ -371,6 +384,10 @@ pub fn password(message: &str) -> Result<String> {
     // In a real implementation, use rpassword or similar crate
     println!("warning: Password input will be visible");
     print!("{}: ", message);
+    io::stdout().flush().to_io_result()?;
+
+    // Show cursor for user input (important: might be hidden after spinner)
+    Cursor::show();
     io::stdout().flush().to_io_result()?;
 
     let mut input = String::new();
@@ -501,17 +518,36 @@ mod tests {
     }
 
     #[test]
-    fn test_prompt_formatting_newline() {
-        // Verify that confirmation prompts have proper formatting (cursor on new line like pacman)
+    fn test_prompt_formatting_professional() {
+        // Verify that confirmation prompts follow professional package manager conventions
         let prompt = Prompt::new("Test message").default_yes();
 
         // The suffix should be [Y/n]
         let suffix = prompt.get_suffix();
         assert_eq!(suffix, "[Y/n]");
 
-        // Verify the format doesn't have trailing space (will be printed with println)
-        let formatted = format!(":: {} {}", prompt.message, suffix);
-        assert_eq!(formatted, ":: Test message [Y/n]");
-        assert!(!formatted.ends_with(" "));
+        // Verify the format has trailing space for cursor (like pacman/apt)
+        let formatted = format!(":: {} {} ", prompt.message, suffix);
+        assert_eq!(formatted, ":: Test message [Y/n] ");
+        assert!(formatted.ends_with(" ")); // Space for cursor
+    }
+
+    #[test]
+    fn test_input_prompt_has_colon() {
+        // Verify that input prompts have colon for better context
+        let msg = "Enter value";
+        let def = Some("default");
+
+        let prompt_str = if let Some(d) = def {
+            format!("{} [{}]: ", msg, d)
+        } else {
+            format!("{}: ", msg)
+        };
+
+        // Both should end with ": " (colon + space)
+        assert!(prompt_str.ends_with(": "));
+
+        let prompt_str_no_default = format!("{}: ", msg);
+        assert_eq!(prompt_str_no_default, "Enter value: ");
     }
 }

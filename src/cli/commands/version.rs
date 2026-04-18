@@ -7,10 +7,7 @@ use crate::ii_version::VERSION;
 /// Show version information
 pub fn cmd_version() {
     let out = Output::new();
-    out.print(format!(
-        "ii {} - Install It Package Manager",
-        VERSION
-    ));
+    out.print(format!("ii {} - Install It Package Manager", VERSION));
 }
 
 #[cfg(test)]

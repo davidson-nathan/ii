@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
+use crate::infra::cursor::Cursor;
 use crate::infra::loading_animations::LoadingAnimation;
 
 const BRAILLE_FORWARD: &[&str] = &["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"];
@@ -179,6 +180,9 @@ impl Spinner {
     }
 
     pub fn start_with_options(message: impl Into<String>, options: SpinnerOptions) -> Self {
+        // Hide cursor during spinner for clean animation
+        Cursor::hide();
+
         let pb = ProgressBar::new_spinner();
         apply_spinner_style(&pb, options);
 
@@ -233,9 +237,14 @@ impl Spinner {
 
     pub fn clear(&self) {
         self.pb.finish_and_clear();
+        // Show cursor again after spinner finishes
+        Cursor::show();
     }
 
     fn finish(&self, outcome: SpinnerOutcome, message: String) {
+        // Show cursor again after spinner finishes
+        Cursor::show();
+
         match outcome {
             SpinnerOutcome::Success => self.pb.finish_with_message(self.style_success(message)),
             SpinnerOutcome::Failure => self.pb.finish_with_message(self.style_failure(message)),
