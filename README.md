@@ -76,6 +76,43 @@ ii install rpm:google-chrome-stable
 - **Repository management** — Add and manage DEB, RPM, and tarball repositories
 - **Operation history** — SQLite-based history with undo capability
 
+## Backend Architecture
+
+ii uses pluggable backends to interact with package managers:
+
+### Default CLI Backend (Recommended)
+
+The default backend executes package manager commands through the shell:
+
+- ✅ **No external dependencies** - Works out of the box
+- ✅ **Universal compatibility** - Supports all distributions
+- ✅ **Easy installation** - No compilation issues
+- ✅ **Full feature support** - Access to all package manager features
+
+### Optional Native Library Backends
+
+For performance-critical systems, ii supports native library bindings:
+
+| Backend | Distribution | Library | Build Command |
+|---------|--------------|---------|---------------|
+| **ALPM** | Arch/Manjaro | libalpm | `./install.sh -f alpm` |
+| **DPKG** | Debian/Ubuntu | libdpkg | `./install.sh -f dpkg` |
+| **RPM** | Fedora/RHEL | librpm | `./install.sh -f rpm` |
+| **Flatpak** | All distros | libflatpak | `./install.sh -f flatpak` |
+
+Native backends provide 1.5-2x performance but require system libraries.
+
+**Example (Arch Linux):**
+```bash
+# Install system dependencies
+sudo pacman -S alpm-devel
+
+# Build with ALPM backend
+./install.sh -f alpm
+```
+
+For complete backend documentation, see [Backend Architecture](docs/backends.md).
+
 ## Supported Distributions
 
 | Distribution  | Native | Git | Cross Install |
