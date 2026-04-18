@@ -301,15 +301,20 @@ jobs:
     name: Build OpenSUSE
     runs-on: ubuntu-latest
     container:
-      image: opensuse/leap:latest
+      image: registry.opensuse.org/opensuse/leap:15.6
     defaults:
       run:
-        shell: bash
+        shell: sh
     steps:
+      - name: Refresh repositories
+        shell: sh
+        run: |
+          zypper --non-interactive --gpg-auto-import-keys refresh
+
       - name: Install basic utilities
         shell: sh
         run: |
-          zypper --non-interactive install -y \
+          zypper --non-interactive install -y --no-recommends \
             bash coreutils tar gzip curl ca-certificates findutils git
 
       - name: Checkout
@@ -319,14 +324,14 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          zypper --non-interactive install -y \
+          zypper --non-interactive install -y --no-recommends \
             gcc pkg-config libopenssl-devel rpm-devel flatpak-devel \
             libostree-devel glib2-devel xz-devel libzstd-devel \
             libarchive-devel rpm-build bsdtar
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
