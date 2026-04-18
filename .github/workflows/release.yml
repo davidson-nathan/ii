@@ -301,18 +301,20 @@ jobs:
     name: Build OpenSUSE
     runs-on: ubuntu-latest
     container:
-      image: registry.opensuse.org/opensuse/leap:15.6
+      image: opensuse/leap:15.6
+    env:
+      PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     defaults:
       run:
-        shell: sh
+        shell: /bin/sh -e {0}
     steps:
       - name: Refresh repositories
-        shell: sh
+        shell: /bin/sh -e {0}
         run: |
           zypper --non-interactive --gpg-auto-import-keys refresh
 
       - name: Install basic utilities
-        shell: sh
+        shell: /bin/sh -e {0}
         run: |
           zypper --non-interactive install -y --no-recommends \
             bash coreutils tar gzip curl ca-certificates findutils git
@@ -331,14 +333,14 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | /bin/sh -s -- -y
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Make scripts executable
         run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
 
       - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
+        run: /bin/bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
 
       - name: Build Binary
         run: |
@@ -349,7 +351,7 @@ jobs:
       - name: Build OpenSUSE Package
         run: |
           . "$HOME/.cargo/env"
-          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_opensuse_pkg.sh" \
+          II_RELEASE_TAG="${GITHUB_REF_NAME}" /bin/bash "${GITHUB_WORKSPACE}/scripts/build_opensuse_pkg.sh" \
             "${GITHUB_WORKSPACE}/target/release/ii" \
             "${GITHUB_WORKSPACE}/target/release"
 
