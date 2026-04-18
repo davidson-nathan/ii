@@ -23,7 +23,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          pacman -Sy --noconfirm pacman-contrib rust
+          pacman -Sy --noconfirm pacman-contrib base-devel flatpak rust
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -66,7 +66,7 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          apt-get install -y pkg-config libssl-dev build-essential
+          apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential dpkg-dev libflatpak-dev libostree-dev libglib2.0-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -108,7 +108,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          dnf install -y gcc pkg-config openssl-devel
+          dnf install -y gcc pkg-config openssl-devel rpm-devel flatpak-devel ostree-devel glib2-devel
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -143,6 +143,10 @@ jobs:
     container:
       image: opensuse/leap:latest
     steps:
+      - name: Install checkout dependencies
+        run: |
+          zypper install -y tar gzip git-core
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -150,7 +154,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          zypper install -y gcc pkg-config libopenssl-devel
+          zypper install -y gcc pkg-config libopenssl-devel rpm-devel flatpak-devel libostree-devel glib2-devel
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -180,7 +184,7 @@ jobs:
 
   # Build static binary (x86_64)
   build-musl:
-    name: Build Musl Tarball
+    name: Build Linux
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -209,12 +213,12 @@ jobs:
       - name: Prepare Release Asset
         run: |
           VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
-          tar czf ii-${VERSION}-x86_64-static.tar.gz -C target/x86_64-unknown-linux-musl/release ii
+          tar czf ii-${VERSION}-x86_64-linux.tar.gz -C target/x86_64-unknown-linux-musl/release ii
 
       - name: Upload Release Asset
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-static.tar.gz
+          files: ii-*-linux.tar.gz
           draft: false
           prerelease: false
         env:
