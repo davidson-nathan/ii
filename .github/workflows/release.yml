@@ -307,6 +307,7 @@ jobs:
         shell: bash
     steps:
       - name: Install build essentials
+        shell: sh
         run: |
           zypper --non-interactive --gpg-auto-import-keys refresh
           zypper --non-interactive install -y --no-recommends \
