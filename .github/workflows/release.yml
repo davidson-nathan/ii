@@ -38,7 +38,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-arch.tar.gz -C target/release ii
 
@@ -51,7 +51,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # Build for Debian/Ubuntu
+  # Build for Debian
   build-debian:
     name: Build Debian
     runs-on: ubuntu-latest
@@ -81,7 +81,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-debian.tar.gz -C target/release ii
 
@@ -89,6 +89,47 @@ jobs:
         uses: softprops/action-gh-release@v1
         with:
           files: ii-*-debian.tar.gz
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Build for Ubuntu
+  build-ubuntu:
+    name: Build Ubuntu
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate Version
+        run: ./scripts/generate_version.sh
+
+      - name: Build Binary
+        run: |
+          cargo build --release --features "flatpak,dpkg"
+          strip target/release/ii
+
+      - name: Prepare Release Asset
+        run: |
+          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          ARCH=$(uname -m)
+          tar czf ii-${VERSION}-${ARCH}-ubuntu.tar.gz -C target/release ii
+
+      - name: Upload Release Asset
+        uses: softprops/action-gh-release@v1
+        with:
+          files: ii-*-ubuntu.tar.gz
           draft: false
           prerelease: false
         env:
@@ -123,7 +164,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-fedora.tar.gz -C target/release ii
 
@@ -145,7 +186,7 @@ jobs:
     steps:
       - name: Install checkout dependencies
         run: |
-          zypper install -y tar gzip git-core
+          zypper install -y bash tar gzip git-core
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -169,7 +210,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-opensuse.tar.gz -C target/release ii
 
@@ -212,7 +253,7 @@ jobs:
 
       - name: Prepare Release Asset
         run: |
-          VERSION=$(grep 'VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
+          VERSION=$(grep '^pub const VERSION:' src/ii_version.rs | sed 's/.*"\(.*\)".*/\1/')
           tar czf ii-${VERSION}-x86_64-linux.tar.gz -C target/x86_64-unknown-linux-musl/release ii
 
       - name: Upload Release Asset
