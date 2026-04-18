@@ -35,6 +35,12 @@ log_error() {
 # Compute version from git tags
 compute_version() {
     cd "$PROJECT_DIR"
+
+    # In GitHub tag builds, trust the pushed tag name directly.
+    if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
+        echo "$GITHUB_REF_NAME"
+        return
+    fi
     
     # Check if we're in a git repo
     if ! git rev-parse --git-dir > /dev/null 2>&1; then

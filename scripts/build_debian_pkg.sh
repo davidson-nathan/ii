@@ -54,8 +54,9 @@ main() {
 
     VERSION=$(get_version)
     ARCH=$(get_arch)
+    FILE_VERSION="${II_RELEASE_TAG:-v${VERSION}}"
     PKGDIR="$OUTPUT_DIR/${DISTRO}-pkg"
-    PKGFILE="$OUTPUT_DIR/ii-v${VERSION}-${ARCH}-${DISTRO}.deb"
+    PKGFILE="$OUTPUT_DIR/ii-${FILE_VERSION}-${ARCH}-${DISTRO}.deb"
 
     log_info "Building ${DISTRO} package..."
     log_info "Version: $VERSION"
@@ -138,9 +139,13 @@ EOF
     INSTALLED_SIZE=$(du -sk "$PKGDIR" | cut -f1)
     sed -i "s/Installed-Size:.*/Installed-Size: $INSTALLED_SIZE/" "$PKGDIR/DEBIAN/control"
 
-    # Build the package
+    # Build the package. Prefer root-style ownership metadata when supported.
     log_info "Building package..."
-    dpkg-deb --build "$PKGDIR" "$PKGFILE"
+    if dpkg-deb --help 2>&1 | grep -q -- '--root-owner-group'; then
+        dpkg-deb --root-owner-group --build "$PKGDIR" "$PKGFILE"
+    else
+        dpkg-deb --build "$PKGDIR" "$PKGFILE"
+    fi
 
     # Clean up
     rm -rf "$PKGDIR"

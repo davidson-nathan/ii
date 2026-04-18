@@ -2,7 +2,7 @@
 # ii - Arch Linux Package Builder
 # Builds an Arch Linux package (.zst) from a compiled binary
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
@@ -23,6 +23,14 @@ log_error() {
 
 log_warn() {
     echo -e "${YELLOW}[arch-pkg]${NC} $1" >&2
+}
+
+require_command() {
+    local cmd="$1"
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        log_error "Required command not found: $cmd"
+        exit 1
+    fi
 }
 
 # Extract version from Cargo.toml
@@ -50,10 +58,18 @@ main() {
         exit 1
     fi
 
+    require_command bsdtar
+    require_command gzip
+    require_command zstd
+
+    mkdir -p "$OUTPUT_DIR"
+
     VERSION=$(get_version)
     ARCH=$(get_arch)
+    BIN_SIZE=$(stat -f%z "$BINARY_PATH" 2>/dev/null || stat -c%s "$BINARY_PATH")
+    FILE_VERSION="${II_RELEASE_TAG:-v${VERSION}}"
     PKGDIR="$OUTPUT_DIR/arch-pkg"
-    PKGFILE="$OUTPUT_DIR/ii-v${VERSION}-${ARCH}-arch.pkg.tar.zst"
+    PKGFILE="$OUTPUT_DIR/ii-${FILE_VERSION}-${ARCH}-arch.pkg.tar.zst"
 
     log_info "Building Arch Linux package..."
     log_info "Version: $VERSION"
@@ -77,11 +93,17 @@ main() {
     # Copy license
     if [[ -f "$PROJECT_DIR/LICENSE" ]]; then
         cp "$PROJECT_DIR/LICENSE" "$PKGDIR/usr/share/licenses/ii/"
+    else
+        log_warn "LICENSE not found; creating placeholder"
+        echo "See upstream repository for license terms." > "$PKGDIR/usr/share/licenses/ii/LICENSE"
     fi
 
     # Copy documentation
     if [[ -f "$PROJECT_DIR/README.md" ]]; then
         cp "$PROJECT_DIR/README.md" "$PKGDIR/usr/share/doc/ii/"
+    else
+        log_warn "README.md not found; creating placeholder"
+        echo "ii - Install It universal package manager." > "$PKGDIR/usr/share/doc/ii/README.md"
     fi
 
     # Create .PKGINFO
@@ -94,7 +116,7 @@ pkgdesc = Install It - Universal Package Manager
 url = https://github.com/nathansandev/ii
 builddate = $(date +%s)
 packager = ii CI
-size = $(stat -f%z "$BINARY_PATH" 2>/dev/null || stat -c%s "$BINARY_PATH")
+size = ${BIN_SIZE}
 arch = ${ARCH}
 license = GPL3
 depend = alpm
@@ -104,17 +126,15 @@ conflicts = ii-git
 
 EOF
 
-    # Create .MTREE
+    # Create compressed .MTREE
     log_info "Creating .MTREE..."
-    bsdtar -czf "$PKGDIR/.MTREE" --format=mtree \
+    bsdtar --format=mtree \
         --options='!all,use-set,type,uid,gid,mode,time,size,sha256,link' \
-        -C "$PKGDIR" usr
+        -cf - -C "$PKGDIR" usr | gzip -n -c > "$PKGDIR/.MTREE"
 
-    # Create package
+    # Create package archive as tar.zst (portable across bsdtar variants)
     log_info "Creating package archive..."
-    bsdtar -czf "$PKGFILE" --format=mtree \
-        --options='!all,use-set,type,uid,gid,mode,time,size,sha256,link' \
-        -C "$PKGDIR" .PKGINFO .MTREE usr
+    bsdtar -cf - -C "$PKGDIR" .PKGINFO .MTREE usr | zstd -q -T0 -z -o "$PKGFILE"
 
     # Clean up
     rm -rf "$PKGDIR"
