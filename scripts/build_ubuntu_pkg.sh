@@ -1,8 +1,8 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # ii - Ubuntu Package Builder
 # Builds an Ubuntu package (.deb) from a compiled binary
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
