@@ -109,7 +109,7 @@ It supports native package management for Arch, Debian, Ubuntu,
 Fedora, and OpenSUSE, as well as Flatpak packages.
 
 %prep
-%setup -q -c -T
+%setup -q -T -b 0
 
 %build
 # Binary is already built
@@ -120,9 +120,9 @@ mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/usr/share/doc/packages/ii
 mkdir -p %{buildroot}/usr/share/licenses/ii
 
-install -m 0755 %{_sourcedir}/ii %{buildroot}/usr/bin/ii
-install -m 0644 %{_sourcedir}/LICENSE %{buildroot}/usr/share/licenses/ii/ 2>/dev/null || true
-install -m 0644 %{_sourcedir}/README.md %{buildroot}/usr/share/doc/packages/ii/ 2>/dev/null || true
+install -m 0755 %{_builddir}/%{name}-%{version}/usr/bin/ii %{buildroot}/usr/bin/ii
+install -m 0644 %{_builddir}/%{name}-%{version}/usr/share/licenses/ii/LICENSE %{buildroot}/usr/share/licenses/ii/ 2>/dev/null || true
+install -m 0644 %{_builddir}/%{name}-%{version}/usr/share/doc/packages/ii/README.md %{buildroot}/usr/share/doc/packages/ii/ 2>/dev/null || true
 
 %files
 %defattr(-,root,root,-)
@@ -139,7 +139,9 @@ EOF
 
     # Create source tar
     log_info "Creating source tarball..."
-    tar czf "$RPMDIR/SOURCES/ii-${VERSION}.tar.gz" -C "$RPMDIR/BUILDROOT/ii-${VERSION}-1.${ARCH}" usr
+    mkdir -p "$RPMDIR/BUILD/ii-${VERSION}"
+    cp -r "$RPMDIR/BUILDROOT/ii-${VERSION}-1.${ARCH}/usr" "$RPMDIR/BUILD/ii-${VERSION}/"
+    tar czf "$RPMDIR/SOURCES/ii-${VERSION}.tar.gz" -C "$RPMDIR/BUILD" "ii-${VERSION}"
 
     # Build the package
     log_info "Building RPM package..."
