@@ -11,12 +11,12 @@ Install packages from configured cross-distro repositories using the `ii install
 ```bash
 # Short syntax (recommended)
 ii install tar:vscode
-ii install rpm:mullvad-vpn
+ii install rpm:google-chrome-stable
 ii install deb:firefox
 
 # Explicit syntax (also works)
 ii cross install tar:vscode
-ii cross install rpm:mullvad-vpn
+ii cross install rpm:google-chrome-stable
 ii cross install deb:firefox
 ```
 
@@ -43,7 +43,7 @@ Configure external package repositories:
 ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz
 
 # Add RPM repository (auto-parses .repo files for baseurl and gpgkey)
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
 
 # Add DEB repository
 ii repo add deb mozilla https://packages.mozilla.org/apt --dist jammy --component main --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg
@@ -105,21 +105,21 @@ ii cross list
 
 **Tip:** `ii` infers the package name from tarball metadata. The final launcher may differ from the repo name (e.g., `code` instead of `vscode`).
 
-### Example 2: Mullvad VPN from RPM Repository
+### Example 2: Google Chrome from RPM Repository
 
 ```bash
-# Add the Mullvad RPM repository
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo
+# Add the Google Chrome RPM repository
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
 
 # If key auto-detection fails, find the gpgkey in the .repo file
-curl -fsSL https://repository.mullvad.net/rpm/stable/mullvad.repo | rg '^gpgkey='
+curl -fsSL https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo | rg '^gpgkey='
 
 # Then add with explicit key URL
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo --key-url '<gpgkey-url>'
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo --key-url '<gpgkey-url>'
 
 # Refresh and install
 ii cross refresh
-ii install rpm:mullvad-vpn  # or: ii cross install rpm:mullvad-vpn
+ii install rpm:google-chrome-stable  # or: ii cross install rpm:google-chrome-stable
 ```
 
 ### Example 3: Firefox from APT Repository

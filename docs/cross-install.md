@@ -83,28 +83,28 @@ ii repo add rpm <name> <url>
 ii repo add rpm <name> <url> --key-url <gpg-key-url>
 ```
 
-**Example: Mullvad VPN**
+**Example: Google Chrome**
 
 ```bash
-# Add Mullvad RPM repository (ii parses the .repo file automatically)
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo
+# Add Google Chrome RPM repository (ii parses the .repo file automatically)
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
 
 # If key auto-detection fails, find the GPG key manually
-curl -fsSL https://repository.mullvad.net/rpm/stable/mullvad.repo | grep '^gpgkey='
+curl -fsSL https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo | grep '^gpgkey='
 
 # Then add with explicit key URL if needed
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo --key-url '<gpgkey-url>'
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo --key-url '<gpgkey-url>'
 
 # Refresh repository metadata
 ii cross refresh
 
-# Install Mullvad VPN (both syntaxes work)
-ii install rpm:mullvad-vpn
+# Install Google Chrome (both syntaxes work)
+ii install rpm:google-chrome-stable
 # or
-ii cross install rpm:mullvad-vpn
+ii cross install rpm:google-chrome-stable
 ```
 
-The Mullvad repository contains the `mullvadvpn` package for Fedora/RHEL-based systems. On Arch Linux, `ii` converts the RPM to an Arch package using `debtap` and installs it via `pacman`.
+The Google Chrome repository contains the `google-chrome-stable` package for Fedora/RHEL-based systems. On Arch Linux, `ii` converts the RPM to an Arch package using `debtap` and installs it via `pacman`.
 
 ### Adding a DEB Repository
 
@@ -195,24 +195,24 @@ ii cross list
 
 VS Code uses a permanent download URL that always points to the latest stable version. The package name is inferred from the tarball metadata.
 
-### Example 2: Installing Mullvad VPN (RPM)
+### Example 2: Installing Google Chrome (RPM)
 
-Mullvad VPN provides an RPM repository for Fedora/RHEL-based distributions.
+Google Chrome provides an RPM repository for Fedora/RHEL-based distributions.
 
 **Step 1: Add the repository**
 
 ```bash
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
 ```
 
 If the automatic key detection fails:
 
 ```bash
 # Find the GPG key in the .repo file
-curl -fsSL https://repository.mullvad.net/rpm/stable/mullvad.repo | grep '^gpgkey='
+curl -fsSL https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo | grep '^gpgkey='
 
 # Add with explicit key URL
-ii repo add rpm mullvad https://repository.mullvad.net/rpm/stable/mullvad.repo --key-url 'https://repository.mullvad.net/rpm/stable/mullvad.repo'
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo --key-url 'https://dl.google.com/linux/linux_signing_key.pub'
 ```
 
 **Step 2: Refresh metadata**
@@ -225,16 +225,16 @@ ii cross refresh
 
 ```bash
 # Short syntax
-ii install rpm:mullvad-vpn
+ii install rpm:google-chrome-stable
 
 # Long syntax
-ii cross install rpm:mullvad-vpn
+ii cross install rpm:google-chrome-stable
 ```
 
-**Step 4: Enable and start the service (if applicable)**
+**Step 4: Launch Google Chrome**
 
 ```bash
-sudo systemctl enable --now mullvad-daemon
+google-chrome
 ```
 
 ### Example 3: Installing Firefox (DEB)
