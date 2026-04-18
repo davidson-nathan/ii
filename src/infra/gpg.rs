@@ -38,8 +38,7 @@ pub fn ensure_keyring_dir() -> Result<PathBuf> {
 ///
 /// # Example
 /// ```no_run
-/// use ii::gpg::download_key;
-/// # use ii::error::IiError;
+/// use ii::infra::gpg::download_key;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # tokio::runtime::Runtime::new().unwrap().block_on(async {

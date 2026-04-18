@@ -55,7 +55,7 @@ impl PackageType {
     /// # Examples
     ///
     /// ```
-    /// use ii::package_type::PackageType;
+    /// use ii::core::models::package::PackageType;
     ///
     /// assert_eq!(PackageType::detect("vim").unwrap(), PackageType::Native);
     /// assert_eq!(PackageType::detect("flatpak:com.spotify.Client").unwrap(), PackageType::Flatpak);
@@ -177,7 +177,7 @@ impl PackageType {
     /// # Examples
     ///
     /// ```
-    /// use ii::package_type::PackageType;
+    /// use ii::core::models::package::PackageType;
     ///
     /// assert_eq!(PackageType::extract_package_name("tar:vscode"), "vscode");
     /// assert_eq!(PackageType::extract_package_name("deb:package"), "package");
