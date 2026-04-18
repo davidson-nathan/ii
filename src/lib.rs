@@ -1,7 +1,6 @@
-//! ii - Install It - Universal Package Manager Library
+//! ii - Install It
 //!
-//! This library provides functionality for managing packages across different
-//! Linux distributions with support for foreign repositories and package building.
+//! A unified package management interface for Linux.
 
 // pub mod archive_inspector; // moved to infra
 pub mod builder;

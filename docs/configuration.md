@@ -57,21 +57,16 @@ The ii configuration follows Linux conventions with user configs in `~/.config/i
 
 All configuration files use the `.conf` extension and are written in TOML format for consistency.
 
-## Breaking Changes (v2.0)
+## Configuration Format
 
-This version introduces breaking changes to the configuration system:
+Configuration files use the TOML format with `.conf` extension.
 
-### Old Format (No Longer Supported)
-- Repository configs: `~/.config/ii/repos/*.toml`
-- App configs: `~/.config/ii/apps/*.toml`
+### Directory Structure
 
-### New Format
 - Repository configs: `~/.config/ii/repos.d/*.conf` (user) or `/etc/ii/repos.d/*.conf` (system)
 - App configs: `~/.config/ii/apps.d/*.conf` (user) or `/etc/ii/apps.d/*.conf` (system)
 - User packages: `~/.config/ii/user.d/*.conf`
 - System packages: `/etc/ii/system.d/*.conf`
-
-**Migration required:** Existing configurations must be manually moved to the new directories and renamed from `.toml` to `.conf`.
 
 ## Repository Configuration
 

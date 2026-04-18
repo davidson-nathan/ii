@@ -12,7 +12,7 @@ Cross-install allows you to install packages in formats different from your syst
 | `rpm` | `.rpm` | Fedora, RHEL, SUSE |
 | `tar` | `.tar.gz`, `.tar.xz` | Universal (any distribution) |
 
-You can install using either the long or short syntax—both are equivalent:
+You can install using either the long or short syntax; both are equivalent:
 
 ```bash
 # Short syntax (recommended)

@@ -6,7 +6,7 @@ This guide covers cross-distro package installation on Arch Linux using `ii`, su
 
 ### Installing Packages
 
-Install packages from configured cross-distro repositories using the `ii install` command with a type prefix. Both syntaxes are equivalent—use the short form for brevity or the explicit form for clarity:
+Install packages from configured cross-distro repositories using the `ii install` command with a type prefix. Both syntaxes are equivalent; use the short form for brevity or the explicit form for clarity:
 
 ```bash
 # Short syntax (recommended)

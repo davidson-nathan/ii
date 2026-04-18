@@ -102,7 +102,7 @@ Depends: libc6, libflatpak1, libostree-1-0, libglib2.0-0
 Section: utils
 Priority: optional
 Homepage: https://github.com/nathansandev/ii
-Description: Install It - Universal Package Manager
+Description: Install It - A unified package management interface for Linux
  ii is a universal package manager that provides a unified interface
  for managing packages across multiple Linux distributions.
  It supports native package management for Arch, Debian, Ubuntu,

@@ -1,6 +1,6 @@
 # Command Reference
 
-Complete command documentation for ii v2.0.
+Complete command documentation for ii.
 
 ## Global Options
 
