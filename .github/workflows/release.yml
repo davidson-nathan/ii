@@ -23,18 +23,30 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          pacman -Sy --noconfirm pacman-contrib base-devel flatpak rust
+          pacman -Sy --noconfirm pacman-contrib base-devel flatpak bsdtar
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
 
       - name: Build Binary
         run: |
+          source "$HOME/.cargo/env"
           cargo build --release --features "flatpak,alpm"
           strip target/release/ii
+
+      - name: Build Arch Package
+        run: |
+          source "$HOME/.cargo/env"
+          ./scripts/build_arch_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
         run: |
@@ -42,10 +54,10 @@ jobs:
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-arch.tar.gz -C target/release ii
 
-      - name: Upload Release Asset
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-arch.tar.gz
+          files: ii-v*-*-arch.*
           draft: false
           prerelease: false
         env:
@@ -56,7 +68,7 @@ jobs:
     name: Build Debian
     runs-on: ubuntu-latest
     container:
-      image: debian:latest
+      image: debian:stable-slim
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,18 +78,32 @@ jobs:
       - name: Install system dependencies
         run: |
           apt-get update
-          apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential dpkg-dev libflatpak-dev libostree-dev libglib2.0-dev
+          apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential \
+            libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
+            libzstd-dev libarchive-dev dpkg-dev
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
 
       - name: Build Binary
         run: |
+          source "$HOME/.cargo/env"
           cargo build --release --features "flatpak,dpkg"
           strip target/release/ii
+
+      - name: Build Debian Package
+        run: |
+          source "$HOME/.cargo/env"
+          ./scripts/build_debian_pkg.sh target/release/ii target/release debian
 
       - name: Prepare Release Asset
         run: |
@@ -85,10 +111,10 @@ jobs:
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-debian.tar.gz -C target/release ii
 
-      - name: Upload Release Asset
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-debian.tar.gz
+          files: ii-v*-*-debian.*
           draft: false
           prerelease: false
         env:
@@ -107,18 +133,32 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev
+          sudo apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential \
+            libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
+            libzstd-dev libarchive-dev dpkg-dev
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
 
       - name: Build Binary
         run: |
+          source "$HOME/.cargo/env"
           cargo build --release --features "flatpak,dpkg"
           strip target/release/ii
+
+      - name: Build Ubuntu Package
+        run: |
+          source "$HOME/.cargo/env"
+          ./scripts/build_ubuntu_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
         run: |
@@ -126,10 +166,10 @@ jobs:
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-ubuntu.tar.gz -C target/release ii
 
-      - name: Upload Release Asset
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-ubuntu.tar.gz
+          files: ii-v*-*-ubuntu.*
           draft: false
           prerelease: false
         env:
@@ -149,18 +189,32 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          dnf install -y gcc pkg-config openssl-devel rpm-devel flatpak-devel ostree-devel glib2-devel
+          dnf install -y gcc pkg-config openssl-devel rpm-devel flatpak-devel \
+            ostree-devel glib2-devel lzma-devel zstd-devel libarchive-devel \
+            rpm-build
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
 
       - name: Build Binary
         run: |
+          source "$HOME/.cargo/env"
           cargo build --release --features "flatpak,rpm"
           strip target/release/ii
+
+      - name: Build Fedora Package
+        run: |
+          source "$HOME/.cargo/env"
+          ./scripts/build_fedora_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
         run: |
@@ -168,10 +222,10 @@ jobs:
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-fedora.tar.gz -C target/release ii
 
-      - name: Upload Release Asset
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-fedora.tar.gz
+          files: ii-v*-*-fedora.*
           draft: false
           prerelease: false
         env:
@@ -184,9 +238,9 @@ jobs:
     container:
       image: opensuse/leap:latest
     steps:
-      - name: Install checkout dependencies
+      - name: Install bash
         run: |
-          zypper install -y bash tar gzip git-core
+          zypper install -y bash coreutils
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -195,18 +249,32 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          zypper install -y gcc pkg-config libopenssl-devel rpm-devel flatpak-devel libostree-devel glib2-devel
+          zypper install -y gcc pkg-config libopenssl-devel rpm-devel flatpak-devel \
+            libostree-devel glib2-devel liblzma-devel libzstd-devel libarchive-devel \
+            rpm-build tar gzip
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+          echo "$HOME/.cargo/bin" >> $GITHUB_PATH
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
 
       - name: Build Binary
         run: |
+          source "$HOME/.cargo/env"
           cargo build --release --features "flatpak,rpm"
           strip target/release/ii
+
+      - name: Build OpenSUSE Package
+        run: |
+          source "$HOME/.cargo/env"
+          ./scripts/build_opensuse_pkg.sh target/release/ii target/release
 
       - name: Prepare Release Asset
         run: |
@@ -214,10 +282,10 @@ jobs:
           ARCH=$(uname -m)
           tar czf ii-${VERSION}-${ARCH}-opensuse.tar.gz -C target/release ii
 
-      - name: Upload Release Asset
+      - name: Upload Release Assets
         uses: softprops/action-gh-release@v1
         with:
-          files: ii-*-opensuse.tar.gz
+          files: ii-v*-*-opensuse.*
           draft: false
           prerelease: false
         env:
@@ -242,6 +310,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y musl-tools musl-dev
+
+      - name: Make scripts executable
+        run: |
+          chmod +x scripts/*.sh
 
       - name: Generate Version
         run: ./scripts/generate_version.sh
