@@ -297,78 +297,6 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  build-opensuse:
-    name: Build OpenSUSE
-    runs-on: ubuntu-latest
-    container:
-      image: opensuse/tumbleweed:latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Install build essentials
-        shell: sh
-        run: |
-          zypper --non-interactive --gpg-auto-import-keys refresh
-          zypper --non-interactive install -y --no-recommends \
-            patterns-devel-base-devel_basis \
-            bash coreutils tar gzip curl ca-certificates findutils git \
-            pkg-config libopenssl-devel rpm-devel flatpak-devel \
-            libostree-devel glib2-devel xz-devel libzstd-devel \
-            libarchive-devel rpm-build bsdtar
-
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Install Rust toolchain
-        run: |
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-
-      - name: Make scripts executable
-        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
-
-      - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
-
-      - name: Build Binary
-        run: |
-          . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,rpm"
-          strip "${GITHUB_WORKSPACE}/target/release/ii"
-
-      - name: Build OpenSUSE Package
-        run: |
-          . "$HOME/.cargo/env"
-          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_opensuse_pkg.sh" \
-            "${GITHUB_WORKSPACE}/target/release/ii" \
-            "${GITHUB_WORKSPACE}/target/release"
-
-      - name: Prepare Release Asset
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          ARCH=$(uname -m)
-          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-opensuse.tar.gz" \
-            -C "${GITHUB_WORKSPACE}/target/release" ii
-
-      - name: Verify Artifact Filenames
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-opensuse.tar.gz
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-opensuse.rpm
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: opensuse-artifacts
-          path: |
-            ${{ github.workspace }}/target/release/ii-*-opensuse.tar.gz
-            ${{ github.workspace }}/target/release/ii-*-opensuse.rpm
-          if-no-files-found: error
-          retention-days: 1
-
   build-musl:
     name: Build Linux
     runs-on: ubuntu-latest
@@ -428,7 +356,6 @@ jobs:
       - build-debian
       - build-ubuntu
       - build-fedora
-      - build-opensuse
       - build-musl
     runs-on: ubuntu-latest
     defaults:
