@@ -126,8 +126,8 @@ EOF
 
     # Create md5sums
     log_info "Creating md5sums..."
-    cd "$PKGDIR"
-    find . -type f ! -path './DEBIAN/*' -exec md5sum {} \; | sed 's|^\./||' > DEBIAN/md5sums
+    find "$PKGDIR" -type f ! -path "$PKGDIR/DEBIAN/*" -exec md5sum {} \; | \
+        sed "s|$PKGDIR/||" | sed 's|^\./||' > "$PKGDIR/DEBIAN/md5sums"
 
     # Set proper permissions
     find "$PKGDIR" -type d -exec chmod 0755 {} \;
@@ -140,7 +140,6 @@ EOF
 
     # Build the package
     log_info "Building package..."
-    cd "$OUTPUT_DIR"
     dpkg-deb --build "$PKGDIR" "$PKGFILE"
 
     # Clean up

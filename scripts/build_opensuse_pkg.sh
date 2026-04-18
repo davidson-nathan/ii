@@ -139,12 +139,10 @@ EOF
 
     # Create source tar
     log_info "Creating source tarball..."
-    cd "$RPMDIR/BUILDROOT/ii-${VERSION}-1.${ARCH}"
-    tar czf "$RPMDIR/SOURCES/ii-${VERSION}.tar.gz" usr
+    tar czf "$RPMDIR/SOURCES/ii-${VERSION}.tar.gz" -C "$RPMDIR/BUILDROOT/ii-${VERSION}-1.${ARCH}" usr
 
     # Build the package
     log_info "Building RPM package..."
-    cd "$RPMDIR"
     rpmbuild --define "_topdir $RPMDIR" \
              --define "_builddir $RPMDIR/BUILD" \
              --define "_buildrootdir $RPMDIR/BUILDROOT" \
@@ -152,7 +150,7 @@ EOF
              --define "_srcrpmdir $RPMDIR/SRPMS" \
              --define "_specdir $RPMDIR/SPECS" \
              --define "_sourcedir $RPMDIR/SOURCES" \
-             -bb SPECS/ii.spec
+             -bb "$RPMDIR/SPECS/ii.spec"
 
     # Find the built package
     find "$RPMDIR/RPMS" -name "*.rpm" -exec cp {} "$OUTPUT_DIR/" \;

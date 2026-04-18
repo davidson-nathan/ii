@@ -106,20 +106,17 @@ EOF
 
     # Create .MTREE
     log_info "Creating .MTREE..."
-    cd "$PKGDIR"
-    bsdtar -czf .MTREE --format=mtree \
+    bsdtar -czf "$PKGDIR/.MTREE" --format=mtree \
         --options='!all,use-set,type,uid,gid,mode,time,size,sha256,link' \
-        usr
+        -C "$PKGDIR" usr
 
     # Create package
     log_info "Creating package archive..."
-    cd "$PKGDIR"
     bsdtar -czf "$PKGFILE" --format=mtree \
         --options='!all,use-set,type,uid,gid,mode,time,size,sha256,link' \
-        .PKGINFO .MTREE usr
+        -C "$PKGDIR" .PKGINFO .MTREE usr
 
     # Clean up
-    cd "$PROJECT_DIR"
     rm -rf "$PKGDIR"
 
     log_info "Package created successfully: $PKGFILE"
