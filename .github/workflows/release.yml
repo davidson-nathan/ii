@@ -67,7 +67,10 @@ jobs:
 
       - name: Verify Artifact Filenames
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          echo "Files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.pkg.tar.zst
 
@@ -76,10 +79,21 @@ jobs:
         with:
           name: arch-artifacts
           path: |
-            ${{ github.workspace }}/target/release/ii-*-arch.tar.gz
-            ${{ github.workspace }}/target/release/ii-*-arch.pkg.tar.zst
+            target/release/ii-*-arch.tar.gz
+            target/release/ii-*-arch.pkg.tar.zst
           if-no-files-found: error
           retention-days: 1
+
+      - name: Debug Arch job on failure
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "pwd: $(pwd)"
+          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+          echo "Listing target/release:"
+          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
+          echo "Matching ii files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
 
   build-debian:
     name: Build Debian
@@ -143,7 +157,10 @@ jobs:
 
       - name: Verify Artifact Filenames
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          echo "Files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.deb
 
@@ -152,10 +169,21 @@ jobs:
         with:
           name: debian-artifacts
           path: |
-            ${{ github.workspace }}/target/release/ii-*-debian.tar.gz
-            ${{ github.workspace }}/target/release/ii-*-debian.deb
+            target/release/ii-*-debian.tar.gz
+            target/release/ii-*-debian.deb
           if-no-files-found: error
           retention-days: 1
+
+      - name: Debug Debian job on failure
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "pwd: $(pwd)"
+          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+          echo "Listing target/release:"
+          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
+          echo "Matching ii files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
 
   build-ubuntu:
     name: Build Ubuntu
@@ -210,7 +238,10 @@ jobs:
 
       - name: Verify Artifact Filenames
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          echo "Files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.deb
 
@@ -219,10 +250,21 @@ jobs:
         with:
           name: ubuntu-artifacts
           path: |
-            ${{ github.workspace }}/target/release/ii-*-ubuntu.tar.gz
-            ${{ github.workspace }}/target/release/ii-*-ubuntu.deb
+            target/release/ii-*-ubuntu.tar.gz
+            target/release/ii-*-ubuntu.deb
           if-no-files-found: error
           retention-days: 1
+
+      - name: Debug Ubuntu job on failure
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "pwd: $(pwd)"
+          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+          echo "Listing target/release:"
+          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
+          echo "Matching ii files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
 
   build-fedora:
     name: Build Fedora
@@ -283,7 +325,10 @@ jobs:
 
       - name: Verify Artifact Filenames
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          echo "Files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.tar.gz
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.rpm
 
@@ -292,10 +337,21 @@ jobs:
         with:
           name: fedora-artifacts
           path: |
-            ${{ github.workspace }}/target/release/ii-*-fedora.tar.gz
-            ${{ github.workspace }}/target/release/ii-*-fedora.rpm
+            target/release/ii-*-fedora.tar.gz
+            target/release/ii-*-fedora.rpm
           if-no-files-found: error
           retention-days: 1
+
+      - name: Debug Fedora job on failure
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "pwd: $(pwd)"
+          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+          echo "Listing target/release:"
+          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
+          echo "Matching ii files in target/release:"
+          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
 
   build-musl:
     name: Build Linux
@@ -338,16 +394,32 @@ jobs:
 
       - name: Verify Artifact Filenames
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          echo "Files in musl release directory:"
+          find "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" -maxdepth 1 -type f -name "ii-*" | sort
           ls "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${TAG}-x86_64-linux.tar.gz"
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: musl-artifacts
-          path: ${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
+          path: target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
           if-no-files-found: error
           retention-days: 1
+
+      - name: Debug musl job on failure
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "pwd: $(pwd)"
+          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+          echo "Listing target/x86_64-unknown-linux-musl/release:"
+          ls -lah "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" || true
+          echo "Matching ii files in musl release dir:"
+          find "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" -maxdepth 1 -type f -name "ii-*" | sort || true
+          echo "Listing target/release:"
+          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
 
   release:
     name: Create Release
@@ -461,3 +533,28 @@ jobs:
           generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Debug release job on failure
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "pwd: $(pwd)"
+          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
+          echo "Artifact tree:"
+          find artifacts -maxdepth 5 -type f | sort || true
+          echo "Expected release artifact probes:"
+          for pattern in \
+            "ii-*-arch.tar.gz" \
+            "ii-*-arch.pkg.tar.zst" \
+            "ii-*-debian.tar.gz" \
+            "ii-*-debian.deb" \
+            "ii-*-ubuntu.tar.gz" \
+            "ii-*-ubuntu.deb" \
+            "ii-*-fedora.tar.gz" \
+            "ii-*-fedora.rpm" \
+            "ii-*-linux.tar.gz"; do
+            echo "Pattern: ${pattern}"
+            find artifacts -type f -name "${pattern}" | sort || true
+          done
+          echo "SHA256SUMS preview:"
+          head -n 50 artifacts/SHA256SUMS || true

@@ -25,17 +25,46 @@ sudo make install
 
 ## Basic Commands
 
-| Command             | Description                |
-| ------------------- | -------------------------- |
-| `ii install <pkg>`  | Install package(s)         |
-| `ii remove <pkg>`   | Remove package(s)          |
-| `ii update`         | Update package lists       |
-| `ii upgrade`        | Upgrade installed packages |
-| `ii search <query>` | Search for packages        |
-| `ii info <pkg>`     | Show package information   |
-| `ii history`        | View operation history     |
-| `ii undo <id>`      | Undo an operation          |
-| `ii cache clean`    | Clean cache                |
+| Command                      | Description                         |
+| ---------------------------- | ----------------------------------- |
+| `ii install <pkg>`           | Install package(s)                  |
+| `ii install tar:<pkg>`       | Install tarball package             |
+| `ii install deb:<pkg>`       | Install DEB package                 |
+| `ii install rpm:<pkg>`       | Install RPM package                 |
+| `ii install git:<url>`       | Install from Git release            |
+| `ii cross install tar:<pkg>` | Cross-install tarball package       |
+| `ii cross install deb:<pkg>` | Cross-install DEB package           |
+| `ii cross install rpm:<pkg>` | Cross-install RPM package           |
+| `ii remove <pkg>`            | Remove package(s)                   |
+| `ii update`                  | Update package lists                |
+| `ii upgrade`                 | Upgrade installed packages          |
+| `ii search <query>`          | Search for packages                 |
+| `ii info <pkg>`              | Show package information            |
+| `ii history`                 | View operation history              |
+| `ii undo <id>`               | Undo an operation                   |
+| `ii cache clean`             | Clean cache                         |
+
+## Adding Repositories
+
+Add repositories to enable cross-distro package installation:
+
+| Repository Type | Command | Example |
+| --------------- | ------- | ------- |
+| **Tarball** | `ii repo add tarball <name> <url> --archive-type <type>` | `ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz` |
+| **DEB** | `ii repo add deb <name> <url> --dist <dist> --component <comp> --key-url <key>` | `ii repo add deb mozilla https://packages.mozilla.org/apt --dist mozilla --component main --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg` |
+| **RPM** | `ii repo add rpm <name> <url>` | `ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo` |
+
+After adding repositories, refresh metadata and install:
+
+```bash
+# Refresh repository metadata
+ii cross refresh
+
+# Install packages
+ii install tar:vscode
+ii install deb:firefox
+ii install rpm:google-chrome-stable
+```
 
 ## Features
 
@@ -49,13 +78,11 @@ sudo make install
 
 ## Supported Distributions
 
-| Distribution  | Native | Build |
-| ------------- | :----: | :---: |
-| Ubuntu/Debian |   ✓    |   —   |
-| Fedora/RHEL   |   ✓    |   —   |
-| Arch Linux    |   ✓    |   ✓   |
-| openSUSE      |   ✓    |   —   |
-| Alpine        |   ✓    |   —   |
+| Distribution  | Native | Git | Cross Install |
+| ------------- | :----: | :---: | :-----------: |
+| Ubuntu/Debian |   ✓    |   ✓   |       —       |
+| Fedora/RHEL   |   ✓    |   ✓   |       —       |
+| Arch Linux    |   ✓    |   ✓   |       ✓       |
 
 ## Documentation
 
