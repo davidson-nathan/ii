@@ -78,56 +78,61 @@ RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 # Default target
 all: build
 
-# Generate version info before building
-version-generate: $(VERSION_FILE)
+# Generate version info before building (always refresh)
+version-generate:
+	@if [ -f scripts/generate_version.sh ]; then \
+		./scripts/generate_version.sh; \
+	else \
+		echo "pub const VERSION: &str = \"v0.0.0-dev\";" > $(VERSION_FILE); \
+	fi
 
 # Build release binary - removes old binary only, keeps library cache
-build: $(VERSION_FILE)
+build: version-generate
 	@printf "$(GREEN)Building ii v$(VERSION)...$(NC)\n"
 	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
 	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release
+	$(CARGO) build --release --features cli
 
 # Build with all backends
-build-backend: $(VERSION_FILE)
+build-backend: version-generate
 	@printf "$(GREEN)Building ii v$(VERSION) with all backends...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features backend
 
 # Build with specific backend
-build-alpm: $(VERSION_FILE)
+build-alpm: version-generate
 	@printf "$(GREEN)Building ii v$(VERSION) with alpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "alpm,flatpak"
 
-build-dpkg: $(VERSION_FILE)
+build-dpkg: version-generate
 	@printf "$(GREEN)Building ii v$(VERSION) with dpkg backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "dpkg,flatpak"
 
-build-rpm: $(VERSION_FILE)
+build-rpm: version-generate
 	@printf "$(GREEN)Building ii v$(VERSION) with rpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "rpm,flatpak"
 
-build-flatpak: $(VERSION_FILE)
+build-flatpak: version-generate
 	@printf "$(GREEN)Building ii v$(VERSION) with flatpak only...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features flatpak
 
 # Build debug binary
-debug: $(VERSION_FILE)
+debug: version-generate
 	@printf "$(YELLOW)Building ii in debug mode v$(VERSION)...$(NC)\n"
 	$(CARGO) build
 
 # Run tests
-test:
+test: version-generate
 	@printf "$(GREEN)Running tests...$(NC)\n"
 	@$(CARGO) test --lib 2>&1 | grep -v '\[TEST\]'
 
 # Run backend-specific tests (auto-detects distro)
-test-backend:
+test-backend: version-generate
 	@printf "$(GREEN)Running backend tests for $(DETECTED_DISTRO)...$(NC)\n"
 	@if [ -z "$(TEST_BACKEND)" ]; then \
 		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
@@ -136,12 +141,12 @@ test-backend:
 	fi
 
 # Run tests with coverage
-test-coverage:
+test-coverage: version-generate
 	@printf "$(GREEN)Running tests with coverage...$(NC)\n"
 	$(CARGO) tarpaulin --output-dir target/cov
 
 # Run clippy linter
-lint:
+lint: version-generate
 	@printf "$(YELLOW)Running clippy linter...$(NC)\n"
 	$(CARGO) clippy --all-targets --all-features -- -W clippy::all -W clippy::pedantic -W clippy::cargo
 
@@ -188,16 +193,16 @@ run: debug
 	$(BUILD_DIR)/ii $(filter-out $@,$(MAKECMDGOALS))
 
 # Show version
-version:
+version: version-generate
 	$(CARGO) pkg --manifest-path Cargo.toml
 
 # Generate documentation
-doc:
+doc: version-generate
 	@printf "$(GREEN)Generating documentation...$(NC)\n"
 	$(CARGO) doc --no-deps --open
 
 # Build static binary
-static:
+static: version-generate
 	@printf "$(GREEN)Building static binary...$(NC)\n"
 	$(CARGO) build --release --target x86_64-unknown-linux-musl
 
