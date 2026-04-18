@@ -24,7 +24,7 @@ module_name_repetitions = "allow"  # Repetition improves clarity
 
 [package]
 name = "ii"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2021"
 description = "Install It - Universal Package Manager"
 authors = ["ii Contributors"]
@@ -118,12 +118,15 @@ colored = "3.1.1"
 tempfile = "3.8"
 
 [features]
-default = []
-# Output capture module - DISABLED by default (use Phase 2B native library bindings instead)
-# Enable for testing: cargo test --features output-capture
+default = ["cli"]  # CLI-based execution is the default backend
+
+# CLI-based execution (shell out to package managers)
+cli = []
+
+# Output capture module - Parse CLI output for structured display
 output-capture = []
 
-# Backend library support
+# Native library bindings (opt-in)
 backend = ["alpm", "dpkg", "rpm", "flatpak"]  # All backends at once
 alpm = []       # libalpm - Arch/Manjaro
 dpkg = []       # libdpkg - Debian/Ubuntu

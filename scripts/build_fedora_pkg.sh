@@ -107,7 +107,7 @@ main() {
         cp "$PROJECT_DIR/README.md" "$SRCDIR/usr/share/doc/ii/README.md"
     else
         log_warn "README.md not found; creating placeholder"
-        echo "ii - Install It universal package manager." > "$SRCDIR/usr/share/doc/ii/README.md"
+        echo "ii - Install It Package Manager." > "$SRCDIR/usr/share/doc/ii/README.md"
     fi
 
     # Create spec file

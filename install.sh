@@ -86,7 +86,7 @@ readonly EXIT_USER_CANCELLED=130
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 VERSION="${VERSION:-latest}"
 BUILD_FROM_SOURCE=false
-BUILD_FEATURES="${BUILD_FEATURES:-backend}"
+BUILD_FEATURES="${BUILD_FEATURES:-cli}"
 RESOLVED_VERSION=""
 PREV_BIN_BACKUP=""
 INSTALLATION_FAILED=false
@@ -836,7 +836,7 @@ uninstall_binary() {
 # ==============================================================================
 
 # Show comprehensive help information
-show_help() {
+ show_help() {
     cat <<EOF
 ${COLOR_BOLD}${SCRIPT_NAME} ${SCRIPT_VERSION}${COLOR_RESET}
 
@@ -845,7 +845,8 @@ ${COLOR_BOLD}USAGE${COLOR_RESET}
 
 ${COLOR_BOLD}OPTIONS${COLOR_RESET}
     -b, --build              Build from source instead of downloading release
-    -f, --features <FLAGS>   Specify build features (default: backend)
+    -f, --features <FLAGS>   Specify build features (default: cli)
+                             See BACKEND FEATURES below for options
     -h, --help               Show this help message
     -v, --verbose            Enable verbose output
     -q, --quiet              Suppress non-essential output
@@ -855,6 +856,33 @@ ${COLOR_BOLD}OPTIONS${COLOR_RESET}
     --no-color               Disable colored output
     --uninstall              Uninstall ii from the system
 
+${COLOR_BOLD}BACKEND FEATURES${COLOR_RESET}
+    ii supports multiple backend implementations for package management:
+
+    ${COLOR_GREEN}cli${COLOR_RESET}         CLI-based execution (default, recommended)
+                    No dependencies, works everywhere
+
+    ${COLOR_GREEN}backend${COLOR_RESET}     Enable all native library backends
+                    Requires system libraries (see below)
+
+    ${COLOR_GREEN}alpm${COLOR_RESET}        Native libalpm bindings (Arch/Manjaro)
+                    Requires: libalpm-dev
+
+    ${COLOR_GREEN}dpkg${COLOR_RESET}        Native libdpkg bindings (Debian/Ubuntu)
+                    Requires: libdpkg-dev
+
+    ${COLOR_GREEN}rpm${COLOR_RESET}         Native librpm bindings (Fedora/RHEL)
+                    Requires: rpm-devel
+
+    ${COLOR_GREEN}flatpak${COLOR_RESET}     Native libflatpak bindings (all distros)
+                    Requires: libflatpak-dev
+
+    ${COLOR_GREEN}output-capture${COLOR_RESET} Parse CLI output for display
+                    Optional enhancement for CLI backend
+
+    For complete backend documentation, see:
+    https://github.com/nathansandev/ii/blob/main/docs/backends.md
+
 ${COLOR_BOLD}ARGUMENTS${COLOR_RESET}
     VERSION                  Version to install (default: latest)
                              Can be a version number (e.g., 1.0.0) or 'latest'
@@ -863,20 +891,24 @@ ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
     INSTALL_DIR              Override installation directory
     VERSION                  Override version to install
     BUILD_FEATURES           Override build features when using --build
+                             (default: cli)
     NO_COLOR                 Disable colored output (set to 'true')
 
 ${COLOR_BOLD}EXAMPLES${COLOR_RESET}
-    ${COLOR_CYAN}# Install latest release${COLOR_RESET}
+    ${COLOR_CYAN}# Install latest release (uses default CLI backend)${COLOR_RESET}
     install.sh
 
     ${COLOR_CYAN}# Install specific version${COLOR_RESET}
     install.sh 1.0.0
 
-    ${COLOR_CYAN}# Build from source${COLOR_RESET}
+    ${COLOR_CYAN}# Build from source with CLI backend${COLOR_RESET}
     install.sh --build
 
-    ${COLOR_CYAN}# Build with custom features${COLOR_RESET}
-    install.sh --build --features "backend,ui"
+    ${COLOR_CYAN}# Build with native ALPM backend (Arch Linux)${COLOR_RESET}
+    install.sh --build --features alpm
+
+    ${COLOR_CYAN}# Build with all backends${COLOR_RESET}
+    install.sh --build --features "backend,cli"
 
     ${COLOR_CYAN}# Install to custom directory${COLOR_RESET}
     install.sh --install-dir ~/.local/bin
