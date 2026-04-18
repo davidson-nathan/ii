@@ -11,6 +11,7 @@ use termion::{color, style};
 
 use super::download_bar::DownloadProgressBar;
 use super::{apply_spinner_style, SpinnerOptions};
+use crate::infra::cursor::Cursor;
 
 /// Multi-progress bar manager for concurrent operations
 pub struct MultiProgressManager {
@@ -62,6 +63,9 @@ impl MultiProgressManager {
     /// * `id` - Unique identifier for this operation
     /// * `message` - Initial message to display
     pub fn add_operation_bar(&self, id: &str, message: &str) -> ProgressBar {
+        // Hide cursor for spinner animation
+        Cursor::hide();
+
         let bar = self.multi.add(ProgressBar::new_spinner());
         apply_spinner_style(&bar, SpinnerOptions::default());
         bar.set_message(message.to_string());
@@ -134,6 +138,8 @@ impl MultiProgressManager {
             bar.finish_with_message(format!("[TEST] {}", message));
         }
         self.remove_bar(id);
+        // Show cursor after spinner finishes
+        Cursor::show();
     }
 
     /// Finish a progress bar silently (no message printed)
@@ -142,6 +148,8 @@ impl MultiProgressManager {
             bar.finish();
         }
         self.remove_bar(id);
+        // Show cursor after spinner finishes
+        Cursor::show();
     }
 
     /// Abandon a progress bar with a message (for errors)
@@ -150,6 +158,8 @@ impl MultiProgressManager {
             bar.abandon_with_message(message.to_string());
         }
         self.remove_bar(id);
+        // Show cursor after spinner finishes
+        Cursor::show();
     }
 
     /// Finish all progress bars
@@ -160,6 +170,8 @@ impl MultiProgressManager {
                 bar.finish();
             }
         }
+        // Show cursor after all spinners finish
+        Cursor::show();
     }
 
     /// Clear all progress bars

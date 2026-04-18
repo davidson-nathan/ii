@@ -8,6 +8,7 @@ use std::path::Path;
 use tempfile::TempDir;
 
 use crate::core::errors::{IiError, Result};
+use crate::infra::cursor::Cursor;
 use crate::infra::progress::{apply_spinner_style, SpinnerOptions};
 use crate::infra::rate_limit::RateLimiter;
 use crate::infra::temp::create_temp_dir;
@@ -197,12 +198,15 @@ impl Downloader {
                     ProgressStyle::default_bar()
                         .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}")
                         .expect("invalid progress template")
-                        .progress_chars("▓░"),
-                );
+        .progress_chars("▓░"),
+        );
                 pb.set_prefix("Downloading");
                 pb.set_message(filename);
                 Some(pb)
             } else {
+                // Hide cursor for spinner animation
+                Cursor::hide();
+
                 let pb = ProgressBar::new_spinner();
                 apply_spinner_style(
                     &pb,
@@ -275,6 +279,9 @@ impl Downloader {
             if let Some(pb) = &progress_bar {
                 pb.finish_with_message("✓ Download complete");
             }
+
+            // Always show cursor after download completes (success or error)
+            Cursor::show();
 
             // Verify
             if let Some(expected) = expected_sha256 {
