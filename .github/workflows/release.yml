@@ -23,7 +23,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          pacman -Sy --noconfirm pacman-contrib base-devel flatpak bsdtar
+          pacman -Sy --noconfirm pacman-contrib base-devel flatpak
 
       - name: Install Rust toolchain
         run: |
@@ -80,7 +80,7 @@ jobs:
           apt-get update
           apt-get install -y curl ca-certificates pkg-config libssl-dev build-essential \
             libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
-            libzstd-dev libarchive-dev dpkg-dev
+            libzstd-dev libarchive-dev dpkg-dev bash
 
       - name: Install Rust toolchain
         run: |
@@ -190,7 +190,7 @@ jobs:
       - name: Install system dependencies
         run: |
           dnf install -y gcc pkg-config openssl-devel rpm-devel flatpak-devel \
-            ostree-devel glib2-devel lzma-devel zstd-devel libarchive-devel \
+            ostree-devel glib2-devel xz-devel zstd-devel libarchive-devel \
             rpm-build
 
       - name: Install Rust toolchain
@@ -238,9 +238,9 @@ jobs:
     container:
       image: opensuse/leap:latest
     steps:
-      - name: Install bash
+      - name: Install basic utilities
         run: |
-          zypper install -y bash coreutils
+          zypper install -y bash coreutils tar gzip
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -250,8 +250,8 @@ jobs:
       - name: Install system dependencies
         run: |
           zypper install -y gcc pkg-config libopenssl-devel rpm-devel flatpak-devel \
-            libostree-devel glib2-devel liblzma-devel libzstd-devel libarchive-devel \
-            rpm-build tar gzip
+            libostree-devel glib2-devel xz-devel zstd-devel libarchive-devel \
+            rpm-build bsdtar
 
       - name: Install Rust toolchain
         run: |

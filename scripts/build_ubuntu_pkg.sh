@@ -66,35 +66,36 @@ main() {
     mkdir -p "$PKGDIR"
 
     # Create Ubuntu package directory structure
-    mkdir -p "$PKGDIR/ii/DEBIAN"
-    mkdir -p "$PKGDIR/ii/usr/bin"
-    mkdir -p "$PKGDIR/ii/usr/share/doc/ii"
-    mkdir -p "$PKGDIR/ii/usr/share/licenses/ii"
-    mkdir -p "$PKGDIR/ii/usr/share/man/man1"
+    log_info "Creating package directory structure..."
+    mkdir -p "$PKGDIR/DEBIAN"
+    mkdir -p "$PKGDIR/usr/bin"
+    mkdir -p "$PKGDIR/usr/share/doc/ii"
+    mkdir -p "$PKGDIR/usr/share/licenses/ii"
+    mkdir -p "$PKGDIR/usr/share/man/man1"
 
     # Copy binary
     log_info "Copying binary..."
-    cp "$BINARY_PATH" "$PKGDIR/ii/usr/bin/ii"
-    chmod +x "$PKGDIR/ii/usr/bin/ii"
+    cp "$BINARY_PATH" "$PKGDIR/usr/bin/ii"
+    chmod +x "$PKGDIR/usr/bin/ii"
 
     # Copy license
     if [[ -f "$PROJECT_DIR/LICENSE" ]]; then
-        cp "$PROJECT_DIR/LICENSE" "$PKGDIR/ii/usr/share/licenses/ii/"
+        cp "$PROJECT_DIR/LICENSE" "$PKGDIR/usr/share/licenses/ii/"
     fi
 
     # Copy documentation
     if [[ -f "$PROJECT_DIR/README.md" ]]; then
-        cp "$PROJECT_DIR/README.md" "$PKGDIR/ii/usr/share/doc/ii/"
+        cp "$PROJECT_DIR/README.md" "$PKGDIR/usr/share/doc/ii/"
     fi
 
     # Create control file
     log_info "Creating control file..."
-    cat > "$PKGDIR/ii/DEBIAN/control" << EOF
+    cat > "$PKGDIR/DEBIAN/control" << EOF
 Package: ii
 Version: ${VERSION}~ubuntu1
 Architecture: ${ARCH}
 Maintainer: ii Contributors <https://github.com/nathansandev/ii>
-Installed-Size: $(du -sk "$PKGDIR/ii" | cut -f1)
+Installed-Size: $(du -sk "$PKGDIR" | cut -f1)
 Depends: libc6, libflatpak1, libostree-1-0, libglib2.0-0
 Section: utils
 Priority: optional
@@ -109,10 +110,10 @@ Description: Install It - Universal Package Manager
 EOF
 
     # Create conffiles (empty for now)
-    touch "$PKGDIR/ii/DEBIAN/conffiles"
+    touch "$PKGDIR/DEBIAN/conffiles"
 
     # Create changelog
-    cat > "$PKGDIR/ii/usr/share/doc/ii/changelog" << EOF
+    cat > "$PKGDIR/usr/share/doc/ii/changelog" << EOF
 ii (${VERSION}~ubuntu1) unstable; urgency=medium
 
   * Initial Ubuntu release
@@ -122,26 +123,26 @@ ii (${VERSION}~ubuntu1) unstable; urgency=medium
  -- ii Contributors <https://github.com/nathansandev/ii>  $(date -R)
 EOF
 
-    gzip -9 "$PKGDIR/ii/usr/share/doc/ii/changelog"
+    gzip -9 "$PKGDIR/usr/share/doc/ii/changelog"
 
     # Create md5sums
     log_info "Creating md5sums..."
-    cd "$PKGDIR/ii"
+    cd "$PKGDIR"
     find . -type f ! -path './DEBIAN/*' -exec md5sum {} \; | sed 's|^\./||' > DEBIAN/md5sums
 
     # Set proper permissions
-    find "$PKGDIR/ii" -type d -exec chmod 0755 {} \;
-    find "$PKGDIR/ii/DEBIAN" -type f -exec chmod 0644 {} \;
-    chmod 0755 "$PKGDIR/ii/usr/bin/ii"
+    find "$PKGDIR" -type d -exec chmod 0755 {} \;
+    find "$PKGDIR/DEBIAN" -type f -exec chmod 0644 {} \;
+    chmod 0755 "$PKGDIR/usr/bin/ii"
 
     # Calculate installed size
-    INSTALLED_SIZE=$(du -sk "$PKGDIR/ii" | cut -f1)
-    sed -i "s/Installed-Size:.*/Installed-Size: $INSTALLED_SIZE/" "$PKGDIR/ii/DEBIAN/control"
+    INSTALLED_SIZE=$(du -sk "$PKGDIR" | cut -f1)
+    sed -i "s/Installed-Size:.*/Installed-Size: $INSTALLED_SIZE/" "$PKGDIR/DEBIAN/control"
 
     # Build the package
     log_info "Building package..."
     cd "$OUTPUT_DIR"
-    dpkg-deb --build "$PKGDIR/ii" "$PKGFILE"
+    dpkg-deb --build "$PKGDIR" "$PKGFILE"
 
     # Clean up
     rm -rf "$PKGDIR"
