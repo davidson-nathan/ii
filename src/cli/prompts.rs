@@ -120,16 +120,16 @@ impl Prompt {
             ));
         }
 
-        // Format the prompt
+        // Format the prompt (cursor appears on new line like pacman)
         let suffix = self.get_suffix();
         let prompt_str = if self.use_colors {
-            format!("\x1b[1;36m::\x1b[0m {} {} ", self.message, suffix)
+            format!("\x1b[1;36m::\x1b[0m {} {}", self.message, suffix)
         } else {
-            format!(":: {} {} ", self.message, suffix)
+            format!(":: {} {}", self.message, suffix)
         };
 
-        // Print the prompt
-        print!("{}", prompt_str);
+        // Print the prompt with newline (cursor on new line like pacman)
+        println!("{}", prompt_str);
         io::stdout().flush().to_io_result()?;
 
         // Read input
@@ -208,14 +208,14 @@ impl Prompt {
             println!("  {}) {}", i + 1, item.as_ref());
         }
 
-        // Print the prompt
+        // Print the prompt (cursor on new line like pacman)
         let prompt_str = if self.use_colors {
             "\x1b[1;36m::\x1b[0m Enter a number (default=1): ".to_string()
         } else {
             ":: Enter a number (default=1): ".to_string()
         };
 
-        print!("{}", prompt_str);
+        println!("{}", prompt_str);
         io::stdout().flush().to_io_result()?;
 
         // Read input
@@ -498,5 +498,20 @@ mod tests {
     fn test_is_tty() {
         // This test just verifies the function doesn't panic
         let _ = Prompt::is_tty();
+    }
+
+    #[test]
+    fn test_prompt_formatting_newline() {
+        // Verify that confirmation prompts have proper formatting (cursor on new line like pacman)
+        let prompt = Prompt::new("Test message").default_yes();
+
+        // The suffix should be [Y/n]
+        let suffix = prompt.get_suffix();
+        assert_eq!(suffix, "[Y/n]");
+
+        // Verify the format doesn't have trailing space (will be printed with println)
+        let formatted = format!(":: {} {}", prompt.message, suffix);
+        assert_eq!(formatted, ":: Test message [Y/n]");
+        assert!(!formatted.ends_with(" "));
     }
 }

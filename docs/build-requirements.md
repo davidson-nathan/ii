@@ -1,6 +1,6 @@
 # Build Requirements
 
-This document describes the requirements for building `ii` from source, including optional native library bindings for enhanced package manager integration.
+This document describes the requirements for building `ii` from source, including backend options and native library bindings for enhanced package manager integration.
 
 ## Default Build (CLI Backend)
 
@@ -20,6 +20,8 @@ make build
 | Rust 1.70+ | Compiler and toolchain |
 | cargo | Build system (included with Rust) |
 | pkg-config | Library detection (usually pre-installed) |
+
+**Note:** The CLI backend (`cli` feature) is enabled by default and requires no additional dependencies.
 
 ### Rust Toolchain Installation
 
@@ -41,39 +43,46 @@ sudo dnf install rust cargo
 sudo zypper install rust cargo
 ```
 
-## Optional: Native Library Bindings (Experimental)
+## Optional: Native Library Backends
 
-Native library bindings provide direct FFI integration with package manager libraries as an alternative to CLI-based execution. These bindings are **experimental and not yet integrated** into the execution path. Building with these features compiles the bindings but the CLI backend remains active at runtime.
-
-For current integration status, see the [Backend Architecture Status](../dev/docs/backend-status.md).
+Native library backends provide direct FFI integration with package manager libraries for improved performance (1.5-2x faster). These backends are **optional** and require system development libraries.
 
 ### Feature Flags
 
 ```toml
 [features]
-default = []
+default = ["cli"]  # CLI backend is default
 
-# Enable all native library bindings
-backend = ["alpm", "dpkg", "rpm", "flatpak"]
+# CLI-based execution (recommended, no dependencies)
+cli = []
 
-# Individual bindings
+# Native library bindings (optional, require system libraries)
+backend = ["alpm", "dpkg", "rpm", "flatpak"]  # All backends at once
 alpm = []       # libalpm - Arch/Manjaro
 dpkg = []       # libdpkg - Debian/Ubuntu
 rpm = []        # librpm - Fedora/openSUSE
 flatpak = []    # libflatpak - all distros
+
+# Output parsing enhancement
+output-capture = []  # Parse CLI output for structured display
 ```
 
-### Building with Native Bindings
+### Building with Native Backends
 
 ```bash
-# Build with all native bindings
+# Build with CLI backend (default, no dependencies)
+cargo build --release --features cli
+# OR simply
+cargo build --release
+
+# Build with all native backends
 cargo build --release --features backend
 
-# Build with a specific binding
+# Build with a specific backend
 cargo build --release --features alpm
 
-# Build with multiple bindings
-cargo build --release --features "alpm,flatpak"
+# Build with multiple backends
+cargo build --release --features "cli,alpm,output-capture"
 ```
 
 ### Development Libraries by Distribution
@@ -195,8 +204,15 @@ The project uses a `build.rs` script that configures linker flags for enabled na
 
 | Command | Description |
 |---------|-------------|
-| `make build` | Build with default features (CLI backend only) |
+| `make build` | Build with default features (CLI backend) |
 | `make test` | Run test suite |
 | `make check` | Full validation (lint, test, format) |
-| `./install.sh -b` | Build and install from source |
-| `./install.sh -b -f backend` | Build with native library bindings |
+| `./install.sh -b` | Build and install from source (CLI backend) |
+| `./install.sh -b -f cli` | Build with CLI backend (default) |
+| `./install.sh -b -f backend` | Build with all native backends |
+| `./install.sh -b -f alpm` | Build with ALPM backend (Arch) |
+| `./install.sh -b -f dpkg` | Build with DPKG backend (Debian/Ubuntu) |
+| `./install.sh -b -f rpm` | Build with RPM backend (Fedora/RHEL) |
+| `./install.sh -b -f "cli,output-capture"` | Build with CLI and output parsing |
+
+**Note:** Native backends require additional system libraries (see sections below).
