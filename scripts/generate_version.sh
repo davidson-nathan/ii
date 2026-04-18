@@ -21,15 +21,15 @@ YELLOW='\033[0;33m'
 NC='\033[0m' # No Color
 
 log_info() {
-    echo -e "${GREEN}[ii-version]${NC} $1"
+    echo -e "${GREEN}[ii-version]${NC} $1" >&2
 }
 
 log_warn() {
-    echo -e "${YELLOW}[ii-version]${NC} $1"
+    echo -e "${YELLOW}[ii-version]${NC} $1" >&2
 }
 
 log_error() {
-    echo -e "${RED}[ii-version]${NC} $1"
+    echo -e "${RED}[ii-version]${NC} $1" >&2
 }
 
 # Compute version from git tags
