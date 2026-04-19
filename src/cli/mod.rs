@@ -32,6 +32,14 @@ pub struct Cli {
     #[arg(short, long)]
     pub verbose: bool,
 
+    /// Enable global debug diagnostics logging
+    #[arg(long, global = true)]
+    pub debug: bool,
+
+    /// Custom debug diagnostics log path (implies --debug)
+    #[arg(long, value_name = "PATH", global = true)]
+    pub debug_log: Option<String>,
+
     /// Dry run mode (show commands without executing)
     #[arg(long)]
     pub dry_run: bool,
@@ -127,6 +135,14 @@ pub enum Commands {
         /// Override libc detection for git asset matching (gnu or musl)
         #[arg(long)]
         libc: Option<String>,
+
+        /// Create a .desktop file for the application (show in app launcher)
+        #[arg(long, conflicts_with = "cli")]
+        desktop: bool,
+
+        /// Skip .desktop file creation (CLI-only install, no app launcher entry)
+        #[arg(long, conflicts_with = "desktop")]
+        cli: bool,
     },
 
     /// Remove one or more packages
@@ -409,6 +425,10 @@ pub enum CrossAction {
         /// Reinstall even if already at the latest version
         #[arg(long)]
         overwrite: bool,
+
+        /// Re-select the release asset instead of using the saved selection
+        #[arg(long)]
+        reselect: bool,
     },
 
     /// Search for a package in configured repositories
@@ -621,6 +641,8 @@ mod tests {
                 version,
                 arch,
                 libc,
+                desktop: _,
+                cli: _,
             } => {
                 assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
                 assert_eq!(format, Some("tar.gz".to_string()));
@@ -677,6 +699,38 @@ mod tests {
                 assert!(packages.is_empty());
             }
             _ => panic!("Expected Update command"),
+        }
+    }
+
+    #[test]
+    fn test_global_debug_flags_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "--debug",
+            "--debug-log",
+            "/tmp/ii-debug.log",
+            "update",
+        ]);
+        assert!(cli.debug);
+        assert_eq!(cli.debug_log, Some("/tmp/ii-debug.log".to_string()));
+    }
+
+    #[test]
+    fn test_global_debug_flags_parse_after_subcommand() {
+        let cli = Cli::parse_from([
+            "ii",
+            "install",
+            "git:https://github.com/sharkdp/bat",
+            "--debug-log",
+            "tmp.log",
+        ]);
+
+        assert_eq!(cli.debug_log, Some("tmp.log".to_string()));
+        match cli.command {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
+            }
+            _ => panic!("Expected Install command"),
         }
     }
 

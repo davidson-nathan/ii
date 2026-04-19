@@ -28,8 +28,20 @@ pub async fn cmd_cross(
         CrossAction::Refresh => {
             cmd_cross_refresh(app_state, history).await?;
         }
-        CrossAction::Update { package, overwrite } => {
-            cmd_cross_update(app_state, history, package, overwrite, prompt_behavior).await?;
+        CrossAction::Update {
+            package,
+            overwrite,
+            reselect,
+        } => {
+            cmd_cross_update(
+                app_state,
+                history,
+                package,
+                overwrite,
+                reselect,
+                prompt_behavior,
+            )
+            .await?;
         }
         CrossAction::Search { package } => {
             cmd_cross_search(app_state, &package).await?;
@@ -254,17 +266,25 @@ pub async fn cmd_cross_update(
     history: &mut History,
     package: Option<String>,
     overwrite: bool,
+    reselect: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     match package {
         Some(pkg_name) => {
             tracing::info!("Updating cross-distro package: {}", pkg_name);
-            cmd_cross_update_single(app_state, history, &pkg_name, overwrite, prompt_behavior)
-                .await?;
+            cmd_cross_update_single(
+                app_state,
+                history,
+                &pkg_name,
+                overwrite,
+                reselect,
+                prompt_behavior,
+            )
+            .await?;
         }
         None => {
             tracing::info!("Updating all cross-distro packages");
-            cmd_cross_update_all(app_state, history, overwrite, prompt_behavior).await?;
+            cmd_cross_update_all(app_state, history, overwrite, reselect, prompt_behavior).await?;
         }
     }
     Ok(())
@@ -276,11 +296,11 @@ pub async fn cmd_cross_update_single(
     history: &mut History,
     pkg_name: &str,
     overwrite: bool,
+    reselect: bool,
     _prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();
     let config = std::sync::Arc::new(app_state.config.clone());
-    let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
 
     // Check if package is installed
     let installed = history.get_package(pkg_name)?;
@@ -298,6 +318,23 @@ pub async fn cmd_cross_update_single(
             return Ok(());
         }
     };
+
+    // Detect git packages by source field
+    let is_git = installed_pkg.source == "git-github" || installed_pkg.source == "git-gitlab";
+
+    if is_git {
+        // Use git-specific update path
+        return crate::app::cross_install::git::update_git_package(
+            &app_state.config,
+            history,
+            &installed_pkg,
+            reselect,
+            overwrite,
+        )
+        .await;
+    }
+
+    let updater = CrossUpdater::new(std::sync::Arc::clone(&config));
 
     out.print(format!(
         "Checking for updates to '{}' (current: {})...",
@@ -382,6 +419,7 @@ pub async fn cmd_cross_update_all(
     app_state: &AppState,
     history: &mut History,
     overwrite: bool,
+    _reselect: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();

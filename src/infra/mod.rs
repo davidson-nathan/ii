@@ -1,6 +1,7 @@
 pub mod archive;
 pub mod command;
 pub mod cursor;
+pub mod debug;
 pub mod download;
 pub mod gpg;
 pub mod loading_animations;

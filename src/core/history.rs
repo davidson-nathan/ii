@@ -159,6 +159,7 @@ impl OperationDetails {
         binary_name: Option<String>,
         launcher_path: Option<String>,
         desktop_entry_path: Option<String>,
+        asset_name: Option<String>,
     ) -> Self {
         Self::Git(GitDetails {
             url: url.into(),
@@ -169,6 +170,7 @@ impl OperationDetails {
             binary_name,
             launcher_path,
             desktop_entry_path,
+            asset_name,
         })
     }
 
@@ -236,6 +238,8 @@ pub struct GitDetails {
     pub binary_name: Option<String>,
     pub launcher_path: Option<String>,
     pub desktop_entry_path: Option<String>,
+    #[serde(default)]
+    pub asset_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -545,6 +549,97 @@ impl History {
             version,
             details,
         )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_git_package_metadata(
+        &self,
+        name: &str,
+        source_type: &str,
+        repository_url: &str,
+        version: &str,
+        commit_hash: Option<&str>,
+        install_path: &str,
+        binary_path: &str,
+        desktop_entry_path: Option<&str>,
+        checksum: Option<&str>,
+        is_self: bool,
+        asset_name: Option<&str>,
+        asset_format: Option<&str>,
+        slot: &str,
+    ) -> Result<(), IiError> {
+        let normalized_slot = if slot.trim().is_empty() {
+            DEFAULT_SLOT
+        } else {
+            slot
+        };
+        // Legacy databases may define git_packages.checksum as NOT NULL.
+        // Use empty string when checksum is unavailable for compatibility.
+        let checksum_value = checksum.unwrap_or("");
+
+        // Compatibility upsert: UPDATE first, then INSERT if no rows were updated.
+        // This avoids relying on ON CONFLICT targets that older databases may not have.
+        let updated = self
+            .db
+            .execute(
+                "UPDATE git_packages
+                 SET repository_url = ?,
+                     version = ?,
+                     commit_hash = ?,
+                     install_path = ?,
+                     binary_path = ?,
+                     desktop_entry_path = ?,
+                     checksum = ?,
+                     is_self = ?,
+                     asset_name = ?,
+                     asset_format = ?
+                 WHERE name = ? AND source_type = ? AND slot = ?",
+                rusqlite::params![
+                    repository_url,
+                    version,
+                    commit_hash,
+                    install_path,
+                    binary_path,
+                    desktop_entry_path,
+                    checksum_value,
+                    if is_self { 1 } else { 0 },
+                    asset_name,
+                    asset_format,
+                    name,
+                    source_type,
+                    normalized_slot
+                ],
+            )
+            .to_db_result()?;
+
+        if updated == 0 {
+            self.db
+                .execute(
+                    "INSERT INTO git_packages (
+                        name, source_type, repository_url, version, commit_hash,
+                        install_path, binary_path, desktop_entry_path, checksum,
+                        is_self, asset_name, asset_format, slot
+                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    rusqlite::params![
+                        name,
+                        source_type,
+                        repository_url,
+                        version,
+                        commit_hash,
+                        install_path,
+                        binary_path,
+                        desktop_entry_path,
+                        checksum_value,
+                        if is_self { 1 } else { 0 },
+                        asset_name,
+                        asset_format,
+                        normalized_slot
+                    ],
+                )
+                .to_db_result()?;
+        }
+
+        Ok(())
     }
 
     pub fn record_install_appimage(
@@ -1829,6 +1924,60 @@ mod tests {
         let app2 = history.get_package("app2")?.unwrap();
         assert_eq!(app2.repo_name, "repo2");
         assert_eq!(app2.install_mode, "system");
+
+        Ok(())
+    }
+
+    #[test]
+    fn upsert_git_package_metadata_handles_not_null_checksum_column(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+        let history = History::new(&db_path)?;
+
+        history.db.execute(
+            "CREATE TABLE git_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                repository_url TEXT NOT NULL,
+                version TEXT NOT NULL,
+                commit_hash TEXT,
+                install_path TEXT NOT NULL,
+                binary_path TEXT NOT NULL,
+                desktop_entry_path TEXT,
+                checksum TEXT NOT NULL,
+                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                is_self INTEGER DEFAULT 0,
+                asset_name TEXT,
+                asset_format TEXT,
+                slot TEXT NOT NULL DEFAULT 'default'
+            )",
+            [],
+        )?;
+
+        history.upsert_git_package_metadata(
+            "opencode",
+            "git-github",
+            "https://github.com/anomalyco/opencode",
+            "v1.14.18",
+            None,
+            "/home/user/.local/share/ii/apps/opencode",
+            "/home/user/.local/bin/opencode",
+            None,
+            None,
+            false,
+            Some("opencode-linux-x64.tar.gz"),
+            Some("TarGz"),
+            "default",
+        )?;
+
+        let checksum: String = history.db.query_row(
+            "SELECT checksum FROM git_packages WHERE name = 'opencode' LIMIT 1",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(checksum, "");
 
         Ok(())
     }

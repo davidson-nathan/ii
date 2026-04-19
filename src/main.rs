@@ -51,7 +51,7 @@ fn determine_config_mode(cli: &Cli) -> Result<ConfigMode> {
 }
 
 /// Initialize logging with file and console output
-fn init_logging(config: &Config, verbose: bool) -> Result<()> {
+fn init_logging(config: &Config, verbose: bool, debug: bool) -> Result<()> {
     // Create log file with timestamp
     let log_file = std::fs::OpenOptions::new()
         .append(true)
@@ -61,7 +61,9 @@ fn init_logging(config: &Config, verbose: bool) -> Result<()> {
 
     // Set log level based on verbose flag
     // Default: WARN (quiet mode), with --verbose: INFO
-    let log_level = if verbose {
+    let log_level = if debug {
+        tracing_subscriber::filter::LevelFilter::DEBUG
+    } else if verbose {
         tracing_subscriber::filter::LevelFilter::INFO
     } else {
         tracing_subscriber::filter::LevelFilter::WARN
@@ -201,7 +203,12 @@ fn main() -> Result<()> {
     }
 
     // Initialize logging with file and console output
-    init_logging(config, cli.verbose)?;
+    init_logging(config, cli.verbose, cli.debug)?;
+    let debug_log_path = ii::infra::debug::init(
+        config,
+        cli.debug || cli.debug_log.is_some(),
+        cli.debug_log.as_deref(),
+    );
 
     // Initialize global output with verbosity
     let verbosity = if cli.verbose {
@@ -229,6 +236,10 @@ fn main() -> Result<()> {
     let out = Output::with_verbosity(verbosity);
     if cli.verbose {
         out.normal("Verbose mode enabled.");
+    }
+    if let Some(path) = debug_log_path {
+        out.normal(format!("Debug log enabled: {}", path.display()));
+        ii::infra::debug::log("main", &format!("debug_log_path={}", path.display()));
     }
 
     if cli.dry_run {
@@ -258,6 +269,8 @@ fn main() -> Result<()> {
             version,
             arch,
             libc,
+            desktop,
+            cli: cli_flag,
         } => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode. User must be root for system operations.
@@ -277,6 +290,13 @@ fn main() -> Result<()> {
                 version,
                 arch,
                 libc,
+                create_desktop: if desktop {
+                    Some(true)
+                } else if cli_flag {
+                    Some(false)
+                } else {
+                    None // Ask interactively
+                },
             };
             let install_options = ii::app::workflow::InstallOptions {
                 slot: cli.slot.clone(),
