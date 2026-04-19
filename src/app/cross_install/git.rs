@@ -111,14 +111,18 @@ pub enum OperatingSystem {
     Unknown(String),
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitInstallOptions {
     pub format: Option<String>,
     pub asset: Option<String>,
+    #[serde(default)]
     pub prerelease: bool,
     pub version: Option<String>,
     pub arch: Option<String>,
     pub libc: Option<String>,
+    /// Desktop file creation preference: None=ask, Some(true)=always, Some(false)=never
+    #[serde(default)]
+    pub create_desktop: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1052,6 +1056,298 @@ pub fn remove_git_package(
             rusqlite::params![row_id],
         )
         .map_err(IiError::DatabaseError)?;
+    Ok(())
+}
+
+/// Lazy-static regex for version stripping (compiled once)
+static VERSION_STRIP_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+
+fn get_version_strip_regex() -> &'static regex::Regex {
+    VERSION_STRIP_REGEX.get_or_init(|| {
+        regex::Regex::new(r"-v?\d+\.\d+\.\d+[^-]*").expect("Invalid version strip regex")
+    })
+}
+
+/// Update a git-installed package using saved asset selection.
+///
+/// This function:
+/// 1. Reads the saved `asset_name` from `git_packages` table
+/// 2. Fetches the latest release from the git platform API
+/// 3. Finds the matching asset by name (or prompts if --reselect)
+/// 4. Downloads and installs, updating the saved asset info
+pub async fn update_git_package(
+    config: &crate::config::Config,
+    history: &mut crate::core::history::History,
+    installed_pkg: &crate::core::history::PackageInfo,
+    reselect: bool,
+    _overwrite: bool,
+) -> crate::core::errors::Result<()> {
+    use crate::cli::output::Output;
+    use crate::cli::prompts::PromptBehavior;
+    use crate::infra::progress::Spinner;
+
+    let out = Output::new();
+    let spinner_opts = super::cross_spinner_options(config);
+
+    // Read saved asset info from git_packages table
+    let saved: Option<(String, String, String, Option<String>, Option<String>)> = history
+        .db
+        .query_row(
+            "SELECT repository_url, version, source_type, asset_name, asset_format
+             FROM git_packages
+             WHERE name = ? AND slot = ?
+             LIMIT 1",
+            rusqlite::params![installed_pkg.name, installed_pkg.slot],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .ok();
+
+    let (repo_url, current_version, source_type, saved_asset_name, saved_asset_format) = match saved
+    {
+        Some(data) => data,
+        None => {
+            out.error(format!(
+                "No git package metadata found for '{}'. Try reinstalling with: ii install git:{}",
+                installed_pkg.name, installed_pkg.name
+            ));
+            return Ok(());
+        }
+    };
+
+    let _platform = match source_type.as_str() {
+        "git-github" => GitPlatform::GitHub,
+        "git-gitlab" => GitPlatform::GitLab,
+        _ => {
+            out.error(format!("Unknown git source type: {}", source_type));
+            return Ok(());
+        }
+    };
+
+    let target = parse_git_target(&format!("git:{}", repo_url))?;
+    let client = GitReleaseClient::new()?;
+
+    let spinner = Spinner::start_with_options(
+        format!("Fetching latest release for {}...", target.project_path),
+        spinner_opts.clone(),
+    );
+
+    let release = client.fetch_latest(&target, false).await?;
+    spinner.success(format!(
+        "Found release '{}' (current: {})",
+        release.version, current_version
+    ));
+    drop(spinner); // Explicitly drop spinner before continuing
+
+    // Check if update is needed
+    let comparison = crate::core::history::compare_versions(&current_version, &release.version);
+    if comparison != crate::core::history::VersionCompare::Greater {
+        out.print(format!(
+            "Package '{}' is already up to date ({}).",
+            installed_pkg.name, current_version
+        ));
+        return Ok(());
+    }
+
+    if release.assets.is_empty() {
+        out.error(format!(
+            "No downloadable assets found for release '{}'",
+            release.version
+        ));
+        return Ok(());
+    }
+
+    // Select asset: use saved selection or prompt
+    let selected_asset = if reselect || saved_asset_name.is_none() {
+        // Re-select: use the full install flow's asset selection
+        let selector = FormatSelector::from_options(&GitInstallOptions::default())?;
+        let recommended = selector.select_best_format(&release.assets)?;
+
+        if reselect {
+            let git_output = crate::app::output::git::GitOutput::new();
+            git_output.show_release_info(&release, &target.project_path);
+        }
+
+        super::choose_git_release_asset(
+            &release.assets,
+            &recommended.name,
+            &GitInstallOptions::default(),
+            if reselect {
+                PromptBehavior::default()
+            } else {
+                PromptBehavior::new(true, false)
+            },
+        )?
+        .clone()
+    } else {
+        // Use saved asset name to find matching asset in new release
+        let saved_name = saved_asset_name.as_deref().unwrap();
+
+        // Try exact match first
+        if let Some(asset) = release.assets.iter().find(|a| a.name == saved_name) {
+            let spinner = Spinner::start_with_options(
+                format!("Using saved asset: {}", saved_name),
+                spinner_opts.clone(),
+            );
+            spinner.success(format!("Matched asset: {}", saved_name));
+            drop(spinner);
+            asset.clone()
+        } else {
+            // Try fuzzy match: strip version numbers from both names
+            // Use the pre-compiled regex for better performance
+            let strip_version = |name: &str| -> String {
+                let re = get_version_strip_regex();
+                re.replace(name, "").to_string()
+            };
+            let saved_base = strip_version(saved_name);
+
+            if let Some(asset) = release
+                .assets
+                .iter()
+                .find(|a| strip_version(&a.name) == saved_base)
+            {
+                let spinner = Spinner::start_with_options(
+                    format!("Matched asset by pattern: {} -> {}", saved_name, asset.name),
+                    spinner_opts.clone(),
+                );
+                spinner.success(format!("Updated asset: {}", asset.name));
+                drop(spinner);
+                out.print(format!(
+                    "Note: Fuzzy matched asset. Previous: '{}', New: '{}'",
+                    saved_name, asset.name
+                ));
+                asset.clone()
+            } else {
+                // Fallback: same format, same arch
+                let fallback = release.assets.iter().find(|a| {
+                    saved_asset_format
+                        .as_deref()
+                        .map(|f| format!("{:?}", a.format) == f)
+                        .unwrap_or(false)
+                });
+                match fallback {
+                    Some(asset) => {
+                        out.print(format!(
+                            "Saved asset '{}' not found in new release. Using '{}' as fallback.",
+                            saved_name, asset.name
+                        ));
+                        asset.clone()
+                    }
+                    None => {
+                        out.error(format!(
+                            "Saved asset '{}' not found in release '{}' and no fallback available. Use --reselect to choose a new asset.",
+                            saved_name, release.version
+                        ));
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    };
+
+    if matches!(selected_asset.format, AssetFormat::Unknown) {
+        out.error(format!(
+            "Unable to detect installable format for asset '{}'. Use --reselect to choose manually.",
+            selected_asset.name
+        ));
+        return Ok(());
+    }
+
+    out.print(format!(
+        "Updating {} from {} to {} ({})",
+        installed_pkg.name, current_version, release.version, selected_asset.name
+    ));
+
+    // Build the package info from the release + selected asset
+    let mut pkg_info = release.to_package_info(&target, &selected_asset);
+    if installed_pkg.slot != "default" {
+        pkg_info.name = format!("{}-{}", pkg_info.name, installed_pkg.slot);
+    }
+
+    // Remove old installation
+    if let Some(ref install_dir) = installed_pkg.install_dir {
+        let install_path = std::path::PathBuf::from(install_dir);
+        if install_path.exists() {
+            std::fs::remove_dir_all(&install_path)
+                .map_err(crate::core::errors::IiError::IoError)?;
+        }
+    }
+    if let Some(ref launcher) = installed_pkg.launcher_path {
+        let launcher = std::path::PathBuf::from(launcher);
+        if launcher.exists() {
+            std::fs::remove_file(&launcher).map_err(crate::core::errors::IiError::IoError)?;
+        }
+    }
+    if let Some(ref desktop) = installed_pkg.desktop_entry_path {
+        let desktop = std::path::PathBuf::from(desktop);
+        if desktop.exists() {
+            std::fs::remove_file(&desktop).map_err(crate::core::errors::IiError::IoError)?;
+        }
+    }
+
+    // Install the new version
+    let repo_config = super::synthetic_git_repo_config(config, &target, selected_asset.format);
+
+    // For updates, preserve the desktop creation preference from the original install
+    // Default to None (ask interactively) if not saved
+    let create_desktop = if installed_pkg.desktop_entry_path.is_some() {
+        Some(true) // Had a desktop file, preserve it
+    } else {
+        None // No desktop file, ask interactively
+    };
+
+    let final_info = super::install_cross_package_direct_internal_with_desktop(
+        config,
+        &repo_config,
+        &pkg_info,
+        match selected_asset.format {
+            AssetFormat::Deb => "deb",
+            AssetFormat::Rpm => "rpm",
+            _ => "tar",
+        },
+        installed_pkg.slot != "default",
+        create_desktop,
+    )
+    .await?;
+
+    // Update database records
+    history.update_package_version(&installed_pkg.name, &final_info.version)?;
+
+    let source_tag = &source_type;
+    let asset_format_str = format!("{:?}", selected_asset.format);
+    let install_path_str = final_info.install_dir.as_deref().unwrap_or("");
+    let binary_path_str = final_info.launcher_path.as_deref().unwrap_or("");
+    let desktop_entry_path = final_info.desktop_entry_path.as_deref();
+
+    history.upsert_git_package_metadata(
+        &target.repo,
+        source_tag,
+        &target.original_url,
+        &final_info.version,
+        None,
+        install_path_str,
+        binary_path_str,
+        desktop_entry_path,
+        None,
+        false,
+        Some(&selected_asset.name),
+        Some(&asset_format_str),
+        &installed_pkg.slot,
+    )?;
+
+    out.section_header(&format!(
+        "Successfully updated '{}' from {} to {}.",
+        installed_pkg.name, current_version, final_info.version
+    ));
+    out.success(format!("Asset: {}", selected_asset.name));
+
     Ok(())
 }
 

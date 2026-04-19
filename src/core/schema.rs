@@ -6,7 +6,7 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Current schema version
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Schema manager for database initialization
 pub struct SchemaManager;
@@ -32,7 +32,16 @@ impl SchemaManager {
             .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
             .ok();
 
-        if current_version.is_some() {
+        if let Some(version) = current_version {
+            // Database exists — run incremental migrations
+            if version < SCHEMA_VERSION {
+                Self::run_migrations(db, version)?;
+                db.execute(
+                    "UPDATE schema_version SET version = ?, applied_at = ?",
+                    rusqlite::params![SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()],
+                )
+                .to_db_result()?;
+            }
             return Ok(());
         }
 
@@ -61,6 +70,59 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
+        Ok(())
+    }
+
+    /// Run incremental migrations from `from_version` to the current schema version.
+    fn run_migrations(db: &Connection, from_version: i64) -> Result<(), IiError> {
+        if from_version < 4 {
+            Self::migrate_v3_to_v4(db)?;
+        }
+        Ok(())
+    }
+
+    /// Migration v3 → v4: add asset_name, asset_format, slot, desktop_entry_path columns to git_packages.
+    fn migrate_v3_to_v4(db: &Connection) -> Result<(), IiError> {
+        // Helper: try ADD COLUMN, ignore error if column already exists
+        let try_add_column =
+            |db: &Connection, table: &str, column: &str, def: &str| -> Result<(), IiError> {
+                let sql = format!("ALTER TABLE {} ADD COLUMN {} {}", table, column, def);
+                // Ignore "duplicate column" errors (SQLite error code 1)
+                match db.execute(&sql, []) {
+                    Ok(_) => Ok(()),
+                    Err(rusqlite::Error::ExecuteReturnedResults) => Ok(()),
+                    Err(e) => {
+                        let msg = e.to_string();
+                        if msg.contains("duplicate column name") {
+                            Ok(())
+                        } else {
+                            Err(IiError::DatabaseError(e))
+                        }
+                    }
+                }
+            };
+
+        try_add_column(db, "git_packages", "asset_name", "TEXT")?;
+        try_add_column(db, "git_packages", "asset_format", "TEXT")?;
+        try_add_column(db, "git_packages", "desktop_entry_path", "TEXT")?;
+        try_add_column(
+            db,
+            "git_packages",
+            "slot",
+            "TEXT NOT NULL DEFAULT 'default'",
+        )?;
+
+        // Recreate the unique index to include slot (DROP IF EXISTS is safe)
+        let _ = db.execute("DROP INDEX IF EXISTS idx_git_packages_slot", []);
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_git_packages_slot ON git_packages(slot)",
+            [],
+        )
+        .to_db_result()?;
+
+        tracing::info!(
+            "Migrated database schema: v3 → v4 (git_packages asset tracking + desktop support)"
+        );
         Ok(())
     }
 
@@ -253,10 +315,14 @@ impl SchemaManager {
                 commit_hash TEXT,
                 install_path TEXT NOT NULL,
                 binary_path TEXT NOT NULL,
-                checksum TEXT NOT NULL DEFAULT '',
+                desktop_entry_path TEXT,
+                checksum TEXT,
                 installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 is_self INTEGER DEFAULT 0,
-                UNIQUE(name, source_type)
+                asset_name TEXT,
+                asset_format TEXT,
+                slot TEXT NOT NULL DEFAULT 'default',
+                UNIQUE(name, source_type, slot)
             )",
             [],
         )
@@ -274,6 +340,11 @@ impl SchemaManager {
         .to_db_result()?;
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_git_packages_self ON git_packages(is_self)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_git_packages_slot ON git_packages(slot)",
             [],
         )
         .to_db_result()?;

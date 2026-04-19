@@ -153,6 +153,15 @@ pub async fn install(
     let is_root = is_running_as_root();
 
     tracing::info!("Installing packages: {:?}", packages);
+    if crate::infra::debug::is_enabled() {
+        crate::infra::debug::log(
+            "workflow.install",
+            &format!(
+                "packages={:?} slot={:?} is_root={}",
+                packages, slot, is_root
+            ),
+        );
+    }
 
     // Create repository service with a new connection to the same database
     let db_conn = rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
@@ -191,8 +200,16 @@ pub async fn install(
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
         if let Some(pkg_type) = prefix {
-            // Direct cross package operation - bypass the install system
-            match crate::app::cross_install::install_cross_package_direct(
+            if crate::infra::debug::is_enabled() {
+                crate::infra::debug::log(
+                    "workflow.install",
+                    &format!(
+                        "dispatch_cross_direct package={} type={}",
+                        package, pkg_type
+                    ),
+                );
+            }
+            let install_result = crate::app::cross_install::install_cross_package_direct(
                 config,
                 history,
                 package,
@@ -204,16 +221,26 @@ pub async fn install(
                     prompt_behavior,
                 },
             )
-            .await
-            {
+            .await;
+
+            match install_result {
                 Ok(_) => {
-                    tracing::info!("Successfully installed cross package: {}", package);
+                    let pkg_type_label = if pkg_type == "git" {
+                        "git package"
+                    } else {
+                        "cross package"
+                    };
+                    tracing::info!("Successfully installed {}: {}", pkg_type_label, package);
                     continue;
                 }
                 Err(e) => {
-                    tracing::error!("Failed to install cross package {}: {}", package, e);
-                    failed_packages
-                        .push((package.clone(), format!("cross package ({})", pkg_type)));
+                    let pkg_type_label = if pkg_type == "git" {
+                        "git package"
+                    } else {
+                        "cross package"
+                    };
+                    tracing::error!("Failed to install {}: {} - {}", pkg_type_label, package, e);
+                    failed_packages.push((package.clone(), pkg_type_label.to_string()));
                     continue;
                 }
             }
@@ -1237,31 +1264,25 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     replace_binary_atomically(&target_binary, &extracted_binary)?;
 
     history.update_package_version("ii", &latest.version)?;
-    history.db.execute(
-        "INSERT INTO git_packages (
-            name, source_type, repository_url, version, commit_hash, install_path, binary_path, checksum, is_self
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-         ON CONFLICT(name, source_type)
-         DO UPDATE SET
-            repository_url = excluded.repository_url,
-            version = excluded.version,
-            install_path = excluded.install_path,
-            binary_path = excluded.binary_path,
-            checksum = excluded.checksum,
-            is_self = 1",
-        rusqlite::params![
-            "ii",
-            "git-github",
-            repository_url,
-            latest.version,
-            Option::<String>::None,
-            target_binary
-                .parent()
-                .map(|path| path.to_string_lossy().to_string())
-                .unwrap_or_default(),
-            target_binary.to_string_lossy().to_string(),
-            checksum
-        ],
+    let install_path = target_binary
+        .parent()
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let binary_path = target_binary.to_string_lossy().to_string();
+    history.upsert_git_package_metadata(
+        "ii",
+        "git-github",
+        &repository_url,
+        &latest.version,
+        None,
+        &install_path,
+        &binary_path,
+        None,
+        Some(&checksum),
+        true,
+        None,
+        None,
+        "default",
     )?;
     history.record_update(
         "ii",
