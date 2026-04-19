@@ -13,7 +13,7 @@ use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History, OperationDetails};
-use crate::core::models::app_config::{execute_hook, AppConfigManager};
+use crate::core::models::app_config::AppConfigManager;
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use crate::core::IoResultExt;
@@ -21,11 +21,10 @@ use crate::infra::progress::{format_size, Spinner, SpinnerOptions, SpinnerType};
 use indicatif::{ProgressBar, ProgressStyle};
 use rusqlite::params;
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
-use termion::{color, style};
 
 #[path = "cross_install/appimage.rs"]
 pub mod appimage;
@@ -299,12 +298,13 @@ pub async fn install_cross_package_direct(
             // Convert Repository to RepoConfig for the install function
             let repo_config = repository_service.to_repo_config(&repo)?;
 
-            match install_cross_package_direct_internal(
+            match install_cross_package_direct_internal_with_desktop(
                 &config,
                 &repo_config,
                 &pkg_info,
                 pkg_type,
                 false,
+                None, // Ask interactively for regular installs
             )
             .await
             {
@@ -381,10 +381,53 @@ async fn install_git_release_package_direct(
         |row| row.get(0),
     )?;
     if slot_exists > 0 {
-        return Err(IiError::PackageAlreadyInstalled(format!(
-            "{} is already installed in slot '{}'",
+        if crate::infra::debug::is_enabled() {
+            crate::infra::debug::log(
+                "git.install",
+                &format!(
+                    "installed_package_conflict name={} slot={} source={} action=prompt_reinstall",
+                    target.repo, slot_name, source_tag
+                ),
+            );
+        }
+        let reinstall = prompts::Prompt::new(format!(
+            "Package '{}' is already installed in slot '{}'. Reinstall?",
             target.repo, slot_name
-        )));
+        ))
+        .default_no()
+        .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+        if !reinstall {
+            let out = Output::new();
+            out.warning(format!(
+                "Skipping '{}' (already installed in slot '{}').",
+                target.repo, slot_name
+            ));
+            if crate::infra::debug::is_enabled() {
+                crate::infra::debug::log(
+                    "git.install",
+                    &format!(
+                        "reinstall_prompt_result name={} slot={} result=skip",
+                        target.repo, slot_name
+                    ),
+                );
+            }
+            return Ok(());
+        }
+        let out = Output::new();
+        out.print(format!(
+            "Reinstalling '{}' in slot '{}'...",
+            target.repo, slot_name
+        ));
+        if crate::infra::debug::is_enabled() {
+            crate::infra::debug::log(
+                "git.install",
+                &format!(
+                    "reinstall_prompt_result name={} slot={} result=reinstall",
+                    target.repo, slot_name
+                ),
+            );
+        }
+        git::remove_git_package(history, &target.repo, Some(slot_name))?;
     }
 
     let cache_key = match git_options.version.as_deref() {
@@ -395,8 +438,25 @@ async fn install_git_release_package_direct(
         ),
     };
 
+    let platform_label = match target.platform {
+        git::GitPlatform::GitHub => "GitHub",
+        git::GitPlatform::GitLab => "GitLab",
+    };
+    let version_label = git_options.version.as_deref().unwrap_or("latest release");
+    let fetch_spinner = Spinner::start_with_options(
+        format!(
+            "Fetching {} release '{}' for {}...",
+            platform_label, version_label, target.project_path
+        ),
+        cross_spinner_options(config),
+    );
+
     let release = if let Some(cache) = &git_metadata_cache {
         if let Some(cached) = cache.get::<git::GitRelease>(&cache_key)? {
+            fetch_spinner.success(format!(
+                "Found cached release '{}' for {}",
+                cached.version, target.project_path
+            ));
             cached
         } else {
             let fetched = if let Some(version) = git_options.version.as_deref() {
@@ -405,12 +465,26 @@ async fn install_git_release_package_direct(
                 client.fetch_latest(&target, git_options.prerelease).await?
             };
             cache.set(&cache_key, &fetched)?;
+            fetch_spinner.success(format!(
+                "Found release '{}' for {}",
+                fetched.version, target.project_path
+            ));
             fetched
         }
     } else if let Some(version) = git_options.version.as_deref() {
-        client.fetch_version(&target, version).await?
+        let release = client.fetch_version(&target, version).await?;
+        fetch_spinner.success(format!(
+            "Found release '{}' for {}",
+            release.version, target.project_path
+        ));
+        release
     } else {
-        client.fetch_latest(&target, git_options.prerelease).await?
+        let release = client.fetch_latest(&target, git_options.prerelease).await?;
+        fetch_spinner.success(format!(
+            "Found release '{}' for {}",
+            release.version, target.project_path
+        ));
+        release
     };
 
     if release.assets.is_empty() {
@@ -424,7 +498,6 @@ async fn install_git_release_package_direct(
     let recommended_asset = selector.select_best_format(&release.assets)?;
     let git_output = crate::app::output::git::GitOutput::new();
     git_output.show_release_info(&release, &target.project_path);
-    git_output.show_asset_list(&release.assets, Some(&recommended_asset.name));
     let selected_asset = choose_git_release_asset(
         &release.assets,
         &recommended_asset.name,
@@ -457,25 +530,39 @@ async fn install_git_release_package_direct(
 
     let final_info = match selected_asset.format {
         git::AssetFormat::TarGz | git::AssetFormat::TarXz | git::AssetFormat::TarBz2 => {
-            let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
-            install_cross_package_direct_internal(
+            install_git(
                 config,
-                &repo_config,
+                &target,
                 &pkg_info,
-                "tar",
-                slot_name != "default",
+                &selected_asset,
+                slot_name,
+                git_options.create_desktop,
             )
             .await?
         }
         git::AssetFormat::Deb => {
             let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
-            install_cross_package_direct_internal(config, &repo_config, &pkg_info, "deb", false)
-                .await?
+            install_cross_package_direct_internal_with_desktop(
+                config,
+                &repo_config,
+                &pkg_info,
+                "deb",
+                false,
+                git_options.create_desktop,
+            )
+            .await?
         }
         git::AssetFormat::Rpm => {
             let repo_config = synthetic_git_repo_config(config, &target, selected_asset.format);
-            install_cross_package_direct_internal(config, &repo_config, &pkg_info, "rpm", false)
-                .await?
+            install_cross_package_direct_internal_with_desktop(
+                config,
+                &repo_config,
+                &pkg_info,
+                "rpm",
+                false,
+                git_options.create_desktop,
+            )
+            .await?
         }
         git::AssetFormat::AppImage => {
             let coordinator = CrossInstallOutput::new(CrossPackageType::Tarball);
@@ -552,7 +639,30 @@ async fn install_git_release_package_direct(
                 .map(|name| name.to_string()),
             final_info.launcher_path.clone(),
             final_info.desktop_entry_path.clone(),
+            Some(selected_asset.name.clone()),
         )),
+    )?;
+
+    // Save asset selection to git_packages for automatic updates
+    let asset_format_str = format!("{:?}", selected_asset.format);
+    let install_path_str = final_info.install_dir.as_deref().unwrap_or("");
+    let binary_path_str = final_info.launcher_path.as_deref().unwrap_or("");
+    let desktop_entry_path = final_info.desktop_entry_path.as_deref();
+
+    history.upsert_git_package_metadata(
+        &target.repo,
+        source_tag,
+        &target.original_url,
+        &final_info.version,
+        None,
+        install_path_str,
+        binary_path_str,
+        desktop_entry_path,
+        None,
+        false,
+        Some(&selected_asset.name),
+        Some(&asset_format_str),
+        slot_name,
     )?;
 
     let out = Output::new();
@@ -577,7 +687,7 @@ async fn install_git_release_package_direct(
     Ok(())
 }
 
-fn choose_git_release_asset<'a>(
+pub(crate) fn choose_git_release_asset<'a>(
     assets: &'a [git::GitAsset],
     recommended_asset_name: &str,
     git_options: &git::GitInstallOptions,
@@ -598,15 +708,185 @@ fn choose_git_release_asset<'a>(
             });
     }
 
-    let choices: Vec<String> = assets
+    // Filter out non-installable assets (metadata, signatures, checksums, blockmaps, etc.)
+    let installable_assets: Vec<(usize, &git::GitAsset)> = assets
         .iter()
-        .map(|asset| format!("{} ({:?})", asset.name, asset.format))
+        .enumerate()
+        .filter(|(_, asset)| is_installable_asset(&asset.name))
         .collect();
-    let selected_index =
-        prompts::Prompt::new("Select release asset to install:").select(&choices, false, false)?;
-    assets
+
+    if installable_assets.is_empty() {
+        // Fallback: if filtering removed everything, show all assets
+        let choices: Vec<String> = assets
+            .iter()
+            .map(|asset| format!("{} ({:?})", asset.name, asset.format))
+            .collect();
+        let selected_index = prompts::Prompt::new("Select release asset to install:")
+            .select(&choices, false, false)?;
+        return assets.get(selected_index).ok_or_else(|| {
+            IiError::PackageOperationFailed("Invalid asset selection index".to_string())
+        });
+    }
+
+    let choices: Vec<String> = installable_assets
+        .iter()
+        .map(|(_, asset)| {
+            let recommended = if asset.name == recommended_asset_name {
+                " (recommended)"
+            } else {
+                ""
+            };
+            format!("{}{}", render_installable_asset_row(asset), recommended,)
+        })
+        .collect();
+
+    // Find the recommended asset's index in the filtered list to use as default
+    let default_index = installable_assets
+        .iter()
+        .position(|(_, asset)| asset.name == recommended_asset_name)
+        .unwrap_or(0);
+
+    let selected_index = prompts::Prompt::new("Select release asset to install:")
+        .select_with_default(&choices, false, false, default_index)?;
+    installable_assets
         .get(selected_index)
+        .map(|(_, asset)| *asset)
         .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset selection index".to_string()))
+}
+
+/// Check if an asset filename looks like an installable binary/package.
+/// Filters out metadata files, signatures, checksums, blockmaps, and other non-binary artifacts.
+fn is_installable_asset(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+
+    // Non-installable extensions (metadata, signatures, checksums, blockmaps, text configs)
+    const SKIP_EXTENSIONS: &[&str] = &[
+        ".json",
+        ".txt",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".sig",
+        ".asc",
+        ".pem",
+        ".sign",
+        ".blockmap",
+        ".sha256",
+        ".sha512",
+        ".md5",
+        ".sha1",
+        ".checksum",
+        ".hash",
+    ];
+
+    // Non-installable filename patterns
+    const SKIP_SUFFIXES: &[&str] = &[
+        ".tar.gz.sig",
+        ".tar.xz.sig",
+        ".tar.bz2.sig",
+        ".deb.sig",
+        ".rpm.sig",
+        ".appimage.sig",
+        ".dmg.sig",
+        ".exe.sig",
+    ];
+
+    // Non-installable filename prefixes (update manifests, checksums)
+    const SKIP_PREFIXES: &[&str] = &["sha256:", "sha512:", "md5:", "checksums"];
+
+    for suffix in SKIP_SUFFIXES {
+        if lower.ends_with(suffix) {
+            return false;
+        }
+    }
+
+    for ext in SKIP_EXTENSIONS {
+        if lower.ends_with(ext) {
+            return false;
+        }
+    }
+
+    for prefix in SKIP_PREFIXES {
+        if lower.starts_with(prefix) {
+            return false;
+        }
+    }
+
+    // Filter known metadata/update manifest filenames
+    const SKIP_NAMES: &[&str] = &[
+        "latest-linux.yml",
+        "latest-mac.yml",
+        "latest.yml",
+        "latest.json",
+        "latest-mac.json",
+        "latest-linux.json",
+    ];
+    for skip_name in SKIP_NAMES {
+        if lower == *skip_name {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Render a single asset row for the installable selection list.
+/// Shows format, architecture, libc, and size in a compact format.
+fn render_installable_asset_row(asset: &git::GitAsset) -> String {
+    use crate::infra::progress::format_size;
+    let format_str = match asset.format {
+        git::AssetFormat::TarGz => "tar.gz",
+        git::AssetFormat::TarXz => "tar.xz",
+        git::AssetFormat::TarBz2 => "tar.bz2",
+        git::AssetFormat::Rpm => "rpm",
+        git::AssetFormat::Deb => "deb",
+        git::AssetFormat::AppImage => "AppImage",
+        git::AssetFormat::Unknown => {
+            // Detect common formats not covered by the enum
+            let lower = asset.name.to_ascii_lowercase();
+            if lower.ends_with(".dmg") {
+                "dmg"
+            } else if lower.ends_with(".exe") {
+                "exe"
+            } else if lower.ends_with(".zip") {
+                "zip"
+            } else if lower.ends_with(".msi") {
+                "msi"
+            } else {
+                "unknown"
+            }
+        }
+    };
+
+    let arch_str = match &asset.architecture {
+        Some(git::Architecture::X86_64) => "x86_64",
+        Some(git::Architecture::Aarch64) => "aarch64",
+        Some(git::Architecture::Armv7l) => "armv7l",
+        Some(git::Architecture::Armhf) => "armhf",
+        Some(git::Architecture::I686) => "i686",
+        Some(git::Architecture::Unknown(v)) => v,
+        None => "any",
+    };
+
+    let libc_str = match asset.libc {
+        Some(git::Libc::Gnu) => "gnu",
+        Some(git::Libc::Musl) => "musl",
+        None => "",
+    };
+
+    let size_str = format_size(asset.size);
+
+    if libc_str.is_empty() {
+        format!(
+            "{} [{} | {} | {}]",
+            asset.name, format_str, arch_str, size_str
+        )
+    } else {
+        format!(
+            "{} [{} | {} | {} | {}]",
+            asset.name, format_str, arch_str, libc_str, size_str
+        )
+    }
 }
 
 fn resolve_explicit_git_asset<'a>(
@@ -660,7 +940,7 @@ fn ensure_git_repository_entry(history: &History, target: &git::GitTarget) -> Re
     Ok(repo_name)
 }
 
-fn synthetic_git_repo_config(
+pub(crate) fn synthetic_git_repo_config(
     _config: &Config,
     target: &git::GitTarget,
     asset_format: git::AssetFormat,
@@ -707,6 +987,762 @@ fn synthetic_git_repo_config(
         url: target.original_url.clone(),
         enabled: true,
     }
+}
+
+/// Installs a package from a Git release tarball asset.
+///
+/// This function provides a dedicated installation path for Git-hosted release assets,
+/// handling the unique characteristics of Git release tarballs which often lack proper
+/// executable permissions after extraction. It implements a robust binary discovery
+/// mechanism that works even when permissions are not preserved.
+///
+/// # Arguments
+///
+/// * `config` - Application configuration containing paths and settings
+/// * `target` - Parsed Git target information (platform, owner, repository)
+/// * `pkg_info` - Package metadata including name, version, and download URL
+/// * `selected_asset` - The specific release asset to install
+/// * `slot_name` - Installation slot identifier for version management
+/// * `create_desktop` - Desktop entry creation preference: None=prompt, Some(true)=always, Some(false)=never
+///
+/// # Returns
+///
+/// Returns the updated `PackageInfo` with installation paths populated, or an error
+/// if installation fails.
+///
+/// # Errors
+///
+/// Returns an error if:
+/// - The download fails
+/// - The tarball cannot be extracted
+/// - No executable binary is found in the extracted contents
+/// - File system operations fail
+async fn install_git(
+    config: &Config,
+    target: &git::GitTarget,
+    pkg_info: &PackageInfo,
+    selected_asset: &git::GitAsset,
+    _slot_name: &str,
+    create_desktop: Option<bool>,
+) -> Result<PackageInfo> {
+    use crate::app::output::git::GitOutput;
+    let git_debug_enabled = crate::infra::debug::is_enabled();
+    if git_debug_enabled {
+        crate::infra::debug::log("git.install", "===== git install debug =====");
+        crate::infra::debug::log(
+            "git.install",
+            &format!("target_url={}", target.original_url),
+        );
+        crate::infra::debug::log(
+            "git.install",
+            &format!("target_project={}", target.project_path),
+        );
+        crate::infra::debug::log("git.install", &format!("target_repo={}", target.repo));
+        crate::infra::debug::log("git.install", &format!("package_name={}", pkg_info.name));
+        crate::infra::debug::log(
+            "git.install",
+            &format!("package_version={}", pkg_info.version),
+        );
+        crate::infra::debug::log(
+            "git.install",
+            &format!("asset_name={}", selected_asset.name),
+        );
+        crate::infra::debug::log(
+            "git.install",
+            &format!("asset_url={}", selected_asset.download_url),
+        );
+        crate::infra::debug::log(
+            "git.install",
+            &format!("asset_format={:?}", selected_asset.format),
+        );
+        crate::infra::debug::log(
+            "git.install",
+            &format!("asset_size={}", selected_asset.size),
+        );
+    }
+
+    let coordinator = CrossInstallOutput::new(CrossPackageType::Tarball);
+    let spinner = Spinner::start_with_options(
+        format!("Preparing git release '{}'...", pkg_info.name),
+        cross_spinner_options(config),
+    );
+
+    let (download_path, _downloaded_size) =
+        prepare_cross_package_download(config, pkg_info, &spinner, &coordinator).await?;
+
+    spinner.clear();
+
+    let is_root = crate::security::Security::is_root();
+    let app_root = if is_root {
+        PathBuf::from(DEFAULT_SYSTEM_TARBALL_ROOT)
+    } else {
+        expand_home(DEFAULT_USER_TARBALL_ROOT)
+    };
+    let bin_dir = if is_root {
+        PathBuf::from(DEFAULT_SYSTEM_BIN_DIR)
+    } else {
+        expand_home(DEFAULT_USER_BIN_DIR)
+    };
+    let desktop_dir = if is_root {
+        PathBuf::from(DEFAULT_SYSTEM_DESKTOP_DIR)
+    } else {
+        expand_home(DEFAULT_USER_DESKTOP_DIR)
+    };
+
+    let package_slug = safe_package_slug(&pkg_info.name);
+    let install_dir = app_root.join(&package_slug);
+    if git_debug_enabled {
+        crate::infra::debug::log_path_value("git.install", "download_path", &download_path);
+        crate::infra::debug::log_path_value("git.install", "install_dir", &install_dir);
+        crate::infra::debug::log_path_value("git.install", "bin_dir", &bin_dir);
+        crate::infra::debug::log_path_value("git.install", "desktop_dir", &desktop_dir);
+    }
+
+    if install_dir.exists() {
+        fs::remove_dir_all(&install_dir).to_io_result()?;
+    }
+    fs::create_dir_all(&install_dir).to_io_result()?;
+
+    let extract_spinner = Spinner::start_with_options(
+        format!("Extracting '{}'...", selected_asset.name),
+        cross_spinner_options(config),
+    );
+    extract_tarball_with_progress(&download_path, &install_dir)?;
+    extract_spinner.success("Extraction complete");
+    if git_debug_enabled {
+        crate::infra::debug::log("git.install", "extraction=complete");
+        log_directory_tree(&install_dir, usize::MAX, 50_000);
+    }
+
+    let perm_spinner = Spinner::start_with_options(
+        "Setting executable permissions...",
+        cross_spinner_options(config),
+    );
+    make_binaries_executable(&install_dir, &package_slug)?;
+    perm_spinner.success("Permissions set");
+    if git_debug_enabled {
+        crate::infra::debug::log("git.install", "permission_fix=complete");
+        log_git_executable_candidates(
+            &install_dir,
+            &package_slug,
+            &target.repo,
+            &selected_asset.name,
+        );
+    }
+
+    let executable = if let Some(path) = find_best_executable(&install_dir, &package_slug)? {
+        path
+    } else if let Some(path) = find_git_binary_fallback(
+        &install_dir,
+        &package_slug,
+        &target.repo,
+        &selected_asset.name,
+    ) {
+        path
+    } else {
+        if git_debug_enabled {
+            crate::infra::debug::log("git.install", "result=no_executable_selected");
+            crate::infra::debug::log("git.install", "hint=try_different_asset_via_--asset");
+        }
+        return Err(IiError::PackageOperationFailed(format!(
+            "No executable found in git release '{}' ({}). \
+             The asset may be a source archive, library, or documentation. \
+             Use --asset option to select a different release asset.",
+            pkg_info.name, selected_asset.name
+        )));
+    };
+    if git_debug_enabled {
+        let mode = fs::metadata(&executable)
+            .map(|m| m.permissions().mode() & 0o7777)
+            .unwrap_or(0);
+        crate::infra::debug::log(
+            "git.install",
+            &format!(
+                "selected_executable={} mode={:#o}",
+                executable.display(),
+                mode
+            ),
+        );
+    }
+
+    fs::create_dir_all(&bin_dir).to_io_result()?;
+    let launcher_path = bin_dir.join(&package_slug);
+    write_launcher_script(&launcher_path, &executable)?;
+    if git_debug_enabled {
+        crate::infra::debug::log_path_value("git.install", "launcher_path", &launcher_path);
+    }
+
+    let should_create_desktop = match create_desktop {
+        Some(true) => true,
+        Some(false) => false,
+        None => {
+            let is_gui = is_likely_gui_app(&pkg_info.name, Some(&selected_asset.name));
+            prompt_for_desktop_creation(&pkg_info.name, is_gui)?
+        }
+    };
+
+    let desktop_entry_path = if should_create_desktop {
+        fs::create_dir_all(&desktop_dir).to_io_result()?;
+        let desktop_path = desktop_dir.join(format!("{}.desktop", package_slug));
+        write_desktop_entry(&desktop_path, &pkg_info.name, &launcher_path, &install_dir)?;
+        Some(desktop_path)
+    } else {
+        None
+    };
+
+    if let Err(e) = check_and_fix_chromium_sandbox(&install_dir) {
+        tracing::warn!("Failed to check/fix chrome-sandbox permissions: {}", e);
+        if git_debug_enabled {
+            crate::infra::debug::log("git.install", &format!("chromium_sandbox_fix_error={}", e));
+        }
+    }
+
+    let (_extracted_files, _extracted_size_bytes) = calculate_directory_stats(&install_dir)?;
+    if git_debug_enabled {
+        crate::infra::debug::log("git.install", "result=success");
+    }
+
+    let git_output = GitOutput::new();
+    git_output.show_summary(&crate::app::output::git::GitInstallSummary {
+        package: pkg_info.name.clone(),
+        version: pkg_info.version.clone(),
+        source: target.project_path.clone(),
+        selected_asset: selected_asset.name.clone(),
+        install_path: Some(install_dir.to_string_lossy().to_string()),
+        binary_path: Some(launcher_path.to_string_lossy().to_string()),
+        rollback_hint: Some(CROSS_ROLLBACK_HINT.to_string()),
+    });
+
+    Ok(PackageInfo {
+        name: pkg_info.name.clone(),
+        version: pkg_info.version.clone(),
+        filename: pkg_info.filename.clone(),
+        sha256: pkg_info.sha256.clone(),
+        url: pkg_info.url.clone(),
+        repo_name: pkg_info.repo_name.clone(),
+        dependencies: pkg_info.dependencies.clone(),
+        install_dir: Some(install_dir.to_string_lossy().to_string()),
+        launcher_path: Some(launcher_path.to_string_lossy().to_string()),
+        desktop_entry_path: desktop_entry_path.map(|p| p.to_string_lossy().to_string()),
+    })
+}
+
+fn log_directory_tree(root: &Path, max_depth: usize, max_entries: usize) {
+    fn walk_tree(
+        dir: &Path,
+        prefix: &str,
+        depth: usize,
+        max_depth: usize,
+        max_entries: usize,
+        emitted: &mut usize,
+        dirs: &mut u64,
+        files: &mut u64,
+        truncated: &mut bool,
+    ) {
+        if depth >= max_depth || *emitted >= max_entries {
+            return;
+        }
+
+        let read_dir = match fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                crate::infra::debug::log(
+                    "git.install",
+                    &format!("tree_error: {} ({})", dir.display(), e),
+                );
+                return;
+            }
+        };
+
+        let mut entries = read_dir.filter_map(|e| e.ok()).collect::<Vec<_>>();
+        entries.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
+        let total = entries.len();
+
+        for (index, entry) in entries.into_iter().enumerate() {
+            if *emitted >= max_entries {
+                *truncated = true;
+                break;
+            }
+
+            let is_last = index + 1 == total;
+            let branch = if is_last { "└── " } else { "├── " };
+            let next_prefix = format!("{}{}", prefix, if is_last { "    " } else { "│   " });
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+
+            let metadata = match entry.metadata() {
+                Ok(m) => m,
+                Err(e) => {
+                    crate::infra::debug::log(
+                        "git.install",
+                        &format!("{}{}{} [metadata error: {}]", prefix, branch, name, e),
+                    );
+                    *emitted += 1;
+                    continue;
+                }
+            };
+
+            if metadata.is_dir() {
+                *dirs += 1;
+                crate::infra::debug::log("git.install", &format!("{}{}{}/", prefix, branch, name));
+                *emitted += 1;
+                walk_tree(
+                    &path,
+                    &next_prefix,
+                    depth + 1,
+                    max_depth,
+                    max_entries,
+                    emitted,
+                    dirs,
+                    files,
+                    truncated,
+                );
+            } else {
+                *files += 1;
+                crate::infra::debug::log("git.install", &format!("{}{}{}", prefix, branch, name));
+                *emitted += 1;
+            }
+        }
+    }
+
+    let root_label = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| root.to_string_lossy().to_string());
+    crate::infra::debug::log("git.install", &format!("tree {}", root_label));
+
+    let mut emitted = 0usize;
+    let mut dirs: u64 = 1; // include root directory
+    let mut files: u64 = 0;
+    let mut truncated = false;
+    walk_tree(
+        root,
+        "",
+        0,
+        max_depth,
+        max_entries,
+        &mut emitted,
+        &mut dirs,
+        &mut files,
+        &mut truncated,
+    );
+
+    if emitted == 0 {
+        crate::infra::debug::log("git.install", "(empty)");
+    }
+    crate::infra::debug::log("git.install", "");
+    crate::infra::debug::log(
+        "git.install",
+        &format!("{} directories, {} files", dirs, files),
+    );
+    if truncated {
+        crate::infra::debug::log(
+            "git.install",
+            &format!("tree output truncated at {} entries", max_entries),
+        );
+    }
+}
+
+fn log_git_executable_candidates(
+    install_dir: &Path,
+    package_slug: &str,
+    repo_name: &str,
+    asset_name: &str,
+) {
+    let mut executables = Vec::new();
+    if collect_executables(install_dir, &mut executables).is_ok() {
+        crate::infra::debug::log(
+            "git.install",
+            &format!(
+                "executable_scan: {} executable file(s) with +x bit",
+                executables.len()
+            ),
+        );
+        for path in executables.iter().take(200) {
+            let rel = path.strip_prefix(install_dir).unwrap_or(path);
+            let mode = fs::metadata(path)
+                .map(|m| m.permissions().mode() & 0o7777)
+                .unwrap_or(0);
+            crate::infra::debug::log(
+                "git.install",
+                &format!("executable: {} (mode={:#o})", rel.display(), mode),
+            );
+        }
+        if executables.len() > 200 {
+            crate::infra::debug::log(
+                "git.install",
+                "executable_scan: truncated executable listing",
+            );
+        }
+    } else {
+        crate::infra::debug::log(
+            "git.install",
+            "executable_scan: failed to collect executable files",
+        );
+    }
+
+    let hints = git_asset_name_hints(asset_name);
+    crate::infra::debug::log("git.install", &format!("candidate_hints: {:?}", hints));
+
+    let mut candidates: Vec<(i32, PathBuf, bool, bool)> = Vec::new();
+
+    fn walk_candidates(
+        dir: &Path,
+        package_slug: &str,
+        repo_name: &str,
+        hints: &[String],
+        depth: usize,
+        candidates: &mut Vec<(i32, PathBuf, bool, bool)>,
+    ) {
+        if depth > 8 {
+            return;
+        }
+        let entries = match fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(_) => return,
+        };
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.is_dir() {
+                walk_candidates(&path, package_slug, repo_name, hints, depth + 1, candidates);
+                continue;
+            }
+            if !path.is_file() {
+                continue;
+            }
+            let file_name = match path.file_name().and_then(|n| n.to_str()) {
+                Some(name) => name.to_ascii_lowercase(),
+                None => continue,
+            };
+            let looks_executable = is_probably_executable_content(&path);
+            let score = score_git_binary_candidate(
+                &file_name,
+                package_slug,
+                repo_name,
+                hints,
+                looks_executable,
+            );
+            if score <= 0 {
+                continue;
+            }
+            let has_exec_bit = fs::metadata(&path)
+                .map(|m| m.permissions().mode() & 0o111 != 0)
+                .unwrap_or(false);
+            candidates.push((score, path, looks_executable, has_exec_bit));
+        }
+    }
+
+    walk_candidates(
+        install_dir,
+        package_slug,
+        repo_name,
+        &hints,
+        0,
+        &mut candidates,
+    );
+    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+
+    crate::infra::debug::log(
+        "git.install",
+        &format!("candidate_scan: {} scored candidate(s)", candidates.len()),
+    );
+    for (score, path, looks_exec, has_exec_bit) in candidates.iter().take(250) {
+        let rel = path.strip_prefix(install_dir).unwrap_or(path);
+        let mode = fs::metadata(path)
+            .map(|m| m.permissions().mode() & 0o7777)
+            .unwrap_or(0);
+        crate::infra::debug::log(
+            "git.install",
+            &format!(
+                "candidate: score={} mode={:#o} exec_bit={} magic_exec={} path={}",
+                score,
+                mode,
+                has_exec_bit,
+                looks_exec,
+                rel.display()
+            ),
+        );
+    }
+    if candidates.len() > 250 {
+        crate::infra::debug::log("git.install", "candidate_scan: truncated candidate listing");
+    }
+}
+
+/// Discovers a binary executable in Git release archives when standard detection fails.
+///
+/// Git release tarballs frequently lack executable permissions on their binaries,
+/// causing standard executable detection to fail. This function implements a
+/// permission-agnostic binary discovery algorithm that identifies candidate binaries
+/// by name patterns and automatically applies executable permissions.
+///
+/// # Arguments
+///
+/// * `dir` - Root directory of the extracted archive
+/// * `package_slug` - Sanitized package name for matching
+/// * `repo_name` - Repository name for additional matching heuristics
+///
+/// # Returns
+///
+/// Returns `Some(path)` if a binary candidate is found and made executable,
+/// or `None` if no suitable candidate exists.
+fn find_git_binary_fallback(
+    dir: &Path,
+    package_slug: &str,
+    repo_name: &str,
+    asset_name: &str,
+) -> Option<PathBuf> {
+    let asset_hints = git_asset_name_hints(asset_name);
+
+    fn search_dir(
+        dir: &Path,
+        package_slug: &str,
+        repo_name: &str,
+        asset_hints: &[String],
+        depth: usize,
+    ) -> Option<PathBuf> {
+        if depth > 8 {
+            return None;
+        }
+
+        let entries = match fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return None,
+        };
+
+        let mut candidates: Vec<(i32, PathBuf)> = Vec::new();
+
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+
+            if path.is_dir() {
+                if let Some(found) =
+                    search_dir(&path, package_slug, repo_name, asset_hints, depth + 1)
+                {
+                    return Some(found);
+                }
+                continue;
+            }
+
+            if !path.is_file() {
+                continue;
+            }
+
+            let file_name = match path.file_name().and_then(|n| n.to_str()) {
+                Some(n) => n,
+                None => continue,
+            };
+
+            let name_lower = file_name.to_ascii_lowercase();
+            let looks_executable = is_probably_executable_content(&path);
+
+            if is_non_binary_extension(&name_lower) && !looks_executable {
+                continue;
+            }
+
+            let score = score_git_binary_candidate(
+                &name_lower,
+                package_slug,
+                repo_name,
+                asset_hints,
+                looks_executable,
+            );
+            if score <= 0 {
+                continue;
+            }
+            if score >= 150 {
+                if make_file_executable(&path).is_ok() {
+                    return Some(path);
+                }
+                continue;
+            }
+            candidates.push((score, path));
+        }
+
+        candidates.sort_by(|(left_score, left_path), (right_score, right_path)| {
+            right_score.cmp(left_score).then_with(|| {
+                left_path
+                    .components()
+                    .count()
+                    .cmp(&right_path.components().count())
+            })
+        });
+
+        for (_, candidate) in candidates {
+            if make_file_executable(&candidate).is_ok() {
+                return Some(candidate);
+            }
+        }
+
+        None
+    }
+
+    search_dir(dir, package_slug, repo_name, &asset_hints, 0)
+}
+
+fn git_asset_name_hints(asset_name: &str) -> Vec<String> {
+    let mut base = asset_name.to_ascii_lowercase();
+    for suffix in [
+        ".tar.gz",
+        ".tar.xz",
+        ".tar.bz2",
+        ".tgz",
+        ".zip",
+        ".appimage",
+        ".deb",
+        ".rpm",
+        ".dmg",
+        ".exe",
+    ] {
+        if base.ends_with(suffix) {
+            base.truncate(base.len() - suffix.len());
+            break;
+        }
+    }
+
+    if base.is_empty() {
+        return Vec::new();
+    }
+
+    let mut hints = vec![base.clone()];
+    for sep in ['-', '_'] {
+        if let Some((head, _)) = base.split_once(sep) {
+            if head.len() >= 2 {
+                hints.push(head.to_string());
+            }
+        }
+    }
+    hints.sort();
+    hints.dedup();
+    hints
+}
+
+fn score_git_binary_candidate(
+    name_lower: &str,
+    package_slug: &str,
+    repo_name: &str,
+    asset_hints: &[String],
+    looks_executable: bool,
+) -> i32 {
+    let slug_lower = package_slug.to_ascii_lowercase();
+    let repo_lower = repo_name.to_ascii_lowercase();
+    let mut score = 0;
+
+    if name_lower == slug_lower || name_lower == repo_lower {
+        score = score.max(160);
+    }
+
+    if name_lower.starts_with(&slug_lower) || name_lower.starts_with(&repo_lower) {
+        score = score.max(120);
+    }
+
+    if asset_hints.iter().any(|hint| name_lower == hint) {
+        score = score.max(150);
+    }
+
+    if asset_hints.iter().any(|hint| name_lower.starts_with(hint)) {
+        score = score.max(110);
+    }
+
+    if is_common_binary_name(name_lower) {
+        score = score.max(90);
+    }
+
+    if looks_like_binary_name(name_lower) {
+        score = score.max(70);
+    }
+
+    if looks_executable {
+        score += 40;
+    }
+
+    score
+}
+
+fn is_probably_executable_content(path: &Path) -> bool {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(_) => return false,
+    };
+
+    let mut header = [0_u8; 8];
+    let read = match file.read(&mut header) {
+        Ok(n) if n > 0 => n,
+        _ => return false,
+    };
+    let bytes = &header[..read];
+
+    if bytes.starts_with(b"#!") || bytes.starts_with(b"\x7fELF") || bytes.starts_with(b"MZ") {
+        return true;
+    }
+
+    if read >= 4 {
+        let magic = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        if matches!(
+            magic,
+            0xFEEDFACE | 0xFEEDFACF | 0xCEFAEDFE | 0xCFFAEDFE | 0xCAFEBABE | 0xBEBAFECA
+        ) {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Determines if a file extension indicates a non-binary file type.
+fn is_non_binary_extension(name_lower: &str) -> bool {
+    name_lower.ends_with(".txt")
+        || name_lower.ends_with(".md")
+        || name_lower.ends_with(".json")
+        || name_lower.ends_with(".yml")
+        || name_lower.ends_with(".yaml")
+        || name_lower.ends_with(".toml")
+        || name_lower.ends_with(".xml")
+        || name_lower.ends_with(".html")
+        || name_lower.ends_with(".css")
+        || name_lower.ends_with(".js")
+        || name_lower.ends_with(".ts")
+        || name_lower.ends_with(".so")
+        || name_lower.ends_with(".a")
+        || name_lower.ends_with(".o")
+        || name_lower.ends_with(".h")
+        || name_lower.ends_with(".c")
+        || name_lower.ends_with(".cpp")
+        || name_lower.ends_with(".png")
+        || name_lower.ends_with(".jpg")
+        || name_lower.ends_with(".svg")
+        || name_lower.ends_with(".ico")
+        || name_lower.ends_with(".desktop")
+        || name_lower.ends_with(".service")
+        || name_lower.ends_with(".license")
+        || name_lower.ends_with(".sig")
+        || name_lower.ends_with(".asc")
+}
+
+/// Checks if a filename matches common binary naming conventions.
+fn is_common_binary_name(name_lower: &str) -> bool {
+    matches!(
+        name_lower,
+        "app" | "run" | "start" | "main" | "binary" | "executable" | "launcher"
+    )
+}
+
+/// Heuristically determines if a filename looks like a binary executable.
+fn looks_like_binary_name(name_lower: &str) -> bool {
+    !name_lower.contains('.')
+        && name_lower.len() >= 2
+        && name_lower.len() <= 30
+        && name_lower
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Applies executable permissions (0755) to a file.
+fn make_file_executable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(path)?.permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(path, perms)
 }
 
 fn downloads_cache_dir(config: &Config) -> PathBuf {
@@ -884,7 +1920,10 @@ async fn prepare_cross_package_download(
     if download_path.exists() {
         spinner.set_message("Using cached package file...");
     } else {
-        spinner.set_message(format!("Downloading '{}'...", pkg_info.filename));
+        // Clear the spinner before starting the download progress bar
+        // to avoid two indicatif elements fighting for terminal output.
+        // The download_with_progress function creates its own ProgressBar.
+        spinner.clear();
         std::fs::create_dir_all(&download_root)?;
         let mut downloader = crate::infra::download::Downloader::new()
             .with_rate_limiter(config.rate_limiter.clone());
@@ -944,7 +1983,10 @@ fn infer_tarball_package_name(download_path: &Path, current_name: &str) -> Strin
 fn apply_tarball_install_result(pkg_info: &mut PackageInfo, result: &TarballInstallResult) {
     pkg_info.install_dir = Some(result.install_dir.to_string_lossy().to_string());
     pkg_info.launcher_path = Some(result.launcher_path.to_string_lossy().to_string());
-    pkg_info.desktop_entry_path = Some(result.desktop_entry_path.to_string_lossy().to_string());
+    pkg_info.desktop_entry_path = result
+        .desktop_entry_path
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string());
 }
 
 fn finalize_tarball_install_output(
@@ -975,14 +2017,17 @@ fn finalize_tarball_install_output(
     tarball_output.show_summary(tarball_info);
 }
 
-/// Internal function to install a cross package directly
-/// This handles the actual installation based on package type
-async fn install_cross_package_direct_internal(
+/// Internal function to install a cross package directly with desktop file control.
+///
+/// # Arguments
+/// * `create_desktop` - None = ask interactively, Some(true) = always create, Some(false) = never create
+pub(crate) async fn install_cross_package_direct_internal_with_desktop(
     config: &Config,
     repo: &RepoConfig,
     pkg_info: &PackageInfo,
     pkg_type: &str,
     preserve_tarball_name: bool,
+    create_desktop: Option<bool>,
 ) -> Result<PackageInfo> {
     let package_type = match pkg_type {
         "deb" => CrossPackageType::Deb,
@@ -1030,7 +2075,12 @@ async fn install_cross_package_direct_internal(
             }
             tarball_spinner.info("Installing tarball package...");
 
-            let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+            let result = install_tarball_direct_with_desktop(
+                repo,
+                &final_pkg_info.name,
+                &download_path,
+                create_desktop,
+            )?;
             coordinator.show_install(100);
             coordinator.show_configure(100);
 
@@ -1574,7 +2624,12 @@ async fn install_cross_package(
             final_pkg_info.name = infer_tarball_package_name(&download_path, &final_pkg_info.name);
             tarball_spinner.info("Installing tarball package...");
 
-            let result = install_tarball_direct(repo, &final_pkg_info.name, &download_path)?;
+            let result = install_tarball_direct_with_desktop(
+                repo,
+                &final_pkg_info.name,
+                &download_path,
+                None, // Ask interactively for desktop file creation
+            )?;
             coordinator.show_install(100);
             coordinator.show_configure(100);
 
@@ -1658,15 +2713,173 @@ pub(crate) fn cross_spinner_options(config: &Config) -> SpinnerOptions {
 struct TarballInstallResult {
     install_dir: PathBuf,
     launcher_path: PathBuf,
-    desktop_entry_path: PathBuf,
+    desktop_entry_path: Option<PathBuf>,
     extracted_files: u64,
     extracted_size_bytes: u64,
 }
 
-fn install_tarball_direct(
+/// Detect if a package is likely a GUI/desktop application based on its name.
+/// Returns true for apps that typically have graphical interfaces.
+fn is_likely_gui_app(package_name: &str, asset_name: Option<&str>) -> bool {
+    let name_lower = package_name.to_lowercase();
+    let asset_lower = asset_name.map(|n| n.to_lowercase());
+
+    // Known GUI app patterns in package/asset names
+    let gui_patterns = [
+        "desktop",
+        "gui",
+        "electron",
+        "appimage",
+        "dmg",
+        "app",
+        "vscode",
+        "code",
+        "firefox",
+        "chrome",
+        "chromium",
+        "brave",
+        "slack",
+        "discord",
+        "telegram",
+        "signal",
+        "zoom",
+        "teams",
+        "spotify",
+        "vlc",
+        "obs",
+        "gimp",
+        "inkscape",
+        "blender",
+        "libreoffice",
+        "onlyoffice",
+        "thunderbird",
+        "mail",
+        "nautilus",
+        "dolphin",
+        "thunar",
+        "files",
+        "file manager",
+        "terminal",
+        "konsole",
+        "gnome-terminal",
+        "alacritty",
+        "kitty",
+        "steam",
+        "lutris",
+        "heroic",
+        "bottles",
+        "obsidian",
+        "notion",
+        "logseq",
+        "joplin",
+        "figma",
+        "canva",
+        "draw.io",
+        "diagrams",
+        "postman",
+        "insomnia",
+        "bruno",
+    ];
+
+    // CLI tool patterns (definitely NOT GUI apps)
+    let cli_patterns = [
+        "cli",
+        "cmd",
+        "tui",
+        "ncurses",
+        "terminal-only",
+        "headless",
+        "daemon",
+        "server",
+        "service",
+        "bat",
+        "fd",
+        "ripgrep",
+        "fzf",
+        "jq",
+        "yq",
+        "exa",
+        "eza",
+        "lsd",
+        "broot",
+        "nnn",
+        "htop",
+        "btop",
+        "glances",
+        "neovim",
+        "vim",
+        "nano",
+        "emacs",
+        "helix",
+        "kakoune",
+        "git",
+        "gh",
+        "glab",
+        "docker",
+        "podman",
+        "kubectl",
+        "helm",
+        "cargo",
+        "rustup",
+        "go",
+        "npm",
+        "yarn",
+        "pnpm",
+        "python",
+        "pip",
+        "poetry",
+        "pipx",
+        "node",
+        "deno",
+        "bun",
+        "curl",
+        "wget",
+        "aria2",
+        "tar",
+        "zip",
+        "unzip",
+        "7z",
+        "rsync",
+        "rclone",
+    ];
+
+    // Check CLI patterns first (higher priority)
+    for pattern in &cli_patterns {
+        if name_lower.contains(pattern) {
+            return false;
+        }
+        if let Some(ref asset) = asset_lower {
+            if asset.contains(pattern) {
+                return false;
+            }
+        }
+    }
+
+    // Check GUI patterns
+    for pattern in &gui_patterns {
+        if name_lower.contains(pattern) {
+            return true;
+        }
+        if let Some(ref asset) = asset_lower {
+            if asset.contains(pattern) {
+                return true;
+            }
+        }
+    }
+
+    // Default: assume CLI tool if no match
+    false
+}
+
+/// Install a tarball package with optional desktop file creation.
+///
+/// # Arguments
+/// * `create_desktop` - None = ask interactively, Some(true) = always create, Some(false) = never create
+fn install_tarball_direct_with_desktop(
     repo: &RepoConfig,
     package_name: &str,
     tarball_path: &Path,
+    create_desktop: Option<bool>,
 ) -> Result<TarballInstallResult> {
     let defaults = default_tarball_locations();
     let app_root = resolve_tarball_install_root(repo, &defaults);
@@ -1681,6 +2894,9 @@ fn install_tarball_direct(
     extract_tarball_with_progress(tarball_path, &install_dir)?;
     let (extracted_files, extracted_size_bytes) = calculate_directory_stats(&install_dir)?;
 
+    // Fix permissions: tarballs often lose execute permissions during extraction
+    make_binaries_executable(&install_dir, &package_slug)?;
+
     let executable = find_best_executable(&install_dir, &package_slug)?.ok_or_else(|| {
         IiError::PackageOperationFailed("No executable found in tarball".to_string())
     })?;
@@ -1689,81 +2905,62 @@ fn install_tarball_direct(
     let launcher_path = defaults.bin_dir.join(&package_slug);
     write_launcher_script(&launcher_path, &executable)?;
 
-    fs::create_dir_all(&defaults.desktop_dir).to_io_result()?;
-    let desktop_entry_path = defaults
-        .desktop_dir
-        .join(format!("{}.desktop", package_slug));
-
-    // Load app config for customizations
-    let config = Config::new().unwrap_or_else(|_| Config::default());
-    let app_config_manager = AppConfigManager::new(&config).ok();
-    let app_config = app_config_manager
-        .as_ref()
-        .and_then(|m| m.load(package_name).ok().flatten());
-
-    // Use custom name if configured, otherwise fall back to package name
-    let display_name = app_config
-        .as_ref()
-        .and_then(|c| c.custom_name.clone())
-        .unwrap_or_else(|| package_name.to_string());
-
-    // Use custom desktop file if configured, otherwise generate default
-    if let Some(custom_desktop) = app_config.as_ref().and_then(|c| c.custom_desktop.as_ref()) {
-        let custom_desktop_path = PathBuf::from(custom_desktop);
-        if custom_desktop_path.exists() {
-            // Copy custom desktop file to the target location
-            fs::copy(&custom_desktop_path, &desktop_entry_path).to_io_result()?;
-            tracing::info!("Using custom desktop file: {}", custom_desktop);
-        } else {
-            tracing::warn!(
-                "Custom desktop file not found: {}, using default",
-                custom_desktop
-            );
-            write_desktop_entry(
-                &desktop_entry_path,
-                &display_name,
-                &launcher_path,
-                &install_dir,
-            )?;
+    // Determine if we should create a desktop file
+    let should_create_desktop = match create_desktop {
+        Some(true) => true,
+        Some(false) => false,
+        None => {
+            // Ask interactively
+            let is_gui = is_likely_gui_app(package_name, None);
+            prompt_for_desktop_creation(package_name, is_gui)?
         }
+    };
+
+    let desktop_entry_path = if should_create_desktop {
+        fs::create_dir_all(&defaults.desktop_dir).to_io_result()?;
+        let desktop_path = defaults
+            .desktop_dir
+            .join(format!("{}.desktop", package_slug));
+
+        // Load app config for customizations
+        let config = Config::new().unwrap_or_else(|_| Config::default());
+        let app_config_manager = AppConfigManager::new(&config).ok();
+        let app_config = app_config_manager
+            .as_ref()
+            .and_then(|m| m.load(package_name).ok().flatten());
+
+        // Use custom name if configured, otherwise fall back to package name
+        let display_name = app_config
+            .as_ref()
+            .and_then(|c| c.custom_name.clone())
+            .unwrap_or_else(|| package_name.to_string());
+
+        // Use custom desktop file if configured, otherwise generate default
+        if let Some(custom_desktop) = app_config.as_ref().and_then(|c| c.custom_desktop.as_ref()) {
+            let custom_desktop_path = PathBuf::from(custom_desktop);
+            if custom_desktop_path.exists() {
+                fs::copy(&custom_desktop_path, &desktop_path).to_io_result()?;
+                tracing::info!("Using custom desktop file: {}", custom_desktop);
+            } else {
+                tracing::warn!(
+                    "Custom desktop file not found: {}, using default",
+                    custom_desktop
+                );
+                write_desktop_entry(&desktop_path, &display_name, &launcher_path, &install_dir)?;
+            }
+        } else {
+            write_desktop_entry(&desktop_path, &display_name, &launcher_path, &install_dir)?;
+        }
+
+        Some(desktop_path)
     } else {
-        write_desktop_entry(
-            &desktop_entry_path,
-            &display_name,
-            &launcher_path,
-            &install_dir,
-        )?;
-    }
+        None
+    };
 
     // Check if this is a Chromium/Electron app and fix chrome-sandbox permissions
-    // This must be done AFTER all files are in their final location
     if let Err(e) = check_and_fix_chromium_sandbox(&install_dir) {
         tracing::warn!("Failed to check/fix chrome-sandbox permissions: {}", e);
     };
-
-    // Execute post hook if configured
-    if let Some(app_cfg) = app_config {
-        if let Some(post_hook) = &app_cfg.post_hook {
-            tracing::info!("Executing post hook for package: {}", package_name);
-            match execute_hook(post_hook, &install_dir) {
-                Ok(result) => {
-                    if result.success {
-                        tracing::info!("Post hook executed successfully");
-                        if !result.output.trim().is_empty() {
-                            println!("Post hook output:\n{}", result.output);
-                        }
-                    } else {
-                        tracing::warn!("Post hook failed: {}", result.output);
-                        eprintln!("Warning: Post hook failed: {}", result.output);
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to execute post hook: {}", e);
-                    eprintln!("Warning: Failed to execute post hook: {}", e);
-                }
-            }
-        }
-    }
 
     Ok(TarballInstallResult {
         install_dir,
@@ -1774,228 +2971,292 @@ fn install_tarball_direct(
     })
 }
 
-/// Check if the extracted package is a Chromium/Electron app and fix chrome-sandbox permissions
-///
-/// Chromium-based applications (like VSCode, Chrome, Electron apps) require the chrome-sandbox
-/// binary to be owned by root with mode 4755 (setuid root) for proper sandboxing.
-///
-/// This function searches for chrome-sandbox in the install directory, checks if permissions
-/// need to be fixed, and prompts the user before attempting the fix.
-pub fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
-    // Search for chrome-sandbox in the install directory
-    let Some(sandbox_path) = find_chrome_sandbox(install_dir) else {
-        return Ok(());
-    };
+/// Prompt the user interactively about desktop file creation.
+fn prompt_for_desktop_creation(package_name: &str, is_likely_gui: bool) -> Result<bool> {
+    use crate::cli::prompts;
+    use termion::{color, style};
 
-    tracing::info!("Found chrome-sandbox at: {:?}", sandbox_path);
-
-    // Check current permissions
-    let metadata = fs::metadata(&sandbox_path).to_io_result()?;
-
-    use std::os::unix::fs::MetadataExt;
-    let current_mode = metadata.permissions().mode();
-    let current_uid = metadata.uid();
-
-    // Check if already correctly configured (owned by root, mode 4755)
-    let is_correct = current_uid == 0 && (current_mode & 0o4755) == 0o4755;
-
-    if is_correct {
-        tracing::info!("chrome-sandbox already has correct permissions (root:4755)");
-        return Ok(());
-    }
-
-    // Permissions need to be fixed
-    let sandbox_str = sandbox_path.to_string_lossy().to_string();
-    let fix_command = format!(
-        "sudo chown root:root '{}' && sudo chmod 4755 '{}'",
-        sandbox_str, sandbox_str
-    );
-
-    // Print professional warning message
     println!();
-    println!(
-        "{}Security Notice{} - Chromium/Electron App Detected",
-        style::Bold,
-        style::Reset
-    );
-    println!();
-    println!("The chrome-sandbox binary requires special permissions for proper sandboxing:");
-    println!("  • Owner: root:root");
-    println!("  • Mode: 4755 (setuid root)");
-    println!();
-    println!("Current status:");
-    println!("  • Owner UID: {}", current_uid);
-    println!("  • Mode: {:o}", current_mode);
+    println!("{}Desktop Entry Creation{}", style::Bold, style::Reset);
     println!();
 
-    // Prompt user for automatic fix
-    let apply_fix = prompt_for_sandbox_fix()?;
-
-    if apply_fix {
-        tracing::info!("Attempting automatic chrome-sandbox permission fix...");
-
-        let is_root = crate::security::Security::is_root();
-
-        let result = if is_root {
-            fix_sandbox_permissions_direct(&sandbox_path)
-        } else {
-            fix_sandbox_permissions_with_sudo(&sandbox_path)
-        };
-
-        match result {
-            Ok(()) => {
-                println!();
-                println!(
-                    "{}✓{} chrome-sandbox permissions fixed successfully",
-                    color::Fg(color::Green),
-                    color::Fg(color::Reset)
-                );
-            }
-            Err(e) => {
-                println!();
-                println!(
-                    "{}✗{} Failed to fix chrome-sandbox permissions: {}",
-                    color::Fg(color::Red),
-                    color::Fg(color::Reset),
-                    e
-                );
-                println!("  Run the following command manually:");
-                println!("  {}", fix_command);
-            }
-        }
-    } else {
+    if is_likely_gui {
+        println!("  {} appears to be a GUI application.", package_name);
+        println!("  Creating a .desktop file will add it to your application launcher.");
+        println!();
         println!(
-            "{}ℹ{} Skipping chrome-sandbox permission fix",
-            color::Fg(color::Cyan),
+            "  {}[Y]{}es - Create .desktop file (recommended for GUI apps)",
+            color::Fg(color::Green),
             color::Fg(color::Reset)
         );
-        println!("  The application may fail to start without proper sandboxing.");
+        println!(
+            "  {}[N]{}o  - CLI only, skip .desktop file",
+            color::Fg(color::Yellow),
+            color::Fg(color::Reset)
+        );
+    } else {
+        println!("  {} appears to be a CLI tool.", package_name);
+        println!("  CLI tools typically don't need a .desktop file.");
+        println!();
+        println!(
+            "  {}[N]{}o  - CLI only, skip .desktop file (recommended)",
+            color::Fg(color::Green),
+            color::Fg(color::Reset)
+        );
+        println!(
+            "  {}[Y]{}es - Create .desktop file anyway",
+            color::Fg(color::Yellow),
+            color::Fg(color::Reset)
+        );
     }
     println!();
 
-    Ok(())
-}
-
-/// Prompt user for chrome-sandbox permission fix
-fn prompt_for_sandbox_fix() -> Result<bool> {
-    use crate::cli::prompts;
-
-    print!(
-        "{}Would you like to apply this fix automatically? [y/N]{} ",
-        color::Fg(color::Yellow),
-        color::Fg(color::Reset)
-    );
-
-    let _ = std::io::stdout().flush();
+    let prompt_suffix = if is_likely_gui { "Y/n" } else { "y/N" };
+    print!(" Create .desktop file? [{}]: ", prompt_suffix);
+    std::io::Write::flush(&mut std::io::stdout()).to_io_result()?;
 
     let input = prompts::read_line()?;
     let input = input.trim().to_lowercase();
 
+    // Handle default
+    if input.is_empty() {
+        return Ok(is_likely_gui);
+    }
+
     Ok(input == "y" || input == "yes")
 }
 
-/// Search for chrome-sandbox file in the install directory
-fn find_chrome_sandbox(install_dir: &Path) -> Option<PathBuf> {
-    // Common locations for chrome-sandbox
-    let common_names = ["chrome-sandbox", "chrome-sandbox-bin", "sandbox"];
-
-    for name in &common_names {
-        let path = install_dir.join(name);
-        if path.exists() {
-            return Some(path);
-        }
-    }
-
-    // Search recursively (with depth limit to avoid excessive searching)
-    let max_depth = 3;
-    search_file_recursive(install_dir, "chrome-sandbox", max_depth)
-        .or_else(|| search_file_recursive(install_dir, "chrome-sandbox-bin", max_depth))
-        .or_else(|| search_file_recursive(install_dir, "sandbox", max_depth))
-}
-
-/// Recursively search for a file with depth limit
-fn search_file_recursive(dir: &Path, filename: &str, depth: u32) -> Option<PathBuf> {
-    if depth == 0 {
-        return None;
-    }
-
-    let entries = fs::read_dir(dir).ok()?;
-
-    for entry in entries {
-        let entry = entry.ok()?;
-        let path = entry.path();
-
-        if path.is_file() {
-            if let Some(name) = path.file_name() {
-                if name == filename {
-                    return Some(path);
-                }
-            }
-        } else if path.is_dir() {
-            if let Some(found) = search_file_recursive(&path, filename, depth - 1) {
-                return Some(found);
-            }
-        }
-    }
-
-    None
-}
-
-/// Fix chrome-sandbox permissions directly (when running as root)
-fn fix_sandbox_permissions_direct(sandbox_path: &Path) -> Result<()> {
+/// Check if the extracted package is a Chromium/Electron app and fix chrome-sandbox permissions
+///
+/// Chromium-based applications (like VSCode, Chrome, Electron apps) require the chrome-sandbox
+/// binary to have special permissions (setuid root) to function properly. This function detects
+/// such apps and applies the necessary permission fixes.
+pub fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    // Change ownership to root:root
-    let output = std::process::Command::new("chown")
-        .arg("root:root")
-        .arg(sandbox_path)
-        .output()
-        .to_io_result()?;
+    let sandbox_paths = [
+        install_dir.join("chrome-sandbox"),
+        install_dir.join("app").join("chrome-sandbox"),
+        install_dir.join("swiftshader").join("libEGL.so"),
+        install_dir.join("swiftshader").join("libGLESv2.so"),
+    ];
 
-    if !output.status.success() {
-        tracing::warn!(
-            "Failed to chown chrome-sandbox: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    for path in &sandbox_paths {
+        if path.exists() {
+            // Check if current permissions are correct
+            let metadata = fs::metadata(path).to_io_result()?;
+            let mode = metadata.permissions().mode();
+
+            // chrome-sandbox needs setuid root (4755) or at least 0755
+            if mode & 0o4000 != 0o4000 {
+                tracing::info!("Fixing chrome-sandbox permissions: {:?}", path);
+                if let Err(e) =
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o4755)).to_io_result()
+                {
+                    tracing::warn!("Failed to set chrome-sandbox permissions: {}", e);
+                    // Try at least 0755 as fallback
+                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o0755));
+                }
+            }
+        }
     }
-
-    // Set mode to 4755 (setuid root, readable/executable by all)
-    let mut perms = fs::metadata(sandbox_path).to_io_result()?.permissions();
-    perms.set_mode(0o4755);
-    fs::set_permissions(sandbox_path, perms).to_io_result()?;
 
     Ok(())
 }
 
-/// Fix chrome-sandbox permissions using sudo (when not running as root)
-fn fix_sandbox_permissions_with_sudo(sandbox_path: &Path) -> Result<()> {
-    // Use sudo to change ownership and permissions
-    let sandbox_str = sandbox_path.to_string_lossy();
+/// Make potential binary files executable after tarball extraction.
+///
+/// Tarballs extracted from GitHub releases often lose execute permissions.
+/// This function uses heuristics to identify likely binaries and makes them executable.
+///
+/// This function works in both user mode (without sudo) and root mode.
+/// In user mode, it only sets 0755 permissions.
+/// In root mode, it can also set additional permissions if needed.
+fn make_binaries_executable(install_dir: &Path, package_slug: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
 
-    // Try sudo without -n to allow interactive password prompt
-    let status = std::process::Command::new("sudo")
-        .arg("sh")
-        .arg("-c")
-        .arg(format!(
-            "chown root:root '{}' && chmod 4755 '{}'",
-            sandbox_str, sandbox_str
-        ))
-        .status();
+    let is_root = crate::security::Security::is_root();
+    let mut fixed_count = 0;
 
-    match status {
-        Ok(status) if status.success() => {
-            tracing::info!("chrome-sandbox permissions fixed via sudo");
-            Ok(())
+    // Walk through all files in the install directory (up to 3 levels deep)
+    let mut dirs_to_process = vec![install_dir.to_path_buf()];
+    let mut depth = 0;
+    let max_depth = 3;
+
+    while !dirs_to_process.is_empty() && depth < max_depth {
+        let mut next_dirs = Vec::new();
+
+        for dir in &dirs_to_process {
+            let entries = match fs::read_dir(dir) {
+                Ok(entries) => entries,
+                Err(_) => continue,
+            };
+
+            for entry in entries.filter_map(|e| e.ok()) {
+                let path = entry.path();
+
+                if path.is_dir() {
+                    next_dirs.push(path);
+                    continue;
+                }
+
+                if !path.is_file() {
+                    continue;
+                }
+
+                // Skip certain extensions and paths
+                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                    let ext_lower = ext.to_lowercase();
+                    if matches!(
+                        ext_lower.as_str(),
+                        "txt"
+                            | "md"
+                            | "json"
+                            | "xml"
+                            | "yml"
+                            | "yaml"
+                            | "html"
+                            | "css"
+                            | "js"
+                            | "map"
+                            | "ts"
+                            | "h"
+                            | "c"
+                            | "cpp"
+                            | "o"
+                            | "a"
+                            | "lib"
+                            | "dll"
+                            | "dylib"
+                            | "so"
+                            | "png"
+                            | "jpg"
+                            | "jpeg"
+                            | "gif"
+                            | "svg"
+                            | "ico"
+                    ) {
+                        continue;
+                    }
+                }
+
+                // Check current permissions
+                let metadata = match fs::metadata(&path) {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+
+                let mode = metadata.permissions().mode();
+
+                // Skip if already executable
+                if mode & 0o111 != 0 {
+                    continue;
+                }
+
+                // Check if it's a regular file
+                if !metadata.is_file() {
+                    continue;
+                }
+
+                // Heuristics to identify potential binaries
+                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+
+                let should_make_executable = should_make_file_executable(file_name, package_slug);
+
+                if should_make_executable {
+                    // Set executable permission (0755)
+                    // This works in both user mode and root mode
+                    let new_mode = mode | 0o755;
+
+                    match fs::set_permissions(&path, fs::Permissions::from_mode(new_mode)) {
+                        Ok(_) => {
+                            fixed_count += 1;
+                            tracing::debug!("Made executable: {:?}", path);
+                        }
+                        Err(e) => {
+                            // In user mode, we might not be able to set permissions on files we don't own
+                            // This is okay - just log and continue
+                            if is_root {
+                                tracing::warn!(
+                                    "Failed to set permissions (as root): {:?} (error: {})",
+                                    path,
+                                    e
+                                );
+                            } else {
+                                tracing::debug!(
+                                    "Could not set executable permissions (user mode): {:?} (error: {})",
+                                    path,
+                                    e
+                                );
+                            }
+                        }
+                    }
+                }
+            }
         }
-        Ok(status) => Err(IiError::CommandFailed(format!(
-            "Failed to fix chrome-sandbox permissions via sudo: exit code {:?}",
-            status.code()
-        ))),
-        Err(e) => Err(IiError::CommandFailed(format!(
-            "Failed to execute sudo: {}",
-            e
-        ))),
+
+        dirs_to_process = next_dirs;
+        depth += 1;
     }
+
+    if fixed_count > 0 {
+        tracing::info!(
+            "Made {} files executable after extraction (mode: {})",
+            fixed_count,
+            if is_root { "root" } else { "user" }
+        );
+    }
+
+    Ok(())
+}
+
+/// Determine if a file should be made executable based on heuristics.
+fn should_make_file_executable(file_name: &str, package_slug: &str) -> bool {
+    let name_lower = file_name.to_lowercase();
+
+    // Match exact package name (case-insensitive)
+    if name_lower == package_slug.to_lowercase() {
+        return true;
+    }
+
+    // Common binary names
+    let binary_names = [
+        "app",
+        "run",
+        "start",
+        "launcher",
+        "binary",
+        "executable",
+        "main",
+        "application",
+    ];
+
+    if binary_names.iter().any(|&name| name_lower == name) {
+        return true;
+    }
+
+    // Files with no extension that look like binaries
+    if !name_lower.contains('.') && name_lower.len() >= 2 && name_lower.len() <= 30 {
+        // Check if it looks like a command name (alphanumeric with possible hyphens/underscores)
+        if name_lower
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        {
+            return true;
+        }
+    }
+
+    // Common binary prefixes/suffixes
+    if name_lower.starts_with(package_slug.to_lowercase().as_str())
+        || name_lower.ends_with(&format!("{}-bin", package_slug.to_lowercase()))
+        || name_lower.ends_with(&format!("{}_bin", package_slug.to_lowercase()))
+        || name_lower.ends_with("-bin")
+        || name_lower.ends_with("_bin")
+    {
+        return true;
+    }
+
+    false
 }
 
 #[derive(Debug)]
@@ -2040,10 +3301,24 @@ fn resolve_tarball_install_root(repo: &RepoConfig, defaults: &TarballLocations) 
 
 pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) -> Result<()> {
     let (total_entries, common_root) = analyze_archive(archive_path)?;
+    if crate::infra::debug::is_enabled() {
+        crate::infra::debug::log(
+            "archive.extract",
+            &format!(
+                "archive={} destination={} total_entries={} common_root={:?}",
+                archive_path.display(),
+                destination.display(),
+                total_entries,
+                common_root
+            ),
+        );
+    }
 
     // Use spinner for small archives, progress bar for large ones
     if total_entries <= 10 {
         // For very small archives, just extract silently
+        let mut extracted_entries = 0_u64;
+        let mut skipped_empty_relative = 0_u64;
         with_tar_archive(archive_path, |archive| {
             for entry in archive.entries().to_io_result()? {
                 let mut entry = entry.to_io_result()?;
@@ -2052,6 +3327,7 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
                 let relative = strip_common_root(&sanitized, common_root.as_deref());
 
                 if relative.as_os_str().is_empty() {
+                    skipped_empty_relative += 1;
                     continue;
                 }
 
@@ -2060,9 +3336,19 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
                     fs::create_dir_all(parent).to_io_result()?;
                 }
                 entry.unpack(&target).to_io_result()?;
+                extracted_entries += 1;
             }
             Ok(())
         })?;
+        if crate::infra::debug::is_enabled() {
+            crate::infra::debug::log(
+                "archive.extract",
+                &format!(
+                    "small_archive_summary extracted_entries={} skipped_empty_relative={}",
+                    extracted_entries, skipped_empty_relative
+                ),
+            );
+        }
         return Ok(());
     }
 
@@ -2093,6 +3379,8 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
         1
     };
 
+    let mut extracted_entries = 0_u64;
+    let mut skipped_empty_relative = 0_u64;
     with_tar_archive(archive_path, |archive| {
         let mut count = 0u64;
         for entry in archive.entries().to_io_result()? {
@@ -2103,6 +3391,7 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
 
             if relative.as_os_str().is_empty() {
                 count += 1;
+                skipped_empty_relative += 1;
                 continue;
             }
 
@@ -2112,6 +3401,7 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
             }
             entry.unpack(&target).to_io_result()?;
             count += 1;
+            extracted_entries += 1;
 
             // Only update progress at intervals to prevent flashing
             if count % update_interval == 0 || count >= total_entries {
@@ -2126,13 +3416,25 @@ pub fn extract_tarball_with_progress(archive_path: &Path, destination: &Path) ->
         filename,
         format_size(total_entries)
     ));
+    if crate::infra::debug::is_enabled() {
+        crate::infra::debug::log(
+            "archive.extract",
+            &format!(
+                "large_archive_summary extracted_entries={} skipped_empty_relative={}",
+                extracted_entries, skipped_empty_relative
+            ),
+        );
+    }
     Ok(())
 }
 
 fn analyze_archive(archive_path: &Path) -> Result<(u64, Option<String>)> {
     with_tar_archive(archive_path, |archive| {
         let mut total = 0_u64;
-        let mut common_root: Option<String> = None;
+        let mut candidate_common_root: Option<String> = None;
+        let mut saw_nested_non_dir_path = false;
+        let mut root_mismatch = false;
+        let mut sample_entries: Vec<String> = Vec::new();
 
         for entry in archive.entries().to_io_result()? {
             let entry = entry.to_io_result()?;
@@ -2142,16 +3444,49 @@ fn analyze_archive(archive_path: &Path) -> Result<(u64, Option<String>)> {
                 continue;
             }
             total += 1;
+            if sample_entries.len() < 40 {
+                sample_entries.push(sanitized.display().to_string());
+            }
 
-            let first = sanitized.components().next().and_then(|c| match c {
-                Component::Normal(value) => value.to_str().map(|s| s.to_string()),
-                _ => None,
-            });
+            // Only infer common-root stripping from non-directory entries that are
+            // actually nested (root/file). This avoids dropping single-file archives.
+            if !entry.header().entry_type().is_dir() {
+                let mut components = sanitized.components();
+                let first = components.next().and_then(|c| match c {
+                    Component::Normal(value) => value.to_str().map(|s| s.to_string()),
+                    _ => None,
+                });
+                let has_child_component = components.next().is_some();
 
-            match (&common_root, first) {
-                (None, Some(component)) => common_root = Some(component),
-                (Some(current), Some(component)) if current == &component => {}
-                _ => common_root = None,
+                if has_child_component {
+                    saw_nested_non_dir_path = true;
+                    match (&candidate_common_root, first) {
+                        (None, Some(component)) => candidate_common_root = Some(component),
+                        (Some(current), Some(component)) if current == &component => {}
+                        _ => root_mismatch = true,
+                    }
+                }
+            }
+        }
+
+        let common_root = if saw_nested_non_dir_path && !root_mismatch {
+            candidate_common_root
+        } else {
+            None
+        };
+        if crate::infra::debug::is_enabled() {
+            crate::infra::debug::log(
+                "archive.extract",
+                &format!(
+                    "analyze_archive total_entries={} saw_nested_non_dir_path={} root_mismatch={} inferred_common_root={:?}",
+                    total, saw_nested_non_dir_path, root_mismatch, common_root
+                ),
+            );
+            if !sample_entries.is_empty() {
+                crate::infra::debug::log(
+                    "archive.extract",
+                    &format!("sample_entries={:?}", sample_entries),
+                );
             }
         }
 
@@ -2484,13 +3819,17 @@ fn shell_quote(path: &Path) -> String {
 #[allow(clippy::items_after_test_module)]
 mod tests {
     use super::{
-        choose_git_release_asset, parse_package_spec, repo_type_for_history,
-        resolve_explicit_git_asset, resolve_tarball_install_root, should_use_inferred_package_name,
-        TarballLocations,
+        choose_git_release_asset, extract_tarball_with_progress, find_git_binary_fallback,
+        parse_package_spec, repo_type_for_history, resolve_explicit_git_asset,
+        resolve_tarball_install_root, should_use_inferred_package_name, TarballLocations,
     };
     use crate::app::cross_install::git::GitAsset;
     use crate::cli::prompts::PromptBehavior;
     use crate::config::{RepoConfig, RepoType};
+    use std::fs;
+    use std::io::Cursor;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
     #[test]
@@ -2693,6 +4032,105 @@ mod tests {
         .unwrap();
 
         assert_eq!(selected.name, "tool-linux-aarch64.tar.gz");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_git_binary_fallback_handles_deeply_nested_binaries() {
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("build/output/linux/x64/bin");
+        fs::create_dir_all(&nested).unwrap();
+
+        let binary = nested.join("opencode");
+        fs::write(&binary, b"\x7fELFtest").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let found = find_git_binary_fallback(
+            temp.path(),
+            "opencode",
+            "opencode",
+            "opencode-linux-x64.tar.gz",
+        );
+
+        assert_eq!(found.as_deref(), Some(binary.as_path()));
+        let mode = fs::metadata(&binary).unwrap().permissions().mode();
+        assert_ne!(mode & 0o111, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_git_binary_fallback_accepts_shebang_scripts_with_js_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let nested = temp.path().join("dist/bin");
+        fs::create_dir_all(&nested).unwrap();
+
+        let script = nested.join("opencode.js");
+        fs::write(&script, b"#!/usr/bin/env node\nconsole.log('ok')\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let found = find_git_binary_fallback(
+            temp.path(),
+            "opencode",
+            "opencode",
+            "opencode-linux-x64.tar.gz",
+        );
+
+        assert_eq!(found.as_deref(), Some(script.as_path()));
+        let mode = fs::metadata(&script).unwrap().permissions().mode();
+        assert_ne!(mode & 0o111, 0);
+    }
+
+    #[test]
+    fn extract_tarball_preserves_single_file_archive_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("single-file.tar");
+        let destination = temp.path().join("dest");
+        fs::create_dir_all(&destination).unwrap();
+
+        let file = fs::File::create(&archive_path).unwrap();
+        let mut builder = tar::Builder::new(file);
+        let payload = b"binary-content";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "opencode", Cursor::new(payload))
+            .unwrap();
+        builder.finish().unwrap();
+
+        extract_tarball_with_progress(&archive_path, &destination).unwrap();
+
+        assert!(destination.join("opencode").exists());
+    }
+
+    #[test]
+    fn extract_tarball_strips_single_common_root_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("nested.tar");
+        let destination = temp.path().join("dest");
+        fs::create_dir_all(&destination).unwrap();
+
+        let file = fs::File::create(&archive_path).unwrap();
+        let mut builder = tar::Builder::new(file);
+        let payload = b"#!/bin/sh\necho ok\n";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(payload.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder
+            .append_data(
+                &mut header,
+                "opencode-linux-x64/bin/opencode",
+                Cursor::new(payload),
+            )
+            .unwrap();
+        builder.finish().unwrap();
+
+        extract_tarball_with_progress(&archive_path, &destination).unwrap();
+
+        assert!(destination.join("bin/opencode").exists());
+        assert!(!destination.join("opencode-linux-x64/bin/opencode").exists());
     }
 }
 

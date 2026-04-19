@@ -224,31 +224,25 @@ impl Worker {
             ],
         )?;
 
-        history.db.execute(
-            "INSERT INTO git_packages (
-                name, source_type, repository_url, version, commit_hash, install_path, binary_path,
-                checksum, is_self
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
-             ON CONFLICT(name, source_type)
-             DO UPDATE SET
-                repository_url = excluded.repository_url,
-                version = excluded.version,
-                install_path = excluded.install_path,
-                binary_path = excluded.binary_path,
-                is_self = 1",
-            rusqlite::params![
-                "ii",
-                source_type,
-                repository_url,
-                version,
-                Option::<String>::None,
-                binary_path
-                    .parent()
-                    .map(|path| path.to_string_lossy().to_string())
-                    .unwrap_or_default(),
-                binary_path.to_string_lossy().to_string(),
-                ""
-            ],
+        let install_path = binary_path
+            .parent()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let binary_path_str = binary_path.to_string_lossy().to_string();
+        history.upsert_git_package_metadata(
+            "ii",
+            source_type,
+            repository_url,
+            version,
+            None,
+            &install_path,
+            &binary_path_str,
+            None,
+            None,
+            true,
+            None,
+            None,
+            "default",
         )?;
 
         if existed == 0 {
@@ -266,6 +260,7 @@ impl Worker {
                     Some("default".to_string()),
                     Some("ii".to_string()),
                     Some(binary_path.to_string_lossy().to_string()),
+                    None,
                     None,
                 )),
             )?;

@@ -173,7 +173,27 @@ impl Prompt {
         auto_yes: bool,
         no_confirm: bool,
     ) -> Result<usize> {
-        self.select_with_tty(items, auto_yes, no_confirm, Self::is_tty())
+        self.select_with_tty(items, auto_yes, no_confirm, Self::is_tty(), 0)
+    }
+
+    /// Ask for numbered selection from a list with a default index
+    ///
+    /// # Arguments
+    /// * `items` - List of items to choose from
+    /// * `auto_yes` - If true, select the first item automatically
+    /// * `no_confirm` - If true, select the first item automatically
+    /// * `default_index` - The index to use as default (0-based, will be displayed as +1)
+    ///
+    /// # Returns
+    /// * The selected index (0-based)
+    pub fn select_with_default<T: AsRef<str>>(
+        &self,
+        items: &[T],
+        auto_yes: bool,
+        no_confirm: bool,
+        default_index: usize,
+    ) -> Result<usize> {
+        self.select_with_tty(items, auto_yes, no_confirm, Self::is_tty(), default_index)
     }
 
     fn select_with_tty<T: AsRef<str>>(
@@ -182,6 +202,7 @@ impl Prompt {
         auto_yes: bool,
         no_confirm: bool,
         is_tty: bool,
+        default_index: usize,
     ) -> Result<usize> {
         if items.is_empty() {
             return Err(IiError::InvalidPackageName(
@@ -189,9 +210,12 @@ impl Prompt {
             ));
         }
 
-        // If no_confirm or auto_yes is set, select the first item
+        // Clamp default index to valid range
+        let default_index = default_index.min(items.len() - 1);
+
+        // If no_confirm or auto_yes is set, select the default item
         if no_confirm || auto_yes {
-            return Ok(0);
+            return Ok(default_index);
         }
 
         // Check if we're in a TTY
@@ -213,11 +237,15 @@ impl Prompt {
             println!("  {}) {}", i + 1, item.as_ref());
         }
 
-        // Print the prompt with colon for better context (same line like pacman)
+        // Print the prompt with default index shown
+        let default_display = default_index + 1;
         let prompt_str = if self.use_colors {
-            "\x1b[1;36m::\x1b[0m Enter a number (default=1): ".to_string()
+            format!(
+                "\x1b[1;36m::\x1b[0m Enter a number (default={}): ",
+                default_display
+            )
         } else {
-            ":: Enter a number (default=1): ".to_string()
+            format!(":: Enter a number (default={}): ", default_display)
         };
 
         print!("{}", prompt_str);
@@ -234,9 +262,9 @@ impl Prompt {
         // Parse the input
         let input = input.trim();
 
-        // Handle empty input (use first item)
+        // Handle empty input (use default item)
         if input.is_empty() {
-            return Ok(0);
+            return Ok(default_index);
         }
 
         // Parse the number
@@ -469,7 +497,7 @@ mod tests {
     fn test_prompt_select_non_tty_without_flags_errors() {
         let prompt = Prompt::new("Select an option:");
         let items = vec!["Option 1", "Option 2"];
-        let result = prompt.select_with_tty(&items, false, false, false);
+        let result = prompt.select_with_tty(&items, false, false, false, 0);
         assert!(result.is_err());
     }
 
