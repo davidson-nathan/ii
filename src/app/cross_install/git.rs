@@ -124,7 +124,7 @@ pub struct GitInstallOptions {
     pub component: Option<String>,
     /// Link all binaries from the package (for language toolchains)
     #[serde(default)]
-    pub link_all_binaries: bool,
+    pub link_all: bool,
     /// Desktop file creation preference: None=ask, Some(true)=always, Some(false)=never
     #[serde(default)]
     pub create_desktop: Option<bool>,
