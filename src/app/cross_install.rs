@@ -47,7 +47,7 @@ pub struct DirectInstallOptions<'a> {
     pub slot: Option<&'a str>,
     pub prompt_behavior: PromptBehavior,
     pub component: Option<&'a str>,
-    pub link_all_binaries: bool,
+    pub link_all: bool,
     pub create_desktop: Option<bool>,
 }
 
@@ -309,7 +309,7 @@ pub async fn install_cross_package_direct(
                 false,
                 options.create_desktop,
                 options.component,
-                options.link_all_binaries,
+                options.link_all,
             )
             .await
             {
@@ -543,7 +543,7 @@ async fn install_git_release_package_direct(
                 slot_name,
                 git_options.create_desktop,
                 git_options.component.as_deref(),
-                git_options.link_all_binaries,
+                git_options.link_all,
             )
             .await?
         }
@@ -557,7 +557,7 @@ async fn install_git_release_package_direct(
                 false,
                 git_options.create_desktop,
                 git_options.component.as_deref(),
-                git_options.link_all_binaries,
+                git_options.link_all,
             )
             .await?
         }
@@ -571,7 +571,7 @@ async fn install_git_release_package_direct(
                 false,
                 git_options.create_desktop,
                 git_options.component.as_deref(),
-                git_options.link_all_binaries,
+                git_options.link_all,
             )
             .await?
         }
@@ -1037,7 +1037,7 @@ async fn install_git(
     _slot_name: &str,
     create_desktop: Option<bool>,
     component: Option<&str>,
-    _link_all_binaries: bool,  // Reserved for future use in git install path
+    _link_all: bool, // Reserved for future use in git install path
 ) -> Result<PackageInfo> {
     use crate::app::output::git::GitOutput;
     let git_debug_enabled = crate::infra::debug::is_enabled();
@@ -2043,7 +2043,7 @@ pub(crate) async fn install_cross_package_direct_internal_with_desktop(
     preserve_tarball_name: bool,
     create_desktop: Option<bool>,
     component: Option<&str>,
-    link_all_binaries: bool,
+    link_all: bool,
 ) -> Result<PackageInfo> {
     let package_type = match pkg_type {
         "deb" => CrossPackageType::Deb,
@@ -2097,7 +2097,7 @@ pub(crate) async fn install_cross_package_direct_internal_with_desktop(
                 &download_path,
                 create_desktop,
                 component,
-                link_all_binaries,
+                link_all,
             )?;
             coordinator.show_install(100);
             coordinator.show_configure(100);
@@ -2896,14 +2896,14 @@ fn is_likely_gui_app(package_name: &str, asset_name: Option<&str>) -> bool {
 /// # Arguments
 /// * `create_desktop` - None = ask interactively, Some(true) = always create, Some(false) = never create
 /// * `component` - Specific component/binary to install from multi-binary packages
-/// * `link_all_binaries` - Link all executables found in the package (for language toolchains)
+/// * `link_all` - Link all executables found in the package (for language toolchains)
 fn install_tarball_direct_with_desktop(
     repo: &RepoConfig,
     package_name: &str,
     tarball_path: &Path,
     create_desktop: Option<bool>,
     component: Option<&str>,
-    link_all_binaries: bool,
+    link_all: bool,
 ) -> Result<TarballInstallResult> {
     let defaults = default_tarball_locations();
     let app_root = resolve_tarball_install_root(repo, &defaults);
@@ -2921,8 +2921,8 @@ fn install_tarball_direct_with_desktop(
     // Fix permissions: tarballs often lose execute permissions during extraction
     make_binaries_executable(&install_dir, &package_slug)?;
 
-    // Find all executables if link_all_binaries is set, otherwise find best match
-    let executables = if link_all_binaries {
+    // Find all executables if link_all is set, otherwise find best match
+    let executables = if link_all {
         let mut all_executables = Vec::new();
         collect_executables(&install_dir, &mut all_executables)?;
         if all_executables.is_empty() {
@@ -2940,8 +2940,8 @@ fn install_tarball_direct_with_desktop(
     fs::create_dir_all(&defaults.bin_dir).to_io_result()?;
 
     // Create launcher scripts for each executable
-    let launcher_paths: Vec<PathBuf> = if link_all_binaries {
-        // For link_all_binaries, create multiple launcher scripts
+    let launcher_paths: Vec<PathBuf> = if link_all {
+        // For link_all, create multiple launcher scripts
         let mut paths = Vec::new();
         for executable in &executables {
             if let Some(exec_name) = executable.file_name().and_then(|n| n.to_str()) {

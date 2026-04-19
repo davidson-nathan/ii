@@ -221,7 +221,7 @@ pub async fn install(
                     slot: slot.as_deref(),
                     prompt_behavior,
                     component: git_options.component.as_deref(),
-                    link_all_binaries: git_options.link_all_binaries,
+                    link_all: git_options.link_all,
                     create_desktop: git_options.create_desktop,
                 },
             )

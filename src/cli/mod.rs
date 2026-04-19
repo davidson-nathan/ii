@@ -142,7 +142,7 @@ pub enum Commands {
 
         /// Link all binaries from the package (useful for language toolchains with dev tools)
         #[arg(long, conflicts_with = "component")]
-        link_all_binaries: bool,
+        link_all: bool,
 
         /// Create a .desktop file for the application (show in app launcher)
         #[arg(long, conflicts_with = "cli")]
