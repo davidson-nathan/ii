@@ -136,6 +136,14 @@ pub enum Commands {
         #[arg(long)]
         libc: Option<String>,
 
+        /// Install specific component from multi-binary packages (e.g., garden, soilvm)
+        #[arg(long, value_name = "NAME")]
+        component: Option<String>,
+
+        /// Link all binaries from the package (useful for language toolchains with dev tools)
+        #[arg(long, conflicts_with = "component")]
+        link_all_binaries: bool,
+
         /// Create a .desktop file for the application (show in app launcher)
         #[arg(long, conflicts_with = "cli")]
         desktop: bool,

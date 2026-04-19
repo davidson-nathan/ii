@@ -13,7 +13,7 @@ use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History, OperationDetails};
-use crate::core::models::app_config::AppConfigManager;
+use crate::core::models::app_config::{execute_hook, AppConfigManager};
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use crate::core::IoResultExt;
@@ -46,6 +46,9 @@ pub struct DirectInstallOptions<'a> {
     pub git_options: &'a git::GitInstallOptions,
     pub slot: Option<&'a str>,
     pub prompt_behavior: PromptBehavior,
+    pub component: Option<&'a str>,
+    pub link_all_binaries: bool,
+    pub create_desktop: Option<bool>,
 }
 
 fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
@@ -304,7 +307,9 @@ pub async fn install_cross_package_direct(
                 &pkg_info,
                 pkg_type,
                 false,
-                None, // Ask interactively for regular installs
+                options.create_desktop,
+                options.component,
+                options.link_all_binaries,
             )
             .await
             {
@@ -537,6 +542,8 @@ async fn install_git_release_package_direct(
                 &selected_asset,
                 slot_name,
                 git_options.create_desktop,
+                git_options.component.as_deref(),
+                git_options.link_all_binaries,
             )
             .await?
         }
@@ -549,6 +556,8 @@ async fn install_git_release_package_direct(
                 "deb",
                 false,
                 git_options.create_desktop,
+                git_options.component.as_deref(),
+                git_options.link_all_binaries,
             )
             .await?
         }
@@ -561,6 +570,8 @@ async fn install_git_release_package_direct(
                 "rpm",
                 false,
                 git_options.create_desktop,
+                git_options.component.as_deref(),
+                git_options.link_all_binaries,
             )
             .await?
         }
@@ -1004,6 +1015,7 @@ pub(crate) fn synthetic_git_repo_config(
 /// * `selected_asset` - The specific release asset to install
 /// * `slot_name` - Installation slot identifier for version management
 /// * `create_desktop` - Desktop entry creation preference: None=prompt, Some(true)=always, Some(false)=never
+/// * `component` - Specific component/binary to install from multi-binary packages
 ///
 /// # Returns
 ///
@@ -1024,6 +1036,8 @@ async fn install_git(
     selected_asset: &git::GitAsset,
     _slot_name: &str,
     create_desktop: Option<bool>,
+    component: Option<&str>,
+    _link_all_binaries: bool,  // Reserved for future use in git install path
 ) -> Result<PackageInfo> {
     use crate::app::output::git::GitOutput;
     let git_debug_enabled = crate::infra::debug::is_enabled();
@@ -1130,7 +1144,7 @@ async fn install_git(
         );
     }
 
-    let executable = if let Some(path) = find_best_executable(&install_dir, &package_slug)? {
+    let executable = if let Some(path) = find_best_executable(&install_dir, &package_slug, component)? {
         path
     } else if let Some(path) = find_git_binary_fallback(
         &install_dir,
@@ -2028,6 +2042,8 @@ pub(crate) async fn install_cross_package_direct_internal_with_desktop(
     pkg_type: &str,
     preserve_tarball_name: bool,
     create_desktop: Option<bool>,
+    component: Option<&str>,
+    link_all_binaries: bool,
 ) -> Result<PackageInfo> {
     let package_type = match pkg_type {
         "deb" => CrossPackageType::Deb,
@@ -2080,6 +2096,8 @@ pub(crate) async fn install_cross_package_direct_internal_with_desktop(
                 &final_pkg_info.name,
                 &download_path,
                 create_desktop,
+                component,
+                link_all_binaries,
             )?;
             coordinator.show_install(100);
             coordinator.show_configure(100);
@@ -2629,6 +2647,8 @@ async fn install_cross_package(
                 &final_pkg_info.name,
                 &download_path,
                 None, // Ask interactively for desktop file creation
+                None, // No component selection in this path
+                false, // No link-all in this path
             )?;
             coordinator.show_install(100);
             coordinator.show_configure(100);
@@ -2875,11 +2895,15 @@ fn is_likely_gui_app(package_name: &str, asset_name: Option<&str>) -> bool {
 ///
 /// # Arguments
 /// * `create_desktop` - None = ask interactively, Some(true) = always create, Some(false) = never create
+/// * `component` - Specific component/binary to install from multi-binary packages
+/// * `link_all_binaries` - Link all executables found in the package (for language toolchains)
 fn install_tarball_direct_with_desktop(
     repo: &RepoConfig,
     package_name: &str,
     tarball_path: &Path,
     create_desktop: Option<bool>,
+    component: Option<&str>,
+    link_all_binaries: bool,
 ) -> Result<TarballInstallResult> {
     let defaults = default_tarball_locations();
     let app_root = resolve_tarball_install_root(repo, &defaults);
@@ -2897,13 +2921,66 @@ fn install_tarball_direct_with_desktop(
     // Fix permissions: tarballs often lose execute permissions during extraction
     make_binaries_executable(&install_dir, &package_slug)?;
 
-    let executable = find_best_executable(&install_dir, &package_slug)?.ok_or_else(|| {
-        IiError::PackageOperationFailed("No executable found in tarball".to_string())
-    })?;
+    // Find all executables if link_all_binaries is set, otherwise find best match
+    let executables = if link_all_binaries {
+        let mut all_executables = Vec::new();
+        collect_executables(&install_dir, &mut all_executables)?;
+        if all_executables.is_empty() {
+            return Err(IiError::PackageOperationFailed("No executable found in tarball".to_string()));
+        }
+        all_executables.sort();
+        all_executables
+    } else {
+        let executable = find_best_executable(&install_dir, &package_slug, component)?.ok_or_else(|| {
+            IiError::PackageOperationFailed("No executable found in tarball".to_string())
+        })?;
+        vec![executable]
+    };
 
     fs::create_dir_all(&defaults.bin_dir).to_io_result()?;
-    let launcher_path = defaults.bin_dir.join(&package_slug);
-    write_launcher_script(&launcher_path, &executable)?;
+
+    // Create launcher scripts for each executable
+    let launcher_paths: Vec<PathBuf> = if link_all_binaries {
+        // For link_all_binaries, create multiple launcher scripts
+        let mut paths = Vec::new();
+        for executable in &executables {
+            if let Some(exec_name) = executable.file_name().and_then(|n| n.to_str()) {
+                let launcher_path = defaults.bin_dir.join(exec_name);
+                write_launcher_script(&launcher_path, executable)?;
+                paths.push(launcher_path);
+                tracing::info!("Linked binary: {}", exec_name);
+            }
+        }
+        // Also create the package-level launcher pointing to the first executable
+        let launcher_path = defaults.bin_dir.join(&package_slug);
+        write_launcher_script(&launcher_path, &executables[0])?;
+        paths.push(launcher_path);
+        paths
+    } else {
+        // Normal mode: create single launcher
+        let launcher_path = defaults.bin_dir.join(&package_slug);
+        write_launcher_script(&launcher_path, &executables[0])?;
+        vec![launcher_path]
+    };
+
+    // Load app config for customizations and post-hooks (needed regardless of desktop creation)
+    let config = match Config::new() {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::warn!("Failed to load config, using defaults: {}", e);
+            Config::default()
+        }
+    };
+    let app_config_manager = match AppConfigManager::new(&config) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            tracing::warn!("Failed to create app config manager: {}", e);
+            None
+        }
+    };
+    let app_config = app_config_manager
+        .as_ref()
+        .and_then(|m| m.load(package_name).ok().flatten());
 
     // Determine if we should create a desktop file
     let should_create_desktop = match create_desktop {
@@ -2922,18 +2999,15 @@ fn install_tarball_direct_with_desktop(
             .desktop_dir
             .join(format!("{}.desktop", package_slug));
 
-        // Load app config for customizations
-        let config = Config::new().unwrap_or_else(|_| Config::default());
-        let app_config_manager = AppConfigManager::new(&config).ok();
-        let app_config = app_config_manager
-            .as_ref()
-            .and_then(|m| m.load(package_name).ok().flatten());
-
         // Use custom name if configured, otherwise fall back to package name
         let display_name = app_config
             .as_ref()
             .and_then(|c| c.custom_name.clone())
             .unwrap_or_else(|| package_name.to_string());
+
+        // Use the primary launcher (first one) for desktop entry
+        let fallback_launcher = defaults.bin_dir.join(&package_slug);
+        let primary_launcher = launcher_paths.first().unwrap_or(&fallback_launcher);
 
         // Use custom desktop file if configured, otherwise generate default
         if let Some(custom_desktop) = app_config.as_ref().and_then(|c| c.custom_desktop.as_ref()) {
@@ -2946,10 +3020,10 @@ fn install_tarball_direct_with_desktop(
                     "Custom desktop file not found: {}, using default",
                     custom_desktop
                 );
-                write_desktop_entry(&desktop_path, &display_name, &launcher_path, &install_dir)?;
+                write_desktop_entry(&desktop_path, &display_name, primary_launcher, &install_dir)?;
             }
         } else {
-            write_desktop_entry(&desktop_path, &display_name, &launcher_path, &install_dir)?;
+            write_desktop_entry(&desktop_path, &display_name, primary_launcher, &install_dir)?;
         }
 
         Some(desktop_path)
@@ -2962,9 +3036,33 @@ fn install_tarball_direct_with_desktop(
         tracing::warn!("Failed to check/fix chrome-sandbox permissions: {}", e);
     };
 
+    // Execute post hook if configured
+    if let Some(app_config) = app_config {
+        if let Some(post_hook) = &app_config.post_hook {
+            tracing::info!("Executing post hook for package: {}", package_name);
+            match execute_hook(post_hook, &install_dir) {
+                Ok(result) => {
+                    if result.success {
+                        tracing::info!("Post hook executed successfully");
+                        if !result.output.trim().is_empty() {
+                            tracing::debug!("Post hook output:\n{}", result.output);
+                        }
+                    } else {
+                        tracing::warn!("Post hook failed: {}", result.output);
+                        eprintln!("Warning: Post hook failed for '{}': {}", package_name, result.output);
+                    }
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to execute post hook: {}", e);
+                    eprintln!("Warning: Failed to execute post hook for '{}': {}", package_name, e);
+                }
+            }
+        }
+    }
+
     Ok(TarballInstallResult {
         install_dir,
-        launcher_path,
+        launcher_path: launcher_paths.first().unwrap_or(&defaults.bin_dir.join(&package_slug)).clone(),
         desktop_entry_path,
         extracted_files,
         extracted_size_bytes,
@@ -3551,7 +3649,7 @@ fn strip_common_root(path: &Path, common_root: Option<&str>) -> PathBuf {
     path.to_path_buf()
 }
 
-pub fn find_best_executable(dir: &Path, package_slug: &str) -> Result<Option<PathBuf>> {
+pub fn find_best_executable(dir: &Path, package_slug: &str, component: Option<&str>) -> Result<Option<PathBuf>> {
     let mut executables = Vec::new();
     collect_executables(dir, &mut executables)?;
     if executables.is_empty() {
@@ -3559,6 +3657,30 @@ pub fn find_best_executable(dir: &Path, package_slug: &str) -> Result<Option<Pat
     }
 
     executables.sort();
+
+    // If component is specified, look for that specific binary
+    if let Some(comp) = component {
+        if let Some(best) = executables.iter().find(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .map(|name| name.eq_ignore_ascii_case(comp))
+                .unwrap_or(false)
+        }) {
+            return Ok(Some(best.clone()));
+        }
+        // Component specified but not found - return error
+        return Err(IiError::PackageOperationFailed(format!(
+            "Component '{}' not found in package. Available executables: {}",
+            comp,
+            executables
+                .iter()
+                .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+
+    // No component specified - use original logic
     if let Some(best) = executables.iter().find(|path| {
         path.file_name()
             .and_then(|n| n.to_str())

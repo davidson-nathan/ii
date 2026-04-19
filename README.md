@@ -99,6 +99,90 @@ ii history
 ii undo <operation-id>
 ```
 
+### Running Applications
+
+Run installed packages directly through `ii`:
+
+```bash
+# Run default version
+ii run code
+
+# Run specific version using slot syntax
+ii run code@insiders
+
+# Run specific version using flag
+ii run code --slot insiders
+```
+
+**Slots** allow you to maintain multiple versions side-by-side:
+
+```bash
+# Install different versions in different slots
+ii install git:https://github.com/microsoft/vscode --slot stable
+ii install git:https://github.com/microsoft/vscode --slot insiders
+
+# Run specific versions
+ii run code@stable
+ii run code@insiders
+```
+
+When you install packages without specifying a slot, they use the `default` slot. Use `--slot` during installation to create named slots for multiple versions.
+
+### Component Installation
+
+Some packages contain multiple binaries (e.g., language runtimes with formatters, linters, package managers). Choose how to install them:
+
+#### Option 1: Auto-Detect (Default)
+Let `ii` automatically select the best binary:
+
+```bash
+ii install git:https://github.com/nathansandev/tulipscript
+# → Links the most important binary (typically the package manager or runtime)
+# → Creates: ~/.local/bin/tulipscript
+```
+
+#### Option 2: Component Selection
+Install a specific binary from the package:
+
+```bash
+# Install just the package manager
+ii install git:https://github.com/nathansandev/tulipscript --component garden
+# → Creates: ~/.local/bin/garden
+
+# Install just the language VM
+ii install git:https://github.com/nathansandev/tulipscript --component soilvm
+# → Creates: ~/.local/bin/soilvm
+```
+
+#### Option 3: Full Toolchain
+Install all binaries (useful for language development):
+
+```bash
+ii install git:https://github.com/nathansandev/tulipscript --link-all-binaries
+# → Links ALL executables from the package
+# → Creates: ~/.local/bin/garden
+# → Creates: ~/.local/bin/soilvm
+# → Creates: ~/.local/bin/tulip-fmt
+# → Creates: ~/.local/bin/tulip-lint
+# → Plus: ~/.local/bin/tulipscript (points to primary binary)
+```
+
+**Use cases for each approach:**
+- **Auto-detect** - End users installing applications (VS Code, Firefox)
+- **Component** - Installing specific tools (package manager, linter only)
+- **Full toolchain** - Language developers needing all tools (formatters, linters, VM)
+
+### Post-Installation Hooks
+
+Packages can define post-installation hooks that run automatically after installation. These hooks are useful for performing additional setup tasks like:
+
+- Registering file type associations
+- Setting up default configurations
+- Running initialization scripts
+- Installing additional dependencies
+
+Hooks are configured in the package's app configuration and execute in the package's installation directory. Hook output is logged, and any errors are reported to help with troubleshooting.
+
 ## Supported Distributions
 
 | Distribution  | Package Management | Git Releases | Cross-Install |

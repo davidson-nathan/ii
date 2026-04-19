@@ -269,6 +269,8 @@ fn main() -> Result<()> {
             version,
             arch,
             libc,
+            component,
+            link_all_binaries,
             desktop,
             cli: cli_flag,
         } => {
@@ -290,6 +292,8 @@ fn main() -> Result<()> {
                 version,
                 arch,
                 libc,
+                component,
+                link_all_binaries,
                 create_desktop: if desktop {
                     Some(true)
                 } else if cli_flag {
