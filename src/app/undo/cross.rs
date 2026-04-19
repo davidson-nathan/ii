@@ -76,6 +76,9 @@ impl UndoHandler for CrossUndoHandler {
                         git_options: &git_options,
                         slot,
                         prompt_behavior: PromptBehavior::new(true, true),
+                        component: None, // No component on reinstall
+                        link_all_binaries: false, // No link-all on reinstall
+                        create_desktop: None, // Ask interactively on reinstall
                     };
                     install_cross_package_direct(
                         &self.config,

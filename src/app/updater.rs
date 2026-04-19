@@ -296,7 +296,7 @@ impl CrossUpdater {
         std::fs::create_dir_all(&bin_dir)?;
 
         let executable =
-            crate::app::cross_install::find_best_executable(&install_dir, &update_info.name)?
+            crate::app::cross_install::find_best_executable(&install_dir, &update_info.name, None)?
                 .ok_or_else(|| {
                     IiError::PackageOperationFailed("No executable found".to_string())
                 })?;

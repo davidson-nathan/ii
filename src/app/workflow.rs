@@ -209,6 +209,7 @@ pub async fn install(
                     ),
                 );
             }
+
             let install_result = crate::app::cross_install::install_cross_package_direct(
                 config,
                 history,
@@ -219,6 +220,9 @@ pub async fn install(
                     git_options: &git_options,
                     slot: slot.as_deref(),
                     prompt_behavior,
+                    component: git_options.component.as_deref(),
+                    link_all_binaries: git_options.link_all_binaries,
+                    create_desktop: git_options.create_desktop,
                 },
             )
             .await;
