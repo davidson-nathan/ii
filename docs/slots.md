@@ -5,7 +5,7 @@ Slots let you keep multiple variants of the same package side-by-side.
 ## Install with Slot
 
 ```bash
-ii install git:https://github.com/neovim/neovim --slot nightly
+ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 ii install https://example.com/app.AppImage --slot stable
 ```
 
@@ -14,9 +14,9 @@ Without `--slot`, `ii` uses `default`.
 ## Run with Slot
 
 ```bash
-ii run neovim
-ii run neovim@nightly
-ii run neovim --slot nightly
+ii run lazygit
+ii run lazygit@v0.60
+ii run lazygit --slot v0.60
 ```
 
 `package@slot` and `--slot` are both supported.
@@ -24,8 +24,8 @@ ii run neovim --slot nightly
 ## Remove with Slot
 
 ```bash
-ii remove neovim@nightly
-ii remove neovim --all-slots
+ii remove lazygit@v0.60
+ii remove lazygit --all-slots
 ```
 
 ## Source Rules

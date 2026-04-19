@@ -37,16 +37,16 @@ sudo make install
 
 ```bash
 # Install packages
-ii install neovim git
+ii install package-name
 
 # Remove packages
 ii remove package-name
 
-# Update package lists
-ii update
+# Refresh repository metadata
+ii refresh
 
-# Upgrade all packages
-ii upgrade
+# Update installed packages
+ii update
 
 # Search for packages
 ii search query
@@ -57,21 +57,73 @@ ii info package-name
 
 ### Cross-Distribution Installation
 
-Install packages from other distributions using prefix syntax:
+Install packages from other distributions using their native package formats:
+
+```bash
+# Install DEB packages (e.g., Firefox on Fedora)
+ii install deb:firefox
+
+# Install RPM packages (e.g., Chrome on Ubuntu)
+ii install rpm:google-chrome-stable
+```
+
+This allows you to install Debian packages on Fedora or Archlinux, or RPM packages on Ubuntu or Archlinux, bridging the gap between Linux distributions.
+
+### Tarball Packages
+
+Install pre-built binaries distributed as tarball archives:
 
 ```bash
 # Install from tarball repositories
 ii install tar:vscode
 
-# Install DEB packages (e.g., on Fedora)
-ii install deb:firefox
-
-# Install RPM packages (e.g., on Ubuntu)
-ii install rpm:google-chrome-stable
-
-# Install from Git releases
-ii install git:https://github.com/user/repo
+# Install with specific format
+ii install tar:vscode --format tar.xz
 ```
+
+Tarball packages are universal and work on any Linux distribution, making them ideal for applications that don't provide distro-specific packages.
+
+### Git Release Installation
+
+Install directly from GitHub releases:
+
+```bash
+# Install latest release
+ii install git:https://github.com/sharkdp/bat
+
+# Install specific version
+ii install git:https://github.com/sharkdp/bat --version v0.26.1
+```
+
+Git install automatically detects your platform and downloads the correct asset. GitLab is also supported.
+
+### AppImage Installation
+
+Install AppImage packages directly from URLs:
+
+```bash
+# Install AppImage
+ii install https://example.com/MyTool-x86_64.AppImage
+
+# Install with slot support
+ii install https://example.com/MyTool-x86_64.AppImage --slot nightly
+```
+
+AppImage packages are self-contained applications that include all dependencies. They work on any Linux distribution and support slots for multiple versions.
+
+### Flatpak Installation
+
+Install Flatpak applications from Flathub:
+
+```bash
+# Install Flatpak application
+ii install flatpak com.spotify.Client
+
+# Install specific version
+ii install flatpak com.spotify.Client//stable
+```
+
+Flatpak is a universal package format for Linux that includes all dependencies and isolates applications from the host system.
 
 ### Adding Repositories
 
@@ -105,25 +157,25 @@ Run installed packages directly through `ii`:
 
 ```bash
 # Run default version
-ii run code
+ii run lazygit
 
 # Run specific version using slot syntax
-ii run code@insiders
+ii run lazygit@v0.61
 
 # Run specific version using flag
-ii run code --slot insiders
+ii run lazygit --slot v0.61
 ```
 
 **Slots** allow you to maintain multiple versions side-by-side:
 
 ```bash
 # Install different versions in different slots
-ii install git:https://github.com/microsoft/vscode --slot stable
-ii install git:https://github.com/microsoft/vscode --slot insiders
+ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii install git:https://github.com/jesseduffield/lazygit --slot v0.61
 
 # Run specific versions
-ii run code@stable
-ii run code@insiders
+ii run lazygit@v0.60
+ii run lazygit@v0.61
 ```
 
 When you install packages without specifying a slot, they use the `default` slot. Use `--slot` during installation to create named slots for multiple versions.
@@ -158,7 +210,7 @@ ii install git:https://github.com/nathansandev/tulipscript --component soilvm
 Install all binaries (useful for language development):
 
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript --link-all-binaries
+ii install git:https://github.com/nathansandev/tulipscript --link-all
 # → Links ALL executables from the package
 # → Creates: ~/.local/bin/garden
 # → Creates: ~/.local/bin/soilvm
@@ -197,9 +249,10 @@ For detailed usage information, see the [documentation](docs/):
 
 - [Command Reference](docs/commands.md) - Complete CLI documentation
 - [Configuration Guide](docs/configuration.md) - Configuration options
-- [Cross-Install Guide](docs/cross-install.md) - Installing packages from other distributions
-- [AppImage Workflow](docs/appimage.md) - AppImage package management
+- [Cross-Distro Installation](docs/cross-install.md) - Installing DEB/RPM packages from other distributions
+- [Tarball Installation](docs/tarball.md) - Installing tarball packages
 - [Git Releases](docs/git-releases.md) - Installing from GitHub/GitLab releases
+- [AppImage Workflow](docs/appimage.md) - AppImage package management
 - [Slots](docs/slots.md) - Version management
 
 ## License

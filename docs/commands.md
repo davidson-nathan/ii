@@ -69,7 +69,7 @@ ii install rpm:vscode
 
 # Git releases
 ii install git:https://github.com/sharkdp/bat --format tar.gz
-ii install git:https://github.com/neovim/neovim --slot nightly --prerelease
+ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 
 # With slot
 ii install firefox --slot nightly
@@ -94,7 +94,7 @@ ii remove <package> [package...] [options]
 ```bash
 ii remove htop
 ii remove firefox --all-slots
-ii remove neovim@nightly
+ii remove lazygit@v0.60
 ```
 
 ### purge

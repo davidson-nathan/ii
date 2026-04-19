@@ -154,11 +154,11 @@ Examples:
 
 ```bash
 # Install multiple versions via git
-ii install git:https://github.com/neovim/neovim --slot nightly
-ii run neovim@nightly
+ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii run lazygit@v0.60
 
 # Remove all versions
-ii remove neovim --all-slots
+ii remove lazygit --all-slots
 ```
 
 ## Troubleshooting
