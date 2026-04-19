@@ -120,6 +120,11 @@ pub struct GitInstallOptions {
     pub version: Option<String>,
     pub arch: Option<String>,
     pub libc: Option<String>,
+    /// Install specific component from multi-binary packages
+    pub component: Option<String>,
+    /// Link all binaries from the package (for language toolchains)
+    #[serde(default)]
+    pub link_all_binaries: bool,
     /// Desktop file creation preference: None=ask, Some(true)=always, Some(false)=never
     #[serde(default)]
     pub create_desktop: Option<bool>,
@@ -1314,6 +1319,8 @@ pub async fn update_git_package(
         },
         installed_pkg.slot != "default",
         create_desktop,
+        None, // No component selection for updates
+        false, // No link-all for updates
     )
     .await?;
 
