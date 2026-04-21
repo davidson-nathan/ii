@@ -186,10 +186,36 @@ pub enum Commands {
     },
 
     /// Refresh package manager cache
-    Refresh,
+    Refresh {
+        /// Optional type filter to refresh only specific repository types
+        ///
+        /// Supported types: deb, rpm, tar, tarball, zst, git, appimage, flatpak,
+        /// sys (or: nat, distro, system, native, apt, dnf, pac, pacman)
+        ///
+        /// Examples:
+        ///   ii refresh deb:     — Refresh only DEB repositories
+        ///   ii refresh tar:     — Refresh only tarball repositories
+        ///   ii refresh native:  — Refresh only native package manager cache
+        type_filter: Option<String>,
+    },
 
     /// Refresh and install
     Ri { packages: Vec<String> },
+
+    /// Refresh and update
+    ///
+    /// Refreshes repositories then updates packages. With a type filter,
+    /// refreshes only that type's repos and updates only that type.
+    ///
+    /// Examples:
+    ///   ii ru          — Refresh all repos, then update all packages
+    ///   ii ru deb:     — Refresh DEB repos, then update DEB packages
+    ///   ii ru tar:     — Refresh tar repos, then update tar packages
+    ///   ii ru git:     — Update git packages (no repo refresh needed)
+    Ru {
+        /// Optional type filter (e.g., deb:, rpm:, tar:, git:, appimage:, flatpak:, sys:)
+        type_filter: Option<String>,
+    },
 
     /// Show operation history
     History {

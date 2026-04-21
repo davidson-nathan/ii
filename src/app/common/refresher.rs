@@ -202,6 +202,60 @@ impl CrossRefresher {
         }
     }
 
+    /// Refresh metadata from repositories of a specific type only
+    pub async fn refresh_by_type(
+        &self,
+        history: &History,
+        repo_type: &str,
+    ) -> Result<RefreshResult> {
+        // Use RepositoryManager to list enabled repositories from the database
+        let repo_mgr = RepositoryManager::new(&history.db);
+        let repos = repo_mgr.list_enabled_repositories()?;
+
+        // Normalize repo_type for filtering
+        let normalized_type = match repo_type {
+            "tarball" => "tarball",
+            other => other,
+        };
+
+        // Filter to only repos matching the requested type
+        let filtered: Vec<Repository> = repos
+            .into_iter()
+            .filter(|r| {
+                let rt = r.repo_type.as_str();
+                match normalized_type {
+                    "tarball" => rt == "tarball" || rt == "tar",
+                    other => rt == other,
+                }
+            })
+            .collect();
+
+        if filtered.is_empty() {
+            return Ok(RefreshResult {
+                total: 0,
+                refreshed: 0,
+                cached: 0,
+                errors: 0,
+                details: Vec::new(),
+            });
+        }
+
+        // Perform the actual refresh with timeout
+        let refresh_result = timeout(
+            TokioDuration::from_secs(30),
+            self.refresh_all_internal(history, &filtered),
+        )
+        .await;
+
+        match refresh_result {
+            Ok(Ok(result)) => Ok(result),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err(crate::core::errors::IiError::DownloadFailed(
+                "Refresh timed out after 30 seconds".to_string(),
+            )),
+        }
+    }
+
     /// Internal refresh logic with progress updates
     async fn refresh_all_internal(
         &self,
