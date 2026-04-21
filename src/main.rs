@@ -2,7 +2,7 @@ use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
-    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_tar, cmd_undo,
+    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search, cmd_tar, cmd_undo,
     cmd_update, cmd_version, cmd_worker,
 };
 use ii::cli::output::{self, Output, OutputStyle, Verbosity};
@@ -263,7 +263,7 @@ fn main() -> Result<()> {
     // Dispatch commands
     match cli.command {
         None => {
-            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior)) {
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, None)) {
                 ErrorReporter::show_error(&e);
                 std::process::exit(1);
             }
@@ -355,8 +355,8 @@ fn main() -> Result<()> {
         Some(Commands::Update { packages }) => {
             rt.block_on(cmd_update(config, &mut history, packages, prompt_behavior))?;
         }
-        Some(Commands::Refresh) => {
-            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior)) {
+        Some(Commands::Refresh { type_filter }) => {
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, type_filter)) {
                 ErrorReporter::show_error(&e);
                 std::process::exit(1);
             }
@@ -368,7 +368,7 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior)) {
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, None)) {
                 ErrorReporter::show_error(&e);
                 std::process::exit(1);
             }
@@ -385,6 +385,13 @@ fn main() -> Result<()> {
                     prompt: prompt_behavior,
                 },
             )) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+        }
+        Some(Commands::Ru { type_filter }) => {
+            if let Err(e) = rt.block_on(cmd_ru(config, &mut history, type_filter, prompt_behavior))
+            {
                 ErrorReporter::show_error(&e);
                 std::process::exit(1);
             }
