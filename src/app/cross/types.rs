@@ -61,15 +61,18 @@ impl PackageFormat {
             PackageFormat::Zst => "zst",
         }
     }
+}
 
-    /// Parse a package format from a string
-    pub fn from_str(s: &str) -> Option<Self> {
+impl std::str::FromStr for PackageFormat {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "deb" => Some(PackageFormat::Deb),
-            "rpm" => Some(PackageFormat::Rpm),
-            "tar" | "tarball" => Some(PackageFormat::Tarball),
-            "zst" | "zstd" => Some(PackageFormat::Zst),
-            _ => None,
+            "deb" => Ok(PackageFormat::Deb),
+            "rpm" => Ok(PackageFormat::Rpm),
+            "tar" | "tarball" => Ok(PackageFormat::Tarball),
+            "zst" | "zstd" => Ok(PackageFormat::Zst),
+            _ => Err(format!("Unknown package format: {}", s)),
         }
     }
 }
@@ -169,6 +172,8 @@ impl Default for TarballLocations {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
 
     #[test]
@@ -181,14 +186,14 @@ mod tests {
 
     #[test]
     fn test_package_format_from_str() {
-        assert_eq!(PackageFormat::from_str("deb"), Some(PackageFormat::Deb));
-        assert_eq!(PackageFormat::from_str("rpm"), Some(PackageFormat::Rpm));
-        assert_eq!(PackageFormat::from_str("tar"), Some(PackageFormat::Tarball));
+        assert_eq!(PackageFormat::from_str("deb"), Ok(PackageFormat::Deb));
+        assert_eq!(PackageFormat::from_str("rpm"), Ok(PackageFormat::Rpm));
+        assert_eq!(PackageFormat::from_str("tar"), Ok(PackageFormat::Tarball));
         assert_eq!(
             PackageFormat::from_str("tarball"),
-            Some(PackageFormat::Tarball)
+            Ok(PackageFormat::Tarball)
         );
-        assert_eq!(PackageFormat::from_str("zst"), Some(PackageFormat::Zst));
-        assert_eq!(PackageFormat::from_str("unknown"), None);
+        assert_eq!(PackageFormat::from_str("zst"), Ok(PackageFormat::Zst));
+        assert!(PackageFormat::from_str("unknown").is_err());
     }
 }
