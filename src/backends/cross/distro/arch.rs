@@ -90,7 +90,7 @@ impl CrossDistroBackend for ArchBackend {
             version: package_version.to_string(),
             filename: package_url
                 .split('/')
-                .last()
+                .next_back()
                 .unwrap_or("package")
                 .to_string(),
             sha256: None,
@@ -488,12 +488,12 @@ impl CrossDistroBackend for OpenSUSEStub {
     }
 }
 
-//// Extract package name from a DEB file
+/// Extract package name from a DEB file
 fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
     let temp_dir = tempfile::Builder::new()
         .prefix("ii-deb-extract-")
         .tempdir()
-        .map_err(|e| IiError::IoError(e))?;
+        .map_err(IiError::IoError)?;
 
     // List contents to find control archive
     let output = Command::new("ar")
@@ -525,7 +525,7 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
 
     // Extract to get control file
     let extract_dir = temp_dir.path().join("extract");
-    std::fs::create_dir_all(&extract_dir).map_err(|e| IiError::IoError(e))?;
+    std::fs::create_dir_all(&extract_dir).map_err(IiError::IoError)?;
     let _ = Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
@@ -534,7 +534,7 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
 
     // Read control file and parse package name
     let control_path = extract_dir.join("./control");
-    let content = std::fs::read_to_string(&control_path).map_err(|e| IiError::IoError(e))?;
+    let content = std::fs::read_to_string(&control_path).map_err(IiError::IoError)?;
 
     for line in content.lines() {
         if let Some(name) = line.strip_prefix("Package: ") {

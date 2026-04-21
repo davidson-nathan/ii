@@ -16,6 +16,9 @@ use crate::infra::progress::Spinner;
 use super::releases::parse_git_target;
 use super::types::{AssetFormat, GitInstallOptions, GitPlatform, GitRelease, GitReleaseClient};
 
+/// Type alias for git package metadata from database
+type GitPackageMetadata = (String, String, String, Option<String>, Option<String>);
+
 /// Lazy-static regex for version stripping (compiled once)
 static VERSION_STRIP_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
 
@@ -43,7 +46,7 @@ pub async fn update_git_package(
     let spinner_opts = crate::app::cross::cross_spinner_options(config);
 
     // Read saved asset info from git_packages table
-    let saved: Option<(String, String, String, Option<String>, Option<String>)> = history
+    let saved: Option<GitPackageMetadata> = history
         .db
         .query_row(
             "SELECT repository_url, version, source_type, asset_name, asset_format
@@ -89,7 +92,7 @@ pub async fn update_git_package(
 
     let spinner = Spinner::start_with_options(
         format!("Fetching latest release for {}...", target.project_path),
-        spinner_opts.clone(),
+        spinner_opts,
     );
 
     let release = client.fetch_latest(&target, false).await?;
@@ -147,7 +150,7 @@ pub async fn update_git_package(
         if let Some(asset) = release.assets.iter().find(|a| a.name == saved_name) {
             let spinner = Spinner::start_with_options(
                 format!("Using saved asset: {}", saved_name),
-                spinner_opts.clone(),
+                spinner_opts,
             );
             spinner.success(format!("Matched asset: {}", saved_name));
             drop(spinner);
@@ -168,7 +171,7 @@ pub async fn update_git_package(
             {
                 let spinner = Spinner::start_with_options(
                     format!("Matched asset by pattern: {} -> {}", saved_name, asset.name),
-                    spinner_opts.clone(),
+                    spinner_opts,
                 );
                 spinner.success(format!("Updated asset: {}", asset.name));
                 drop(spinner);
