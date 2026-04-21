@@ -1,11 +1,11 @@
 //! Cross-distro package management command handler
 
-use crate::app::output::refresh::{RefreshOutput, RefreshRepositoryStatus, RefreshSummary};
-use crate::app::output::remove::{RemoveOutput, RemovePackageEntry, RemoveSummary};
-use crate::app::output::search::{SearchOutput, SearchResultEntry};
-use crate::app::output::update::{UpdateOutput, UpdatePackage};
 use crate::app::common::refresher::CrossRefresher;
 use crate::app::common::updater::CrossUpdater;
+use crate::app::workflow::refresh::{RefreshOutput, RefreshRepositoryStatus, RefreshSummary};
+use crate::app::workflow::remove::{RemoveOutput, RemovePackageEntry, RemoveSummary};
+use crate::app::workflow::search::{SearchOutput, SearchResultEntry};
+use crate::app::workflow::update::{UpdateOutput, UpdatePackage};
 use crate::app::AppState;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
@@ -108,8 +108,8 @@ pub async fn cmd_cross_list(
         }
 
         out.blank();
-        out.print("Use 'ii cross refresh' to check for available packages.");
-        out.print("Use 'ii cross update' to install packages from repositories.");
+        out.print("Use 'ii refresh' to check for available packages.");
+        out.print("Use 'ii <type>:<package>' to install packages from repositories.");
     } else {
         out.subheader("Installed Packages:");
         out.separator();
@@ -145,9 +145,9 @@ pub async fn cmd_cross_list(
         }
 
         out.blank();
-        out.print("Use 'ii cross refresh' to check for updates.");
-        out.print("Use 'ii cross update <package>' to update a specific package.");
-        out.print("Use 'ii cross update' to update all packages.");
+        out.print("Use 'ii refresh' to check for updates.");
+        out.print("Use 'ii update <type>:<package>' to update a specific package.");
+        out.print("Use 'ii <type>:' to update packages by source type.");
     }
 
     Ok(())
@@ -311,10 +311,7 @@ pub async fn cmd_cross_update_single(
                 "Package '{}' is not installed as a cross-distro package.",
                 pkg_name
             ));
-            out.print(format!(
-                "Use 'ii install {}' to install it first.",
-                pkg_name
-            ));
+            out.print(format!("Use 'ii {}' to install it first.", pkg_name));
             return Ok(());
         }
     };

@@ -20,7 +20,7 @@ use crate::validation::InputValidator;
 use crate::backends::cli::detect::PackageManager;
 
 #[cfg(feature = "output-capture")]
-use crate::app::output::OutputFormatter;
+use crate::app::common::OutputFormatter;
 
 #[cfg(feature = "output-capture")]
 use crate::backends::cli::output_capture::get_parser;
@@ -456,23 +456,109 @@ impl PackageManagerExecutor {
             // Check if the error is due to missing privileges
             if let Err(e) = &result {
                 let error_msg = e.to_string().to_lowercase();
-                // Common permission error patterns
+                // Common permission error patterns - improved detection
                 if error_msg.contains("permission")
                     || error_msg.contains("denied")
                     || error_msg.contains("you cannot perform this operation")
                     || error_msg.contains("insufficient permissions")
                     || error_msg.contains("must be root")
+                    || error_msg.contains("must be privileged")
                     || error_msg.contains("need root")
+                    || error_msg.contains("need root")
+                    || error_msg.contains("need to be root")
                     || error_msg.contains("access denied")
+                    || error_msg.contains("are you root")
+                    || error_msg.contains("acquire the dpkg frontend lock")
+                    || error_msg.contains("could not get lock")
+                    || error_msg.contains("unable to lock")
+                    || error_msg.contains("being held by another process")
+                    || error_msg.contains("e: could not open lock")
+                    || error_msg.contains("failed to lock")
+                    || error_msg.contains("permission denied")
+                    || error_msg.contains("authentication required")
                 {
                     return Err(IiError::PrivilegeError(
-                        "This operation requires root privileges. Please run this command with sudo."
-                            .to_string()
+                        "This operation requires root privileges to refresh package caches.".to_string()
                     ));
                 }
             }
 
             result
+        }
+    }
+
+    /// Execute a command with stdout live but stderr captured for formatting.
+    /// Used for refresh so we can show pacman progress live but format errors ourselves.
+    async fn execute_command_with_captured_stderr(&self, args: &[String]) -> Result<()> {
+        let cmd_args: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+        if cmd_args.is_empty() {
+            return Err(IiError::CommandFailed("No command specified".to_string()));
+        }
+
+        if self.dry_run {
+            let cmd_str = cmd_args.join(" ");
+            tracing::info!("Dry run: {}", cmd_str);
+            return Ok(());
+        }
+
+        if let Some(ref allowed) = self.allowed_commands {
+            if !allowed.is_empty() {
+                let cmd_name = cmd_args[0];
+                if !allowed.contains(&cmd_name.to_string()) {
+                    return Err(IiError::CommandNotAllowed(cmd_name.to_string()));
+                }
+            }
+        }
+
+        const VALID_PACKAGE_MANAGERS: &[&str] = &[
+            "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo",
+        ];
+
+        for (i, arg) in cmd_args.iter().enumerate() {
+            if i == 0 {
+                if !VALID_PACKAGE_MANAGERS.contains(arg) {
+                    return Err(IiError::CommandFailed(format!(
+                        "Invalid command binary: '{}'. Only package manager commands are allowed.",
+                        arg
+                    )));
+                }
+                continue;
+            }
+            Self::validate_package_arg(arg)?;
+        }
+
+        // Run command: stdout goes to terminal (live pacman output), stderr is captured
+        use std::process::Stdio;
+        use tokio::process::Command;
+
+        let command = cmd_args[0].to_string();
+        let arg_strings: Vec<String> = cmd_args[1..].iter().map(|s| s.to_string()).collect();
+
+        let mut cmd = Command::new(&command);
+        cmd.args(&arg_strings)
+            .stdout(Stdio::inherit())  // live pacman output
+            .stderr(Stdio::piped());    // capture errors
+
+        let output = cmd
+            .output()
+            .await
+            .map_err(IiError::IoError)?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+            if !stderr.is_empty() {
+                // Return the raw stderr so the caller can format it
+                Err(IiError::CommandFailed(stderr))
+            } else {
+                Err(IiError::CommandFailed(format!(
+                    "{} exited with {}",
+                    command, output.status
+                )))
+            }
+        } else {
+            Ok(())
         }
     }
 
@@ -618,8 +704,8 @@ impl PackageManagerExecutor {
     /// Update package lists
     pub async fn refresh(&self) -> Result<()> {
         let args = self.pm.refresh_command();
-        self.show_loading("Refreshing package cache...", 3);
-        self.execute_command(&args).await
+        // No loading spinner — the workflow layer shows the section header
+        self.execute_command_with_captured_stderr(&args).await
     }
 
     /// Update all packages
@@ -746,15 +832,39 @@ impl PackageManagerExecutor {
         self.execute_command(&args).await
     }
 
+    /// Update Flatpak packages. When `package` is None, all Flatpak packages are updated.
+    pub async fn update_flatpak(
+        &self,
+        package: Option<&str>,
+        user_mode: Option<bool>,
+    ) -> Result<()> {
+        let mut args = vec!["flatpak".to_string(), "update".to_string()];
+        match user_mode {
+            Some(true) => args.push("--user".to_string()),
+            Some(false) => args.push("--system".to_string()),
+            None => {}
+        }
+        args.push("-y".to_string());
+        if let Some(package) = package {
+            args.push(
+                package
+                    .strip_prefix("flatpak:")
+                    .unwrap_or(package)
+                    .to_string(),
+            );
+        }
+
+        let label = package.unwrap_or("all Flatpak packages");
+        self.show_loading(&format!("Updating {}...", label), 2);
+        self.execute_command(&args).await
+    }
+
     /// Install AppImage to specified path
     pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
         let system_mode = install_path.starts_with('/');
         let package_name = crate::app::appimage::infer_package_name(package);
-        let handler = crate::app::appimage::AppImageHandler::new(
-            &self.config,
-            system_mode,
-            self.dry_run,
-        );
+        let handler =
+            crate::app::appimage::AppImageHandler::new(&self.config, system_mode, self.dry_run);
 
         self.show_loading(&format!("Installing AppImage {}...", package_name), 2);
 

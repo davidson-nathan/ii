@@ -28,7 +28,8 @@ impl TarOutput {
 
     /// Display download progress for a tar package.
     pub fn show_download(&self, package: &str, downloaded: u64, total: u64) {
-        self.output.section_header(&format!("Downloading tar package: {}", package));
+        self.output
+            .section_header(&format!("Downloading tar package: {}", package));
         let percent = if total > 0 {
             (downloaded * 100) / total
         } else {
@@ -46,8 +47,10 @@ impl TarOutput {
 
     /// Display installation progress for a tar package.
     pub fn show_install(&self, slot: &str, percent: u8) {
-        self.output
-            .print(format!("Installing to slot '{}' - {}% complete", slot, percent));
+        self.output.print(format!(
+            "Installing to slot '{}' - {}% complete",
+            slot, percent
+        ));
     }
 
     /// Display a summary of the tar package installation.
@@ -55,10 +58,13 @@ impl TarOutput {
         self.output.separator_with('=', 80);
         self.output.print("Tar Package Installation Summary");
         self.output.separator_with('=', 80);
-        self.output.print(format!("Package:     {}", summary.package));
-        self.output.print(format!("Version:     {}", summary.version));
+        self.output
+            .print(format!("Package:     {}", summary.package));
+        self.output
+            .print(format!("Version:     {}", summary.version));
         self.output.print(format!("Slot:        {}", summary.slot));
-        self.output.print(format!("Installed:   {}", summary.installed_path));
+        self.output
+            .print(format!("Installed:   {}", summary.installed_path));
 
         if let Some(ref binary_path) = summary.binary_path {
             self.output.print(format!("Binary:      {}", binary_path));
@@ -69,11 +75,10 @@ impl TarOutput {
         }
 
         self.output.blank();
-        self.output
-            .section_header(&format!(
-                "{} {} installed successfully to slot '{}'",
-                summary.package, summary.version, summary.slot
-            ));
+        self.output.section_header(&format!(
+            "{} {} installed successfully to slot '{}'",
+            summary.package, summary.version, summary.slot
+        ));
     }
 
     /// Display slot information.

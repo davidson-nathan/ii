@@ -77,9 +77,7 @@ impl NativeRepoManager {
         match self.distro {
             Distro::Arch | Distro::Manjaro | Distro::EndeavourOS => "pacman",
             Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop => "apt",
-            Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma => {
-                "dnf"
-            }
+            Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma => "dnf",
             Distro::OpenSUSE | Distro::SUSE | Distro::SLED | Distro::SLES => "zypper",
             _ => "unknown",
         }
@@ -127,8 +125,7 @@ impl NativeRepoManager {
 
 impl Default for NativeRepoManager {
     fn default() -> Self {
-        Self::new()
-            .expect("Failed to detect distribution for NativeRepoManager")
+        Self::new().expect("Failed to detect distribution for NativeRepoManager")
     }
 }
 
@@ -153,22 +150,20 @@ pub struct NativeRepoInfo {
 /// * `extra_options` - Additional options for the repo command
 pub fn add_native_repo(distro: &Distro, spec: &str, extra_options: &[String]) -> Result<()> {
     match distro.repo_management() {
-        RepoManagement::ArchOfficialOnly => {
-            Err(IiError::UnsupportedOperation(
-                "Arch Linux only supports official repos managed through /etc/pacman.conf.\n\
+        RepoManagement::ArchOfficialOnly => Err(IiError::UnsupportedOperation(
+            "Arch Linux only supports official repos managed through /etc/pacman.conf.\n\
                  Custom repos are not allowed. Use AUR for user packages.\n\
-                 For cross-distro repos, use: ii repo add <type> <name> <url>".to_string(),
-            ))
-        }
+                 For cross-distro repos, use: ii repo add <type> <name> <url>"
+                .to_string(),
+        )),
         RepoManagement::AptWrapper => debian::add_repo(spec, extra_options),
         RepoManagement::DnfWrapper => fedora::add_repo(spec),
         RepoManagement::ZypperWrapper => suse::add_repo(spec),
-        RepoManagement::CrossDistroManaged => {
-            Err(IiError::UnsupportedOperation(
-                "Native repo management is not supported for this distribution.\n\
-                 Use cross-distro repos instead: ii repo add <type> <name> <url>".to_string(),
-            ))
-        }
+        RepoManagement::CrossDistroManaged => Err(IiError::UnsupportedOperation(
+            "Native repo management is not supported for this distribution.\n\
+                 Use cross-distro repos instead: ii repo add <type> <name> <url>"
+                .to_string(),
+        )),
     }
 }
 
@@ -179,20 +174,17 @@ pub fn add_native_repo(distro: &Distro, spec: &str, extra_options: &[String]) ->
 /// * `name` - Repository name
 pub fn remove_native_repo(distro: &Distro, name: &str) -> Result<()> {
     match distro.repo_management() {
-        RepoManagement::ArchOfficialOnly => {
-            Err(IiError::UnsupportedOperation(
-                "Arch Linux official repos cannot be removed.\n\
-                 Edit /etc/pacman.conf to disable repos.".to_string(),
-            ))
-        }
+        RepoManagement::ArchOfficialOnly => Err(IiError::UnsupportedOperation(
+            "Arch Linux official repos cannot be removed.\n\
+                 Edit /etc/pacman.conf to disable repos."
+                .to_string(),
+        )),
         RepoManagement::AptWrapper => debian::remove_repo(name),
         RepoManagement::DnfWrapper => fedora::remove_repo(name),
         RepoManagement::ZypperWrapper => suse::remove_repo(name),
-        RepoManagement::CrossDistroManaged => {
-            Err(IiError::UnsupportedOperation(
-                "Native repo management is not supported for this distribution.".to_string(),
-            ))
-        }
+        RepoManagement::CrossDistroManaged => Err(IiError::UnsupportedOperation(
+            "Native repo management is not supported for this distribution.".to_string(),
+        )),
     }
 }
 
@@ -230,8 +222,7 @@ mod arch {
 
     /// List official repos from /etc/pacman.conf
     pub fn list_repos() -> Result<Vec<NativeRepoInfo>> {
-        let pacman_conf = std::fs::read_to_string("/etc/pacman.conf")
-            .map_err(IiError::IoError)?;
+        let pacman_conf = std::fs::read_to_string("/etc/pacman.conf").map_err(IiError::IoError)?;
 
         let mut repos = Vec::new();
         let mut in_repo_section = false;
@@ -300,15 +291,21 @@ mod debian {
             .arg("-y")
             .arg(spec)
             .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("add-apt-repository not found: {}. Install software-properties-common.", e),
-            )))?;
+            .map_err(|e| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "add-apt-repository not found: {}. Install software-properties-common.",
+                        e
+                    ),
+                ))
+            })?;
 
         if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to add repository '{}': add-apt-repository exited with {}", spec, status),
-            ));
+            return Err(IiError::PackageOperationFailed(format!(
+                "Failed to add repository '{}': add-apt-repository exited with {}",
+                spec, status
+            )));
         }
 
         Ok(())
@@ -323,15 +320,21 @@ mod debian {
             .arg("--remove")
             .arg(spec)
             .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("add-apt-repository not found: {}. Install software-properties-common.", e),
-            )))?;
+            .map_err(|e| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!(
+                        "add-apt-repository not found: {}. Install software-properties-common.",
+                        e
+                    ),
+                ))
+            })?;
 
         if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to remove repository '{}': add-apt-repository exited with {}", spec, status),
-            ));
+            return Err(IiError::PackageOperationFailed(format!(
+                "Failed to remove repository '{}': add-apt-repository exited with {}",
+                spec, status
+            )));
         }
 
         Ok(())
@@ -411,61 +414,18 @@ mod fedora {
             .arg("--add-repo")
             .arg(url)
             .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("dnf not found: {}", e),
-            )))?;
+            .map_err(|e| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("dnf not found: {}", e),
+                ))
+            })?;
 
         if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to add repository '{}': dnf config-manager exited with {}", url, status),
-            ));
-        }
-
-        Ok(())
-    }
-
-    /// Enable a repo using dnf config-manager
-    ///
-    /// The user is responsible for running ii with sudo when needed.
-    pub fn enable_repo(name: &str) -> Result<()> {
-        let status = Command::new("dnf")
-            .arg("config-manager")
-            .arg("--set-enabled")
-            .arg(name)
-            .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("dnf not found: {}", e),
-            )))?;
-
-        if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to enable repository '{}': dnf config-manager exited with {}", name, status),
-            ));
-        }
-
-        Ok(())
-    }
-
-    /// Disable a repo using dnf config-manager
-    ///
-    /// The user is responsible for running ii with sudo when needed.
-    pub fn disable_repo(name: &str) -> Result<()> {
-        let status = Command::new("dnf")
-            .arg("config-manager")
-            .arg("--set-disabled")
-            .arg(name)
-            .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("dnf not found: {}", e),
-            )))?;
-
-        if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to disable repository '{}': dnf config-manager exited with {}", name, status),
-            ));
+            return Err(IiError::PackageOperationFailed(format!(
+                "Failed to add repository '{}': dnf config-manager exited with {}",
+                url, status
+            )));
         }
 
         Ok(())
@@ -527,15 +487,18 @@ mod suse {
             .arg("-f")
             .arg(url)
             .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("zypper not found: {}", e),
-            )))?;
+            .map_err(|e| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("zypper not found: {}", e),
+                ))
+            })?;
 
         if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to add repository '{}': zypper exited with {}", url, status),
-            ));
+            return Err(IiError::PackageOperationFailed(format!(
+                "Failed to add repository '{}': zypper exited with {}",
+                url, status
+            )));
         }
 
         Ok(())
@@ -549,15 +512,18 @@ mod suse {
             .arg("rr")
             .arg(name)
             .status()
-            .map_err(|e| IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("zypper not found: {}", e),
-            )))?;
+            .map_err(|e| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    format!("zypper not found: {}", e),
+                ))
+            })?;
 
         if !status.success() {
-            return Err(IiError::PackageOperationFailed(
-                format!("Failed to remove repository '{}': zypper exited with {}", name, status),
-            ));
+            return Err(IiError::PackageOperationFailed(format!(
+                "Failed to remove repository '{}': zypper exited with {}",
+                name, status
+            )));
         }
 
         Ok(())
@@ -584,7 +550,10 @@ mod tests {
         let distro = Distro::Arch;
         let result = add_native_repo(&distro, "custom", &[]);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Arch Linux only supports official repos"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Arch Linux only supports official repos"));
     }
 
     #[test]
@@ -592,7 +561,10 @@ mod tests {
         let distro = Distro::Arch;
         let result = remove_native_repo(&distro, "core");
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("Arch Linux official repos cannot be removed"));
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("Arch Linux official repos cannot be removed"));
     }
 
     #[test]
@@ -609,8 +581,14 @@ mod tests {
 
     #[test]
     fn test_arch_uses_official_only() {
-        assert_eq!(Distro::Arch.repo_management(), RepoManagement::ArchOfficialOnly);
-        assert_eq!(Distro::Manjaro.repo_management(), RepoManagement::ArchOfficialOnly);
+        assert_eq!(
+            Distro::Arch.repo_management(),
+            RepoManagement::ArchOfficialOnly
+        );
+        assert_eq!(
+            Distro::Manjaro.repo_management(),
+            RepoManagement::ArchOfficialOnly
+        );
     }
 
     #[test]

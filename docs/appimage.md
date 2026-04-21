@@ -5,8 +5,8 @@
 ## Install
 
 ```bash
-ii install https://example.com/MyTool-x86_64.AppImage
-ii install https://example.com/MyTool-x86_64.AppImage --slot nightly
+ii appi:https://example.com/MyTool-x86_64.AppImage
+ii appi:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
 During install, `ii`:

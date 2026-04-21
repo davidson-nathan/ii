@@ -1,6 +1,6 @@
 //! Search command handler
 
-use crate::app::output::search::{SearchOutput, SearchResultEntry};
+use crate::app::workflow::search::{SearchOutput, SearchResultEntry};
 use crate::app::AppState;
 use crate::backends::cross::manager::RepoManager;
 use crate::cli::output::Output;

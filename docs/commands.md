@@ -24,7 +24,7 @@ These options can be used with any command:
 | `--theme <THEME>` | Override theme (default, dark, light, monochrome) |
 | `--concurrent <N>` | Max concurrent downloads (1-16, default: 4) |
 | `--no-parallel` | Disable parallel downloads (same as --concurrent 1) |
-| `--slot <SLOT>` | Install to a specific slot (for multiple versions). Example: ii install firefox --slot nightly |
+| `--slot <SLOT>` | Install to a specific slot (for multiple versions). Example: `ii firefox --slot nightly` |
 | `-h`, `--help` | Display help information |
 | `-V`, `--version` | Display version information |
 
@@ -38,6 +38,16 @@ Install one or more packages.
 
 ```bash
 ii install <package> [package...] [options]
+ii <package> [package...] [options]
+```
+
+`install` is optional for package installs:
+
+```bash
+ii install <package>
+ii <package>
+ii install <type>:<package>
+ii <type>:<package>
 ```
 
 **Install Options:**
@@ -55,24 +65,24 @@ ii install <package> [package...] [options]
 
 ```bash
 # Native packages
-ii install htop
-ii install htop git curl
+ii htop
+ii htop git curl
 
 # Local files
-ii install ./package.deb
-ii install https://example.com/downloads/package.deb
+ii ./package.deb
+ii https://example.com/downloads/package.deb
 
 # Repository-specific installs
-ii install deb:vscode
-ii install tar:vscode
-ii install rpm:vscode
+ii deb:vscode
+ii tar:vscode
+ii rpm:vscode
 
 # Git releases
-ii install git:https://github.com/sharkdp/bat --format tar.gz
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/sharkdp/bat --format tar.gz
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 
 # With slot
-ii install firefox --slot nightly
+ii firefox --slot nightly
 ```
 
 ### remove
@@ -118,11 +128,42 @@ ii update [package...]
 **Examples:**
 
 ```bash
-# Update all packages
+# Refresh metadata and update all supported package types
+ii
+
+# Update all package types without an explicit refresh first
 ii update
 
-# Update specific package
+# Update a specific installed package
 ii update ii
+
+# Update by package source type (all installed packages of that type)
+ii update git:
+ii update :tar
+ii update deb:
+ii update rpm:
+ii update zst:
+ii update appi:
+ii update appimage:
+ii update flatpak:
+ii update fp:
+ii update sys:
+ii update pm:
+ii update native:
+
+# Shortcut update forms (equivalent to ii update <type>:)
+ii git:
+ii :tar
+ii deb:
+ii rpm:
+ii zst:
+ii appi:
+ii appimage:
+ii flatpak:
+ii fp:
+ii sys:
+ii pm:
+ii native:
 ```
 
 ### refresh
@@ -141,7 +182,7 @@ Refresh and install packages in one command.
 ii ri <package> [package...]
 ```
 
-**Note:** This is equivalent to running `ii refresh` followed by `ii install`.
+**Note:** This is equivalent to running `ii refresh` followed by an install.
 
 ---
 
@@ -243,115 +284,58 @@ This command displays any differences between the repository configuration files
 
 ---
 
-## Cross-Distro Commands
+## Source-Type Shortcuts
 
-### cross list
+Package source types are selected with `type:` prefixes. A prefix with a package name installs that package. A prefix without a package name updates installed packages of that type.
 
-List all installed cross-distro packages and their update status.
+| Prefix | Install example | Update example |
+| --- | --- | --- |
+| Native system packages | `ii htop` | `ii sys:` or `ii pm:` |
+| Git releases | `ii git:https://github.com/sharkdp/bat` | `ii git:` |
+| Tarball repositories | `ii tar:vscode` | `ii tar:`, `ii tarball:`, or `ii :tar` |
+| DEB repositories | `ii deb:firefox` | `ii deb:` |
+| RPM repositories | `ii rpm:google-chrome-stable` | `ii rpm:` |
+| Arch `.pkg.tar.zst` repositories | `ii zst:package-name` | `ii zst:` |
+| AppImage | `ii appi:https://example.com/App-x86_64.AppImage` | `ii appi:` or `ii appimage:` |
+| Flatpak | `ii flatpak:com.spotify.Client` | `ii flatpak:` or `ii fp:` |
 
-```bash
-ii cross list [options]
-```
+**All supported source selectors**
 
-**List Options:**
-
-| Option | Description |
+| Source type | Supported selectors |
 | --- | --- |
-| `--slots` | Show slots for packages |
-| `--package <PACKAGE>` | Filter by package name |
-
-### cross refresh
-
-Refresh metadata from all configured repositories (DEB/RPM metadata, tarball latest versions).
-
-```bash
-ii cross refresh
-```
-
-**Note:** Rate limiting is applied (1 request per 2 seconds per domain).
-
-### cross update
-
-Update a specific cross-distro package.
-
-```bash
-ii cross update [package] [options]
-```
-
-**Update Options:**
-
-| Option | Description |
-| --- | --- |
-| `--overwrite` | Reinstall even if already at the latest version |
+| Native system packages | `sys`, `system`, `pm`, `native`, `apt`, `dnf`, `pac`, `pacman`, `zypper`, `apk` |
+| Git releases | `git` |
+| Tarball repositories | `tar`, `tarball` |
+| DEB repositories | `deb` |
+| RPM repositories | `rpm` |
+| ZST repositories | `zst` |
+| AppImage | `appi`, `appimage` |
+| Flatpak | `flatpak`, `fp` |
 
 **Examples:**
 
 ```bash
-# Update all cross-distro packages
-ii cross update
+# Install from a typed source
+ii deb:firefox
+ii rpm:google-chrome-stable
+ii tar:vscode
 
-# Update specific package
-ii cross update vscode
+# Update by source type
+ii git:
+ii deb:
+ii flatpak:
 
-# Force reinstall
-ii cross update vscode --overwrite
+# Refresh repository metadata and update all supported package types
+ii
 ```
 
-### cross search
+### remove typed packages
 
-Search for a package in configured repositories.
+Remove one or more installed typed packages with the regular remove command.
 
 ```bash
-ii cross search <package>
+ii remove <package> [package...]
 ```
-
-### cross install
-
-Install a package from configured repositories.
-
-```bash
-ii cross install <package> [package...] [options]
-```
-
-**Install Options:**
-
-| Option | Description |
-| --- | --- |
-| `--makepkg` | Build and install using makepkg instead of direct extraction (for tarball packages) |
-
-**Package Prefixes:**
-
-Packages can be specified with a prefix to explicitly select the repository type:
-
-- `rpm:package-name` - Search only RPM repositories
-- `deb:package-name` - Search only DEB repositories
-- `tar:package-name` or `tarball:package-name` - Search only tarball repositories
-- `package-name` - Search all repository types (default)
-
-**Examples:**
-
-```bash
-# Search all repos
-ii cross install vim
-
-# Search specific repo type
-ii cross install rpm:nginx
-ii cross install deb:curl
-ii cross install tar:vscode
-
-# Build with makepkg
-ii cross install tar:vscode --makepkg
-```
-
-### cross remove
-
-Remove one or more installed cross-distro packages.
-
-```bash
-ii cross remove <package> [package...]
-```
-
-**Note:** You can pass either the installed package name or the repository name.
 
 ---
 
@@ -503,7 +487,7 @@ ii repo add tarball vscode https://code.visualstudio.com/sha/download?build=stab
 ii app-config set vscode --custom-name "Visual Studio Code" --post-hook ~/.config/ii/hooks/vscode-post.sh
 
 # 3. Install the package (hooks will run automatically)
-ii cross install tar:vscode
+ii tar:vscode
 ```
 
 ### app-config edit
@@ -750,16 +734,16 @@ ii version
 
 ```bash
 # Enable debug logging
-RUST_LOG=debug ii install vim
+RUST_LOG=debug ii vim
 
 # Use custom config directory
-II_CONFIG_DIR=/custom/path ii install vim
+II_CONFIG_DIR=/custom/path ii vim
 
 # Set theme
-II_THEME=dark ii install vim
+II_THEME=dark ii vim
 
 # Set cache directory
-II_CACHE_DIR=/tmp/ii-cache ii install vim
+II_CACHE_DIR=/tmp/ii-cache ii vim
 ```
 
 ---

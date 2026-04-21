@@ -39,29 +39,31 @@ use std::path::{Path, PathBuf};
 /// # }
 /// ```
 pub async fn install_rpm_file(config: &Config, package_path: &str) -> Result<()> {
-    let spinner = Spinner::start_with_options("Preparing .rpm installation...", config.spinner_options());
+    let spinner =
+        Spinner::start_with_options("Preparing .rpm installation...", config.spinner_options());
 
     // Check if this is a URL or local file
-    let download_temp = if package_path.starts_with("http://") || package_path.starts_with("https://") {
-        // Download to temp location
-        let temp_dir = tempfile::Builder::new()
-            .prefix("ii-rpm-download-")
-            .tempdir()
-            .map_err(IiError::IoError)?;
-        let filename = Path::new(package_path)
-            .file_name()
-            .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
-        let local_path = temp_dir.path().join(filename);
+    let download_temp =
+        if package_path.starts_with("http://") || package_path.starts_with("https://") {
+            // Download to temp location
+            let temp_dir = tempfile::Builder::new()
+                .prefix("ii-rpm-download-")
+                .tempdir()
+                .map_err(IiError::IoError)?;
+            let filename = Path::new(package_path)
+                .file_name()
+                .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
+            let local_path = temp_dir.path().join(filename);
 
-        tracing::info!("Downloading .rpm file from: {}", package_path);
-        spinner.set_message("Downloading .rpm package...");
-        let mut downloader = Downloader::new();
-        downloader.download(package_path, &local_path).await?;
-        Some((temp_dir, local_path))
-    } else {
-        // Use local file
-        None
-    };
+            tracing::info!("Downloading .rpm file from: {}", package_path);
+            spinner.set_message("Downloading .rpm package...");
+            let mut downloader = Downloader::new();
+            downloader.download(package_path, &local_path).await?;
+            Some((temp_dir, local_path))
+        } else {
+            // Use local file
+            None
+        };
 
     let local_path = download_temp
         .as_ref()
@@ -82,18 +84,21 @@ pub async fn install_rpm_file(config: &Config, package_path: &str) -> Result<()>
         Err(_) => "unknown".to_string(),
     };
 
-    spinner.set_message(&format!("Installing '{}' from RPM package...", package_name));
+    spinner.set_message(&format!(
+        "Installing '{}' from RPM package...",
+        package_name
+    ));
 
     // Route to appropriate backend based on current distribution
     let result = distro::install_with_distro_backend(
         config,
-        None,                    // No repo (local file)
-        None,                    // No URL (local file)
+        None, // No repo (local file)
+        None, // No URL (local file)
         Some(&local_path),
         &package_name,
-        "1.0",                   // Version (not used for local install)
+        "1.0", // Version (not used for local install)
         "rpm",
-        false,                   // Not native (we'll let the backend decide)
+        false, // Not native (we'll let the backend decide)
     );
 
     // Clean up temp directory if we created one
@@ -122,7 +127,10 @@ pub async fn install_rpm_file(config: &Config, package_path: &str) -> Result<()>
 pub async fn install_rpm_file_native(config: &Config, package_path: &Path) -> Result<()> {
     let package_name = extract_package_name(package_path)?;
 
-    tracing::info!("Installing RPM package '{}' on current distribution", package_name);
+    tracing::info!(
+        "Installing RPM package '{}' on current distribution",
+        package_name
+    );
 
     distro::install_with_distro_backend(
         config,
@@ -154,7 +162,9 @@ fn extract_package_name(rpm_path: &Path) -> Result<String> {
         .arg("%{NAME}")
         .arg(rpm_path)
         .output()
-        .map_err(|e| crate::core::errors::IiError::CommandFailed(format!("rpm command failed: {}", e)))?;
+        .map_err(|e| {
+            crate::core::errors::IiError::CommandFailed(format!("rpm command failed: {}", e))
+        })?;
 
     if output.status.success() {
         let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -164,7 +174,7 @@ fn extract_package_name(rpm_path: &Path) -> Result<String> {
     }
 
     Err(crate::core::errors::IiError::CommandFailed(
-        "Failed to extract package name from RPM".to_string()
+        "Failed to extract package name from RPM".to_string(),
     ))
 }
 

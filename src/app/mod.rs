@@ -13,16 +13,13 @@ use crate::core::errors::{IiError, Result};
 use crate::core::repository_service::RepositoryService;
 use crate::core::schema::SchemaManager;
 
-pub mod common;
-pub mod git;
 pub mod appimage;
-pub mod native;
-pub mod flatpak;
+pub mod common;
 pub mod cross;
+pub mod flatpak;
+pub mod git;
+pub mod native;
 pub mod tar;
-pub mod output;
-pub mod undo;
-pub mod slots_tests;
 pub mod workflow;
 
 /// Application state containing all initialized resources
@@ -106,8 +103,24 @@ impl std::fmt::Debug for AppState {
 /// use ii::config::Config;
 /// use ii::app::initialize_app;
 ///
-/// # fn main() -> ii::core::errors::Result<()> {
-/// let config = Config::new()?;
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// # let temp = tempfile::tempdir()?;
+/// # let root = temp.path().join("config");
+/// # let cache = temp.path().join("cache");
+/// # let data = temp.path().join("data");
+/// let mut config = Config::new()?;
+/// # config.root_dir = root.clone();
+/// # config.repos_dir = root.join("repos.d");
+/// # config.apps_dir = root.join("apps.d");
+/// # config.system_dir = root.join("system.d");
+/// # config.user_dir = root.join("user.d");
+/// # config.cache_dir = cache.clone();
+/// # config.cache.directory = Some(cache);
+/// # config.keyrings_dir = root.join("keyrings");
+/// # config.db_path = data.join("ii.db");
+/// # config.log_path = root.join("ii.log");
+/// # config.build_root = root.join("build");
+/// # config.journal_dir = data.join("journal");
 /// let app_state = initialize_app(config)?;
 /// // Use app_state for CLI operations
 /// # Ok(())

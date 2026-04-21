@@ -8,7 +8,7 @@ use crate::core::history::History;
 /// Update all packages
 pub async fn cmd_update(
     config: &Config,
-    history: &History,
+    history: &mut History,
     packages: Vec<String>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {

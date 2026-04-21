@@ -1,21 +1,162 @@
-//! Update workflow orchestration
+//! Update workflow orchestration and output formatting.
 
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
-use crate::cli::output::Output;
+use crate::cli::output::{CellColor, Column, Output, Row, Table};
 use crate::cli::prompts::{self, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::History;
+use crate::core::history::{Action, History, OperationDetails, PackageInfo};
+use crate::core::source::PackageSource;
+use crate::infra::progress::formatter::format_size;
+use rusqlite::OptionalExtension;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+// ---- Output formatting types ----
+
+#[derive(Debug, Clone, Default)]
+pub struct UpdatePackage {
+    pub name: String,
+    pub current_version: String,
+    pub new_version: String,
+    pub download_bytes: u64,
+    pub install_bytes: u64,
+    pub changelog_summary: Option<String>,
+    pub conflict: Option<String>,
+    pub dependency_change: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct UpdateSummary {
+    pub update_count: usize,
+    pub total_download_bytes: u64,
+    pub total_install_bytes: u64,
+    pub failed: usize,
+}
+
+pub struct UpdateOutput {
+    output: Output,
+}
+
+impl UpdateOutput {
+    pub fn new() -> Self {
+        Self {
+            output: Output::new(),
+        }
+    }
+
+    /// Format download size, showing "N/A" for unknown sizes
+    fn format_download_size(bytes: u64) -> String {
+        if bytes == 0 {
+            "N/A".to_string()
+        } else {
+            format_size(bytes)
+        }
+    }
+
+    pub fn show_available_updates(&self, updates: &[UpdatePackage]) {
+        if updates.is_empty() {
+            self.output.print("All packages are up to date.");
+            return;
+        }
+
+        self.output.separator_with('=', 80);
+        self.output.print("Available Updates");
+        self.output.separator_with('=', 80);
+
+        let mut table = Table::new()
+            .column(Column::new("Package", 20).color(CellColor::Cyan))
+            .column(Column::new("Current", 16))
+            .column(Column::new("New", 16))
+            .column(Column::new("Size", 12).color(CellColor::Yellow));
+
+        for update in updates {
+            table = table.add_row(
+                Row::new()
+                    .cell(update.name.as_str())
+                    .cell(update.current_version.as_str())
+                    .cell(update.new_version.as_str())
+                    .cell(Self::format_download_size(update.download_bytes)),
+            );
+        }
+
+        self.output.table(&table);
+
+        for update in updates {
+            if let Some(changelog) = &update.changelog_summary {
+                self.output
+                    .print(format!(" - {} changelog: {}", update.name, changelog));
+            }
+            if let Some(conflict) = &update.conflict {
+                self.output
+                    .warning(format!("{} conflict: {}", update.name, conflict));
+            }
+            if let Some(dep_change) = &update.dependency_change {
+                self.output.print(format!(
+                    " - {} dependency changes: {}",
+                    update.name, dep_change
+                ));
+            }
+        }
+    }
+
+    pub fn show_progress(&self, step: usize, total: usize, label: &str, percent: u8) {
+        self.output
+            .print(render_stage_line(step, total, label, percent));
+    }
+
+    pub fn show_summary(&self, summary: &UpdateSummary) {
+        self.output.separator_with('=', 80);
+        self.output.print("Summary");
+        self.output.separator_with('=', 80);
+        self.output.print(format!(
+            "Updates available:    {} packages",
+            summary.update_count
+        ));
+        self.output.print(format!(
+            "Total download:       {}",
+            Self::format_download_size(summary.total_download_bytes)
+        ));
+        self.output.print(format!(
+            "Total install:        {}",
+            Self::format_download_size(summary.total_install_bytes)
+        ));
+
+        if summary.failed > 0 {
+            self.output.warning(format!(
+                "{} package(s) failed during update.",
+                summary.failed
+            ));
+        }
+    }
+}
+
+impl Default for UpdateOutput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> String {
+    const WIDTH: usize = 39;
+    let bounded = percent.min(100);
+    let filled = (WIDTH * bounded as usize) / 100;
+    let bar = format!("{}{}", "#".repeat(filled), "-".repeat(WIDTH - filled));
+    format!(
+        "[{}/{}] {:<24} [{}] {:>3}%",
+        step, total, stage, bar, bounded
+    )
+}
+
+// ---- Workflow ----
+
 /// Update all packages workflow
 pub async fn update(
     config: &Config,
-    history: &History,
+    history: &mut History,
     packages: Vec<String>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
@@ -23,6 +164,14 @@ pub async fn update(
         return update_selected_packages(config, history, packages, prompt_behavior).await;
     }
 
+    update_all_package_types(config, history, prompt_behavior).await
+}
+
+async fn update_native_system(
+    config: &Config,
+    history: &mut History,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     let mut pm = PackageManagerExecutor::new(config)?
         .with_sudo()
         .with_animation(config.loading_animation());
@@ -84,7 +233,7 @@ pub async fn update(
 
 async fn update_selected_packages(
     config: &Config,
-    history: &History,
+    history: &mut History,
     packages: Vec<String>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
@@ -99,17 +248,387 @@ async fn update_selected_packages(
     }
 
     for package in packages {
-        if package == "ii" {
-            update_self_package(config, history).await?;
-        } else {
-            return Err(IiError::InvalidOperation(format!(
-                "package-targeted updates currently support only 'ii'. Use 'ii cross update {0}' for cross packages or 'ii update' for full system upgrades.",
-                package
-            )));
+        match UpdateSpec::parse(&package) {
+            Some(spec) => update_by_spec(config, history, spec, prompt_behavior).await?,
+            None if package == "ii" => update_self_package(config, history).await?,
+            None => update_installed_package(config, history, &package, prompt_behavior).await?,
         }
     }
 
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateKind {
+    Native,
+    Git,
+    CrossDeb,
+    CrossRpm,
+    CrossTar,
+    CrossZst,
+    AppImage,
+    Flatpak,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateSpec {
+    pub kind: UpdateKind,
+    pub package: Option<String>,
+}
+
+impl UpdateSpec {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let (kind_raw, package) = if let Some(kind) = raw.strip_prefix(':') {
+            (kind, "")
+        } else {
+            raw.split_once(':')?
+        };
+
+        let kind = match kind_raw.to_ascii_lowercase().as_str() {
+            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper"
+            | "apk" => UpdateKind::Native,
+            "git" => UpdateKind::Git,
+            "deb" => UpdateKind::CrossDeb,
+            "rpm" => UpdateKind::CrossRpm,
+            "tar" | "tarball" => UpdateKind::CrossTar,
+            "zst" => UpdateKind::CrossZst,
+            "appi" | "appimage" => UpdateKind::AppImage,
+            "flatpak" | "fp" => UpdateKind::Flatpak,
+            _ => return None,
+        };
+
+        Some(Self {
+            kind,
+            package: if package.is_empty() {
+                None
+            } else {
+                Some(package.to_string())
+            },
+        })
+    }
+}
+
+async fn update_all_package_types(
+    config: &Config,
+    history: &mut History,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let out = Output::new();
+    out.section_header("Updating all package types");
+
+    let targets = vec![
+        "git packages".to_string(),
+        "AppImage packages".to_string(),
+        "tar/zst packages".to_string(),
+        "deb packages".to_string(),
+        "rpm packages".to_string(),
+        "Flatpak packages".to_string(),
+        "system packages".to_string(),
+    ];
+    if !prompts::confirm_update(
+        &targets,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        out.warning("Update cancelled by user.");
+        return Ok(());
+    }
+
+    update_kind(config, history, UpdateKind::Git, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::AppImage, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::CrossTar, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::CrossZst, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::CrossDeb, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::CrossRpm, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::Flatpak, None, prompt_behavior).await?;
+    update_native_system(config, history, PromptBehavior::new(true, false)).await?;
+
+    Ok(())
+}
+
+async fn update_by_spec(
+    config: &Config,
+    history: &mut History,
+    spec: UpdateSpec,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let prompt_behavior = if spec.kind == UpdateKind::Native {
+        PromptBehavior::new(true, false)
+    } else {
+        prompt_behavior
+    };
+
+    update_kind(
+        config,
+        history,
+        spec.kind,
+        spec.package.as_deref(),
+        prompt_behavior,
+    )
+    .await
+}
+
+async fn update_kind(
+    config: &Config,
+    history: &mut History,
+    kind: UpdateKind,
+    package: Option<&str>,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    if kind == UpdateKind::Native {
+        return update_native_system(config, history, prompt_behavior).await;
+    }
+
+    if kind == UpdateKind::Flatpak {
+        return update_flatpak_packages(config, history, package).await;
+    }
+
+    let installed = matching_installed_packages(history, kind, package)?;
+    let out = Output::new();
+    if installed.is_empty() {
+        let target = package.unwrap_or_else(|| update_kind_label(kind));
+        out.info(format!("No installed {} packages found.", target));
+        return Ok(());
+    }
+
+    for pkg in installed {
+        match kind {
+            UpdateKind::Git => {
+                crate::app::git::update_git_package(config, history, &pkg, false, false).await?;
+            }
+            UpdateKind::AppImage => {
+                update_appimage_package(config, history, &pkg).await?;
+            }
+            UpdateKind::CrossDeb
+            | UpdateKind::CrossRpm
+            | UpdateKind::CrossTar
+            | UpdateKind::CrossZst => {
+                update_cross_package(config, history, &pkg).await?;
+            }
+            UpdateKind::Native | UpdateKind::Flatpak => unreachable!(),
+        }
+    }
+
+    Ok(())
+}
+
+async fn update_installed_package(
+    config: &Config,
+    history: &mut History,
+    package: &str,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let installed = history
+        .get_package(package)?
+        .ok_or_else(|| IiError::PackageNotInstalled(package.to_string()))?;
+
+    let kind = kind_for_installed_package(history, &installed)?.ok_or_else(|| {
+        IiError::InvalidOperation(format!(
+            "Package '{}' cannot be updated by ii from its recorded source '{}'.",
+            package, installed.source
+        ))
+    })?;
+
+    update_kind(config, history, kind, Some(package), prompt_behavior).await
+}
+
+fn matching_installed_packages(
+    history: &History,
+    kind: UpdateKind,
+    package: Option<&str>,
+) -> Result<Vec<PackageInfo>> {
+    let packages = history.list_packages()?;
+    let mut matches = Vec::new();
+
+    for pkg in packages {
+        if let Some(name) = package {
+            if pkg.name != name {
+                continue;
+            }
+        }
+
+        if kind_for_installed_package(history, &pkg)? == Some(kind) {
+            matches.push(pkg);
+        }
+    }
+
+    Ok(matches)
+}
+
+fn kind_for_installed_package(history: &History, pkg: &PackageInfo) -> Result<Option<UpdateKind>> {
+    let source = match pkg.source.parse::<PackageSource>() {
+        Ok(source) => source,
+        Err(_) => return Ok(None),
+    };
+
+    match source {
+        PackageSource::GitHub | PackageSource::GitLab => Ok(Some(UpdateKind::Git)),
+        PackageSource::AppImage => Ok(Some(UpdateKind::AppImage)),
+        PackageSource::CrossDeb => Ok(Some(UpdateKind::CrossDeb)),
+        PackageSource::CrossRpm => Ok(Some(UpdateKind::CrossRpm)),
+        PackageSource::CrossTar => {
+            let repo_type = repository_type_for_package(history, pkg)?;
+            if repo_type.as_deref() == Some("zst") {
+                Ok(Some(UpdateKind::CrossZst))
+            } else {
+                Ok(Some(UpdateKind::CrossTar))
+            }
+        }
+        PackageSource::Flatpak => Ok(Some(UpdateKind::Flatpak)),
+        PackageSource::Native => Ok(Some(UpdateKind::Native)),
+    }
+}
+
+fn repository_type_for_package(history: &History, pkg: &PackageInfo) -> Result<Option<String>> {
+    if pkg.repo_name.is_empty() {
+        return Ok(None);
+    }
+
+    let value = history
+        .db
+        .query_row(
+            "SELECT repo_type FROM repositories WHERE name = ? LIMIT 1",
+            [&pkg.repo_name],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(IiError::DatabaseError)?;
+    Ok(value)
+}
+
+async fn update_cross_package(
+    config: &Config,
+    history: &mut History,
+    pkg: &PackageInfo,
+) -> Result<()> {
+    let config = std::sync::Arc::new(config.clone());
+    let updater = crate::app::common::updater::CrossUpdater::new(config);
+    let result = updater.update_package(history, &pkg.name).await?;
+    let out = Output::new();
+    if result.success {
+        out.success(result.message);
+    } else {
+        out.error(result.message);
+    }
+    Ok(())
+}
+
+async fn update_flatpak_packages(
+    config: &Config,
+    history: &mut History,
+    package: Option<&str>,
+) -> Result<()> {
+    if package.is_none() && which::which("flatpak").is_err() {
+        Output::new().info("Skipping Flatpak updates: flatpak is not installed.");
+        return Ok(());
+    }
+
+    let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+    if config.dry_run() {
+        pm = pm.with_dry_run();
+    }
+    pm.update_flatpak(package, None).await?;
+    history.record_update(package.unwrap_or("flatpak"), None)?;
+    Ok(())
+}
+
+async fn update_appimage_package(
+    config: &Config,
+    history: &mut History,
+    pkg: &PackageInfo,
+) -> Result<()> {
+    let out = Output::new();
+    let Some(details) = latest_install_details(history, &pkg.name, &pkg.slot)? else {
+        out.warning(format!(
+            "Skipping '{}': no AppImage install metadata found.",
+            pkg.name
+        ));
+        return Ok(());
+    };
+
+    let OperationDetails::AppImage(details) = details else {
+        out.warning(format!(
+            "Skipping '{}': latest install metadata is not AppImage metadata.",
+            pkg.name
+        ));
+        return Ok(());
+    };
+
+    let installed_path = pkg
+        .install_dir
+        .as_deref()
+        .or(details.binary_path.as_deref())
+        .ok_or_else(|| {
+            IiError::InvalidOperation(format!(
+                "Installed AppImage path is not recorded for '{}'",
+                pkg.name
+            ))
+        })?;
+    let system_mode = pkg.install_mode == "system";
+    let handler = crate::app::appimage::AppImageHandler::new(config, system_mode, config.dry_run());
+    let update = handler
+        .update(&details.url, &pkg.version, Path::new(installed_path))
+        .await?;
+
+    if let Some(update) = update {
+        history.update_package_version(&pkg.name, &update.latest_version)?;
+        history.record_update(
+            &pkg.name,
+            Some(&format!(
+                "{} -> {}",
+                update.current_version, update.latest_version
+            )),
+        )?;
+        out.success(format!(
+            "Updated '{}' from {} to {}",
+            pkg.name, update.current_version, update.latest_version
+        ));
+    } else {
+        out.info(format!("'{}' is already up to date.", pkg.name));
+    }
+
+    Ok(())
+}
+
+fn latest_install_details(
+    history: &History,
+    package: &str,
+    slot: &str,
+) -> Result<Option<OperationDetails>> {
+    let mut operations = history.get_package_history(package)?;
+    operations.sort_by(|left, right| right.id.cmp(&left.id));
+
+    for operation in operations {
+        if operation.slot == slot
+            && operation.success
+            && matches!(
+                operation.action,
+                Action::Install
+                    | Action::InstallSys
+                    | Action::InstallCross
+                    | Action::InstallGit
+                    | Action::InstallAppImage
+                    | Action::InstallFlatpak
+            )
+        {
+            return Ok(operation.details);
+        }
+    }
+
+    Ok(None)
+}
+
+fn update_kind_label(kind: UpdateKind) -> &'static str {
+    match kind {
+        UpdateKind::Native => "system",
+        UpdateKind::Git => "git",
+        UpdateKind::CrossDeb => "deb",
+        UpdateKind::CrossRpm => "rpm",
+        UpdateKind::CrossTar => "tar",
+        UpdateKind::CrossZst => "zst",
+        UpdateKind::AppImage => "AppImage",
+        UpdateKind::Flatpak => "Flatpak",
+    }
 }
 
 async fn update_self_package(config: &Config, history: &History) -> Result<()> {
@@ -191,14 +710,16 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
         .download_to_string(&checksum_asset.download_url)
         .await
         .map_err(convert_tar_error)?;
-    let checksum =
-        crate::app::tar::verifier::TarVerifier::parse_shasums256(&checksum_text, &release_asset.name)
-            .ok_or_else(|| {
-                IiError::VerificationFailed(format!(
-                    "checksum entry not found for release asset {}",
-                    release_asset.name
-                ))
-            })?;
+    let checksum = crate::app::tar::verifier::TarVerifier::parse_shasums256(
+        &checksum_text,
+        &release_asset.name,
+    )
+    .ok_or_else(|| {
+        IiError::VerificationFailed(format!(
+            "checksum entry not found for release asset {}",
+            release_asset.name
+        ))
+    })?;
 
     let temp = tempfile::tempdir().map_err(IiError::IoError)?;
     let archive_path = temp.path().join(&release_asset.name);
@@ -361,5 +882,34 @@ fn convert_tar_error(error: crate::app::tar::TarInstallError) -> IiError {
         | crate::app::tar::TarInstallError::InvalidMetadata(message) => {
             IiError::PackageOperationFailed(message)
         }
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn render_stage_line_has_expected_shape() {
+        let line = render_stage_line(1, 3, "Retrieving packages", 33);
+        assert!(line.contains("[1/3]"));
+        assert!(line.contains("Retrieving packages"));
+        assert!(line.contains("33%"));
+    }
+
+    #[test]
+    fn update_summary_defaults_to_zero() {
+        let summary = UpdateSummary::default();
+        assert_eq!(summary.update_count, 0);
+        assert_eq!(summary.total_download_bytes, 0);
+        assert_eq!(summary.total_install_bytes, 0);
+        assert_eq!(summary.failed, 0);
+    }
+
+    #[test]
+    fn update_package_defaults_to_empty_versions() {
+        let pkg = UpdatePackage::default();
+        assert!(pkg.current_version.is_empty());
+        assert!(pkg.new_version.is_empty());
     }
 }
