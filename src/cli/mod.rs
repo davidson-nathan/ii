@@ -49,16 +49,23 @@ pub struct Cli {
     /// Force system-wide mode (requires root/sudo)
     ///
     /// This flag forces system-wide installation for all package types.
-    /// Note: Native packages always require system-wide mode.
-    /// Flatpak and AppImage prefer user-local mode.
+    /// When using this flag, run ii with sudo: `sudo ii --system install <pkg>`
+    ///
+    /// Note: Native packages (apt/pacman/dnf) always require system-wide mode.
+    /// Flatpak and AppImage prefer user-local mode by default.
+    ///
+    /// Privilege model: When running as root, ii uses privilege separation
+    /// for unsafe operations (downloads, extractions) via unprivileged workers.
     #[arg(long, global = true)]
     pub system: bool,
 
     /// Force user-local mode (no sudo required)
     ///
     /// This flag forces user-local installation for supported package types.
-    /// Note: Not valid for native packages (apt/pacman/dnf).
-    /// Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro.
+    /// No root privileges are needed — packages are installed to user directories.
+    ///
+    /// Note: Not valid for native packages (apt/pacman/dnf) which require root.
+    /// Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro, Git.
     #[arg(long, global = true)]
     pub user: bool,
 
@@ -303,7 +310,10 @@ pub enum Commands {
 
     /// Internal worker process (Hidden)
     ///
-    /// This command is used internally by ii to run unprivileged tasks.
+    /// This command is used internally by ii to run unprivileged tasks
+    /// (downloads, extractions) when the main process is running as root.
+    /// Workers verify they are NOT running as root before executing.
+    ///
     /// Do not use directly.
     #[command(hide = true)]
     InternalWorker {
