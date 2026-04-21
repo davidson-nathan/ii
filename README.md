@@ -8,7 +8,7 @@ A unified package management interface for Linux. Install packages from any sour
 
 ## Features
 
-- **Cross-distribution support**: Works on Debian/Ubuntu, Fedora/RHEL, Arch Linux, openSUSE, and Alpine
+- **Cross-distribution support**: Works on Debian/Ubuntu, Fedora/RHEL, and Arch Linux
 - **Universal package installation**: Install DEB, RPM, and tarball packages on any distribution
 - **Git release integration**: Install directly from GitHub/GitLab release assets
 - **Version management**: Keep multiple versions side-by-side (e.g., stable and nightly builds)
@@ -37,22 +37,33 @@ sudo make install
 
 ```bash
 # Install packages
-ii install package-name
+ii package-name
+
+# Install by source type
+ii deb:firefox
+ii rpm:google-chrome-stable
+ii tar:vscode
+ii git:https://github.com/sharkdp/bat
+ii appi:https://example.com/MyTool-x86_64.AppImage
+ii flatpak:com.spotify.Client
 
 # Remove packages
 ii remove package-name
 
-# Refresh repository metadata
+# Refresh package metadata only
 ii refresh
 
-# Update installed packages
+# Update installed packages only
 ii update
+
+# Refresh and update everything
+ii
 
 # Search for packages
 ii search query
 
-# View package information
-ii info package-name
+# View operation history
+ii history
 ```
 
 ### Cross-Distribution Installation
@@ -61,10 +72,10 @@ Install packages from other distributions using their native package formats:
 
 ```bash
 # Install DEB packages (e.g., Firefox on Fedora)
-ii install deb:firefox
+ii deb:firefox
 
 # Install RPM packages (e.g., Chrome on Ubuntu)
-ii install rpm:google-chrome-stable
+ii rpm:google-chrome-stable
 ```
 
 This allows you to install Debian packages on Fedora or Arch Linux, or RPM packages on Ubuntu or Arch Linux, bridging the gap between Linux distributions.
@@ -75,10 +86,10 @@ Install pre-built binaries distributed as tarball archives:
 
 ```bash
 # Install from tarball repositories
-ii install tar:vscode
+ii tar:vscode
 
 # Install with specific format
-ii install tar:vscode --format tar.xz
+ii tar:vscode --format tar.xz
 ```
 
 Tarball packages are universal and work on any Linux distribution, making them ideal for applications that don't provide distro-specific packages.
@@ -89,10 +100,10 @@ Install directly from GitHub releases:
 
 ```bash
 # Install latest release
-ii install git:https://github.com/sharkdp/bat
+ii git:https://github.com/sharkdp/bat
 
 # Install specific version
-ii install git:https://github.com/sharkdp/bat --version v0.26.1
+ii git:https://github.com/sharkdp/bat --version v0.26.1
 ```
 
 Git installation automatically detects your platform and downloads the correct asset. GitLab is also supported.
@@ -103,10 +114,10 @@ Install AppImage packages directly from URLs:
 
 ```bash
 # Install AppImage
-ii install https://example.com/MyTool-x86_64.AppImage
+ii appi:https://example.com/MyTool-x86_64.AppImage
 
 # Install with slot support
-ii install https://example.com/MyTool-x86_64.AppImage --slot nightly
+ii appi:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
 AppImage packages are self-contained applications that include all dependencies. They work on any Linux distribution and support slots for multiple versions.
@@ -117,10 +128,10 @@ Install Flatpak applications from Flathub:
 
 ```bash
 # Install Flatpak application
-ii install flatpak com.spotify.Client
+ii flatpak:com.spotify.Client
 
 # Install specific version
-ii install flatpak com.spotify.Client//stable
+ii flatpak:com.spotify.Client//stable
 ```
 
 Flatpak is a universal package format for Linux that includes all dependencies and isolates applications from the host system.
@@ -138,7 +149,7 @@ ii repo add deb mozilla https://packages.mozilla.org/apt --dist mozilla --compon
 ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
 
 # Refresh repository metadata
-ii cross refresh
+ii refresh
 ```
 
 ### Operation History
@@ -170,8 +181,8 @@ ii run lazygit --slot v0.61
 
 ```bash
 # Install different versions in different slots
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.61
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/jesseduffield/lazygit --slot v0.61
 
 # Run specific versions
 ii run lazygit@v0.60
@@ -188,7 +199,7 @@ Some packages contain multiple binaries (e.g., language runtimes with formatters
 Let `ii` automatically select the best binary:
 
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript
+ii git:https://github.com/nathansandev/tulipscript
 # → Links the most important binary (typically the package manager or runtime)
 ```
 
@@ -197,11 +208,11 @@ Install a specific binary from the package:
 
 ```bash
 # Install just the package manager
-ii install git:https://github.com/nathansandev/tulipscript --component garden
+ii git:https://github.com/nathansandev/tulipscript --component garden
 # → Creates: ~/.local/bin/garden
 
 # Install just the language VM
-ii install git:https://github.com/nathansandev/tulipscript --component soilvm
+ii git:https://github.com/nathansandev/tulipscript --component soilvm
 # → Creates: ~/.local/bin/soilvm
 ```
 
@@ -209,7 +220,7 @@ ii install git:https://github.com/nathansandev/tulipscript --component soilvm
 Install all binaries (useful for language development):
 
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript --link-all
+ii git:https://github.com/nathansandev/tulipscript --link-all
 # → Links ALL executables from the package
 # → Creates: ~/.local/bin/garden
 # → Creates: ~/.local/bin/soilvm
@@ -235,13 +246,11 @@ Hooks are configured in the package's app configuration and execute in the packa
 
 ## Supported Distributions
 
-| Distribution  | Package Management | Git Releases | Cross-Install | .zst Support |
-| ------------- | :----------------: | :----------: | :-----------: | :----------: |
-| Ubuntu/Debian |         ✓          |      ✓       |       ✓       |      ✓       |
-| Fedora/RHEL   |         ✓          |      ✓       |       ✓       |      ✓       |
-| Arch Linux    |         ✓          |      ✓       |       ✓       |      ✓       |
-| openSUSE      |         ✓          |      ✓       |       ✓       |      ✓       |
-| Alpine        |         ✓          |      ✓       |       ✓       |      -       |
+| Distribution  | Package Management | Cross-Install | Git Releases | Tar Installs | AppImage Installs |
+| ------------- | :----------------: | :-----------: | :----------: | :----------: | :---------------: |
+| Ubuntu/Debian |         ✓          |       ✗       |      ✓       |      ✓       |         ✓         |
+| Fedora/RHEL   |         ✓          |       ✗       |      ✓       |      ✓       |         ✓         |
+| Arch Linux    |         ✓          |       ✓       |      ✓       |      ✓       |         ✓         |
 
 ## Architecture
 

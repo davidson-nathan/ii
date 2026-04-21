@@ -831,6 +831,11 @@ pub enum RepoType {
         archive_type: String,
         install_path: String,
     },
+    /// Arch Linux .zst package format
+    Zst {
+        /// Target architecture (e.g., "x86_64", "aarch64")
+        arch: String,
+    },
 }
 
 /// Repository configuration structure
@@ -961,6 +966,14 @@ impl RepoConfig {
                 // Insert as table so it gets [tarball] header
                 map.insert("tarball".to_string(), Value::Table(tb_map));
             }
+            RepoType::Zst { arch } => {
+                // Create [zst] section
+                let mut zst_map = toml::map::Map::new();
+                zst_map.insert("type".to_string(), Value::String("zst".to_string()));
+                zst_map.insert("arch".to_string(), Value::String(arch.to_string()));
+                // Insert as table so it gets [zst] header
+                map.insert("zst".to_string(), Value::Table(zst_map));
+            }
         }
 
         map.insert("url".to_string(), Value::String(self.url.to_string()));
@@ -1006,6 +1019,11 @@ impl RepoConfig {
                 output.push_str("type = \"tarball\"\n");
                 output.push_str(&format!("archive_type = \"{}\"\n", archive_type));
                 output.push_str(&format!("install_path = \"{}\"\n", install_path));
+            }
+            RepoType::Zst { arch } => {
+                output.push_str("[zst]\n");
+                output.push_str("type = \"zst\"\n");
+                output.push_str(&format!("arch = \"{}\"\n", arch));
             }
         }
 
@@ -1098,6 +1116,18 @@ impl RepoConfig {
                 archive_type,
                 install_path,
             }
+        } else if let Some(zst) = table.get("zst") {
+            let zst_table = zst.as_table().ok_or_else(|| {
+                IiError::ConfigParseError("Invalid zst configuration".to_string())
+            })?;
+
+            let arch = zst_table
+                .get("arch")
+                .and_then(|v| v.as_str())
+                .unwrap_or("x86_64")
+                .to_string();
+
+            RepoType::Zst { arch }
         } else {
             return Err(IiError::ConfigParseError(
                 "Unknown repository type".to_string(),

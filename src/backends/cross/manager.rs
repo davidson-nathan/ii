@@ -53,6 +53,7 @@ impl RepoManager {
             RepoType::Deb { .. } => "deb",
             RepoType::Rpm { .. } => "rpm",
             RepoType::Tarball { .. } => "tarball",
+            RepoType::Zst { .. } => "zst",
         };
 
         self.repo_service
@@ -178,6 +179,20 @@ impl RepoManager {
                     Err(e) => Err(e),
                 }
             }
+            RepoType::Zst { .. } => {
+                let handler = TarballHandler;
+                match handler
+                    .find_package(&repo_config, &repo.name, package)
+                    .await
+                {
+                    Ok(Some(mut pkg)) => {
+                        pkg.repo_name = repo.name.clone();
+                        Ok(Some(pkg))
+                    }
+                    Ok(None) => Ok(None),
+                    Err(e) => Err(e),
+                }
+            }
         }
     }
 
@@ -195,6 +210,16 @@ impl RepoManager {
                     parser.list_packages(&repo_config, &repo.name).await?
                 }
                 RepoType::Tarball { .. } => {
+                    let handler = TarballHandler;
+                    // Tarball handler doesn't return skipped packages yet
+                    let mut packages = handler.list_packages(&repo_config, &repo.name).await?;
+                    // Set repo_name for all packages
+                    for pkg in &mut packages {
+                        pkg.repo_name = repo.name.clone();
+                    }
+                    (packages, Vec::new())
+                }
+                RepoType::Zst { .. } => {
                     let handler = TarballHandler;
                     // Tarball handler doesn't return skipped packages yet
                     let mut packages = handler.list_packages(&repo_config, &repo.name).await?;
@@ -294,6 +319,15 @@ impl RepoManager {
             RepoType::Tarball { .. } => {
                 let handler = TarballHandler;
                 // For tarballs, just verify the latest version is accessible
+                // This uses HEAD requests only, no full download
+                handler.check_latest_version(&repo_config).await?;
+                self.repo_service
+                    .update_refresh_status(&repo.name, Some("success"))?;
+                Ok(())
+            }
+            RepoType::Zst { .. } => {
+                let handler = TarballHandler;
+                // For zst, just verify the latest version is accessible
                 // This uses HEAD requests only, no full download
                 handler.check_latest_version(&repo_config).await?;
                 self.repo_service

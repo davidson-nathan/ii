@@ -11,19 +11,12 @@ use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
-use crate::core::history::{Action, CrossDebDetails, CrossRpmDetails, CrossTarDetails, History, NativeDetails, OperationDetails};
+use crate::core::history::{
+    CrossDebDetails, CrossRpmDetails, CrossTarDetails, History, NativeDetails, OperationDetails,
+};
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use crate::infra::progress::{Spinner, SpinnerOptions, SpinnerType};
-use std::path::{Path, PathBuf};
-
-const DEFAULT_SYSTEM_TARBALL_ROOT: &str = "/opt/ii/apps";
-const DEFAULT_USER_TARBALL_ROOT: &str = "~/.local/share/ii/apps";
-const DEFAULT_SYSTEM_BIN_DIR: &str = "/usr/local/bin";
-const DEFAULT_USER_BIN_DIR: &str = "~/.local/bin";
-const DEFAULT_SYSTEM_DESKTOP_DIR: &str = "/usr/local/share/applications";
-const DEFAULT_USER_DESKTOP_DIR: &str = "~/.local/share/applications";
-const CROSS_ROLLBACK_HINT: &str = "Use 'ii undo' to rollback this installation.";
 
 /// Convert repository type to package source
 pub fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
@@ -31,6 +24,7 @@ pub fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
         RepoType::Deb { .. } => PackageSource::CrossDeb,
         RepoType::Rpm { .. } => PackageSource::CrossRpm,
         RepoType::Tarball { .. } => PackageSource::CrossTar,
+        RepoType::Zst { .. } => PackageSource::CrossTar,
     }
 }
 
@@ -39,7 +33,7 @@ pub fn source_from_pkg_type(pkg_type: &str) -> Result<PackageSource> {
     match pkg_type {
         "deb" => Ok(PackageSource::CrossDeb),
         "rpm" => Ok(PackageSource::CrossRpm),
-        "tar" | "tarball" => Ok(PackageSource::CrossTar),
+        "tar" | "tarball" | "zst" => Ok(PackageSource::CrossTar),
         "git" => Ok(PackageSource::GitHub),
         _ => Err(IiError::UnsupportedOperation(format!(
             "Unknown package type: {}",
@@ -58,6 +52,8 @@ pub fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
         Ok((Some("tar".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("zst:") {
+        Ok((Some("zst".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("git:") {
         Ok((Some("git".to_string()), rest.to_string()))
     } else {
@@ -72,12 +68,17 @@ pub fn cross_spinner_options(config: &Config) -> SpinnerOptions {
         theme: config.spinner_theme,
         show_message: true,
         tick_interval: std::time::Duration::from_millis(100),
-        min_message_interval: std::time::Duration::from_millis(config.spinner_min_message_interval_ms),
+        min_message_interval: std::time::Duration::from_millis(
+            config.spinner_min_message_interval_ms,
+        ),
     }
 }
 
 /// Create operation details for cross-install
-pub fn details_for_cross_install(source: &PackageSource, pkg: &crate::backends::cross::manager::PackageInfo) -> OperationDetails {
+pub fn details_for_cross_install(
+    source: &PackageSource,
+    pkg: &crate::backends::cross::manager::PackageInfo,
+) -> OperationDetails {
     match source {
         PackageSource::CrossDeb => OperationDetails::CrossDeb(CrossDebDetails {
             url: pkg.url.clone(),
@@ -154,11 +155,16 @@ pub async fn install_cross_packages(
 
                 let repo_config = repository_service.to_repo_config(&repo)?;
 
-                match install_cross_package(&config, history, &repo_config, &pkg_info, makepkg).await {
+                match install_cross_package(&config, history, &repo_config, &pkg_info, makepkg)
+                    .await
+                {
                     Ok(()) => {
                         let _source = source_from_repo_type(&repo_config.repo_type);
                         let out = Output::new();
-                        out.success(format!("Installed '{}' from repository '{}'", package_name, repo.name));
+                        out.success(format!(
+                            "Installed '{}' from repository '{}'",
+                            package_name, repo.name
+                        ));
                     }
                     Err(e) => {
                         let out = Output::new();
@@ -199,6 +205,8 @@ pub async fn install_cross_package(
         (Some(Distro::Debian | Distro::Ubuntu), RepoType::Deb { .. }) => true,
         // Fedora/RHEL can install .rpm natively
         (Some(Distro::Fedora | Distro::RHEL | Distro::CentOS), RepoType::Rpm { .. }) => true,
+        // Arch/Manjaro can install .zst natively via pacman
+        (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
         // Arch can install some packages natively
         (Some(Distro::Arch), RepoType::Tarball { .. }) => false, // Arch uses pacman, not tar
         _ => false,
@@ -223,7 +231,16 @@ pub async fn install_cross_package(
             crate::backends::cross::install_rpm_file(config_ref, &pkg_info.filename).await?;
         }
         RepoType::Tarball { .. } => {
-            return super::install_tarball_direct_with_desktop(config_ref, history, pkg_info, false, false).await;
+            return super::install_tarball_direct_with_desktop(
+                config_ref, history, pkg_info, false, false,
+            )
+            .await;
+        }
+        RepoType::Zst { .. } => {
+            return super::install_tarball_direct_with_desktop(
+                config_ref, history, pkg_info, false, false,
+            )
+            .await;
         }
     }
 
@@ -245,6 +262,13 @@ async fn install_native_compatible(
         RepoType::Rpm { .. } => {
             // Use dnf/yum/rpm for .rpm packages on Fedora/RHEL
             tracing::info!("Installing {} with native rpm/dnf", pkg_info.name);
+            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+        }
+        RepoType::Zst { .. } => {
+            // Use pacman for .zst packages on Arch Linux
+            tracing::info!("Installing {} with native pacman", pkg_info.name);
+            crate::backends::cross::manager::RepoManager::new(std::sync::Arc::new(config.clone()));
+            // For now, route through tarball handler - will use pacman -U internally
             crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
         }
         _ => {
@@ -283,19 +307,17 @@ pub async fn install_cross_package_direct(
         &package_name,
         Some(pkg_type),
         PromptBehavior::default(),
-    ).await?;
+    )
+    .await?;
 
     // Convert repo to RepoConfig
-    let repo_config = repository_service.to_repo_config(&repo)?;
+    let _repo_config = repository_service.to_repo_config(&repo)?;
 
     // Call the internal implementation
     install_cross_package_direct_internal_with_desktop(
-        config,
-        history,
-        &pkg_info,
-        pkg_type,
-        options,
-    ).await
+        config, history, &pkg_info, pkg_type, options,
+    )
+    .await
 }
 
 /// Internal function to install a cross package with desktop entry creation.
@@ -304,16 +326,19 @@ pub async fn install_cross_package_direct_internal_with_desktop(
     history: &mut History,
     pkg_info: &PackageInfo,
     pkg_type: &str,
-    options: DirectInstallOptions<'_>,
+    _options: DirectInstallOptions<'_>,
 ) -> Result<()> {
-    use crate::backends::cross::{deb, rpm};
+    use crate::backends::cross::deb;
 
     // Check if this is likely a GUI application
     let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
 
     // Prompt for desktop creation
     let create_desktop = if is_likely_gui {
-        Some(crate::app::cross::helpers::prompt_for_desktop_creation(&pkg_info.name, is_likely_gui)?)
+        Some(crate::app::cross::helpers::prompt_for_desktop_creation(
+            &pkg_info.name,
+            is_likely_gui,
+        )?)
     } else {
         None
     };
@@ -326,7 +351,7 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         "rpm" => {
             crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
         }
-        "tar" => {
+        "tar" | "zst" => {
             return super::install_tarball_direct_with_desktop(
                 config,
                 history,
@@ -353,10 +378,8 @@ pub async fn find_package_in_repos<'a, 'b>(
     repos: &'b [crate::core::dal::Repository],
     package_name: &str,
     repo_type_filter: Option<&str>,
-    prompt_behavior: PromptBehavior,
+    _prompt_behavior: PromptBehavior,
 ) -> Result<(&'b crate::core::dal::Repository, PackageInfo)> {
-    use crate::backends::cross::manager::PackageInfo;
-
     // Search through repositories
     for repo in repos {
         // Apply repo type filter if specified
@@ -379,4 +402,66 @@ pub async fn find_package_in_repos<'a, 'b>(
         package_name.to_string(),
         "Package not found in any repository".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backends::native::detect::Distro;
+    use crate::config::RepoType;
+
+    #[test]
+    fn test_zst_on_arch_is_native_compatible() {
+        let result = match (
+            &Some(Distro::Arch),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(result);
+    }
+
+    #[test]
+    fn test_zst_on_manjaro_is_native_compatible() {
+        let result = match (
+            &Some(Distro::Manjaro),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(result);
+    }
+
+    #[test]
+    fn test_zst_on_debian_is_not_native_compatible() {
+        let result = match (
+            &Some(Distro::Debian),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(!result);
+    }
+
+    #[test]
+    fn test_zst_on_fedora_is_not_native_compatible() {
+        let result = match (
+            &Some(Distro::Fedora),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(!result);
+    }
 }

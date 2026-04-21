@@ -145,7 +145,9 @@ pub async fn install(
         // Detect package type
         let package_type = PackageType::detect(package)?;
         if package_type == PackageType::AppImage {
-            package_name = crate::app::appimage::infer_package_name(package);
+            let appimage_source =
+                crate::core::models::package::PackageType::extract_package_name(package);
+            package_name = crate::app::appimage::infer_package_name(appimage_source);
         }
 
         // Detect package source
@@ -294,6 +296,8 @@ pub async fn install(
             }
             PackageType::AppImage => {
                 spinner.set_message("Installing AppImage...");
+                let appimage_source =
+                    crate::core::models::package::PackageType::extract_package_name(package);
                 let system_mode = context.mode == InstallMode::System;
                 let appimage_handler = crate::app::appimage::AppImageHandler::new(
                     config,
@@ -302,7 +306,7 @@ pub async fn install(
                 );
 
                 match appimage_handler
-                    .install(package, &package_name, Some(&slot_name))
+                    .install(appimage_source, &package_name, Some(&slot_name))
                     .await
                 {
                     Ok(install_result) => {
@@ -328,7 +332,7 @@ pub async fn install(
                                 install_result
                                     .source_url
                                     .clone()
-                                    .unwrap_or_else(|| package.clone()),
+                                    .unwrap_or_else(|| appimage_source.to_string()),
                                 Some(install_result.install_path.clone()),
                                 Some(install_result.launcher_path.clone()),
                                 Some(install_result.desktop_entry_path.clone()),
@@ -394,7 +398,7 @@ pub async fn install(
                 .await
                 {
                     Ok(_) => {
-                        // Success message is already shown by cross_install
+                        // Success message is already shown by cross install
                     }
                     Err(e) => {
                         tracing::error!(

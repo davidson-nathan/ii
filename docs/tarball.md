@@ -15,11 +15,7 @@ Tarball packages contain pre-compiled binaries archived in tar format. They are 
 ## Installation Syntax
 
 ```bash
-# Short syntax (recommended)
-ii install tar:package-name
-
-# Long syntax
-ii cross install tar:package-name
+ii tar:package-name
 ```
 
 ## Adding Tarball Repositories
@@ -55,17 +51,13 @@ ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=sta
 **Step 2: Refresh metadata**
 
 ```bash
-ii cross refresh
+ii refresh
 ```
 
 **Step 3: Install the package**
 
 ```bash
-# Short syntax
-ii install tar:vscode
-
-# Long syntax
-ii cross install tar:vscode
+ii tar:vscode
 ```
 
 **Step 4: Verify installation**
@@ -74,8 +66,8 @@ ii cross install tar:vscode
 # Check the launcher is available
 command -v code
 
-# List installed tarball packages
-ii cross list
+# List installed tarball package history
+ii history --source cross-tar
 
 # Run VS Code
 code
@@ -89,10 +81,10 @@ For repositories that support version detection:
 
 ```bash
 # Refresh to get available versions
-ii cross refresh
+ii refresh
 
 # Install specific version (if repository supports it)
-ii install tar:vscode --version 1.85.0
+ii tar:vscode --version 1.85.0
 ```
 
 ### Example 3: Installing Custom Tarball
@@ -101,10 +93,10 @@ You can also install tarballs from any URL without adding a repository:
 
 ```bash
 # Install from direct URL
-ii install 'https://example.com/app-1.0.0.tar.gz'
+ii 'https://example.com/app-1.0.0.tar.gz'
 
 # Install local file
-ii install ./app-1.0.0.tar.gz
+ii ./app-1.0.0.tar.gz
 ```
 
 ## Installation Paths
@@ -124,10 +116,10 @@ Tarball packages support slots for version management:
 
 ```bash
 # Install default version
-ii install tar:bat
+ii tar:bat
 
 # Install specific version in a named slot (via git releases)
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 
 # Run a specific slot
 ii run lazygit@v0.60
@@ -150,7 +142,7 @@ Some tarball packages contain multiple binaries (e.g., language runtimes with fo
 Let `ii` automatically select the best binary:
 
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript
+ii git:https://github.com/nathansandev/tulipscript
 # → Links the most important binary (typically the package manager or runtime)
 # → Creates: ~/.local/bin/tulipscript
 ```
@@ -161,11 +153,11 @@ Install a specific binary from the package:
 
 ```bash
 # Install just the package manager
-ii install git:https://github.com/nathansandev/tulipscript --component garden
+ii git:https://github.com/nathansandev/tulipscript --component garden
 # → Creates: ~/.local/bin/garden
 
 # Install just the language VM
-ii install git:https://github.com/nathansandev/tulipscript --component soilvm
+ii git:https://github.com/nathansandev/tulipscript --component soilvm
 # → Creates: ~/.local/bin/soilvm
 ```
 
@@ -174,7 +166,7 @@ ii install git:https://github.com/nathansandev/tulipscript --component soilvm
 Install all binaries (useful for language development):
 
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript --link-all
+ii git:https://github.com/nathansandev/tulipscript --link-all
 # → Links ALL executables from the package
 # → Creates: ~/.local/bin/garden
 # → Creates: ~/.local/bin/soilvm
@@ -194,13 +186,13 @@ Tarball installations can automatically create desktop entries for GUI applicati
 
 ```bash
 # Always create desktop entry
-ii install tar:vscode --desktop
+ii tar:vscode --desktop
 
 # Never create desktop entry (CLI-only)
-ii install tar:vscode --cli
+ii tar:vscode --cli
 
 # Ask interactively (default)
-ii install tar:vscode
+ii tar:vscode
 ```
 
 Desktop entries are added to:
@@ -261,20 +253,20 @@ code --install-extension ms-vscode.cpptools
 EOF
 
 # Reinstall to apply customizations
-ii install tar:vscode --reinstall
+ii tar:vscode --reinstall
 ```
 
 ## Updating Tarball Packages
 
 ```bash
 # Check for updates
-ii install tar:vscode --check-update
+ii tar:vscode --check-update
 
 # Update to latest version
-ii install tar:vscode --update
+ii tar:vscode --update
 
 # Or simply reinstall (automatically fetches latest)
-ii install tar:vscode
+ii tar:vscode
 ```
 
 ## Removing Tarball Packages
@@ -307,7 +299,7 @@ ii repo remove vscode
 ### Refresh All Repositories
 
 ```bash
-ii cross refresh
+ii refresh
 ```
 
 ## Troubleshooting
@@ -353,7 +345,7 @@ mkdir -p ~/.local/bin
 mkdir -p ~/.local/share/applications
 
 # For system installs, use sudo
-sudo ii install tar:vscode
+sudo ii tar:vscode
 ```
 
 ## Advanced: Creating Your Own Tarball Repository

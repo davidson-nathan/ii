@@ -68,7 +68,7 @@ pub async fn update_git_package(
         Some(data) => data,
         None => {
             out.error(format!(
-                "No git package metadata found for '{}'. Try reinstalling with: ii install git:{}",
+                "No git package metadata found for '{}'. Try reinstalling with: ii git:{}",
                 installed_pkg.name, installed_pkg.name
             ));
             return Ok(());
@@ -246,7 +246,8 @@ pub async fn update_git_package(
     }
 
     // Install the new version
-    let repo_config = crate::app::cross::synthetic_git_repo_config(config, &target, selected_asset.format);
+    let _repo_config =
+        crate::app::cross::synthetic_git_repo_config(config, &target, selected_asset.format);
 
     // For updates, preserve the desktop creation preference from the original install
     // Default to None (ask interactively) if not saved
@@ -267,7 +268,11 @@ pub async fn update_git_package(
         },
         crate::app::cross::DirectInstallOptions {
             git_options: &crate::app::git::GitInstallOptions::default(),
-            slot: if installed_pkg.slot != "default" { Some(&installed_pkg.slot) } else { None },
+            slot: if installed_pkg.slot != "default" {
+                Some(&installed_pkg.slot)
+            } else {
+                None
+            },
             prompt_behavior: PromptBehavior::default(),
             component: None,
             link_all: false,
@@ -287,11 +292,11 @@ pub async fn update_git_package(
         &source_type,
         &target.original_url,
         &release.version,
-        None, // commit_hash - not available from release
-        "", // install_path - will be updated later
-        "", // binary_path - will be updated later
-        None, // desktop_entry_path
-        None, // checksum
+        None,  // commit_hash - not available from release
+        "",    // install_path - will be updated later
+        "",    // binary_path - will be updated later
+        None,  // desktop_entry_path
+        None,  // checksum
         false, // is_self
         Some(&selected_asset.name),
         Some(&asset_format_str),
@@ -303,83 +308,6 @@ pub async fn update_git_package(
         installed_pkg.name, current_version, release.version
     ));
     out.success(format!("Asset: {}", selected_asset.name));
-
-    Ok(())
-}
-
-/// Install a git release package directly.
-/// This function is called from the cross module when installing git: packages.
-pub async fn install_git_release_package_direct(
-    _config: &Config,
-    history: &mut History,
-    package_spec: &str,
-    git_options: &GitInstallOptions,
-    slot: Option<&str>,
-    prompt_behavior: crate::cli::prompts::PromptBehavior,
-) -> Result<()> {
-    use crate::app::cross;
-    use crate::backends::cross::manager::PackageInfo;
-
-    let out = crate::cli::output::Output::new();
-
-    // Parse the git target
-    let target = parse_git_target(package_spec)?;
-
-    // Fetch the release
-    let client = GitReleaseClient::new()?;
-        let release = client.fetch_latest(&target, false).await?;
-
-    // Choose the best asset
-    let recommended_format = crate::app::git::releases::detect_format(&release.assets[0].name);
-    let recommended_name = {
-        // Find first asset with this format
-        release
-            .assets
-            .iter()
-            .find(|a| a.format == recommended_format)
-            .map(|a| a.name.as_str())
-            .unwrap_or(&release.assets[0].name)
-    };
-
-    let selected_asset = cross::choose_git_release_asset(
-        &release.assets,
-        recommended_name,
-        git_options,
-        prompt_behavior,
-    )?;
-
-    // Create package info
-    let pkg_info = PackageInfo {
-        name: target.repo.clone(),
-        version: release.version.clone(),
-        filename: selected_asset.name.clone(),
-        sha256: None,
-        url: selected_asset.download_url.clone(),
-        repo_name: String::new(),
-        dependencies: Vec::new(),
-        install_dir: None,
-        launcher_path: None,
-        desktop_entry_path: None,
-    };
-
-    // Install through cross-install
-    let source = crate::core::source::PackageSource::GitHub;
-    let details = cross::details_for_cross_install(&source, &pkg_info);
-
-    // Download and install the package
-    out.info(format!("Downloading {}...", selected_asset.name));
-
-    // This would normally call the cross-install machinery
-    // For now, return a placeholder result
-    out.warning("Git release installation is not fully implemented yet");
-    out.info(format!("Would download: {}", selected_asset.download_url));
-
-    history.record_install_git(
-        &target.project_path.split('/').last().unwrap_or(&target.project_path),
-        slot,
-        Some(&release.version),
-        Some(details),
-    )?;
 
     Ok(())
 }
@@ -438,7 +366,11 @@ impl UpdateChecker {
         })
     }
 
-    pub fn compare_versions(&self, current: &str, latest: &str) -> crate::core::history::VersionCompare {
+    pub fn compare_versions(
+        &self,
+        current: &str,
+        latest: &str,
+    ) -> crate::core::history::VersionCompare {
         compare_versions(current, latest)
     }
 
@@ -477,8 +409,8 @@ impl GitUndoHandler {
     }
 
     fn repository_service(&self) -> Result<RepositoryService> {
-        let db_conn =
-            rusqlite::Connection::open(&self.config.db_path).map_err(crate::core::errors::IiError::DatabaseError)?;
+        let db_conn = rusqlite::Connection::open(&self.config.db_path)
+            .map_err(crate::core::errors::IiError::DatabaseError)?;
         let db_arc = Arc::new(Mutex::new(db_conn));
         Ok(RepositoryService::new(Arc::clone(&db_arc)))
     }
@@ -529,8 +461,8 @@ impl GitUndoHandler {
                         git_options: &git_options,
                         slot,
                         prompt_behavior: PromptBehavior::new(true, true),
-                        component: None, // No component on reinstall
-                        link_all: false, // No link-all on reinstall
+                        component: None,      // No component on reinstall
+                        link_all: false,      // No link-all on reinstall
                         create_desktop: None, // Ask interactively on reinstall
                     };
 

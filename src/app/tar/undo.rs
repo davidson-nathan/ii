@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::app::undo::UndoHandler;
+use crate::app::common::undo_handler::UndoHandler;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History, Operation};
@@ -39,9 +39,10 @@ impl UndoHandler for TarUndoHandler {
                     // Remove the tar package
                     Self::remove_tar_package(&self.config, history, operation).await
                 }
-                _ => Err(crate::core::errors::IiError::UnsupportedOperation(
-                    format!("Undo action {:?} not supported for tar packages", action),
-                )),
+                _ => Err(crate::core::errors::IiError::UnsupportedOperation(format!(
+                    "Undo action {:?} not supported for tar packages",
+                    action
+                ))),
             }
         })
     }
@@ -50,9 +51,9 @@ impl UndoHandler for TarUndoHandler {
 impl TarUndoHandler {
     /// Reinstall a tar package that was previously removed.
     async fn reinstall_tar_package(
-        config: &Config,
+        _config: &Config,
         _history: &mut History,
-        operation: &Operation,
+        _operation: &Operation,
     ) -> Result<()> {
         // Note: Tar package reinstall would require having the original tar file
         // This is a simplified implementation - in practice, you'd need to:

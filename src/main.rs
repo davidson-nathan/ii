@@ -2,11 +2,12 @@ use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
-    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_tar, cmd_undo,
+    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search, cmd_tar, cmd_undo,
     cmd_update, cmd_version, cmd_worker,
 };
 use ii::cli::output::{self, Output, OutputStyle, Verbosity};
 use ii::cli::theme::{ThemeConfig, ThemeName};
+use ii::cli::user_messages::ErrorReporter;
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
@@ -131,7 +132,7 @@ fn main() -> Result<()> {
         .map_err(|e| IiError::Unknown(format!("Failed to create tokio runtime: {}", e)))?;
 
     // Parse CLI arguments first to get animation preference
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(ii::cli::shortcuts::expand_args(std::env::args_os()));
 
     // Handle demo mode
     if cli.demo {
@@ -251,8 +252,8 @@ fn main() -> Result<()> {
     history.init()?;
     let prompt_behavior = ii::cli::prompts::PromptBehavior::new(cli.yes, cli.no_confirm);
     let skip_auto_cleanup = matches!(
-        &cli.command,
-        Commands::Cleanup { .. } | Commands::InternalWorker { .. }
+        cli.command.as_ref(),
+        Some(Commands::Cleanup { .. } | Commands::InternalWorker { .. })
     );
 
     if !skip_auto_cleanup {
@@ -261,7 +262,22 @@ fn main() -> Result<()> {
 
     // Dispatch commands
     match cli.command {
-        Commands::Install {
+        None => {
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, None)) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+            if let Err(e) = rt.block_on(cmd_update(
+                config,
+                &mut history,
+                Vec::new(),
+                prompt_behavior,
+            )) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+        }
+        Some(Commands::Install {
             packages,
             format,
             asset,
@@ -270,10 +286,10 @@ fn main() -> Result<()> {
             arch,
             libc,
             component,
-                link_all,
+            link_all,
             desktop,
             cli: cli_flag,
-        } => {
+        }) => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
@@ -293,7 +309,7 @@ fn main() -> Result<()> {
                 arch,
                 libc,
                 component,
-            link_all,
+                link_all,
                 create_desktop: if desktop {
                     Some(true)
                 } else if cli_flag {
@@ -318,10 +334,10 @@ fn main() -> Result<()> {
                 install_options,
             ))?;
         }
-        Commands::Remove {
+        Some(Commands::Remove {
             packages,
             all_slots,
-        } => {
+        }) => {
             rt.block_on(cmd_remove(
                 config,
                 &mut history,
@@ -330,27 +346,33 @@ fn main() -> Result<()> {
                 prompt_behavior,
             ))?;
         }
-        Commands::Run { package, slot } => {
+        Some(Commands::Run { package, slot }) => {
             rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
         }
-        Commands::Purge { packages } => {
+        Some(Commands::Purge { packages }) => {
             rt.block_on(cmd_purge(config, &mut history, packages))?;
         }
-        Commands::Update { packages } => {
-            rt.block_on(cmd_update(config, &history, packages, prompt_behavior))?;
+        Some(Commands::Update { packages }) => {
+            rt.block_on(cmd_update(config, &mut history, packages, prompt_behavior))?;
         }
-        Commands::Refresh => {
-            rt.block_on(cmd_refresh(config, prompt_behavior))?;
+        Some(Commands::Refresh { type_filter }) => {
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, type_filter)) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
         }
-        Commands::Ri { packages } => {
+        Some(Commands::Ri { packages }) => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode.
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_refresh(config, prompt_behavior))?;
-            rt.block_on(cmd_install(
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, None)) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+            if let Err(e) = rt.block_on(cmd_install(
                 config,
                 &mut history,
                 packages,
@@ -362,14 +384,24 @@ fn main() -> Result<()> {
                     git: ii::app::git::GitInstallOptions::default(),
                     prompt: prompt_behavior,
                 },
-            ))?;
+            )) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
         }
-        Commands::History {
+        Some(Commands::Ru { type_filter }) => {
+            if let Err(e) = rt.block_on(cmd_ru(config, &mut history, type_filter, prompt_behavior))
+            {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+        }
+        Some(Commands::History {
             limit,
             package,
             operation,
             source,
-        } => {
+        }) => {
             cmd_history(
                 &history,
                 limit,
@@ -378,45 +410,45 @@ fn main() -> Result<()> {
                 source.as_deref(),
             )?;
         }
-        Commands::Cleanup {
+        Some(Commands::Cleanup {
             all,
             expired,
             downloads,
             git,
             repo,
-        } => {
+        }) => {
             cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
         }
-        Commands::Undo { id } => {
+        Some(Commands::Undo { id }) => {
             rt.block_on(cmd_undo(config, &mut history, id))?;
         }
-        Commands::Redo { id } => {
+        Some(Commands::Redo { id }) => {
             rt.block_on(cmd_redo(config, &mut history, id))?;
         }
-        Commands::Repo { action } => {
+        Some(Commands::Repo { action }) => {
             rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;
         }
-        Commands::Cross { action } => {
+        Some(Commands::Cross { action }) => {
             rt.block_on(cmd_cross(&app_state, &mut history, action, prompt_behavior))?;
         }
-        Commands::Version => {
+        Some(Commands::Version) => {
             cmd_version();
         }
-        Commands::Build { path, install } => {
+        Some(Commands::Build { path, install }) => {
             cmd_build(config, &path, install)?;
         }
-        Commands::Search { package } => {
+        Some(Commands::Search { package }) => {
             rt.block_on(cmd_search(&app_state, &package))?;
         }
-        Commands::Tar { action } => {
+        Some(Commands::Tar { action }) => {
             rt.block_on(cmd_tar(&app_state, action, prompt_behavior))?;
         }
-        Commands::InternalWorker { task } => {
+        Some(Commands::InternalWorker { task }) => {
             // Worker commands don't use the standard config loading/logging path usually,
             // but for now reusing them is fine.
             rt.block_on(cmd_worker(task))?;
         }
-        Commands::AppConfig { action } => {
+        Some(Commands::AppConfig { action }) => {
             rt.block_on(cmd_app_config(config, action))?;
         }
     }
