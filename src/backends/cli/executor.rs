@@ -199,7 +199,11 @@ impl PackageManagerExecutor {
             })?;
 
             if Security::is_root() {
-                // Privilege Separation: Delegate download to unprivileged worker
+                // PRIVILEGE SEPARATION: Delegate download to unprivileged worker.
+                // Downloads must not run as root to prevent:
+                // - Writing to sensitive system locations
+                // - Privilege escalation via malicious downloads
+                // The worker verifies it's not root before executing.
                 Worker::spawn_download(
                     &url,
                     &dest,
@@ -208,7 +212,7 @@ impl PackageManagerExecutor {
                     temp_dir.path(),
                 )?;
             } else {
-                // Run directly if not root
+                // Not root: safe to download directly
                 let mut downloader = crate::infra::download::Downloader::new()
                     .with_rate_limiter(self.config.rate_limiter.clone());
                 if let Err(e) = downloader.download(&url, &dest).await {
@@ -230,7 +234,11 @@ impl PackageManagerExecutor {
         let extract_temp_path_str = extract_temp_path.to_string_lossy().to_string();
 
         if Security::is_root() {
-            // Privilege Separation: Delegate extract to unprivileged worker
+            // PRIVILEGE SEPARATION: Delegate extraction to unprivileged worker.
+            // Archive extraction must not run as root to prevent:
+            // - Malicious archives placing files in sensitive locations
+            // - Setuid binaries, cron jobs, or systemd services being installed
+            // The worker verifies it's not root before executing.
             Worker::spawn_extract(
                 &PathBuf::from(&tar_path_str),
                 &extract_temp_path,
@@ -270,15 +278,10 @@ impl PackageManagerExecutor {
             .map_err(|e| IiError::Unknown(e.to_string()))??;
         }
 
-        // Step 2: Atomic Move (Dir to Dir merge is tricky atomically, but we can iterate)
-        // Heuristic: If we dropped privileges, the extracted files are owned by 'nobody'.
-        // We are root. We might want to chown them to root or the intended user?
-        // Since this is 'install', and we are root, we likely want them to be root owned or system owned.
-        // We should chown them back to root if we are root.
+        // After privilege-dropped extraction, files are owned by the worker user (e.g., "nobody").
+        // Since this is a system install running as root, we need to chown the extracted
+        // files back to root so they have proper system ownership before moving to the target.
         if Security::is_root() {
-            // fix_dir_ownership to "root"
-            // But Wait! Security::fix_dir_ownership takes a username.
-            // We can use "root".
             Security::fix_dir_ownership(&extract_temp_path, "root")?;
         }
 
@@ -374,6 +377,21 @@ impl PackageManagerExecutor {
     }
 
     /// Execute a command and return the result
+    ///
+    /// # Privilege Handling
+    ///
+    /// When `self.sudo = true`, sudo is prepended before the command:
+    /// - Validation: `cmd_args[0]` is validated (e.g., "apt"), NOT "sudo"
+    /// - Execution: `sudo apt install pkg`
+    ///
+    /// The "sudo" string in `VALID_PACKAGE_MANAGERS` is for the case where
+    /// sudo itself is the command being executed (not the common case).
+    ///
+    /// # Security
+    ///
+    /// - Only whitelisted package manager commands are allowed
+    /// - All arguments are validated for path traversal and injection
+    /// - Permission errors are detected and reported with helpful suggestions
     async fn execute_command(&self, args: &[String]) -> Result<()> {
         let cmd_args: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
 
@@ -400,16 +418,15 @@ impl PackageManagerExecutor {
             }
         }
 
-        // Validate that the command binary is an expected package manager
+        // Validate that the command binary is an expected package manager.
+        // "sudo" is included in this list for the case where sudo itself
+        // is the command being executed, but normally when self.sudo=true,
+        // the first arg is the actual package manager (e.g., "apt").
         const VALID_PACKAGE_MANAGERS: &[&str] = &[
             "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo",
         ];
 
-        // NOTE: If using sudo, the first arg is sudo, but validate_package_arg will filter args.
-        // We need to be careful.
-        // If self.sudo, we inject "sudo".
-
-        // Validate all arguments for safety (Package names mostly)
+        // Validate all arguments for safety (package names mostly)
         for (i, arg) in cmd_args.iter().enumerate() {
             // Skip the command binary itself (index 0) if it's in our allowlist
             if i == 0 {
@@ -421,7 +438,7 @@ impl PackageManagerExecutor {
                 }
                 continue;
             }
-            // Validate each argument
+            // Validate each argument for path traversal and injection
             Self::validate_package_arg(arg)?;
         }
 
