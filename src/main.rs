@@ -290,9 +290,20 @@ fn main() -> Result<()> {
             desktop,
             cli: cli_flag,
         }) => {
-            let mut pm = PackageManagerExecutor::new(config)?
-                // .with_sudo() removed: Strict mode. User must be root for system operations.
-                .with_animation(config.loading_animation());
+        let mut pm = PackageManagerExecutor::new(config)?
+            // NOTE: .with_sudo() is intentionally NOT called here.
+            //
+            // Strict privilege model: The user must run `sudo ii` directly
+            // rather than having ii internally use sudo. This means:
+            // - For system operations: run `sudo ii install <pkg>`
+            // - For user operations: run `ii install <pkg>`
+            //
+            // When running as root (via sudo), the PackageManagerExecutor
+            // already has root privileges and doesn't need to re-invoke sudo.
+            // For unprivileged operations (downloads, extractions), privilege
+            // separation is handled by Worker processes that drop to an
+            // unprivileged user (see src/worker/mod.rs).
+            .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
@@ -363,7 +374,7 @@ fn main() -> Result<()> {
         }
         Some(Commands::Ri { packages }) => {
             let mut pm = PackageManagerExecutor::new(config)?
-                // .with_sudo() removed: Strict mode.
+                // NOTE: .with_sudo() intentionally not called — see Install command comment above
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();

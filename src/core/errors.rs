@@ -14,6 +14,15 @@ pub enum IiError {
     #[error("Privilege Violation: {0}")]
     PrivilegeError(String),
 
+    #[error("Privilege-separation tool '{tool}' not available: {context}")]
+    PrivilegeToolMissing { tool: String, context: String },
+
+    #[error("Failed to drop privileges: {reason} ({context})")]
+    PrivilegeDropFailed { reason: String, context: String },
+
+    #[error("Privilege violation in {operation}: {context}")]
+    PrivilegeViolation { operation: String, context: String },
+
     #[error("Integrity Check Failed: {0}")]
     IntegrityError(String),
 
