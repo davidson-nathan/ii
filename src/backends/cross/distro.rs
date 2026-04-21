@@ -18,10 +18,24 @@
 //! - `install_cross_rpm()`: Convert and install RPM packages
 //! - `install_cross_zst()`: Install ZST packages (Arch native format)
 
+use std::path::Path;
+
 use crate::backends::native::detect::Distro;
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
-use std::path::Path;
+
+/// Parameters for cross-distro package installation
+#[derive(Debug)]
+pub struct CrossInstallParams<'a> {
+    pub config: &'a Config,
+    pub repo: Option<&'a RepoConfig>,
+    pub package_url: Option<&'a str>,
+    pub package_path: Option<&'a Path>,
+    pub package_name: &'a str,
+    pub package_version: &'a str,
+    pub format: &'a str,
+    pub is_native_format: bool,
+}
 
 pub mod arch;
 
@@ -119,11 +133,12 @@ pub fn backend_for_current_distro() -> Result<Box<dyn CrossDistroBackend>> {
             Box::new(arch::OpenSUSEStub)
         }
         _ => {
-            return Err(IiError::UnsupportedOperation(format!(
+            return Err(IiError::UnsupportedOperation(
                 "Cross-distro installation is not supported for this distribution. \
                  Currently supported: Arch Linux (DEB/RPM/ZST). \
                  Debian/Ubuntu/Fedora: Not supported yet."
-            )))
+                    .to_string(),
+            ))
         }
     };
 
@@ -132,55 +147,47 @@ pub fn backend_for_current_distro() -> Result<Box<dyn CrossDistroBackend>> {
 
 /// Install a package using the appropriate backend for the current distribution
 ///
-/// This is a convenience function that detects the current distribution and
-/// routes the installation to the appropriate backend.
-///
 /// # Arguments
-/// * `config` - Application configuration
-/// * `repo` - Repository configuration (for repo installs)
-/// * `package_url` - URL to the package (for repo installs)
-/// * `package_path` - Local path to the package (for local installs)
-/// * `package_name` - Name of the package
-/// * `package_version` - Version of the package
-/// * `format` - Package format ("deb", "rpm", "zst")
-/// * `is_native_format` - Whether the format is native to this distribution
+/// * `params` - Installation parameters including config, package info, and options
 ///
 /// # Returns
 /// Ok(()) on success, Err on failure
-pub fn install_with_distro_backend(
-    config: &Config,
-    repo: Option<&RepoConfig>,
-    package_url: Option<&str>,
-    package_path: Option<&Path>,
-    package_name: &str,
-    package_version: &str,
-    format: &str,
-    is_native_format: bool,
-) -> Result<()> {
+pub fn install_with_distro_backend(params: CrossInstallParams) -> Result<()> {
     let backend = backend_for_current_distro()?;
 
     // If the format is native to this distribution, use the native installer
-    if is_native_format {
-        if let Some(path) = package_path {
+    if params.is_native_format {
+        if let Some(path) = params.package_path {
             tracing::info!(
                 "Installing native {} package on {}",
-                format,
+                params.format,
                 backend.distro_label()
             );
-            return backend.install_native(config, path);
+            return backend.install_native(params.config, path);
         }
     }
 
     // For cross-format installation
-    match (repo, package_url, package_path, format) {
+    match (
+        params.repo,
+        params.package_url,
+        params.package_path,
+        params.format,
+    ) {
         // Repository installation (cross-format)
         (Some(repo_config), Some(url), _, _) => {
             tracing::info!(
                 "Installing {} package from repository on {} (cross-format)",
-                format,
+                params.format,
                 backend.distro_label()
             );
-            backend.install_cross_repo(config, repo_config, url, package_name, package_version)
+            backend.install_cross_repo(
+                params.config,
+                repo_config,
+                url,
+                params.package_name,
+                params.package_version,
+            )
         }
         // Local file installation (cross-format)
         (_, _, Some(path), "deb") => {
@@ -188,22 +195,22 @@ pub fn install_with_distro_backend(
                 "Installing local DEB package on {} (cross-format)",
                 backend.distro_label()
             );
-            backend.install_cross_deb(config, path)
+            backend.install_cross_deb(params.config, path)
         }
         (_, _, Some(path), "rpm") => {
             tracing::info!(
                 "Installing local RPM package on {} (cross-format)",
                 backend.distro_label()
             );
-            backend.install_cross_rpm(config, path)
+            backend.install_cross_rpm(params.config, path)
         }
         (_, _, Some(path), "zst") => {
             tracing::info!("Installing local ZST package on {}", backend.distro_label());
-            backend.install_cross_zst(config, path)
+            backend.install_cross_zst(params.config, path)
         }
         _ => Err(IiError::InvalidOperation(format!(
             "Invalid installation parameters for {} format",
-            format
+            params.format
         ))),
     }
 }

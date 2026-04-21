@@ -65,7 +65,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-backend lint fmt fmt-check clippy check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
+.PHONY: all build test test-backend lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
 # Build release binary - removes old binary only, keeps library cache
 build: version-generate tidy
@@ -167,6 +167,32 @@ fmt-check:
 	@printf "$(YELLOW)Checking code formatting...$(NC)\n"
 	$(CARGO) fmt -- --check
 
+# CI: Check formatting (matches GitHub workflow: cargo fmt -- --check)
+ci-fmt:
+	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
+	@printf "$(GREEN)  CI Format Check$(NC)\n"
+	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
+	@printf "$(YELLOW)Running: cargo fmt -- --check$(NC)\n"
+	@$(CARGO) fmt -- --check && \
+		printf "$(GREEN)  ✓ Code formatting is correct$(NC)\n" || \
+		(printf "$(YELLOW)  ✗ Code formatting issues found. Run 'make fmt' to fix.$(NC)\n" && exit 1)
+
+# CI: Run clippy with CI flags (matches GitHub workflow: cargo clippy --all-targets --features "cli,output-capture" -- -D warnings)
+ci-clippy:
+	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
+	@printf "$(GREEN)  CI Clippy Check$(NC)\n"
+	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
+	@printf "$(YELLOW)Running: cargo clippy --all-targets --features \"cli,output-capture\" -- -D warnings$(NC)\n"
+	@$(CARGO) clippy --all-targets --features "cli,output-capture" -- -D warnings && \
+		printf "$(GREEN)  ✓ No clippy warnings$(NC)\n" || \
+		(printf "$(YELLOW)  ✗ Clippy warnings found. Fix before committing.$(NC)\n" && exit 1)
+
+# CI: Run all CI checks (formatting + clippy) — matches GitHub CI quality-checks job
+ci: ci-fmt ci-clippy
+	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
+	@printf "$(GREEN)  ✓ All CI checks passed — safe to commit!$(NC)\n"
+	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
+
 # Check code (fmt-check + lint + test)
 check: fmt-check lint test
 
@@ -228,9 +254,12 @@ help:
 	@echo "  test             - Run all tests (369 tests)"
 	@echo "  test-backend    - Run distro-specific backend tests (auto-detects)"
 	@echo "  test-coverage    - Run tests with coverage report"
-	@echo "  lint             - Run clippy linter"
-	@echo "  fmt              - Format code with rustfmt"
-	@echo "  check            - Run fmt, lint, and tests"
+	@echo " lint - Run clippy linter"
+	@echo " fmt - Format code with rustfmt"
+	@echo " check - Run fmt, lint, and tests"
+	@echo " ci-fmt - CI format check (cargo fmt -- --check)"
+	@echo " ci-clippy - CI clippy check (with -D warnings, matches CI)"
+	@echo " ci - Run all CI checks (ci-fmt + ci-clippy), run before commit"
 	@echo "  tidy             - Clean local artifacts and incremental cache (keeps deps)"
 	@echo "  clean            - Clean build artifacts"
 	@echo "  install          - Install ii to system"

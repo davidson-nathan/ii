@@ -100,22 +100,22 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
             .to_string()
     });
 
-    spinner.set_message(&format!(
+    spinner.set_message(format!(
         "Installing '{}' from Arch package...",
         package_name
     ));
 
     // Route to appropriate backend based on current distribution
-    let result = distro::install_with_distro_backend(
+    let result = distro::install_with_distro_backend(distro::CrossInstallParams {
         config,
-        None, // No repo (local file)
-        None, // No URL (local file)
-        Some(&local_path),
-        &package_name,
-        "1.0", // Version (not used for local install)
-        "zst",
-        false, // Not native (we'll let the backend decide)
-    );
+        repo: None,        // No repo (local file)
+        package_url: None, // No URL (local file)
+        package_path: Some(&local_path),
+        package_name: &package_name,
+        package_version: "1.0", // Version (not used for local install)
+        format: "zst",
+        is_native_format: false, // Not native (we'll let the backend decide)
+    });
 
     // Clean up temp directory if we created one
     if let Some((temp_dir, _)) = download_temp {
@@ -123,7 +123,7 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
     }
 
     if result.is_ok() {
-        spinner.success(&format!("Successfully installed '{}'", package_name));
+        spinner.success(format!("Successfully installed '{}'", package_name));
     }
 
     result
@@ -155,16 +155,16 @@ pub async fn install_zst_file_native(config: &Config, package_path: &Path) -> Re
         package_name
     );
 
-    distro::install_with_distro_backend(
+    distro::install_with_distro_backend(distro::CrossInstallParams {
         config,
-        None,
-        None,
-        Some(package_path),
-        &package_name,
-        "1.0",
-        "zst",
-        false,
-    )
+        repo: None,
+        package_url: None,
+        package_path: Some(package_path),
+        package_name: &package_name,
+        package_version: "1.0",
+        format: "zst",
+        is_native_format: false,
+    })
 }
 
 /// Extract package name from a .pkg.tar.zst file
@@ -225,6 +225,6 @@ mod tests {
     #[test]
     fn test_module_exists() {
         // This test just verifies the module compiles
-        assert!(true);
+        // The function signatures are checked by the compiler
     }
 }
