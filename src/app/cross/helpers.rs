@@ -710,7 +710,7 @@ pub fn prompt_for_desktop_creation(package_name: &str, is_likely_gui: bool) -> R
         return Ok(false);
     }
 
-    let prompt = Prompt::new(&format!("Create desktop entry for '{}'?", package_name));
+    let prompt = Prompt::new(format!("Create desktop entry for '{}'?", package_name));
 
     let choices = vec!["Yes".to_string(), "No".to_string()];
     let selected = prompt.select(&choices, false, false)?;
