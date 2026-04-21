@@ -39,29 +39,31 @@ use std::path::{Path, PathBuf};
 /// # }
 /// ```
 pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()> {
-    let spinner = Spinner::start_with_options("Preparing .deb installation...", config.spinner_options());
+    let spinner =
+        Spinner::start_with_options("Preparing .deb installation...", config.spinner_options());
 
     // Check if this is a URL or local file
-    let download_temp = if package_path.starts_with("http://") || package_path.starts_with("https://") {
-        // Download to temp location
-        let temp_dir = tempfile::Builder::new()
-            .prefix("ii-deb-download-")
-            .tempdir()
-            .map_err(IiError::IoError)?;
-        let filename = Path::new(package_path)
-            .file_name()
-            .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
-        let local_path = temp_dir.path().join(filename);
+    let download_temp =
+        if package_path.starts_with("http://") || package_path.starts_with("https://") {
+            // Download to temp location
+            let temp_dir = tempfile::Builder::new()
+                .prefix("ii-deb-download-")
+                .tempdir()
+                .map_err(IiError::IoError)?;
+            let filename = Path::new(package_path)
+                .file_name()
+                .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
+            let local_path = temp_dir.path().join(filename);
 
-        tracing::info!("Downloading .deb file from: {}", package_path);
-        spinner.set_message("Downloading .deb package...");
-        let mut downloader = Downloader::new();
-        downloader.download(package_path, &local_path).await?;
-        Some((temp_dir, local_path))
-    } else {
-        // Use local file
-        None
-    };
+            tracing::info!("Downloading .deb file from: {}", package_path);
+            spinner.set_message("Downloading .deb package...");
+            let mut downloader = Downloader::new();
+            downloader.download(package_path, &local_path).await?;
+            Some((temp_dir, local_path))
+        } else {
+            // Use local file
+            None
+        };
 
     let local_path = download_temp
         .as_ref()
@@ -82,18 +84,21 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
         Err(_) => "unknown".to_string(),
     };
 
-    spinner.set_message(&format!("Installing '{}' from DEB package...", package_name));
+    spinner.set_message(&format!(
+        "Installing '{}' from DEB package...",
+        package_name
+    ));
 
     // Route to appropriate backend based on current distribution
     let result = distro::install_with_distro_backend(
         config,
-        None,                    // No repo (local file)
-        None,                    // No URL (local file)
+        None, // No repo (local file)
+        None, // No URL (local file)
         Some(&local_path),
         &package_name,
-        "1.0",                   // Version (not used for local install)
+        "1.0", // Version (not used for local install)
         "deb",
-        false,                   // Not native (we'll let the backend decide)
+        false, // Not native (we'll let the backend decide)
     );
 
     // Clean up temp directory if we created one
@@ -122,7 +127,10 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
 pub async fn install_deb_file_native(config: &Config, package_path: &Path) -> Result<()> {
     let package_name = extract_package_name(package_path)?;
 
-    tracing::info!("Installing DEB package '{}' on current distribution", package_name);
+    tracing::info!(
+        "Installing DEB package '{}' on current distribution",
+        package_name
+    );
 
     distro::install_with_distro_backend(
         config,
@@ -154,11 +162,13 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
         .arg("t")
         .arg(deb_path)
         .output()
-        .map_err(|e| crate::core::errors::IiError::CommandFailed(format!("ar command failed: {}", e)))?;
+        .map_err(|e| {
+            crate::core::errors::IiError::CommandFailed(format!("ar command failed: {}", e))
+        })?;
 
     if !output.status.success() {
         return Err(crate::core::errors::IiError::CommandFailed(
-            "Failed to list .deb contents".to_string()
+            "Failed to list .deb contents".to_string(),
         ));
     }
 
@@ -166,7 +176,9 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
     let control_file = contents
         .lines()
         .find(|line| line.starts_with("control.tar."))
-        .ok_or_else(|| crate::core::errors::IiError::InvalidDebFile("No control.tar found".to_string()))?;
+        .ok_or_else(|| {
+            crate::core::errors::IiError::InvalidDebFile("No control.tar found".to_string())
+        })?;
 
     // Extract control archive to temp directory
     let temp_dir = tempfile::Builder::new()
@@ -184,8 +196,7 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
 
     // Extract control archive
     let extract_dir = temp_dir.path().join("extract");
-    std::fs::create_dir_all(&extract_dir)
-        .map_err(|e| crate::core::errors::IiError::IoError(e))?;
+    std::fs::create_dir_all(&extract_dir).map_err(|e| crate::core::errors::IiError::IoError(e))?;
     let _ = Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
@@ -203,7 +214,9 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
         }
     }
 
-    Err(crate::core::errors::IiError::InvalidDebFile("No Package field in control file".to_string()))
+    Err(crate::core::errors::IiError::InvalidDebFile(
+        "No Package field in control file".to_string(),
+    ))
 }
 
 #[cfg(test)]

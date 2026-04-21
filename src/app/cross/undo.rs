@@ -3,7 +3,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use crate::app::cross::{
-    install::install_cross_package_direct, remove::remove_cross_package_direct, types::DirectInstallOptions,
+    install::install_cross_package_direct, remove::remove_cross_package_direct,
+    types::DirectInstallOptions,
 };
 use crate::app::undo::UndoHandler;
 use crate::cli::prompts::PromptBehavior;
@@ -76,8 +77,8 @@ impl UndoHandler for CrossUndoHandler {
                         git_options: &git_options,
                         slot,
                         prompt_behavior: PromptBehavior::new(true, true),
-                        component: None, // No component on reinstall
-                        link_all: false, // No link-all on reinstall
+                        component: None,      // No component on reinstall
+                        link_all: false,      // No link-all on reinstall
                         create_desktop: None, // Ask interactively on reinstall
                     };
                     install_cross_package_direct(

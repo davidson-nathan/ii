@@ -81,12 +81,12 @@ pub struct TarballInstallResult {
 /// # Returns
 /// Installation result with paths
 pub fn install_tarball_direct(
-    repo: &RepoConfig,
+    _repo: &RepoConfig,
     package_name: &str,
-    tarball_path: &std::path::Path,
-    create_desktop: Option<bool>,
-    component: Option<&str>,
-    link_all: bool,
+    _tarball_path: &std::path::Path,
+    _create_desktop: Option<bool>,
+    _component: Option<&str>,
+    _link_all: bool,
 ) -> Result<TarballInstallResult> {
     let spinner = Spinner::start_with_options(
         format!("Installing tarball '{}'...", package_name),
@@ -97,11 +97,11 @@ pub fn install_tarball_direct(
     // The full implementation is in cross_install.rs
     // TODO: Extract full tarball installation logic here to match appimage.rs structure
     spinner.info("Tarball installation (delegated to cross_install module)");
-    
+
     // For now, delegate to the existing implementation
     // A full refactoring would move all tarball-specific code here
     Err(crate::core::errors::IiError::UnsupportedOperation(
-        "Tarball installation module is being refactored. Use cross-install for now.".to_string()
+        "Tarball installation module is being refactored. Use cross-install for now.".to_string(),
     ))
 }
 
@@ -127,9 +127,9 @@ pub fn extract_tarball_with_progress(
     // Re-export from cross_install for now
     // TODO: Move extraction logic here
     spinner.info("Extraction (delegated to cross_install module)");
-    
+
     Err(crate::core::errors::IiError::UnsupportedOperation(
-        "Tarball extraction is being refactored.".to_string()
+        "Tarball extraction is being refactored.".to_string(),
     ))
 }
 
@@ -161,9 +161,12 @@ pub fn resolve_install_root(repo: &RepoConfig) -> Result<std::path::PathBuf> {
     } else {
         dirs::data_local_dir()
             .map(|p| p.join("ii/apps"))
-            .ok_or_else(|| crate::core::errors::IiError::IoError(
-                std::io::Error::new(std::io::ErrorKind::NotFound, "Cannot determine data directory")
-            ))
+            .ok_or_else(|| {
+                crate::core::errors::IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Cannot determine data directory",
+                ))
+            })
     }
 }
 
@@ -178,36 +181,36 @@ pub async fn install_tarball_direct_with_desktop(
     _create_desktop: bool,
 ) -> Result<()> {
     use crate::infra::progress::Spinner;
-    
+
     let spinner = Spinner::start_with_options(
         format!("Installing tarball '{}'...", pkg_info.name),
         crate::infra::progress::SpinnerOptions::default(),
     );
-    
+
     // For now, delegate to the existing install_tarball_direct
     // A full implementation would:
     // 1. Extract the tarball
     // 2. Install binaries to appropriate location
     // 3. Create desktop entries if requested
     // 4. Update history database
-    
+
     spinner.info("Tarball installation (being refactored)");
-    
+
     // Placeholder - mark as installed in history
     let source = crate::core::source::PackageSource::CrossTar;
     let details = crate::app::cross::details_for_cross_install(&source, pkg_info);
-    
-        history.record_install_cross(
-            Action::InstallCross,
-            &pkg_info.name,
-            PackageSource::CrossTar,
-            None,
-            Some(&pkg_info.version),
-            Some(details),
-        )?;
-    
+
+    history.record_install_cross(
+        Action::InstallCross,
+        &pkg_info.name,
+        PackageSource::CrossTar,
+        None,
+        Some(&pkg_info.version),
+        Some(details),
+    )?;
+
     spinner.success(format!("Installed {} {}", pkg_info.name, pkg_info.version));
-    
+
     Ok(())
 }
 
@@ -239,7 +242,7 @@ mod tests {
             name: "test".to_string(),
             repo_type: crate::config::RepoType::Tarball {
                 archive_type: "tar.gz".to_string(),
-                install_path: "".to_string(),  // Empty string for default path
+                install_path: "".to_string(), // Empty string for default path
             },
             url: "https://example.com".to_string(),
             enabled: true,

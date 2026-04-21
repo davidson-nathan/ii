@@ -167,7 +167,10 @@ mod tests {
         assert_eq!(PackageFormat::from_str("deb"), Some(PackageFormat::Deb));
         assert_eq!(PackageFormat::from_str("rpm"), Some(PackageFormat::Rpm));
         assert_eq!(PackageFormat::from_str("tar"), Some(PackageFormat::Tarball));
-        assert_eq!(PackageFormat::from_str("tarball"), Some(PackageFormat::Tarball));
+        assert_eq!(
+            PackageFormat::from_str("tarball"),
+            Some(PackageFormat::Tarball)
+        );
         assert_eq!(PackageFormat::from_str("zst"), Some(PackageFormat::Zst));
         assert_eq!(PackageFormat::from_str("unknown"), None);
     }

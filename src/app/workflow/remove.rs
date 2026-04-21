@@ -102,10 +102,8 @@ pub async fn remove(
 
         if let Some(pkg_type) = prefix {
             // Direct cross package removal - bypass the install system
-            match crate::app::cross::remove_cross_package_direct(
-                config, history, package, pkg_type,
-            )
-            .await
+            match crate::app::cross::remove_cross_package_direct(config, history, package, pkg_type)
+                .await
             {
                 Ok(_) => {
                     tracing::info!("Successfully removed cross package: {}", package);
@@ -351,8 +349,11 @@ pub async fn remove(
                     default_slot.source,
                     PackageSource::GitHub | PackageSource::GitLab
                 ) {
-                    match crate::app::git::remove_git_package(history, &package_name, Some("default"))
-                    {
+                    match crate::app::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some("default"),
+                    ) {
                         Ok(_) => {
                             tracing::info!("Successfully removed {}", package_name);
                             successfully_removed += 1;
@@ -410,10 +411,7 @@ pub async fn remove(
     }
 
     // Show summary
-    tracing::info!(
-        "Successfully removed {} package(s)",
-        successfully_removed
-    );
+    tracing::info!("Successfully removed {} package(s)", successfully_removed);
     out.success(format!(
         "Successfully removed {} package(s)",
         successfully_removed
@@ -437,12 +435,5 @@ pub async fn remove(
 pub async fn purge(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
     tracing::info!("Purging packages: {:?}", packages);
     // Purge is currently aliased to remove - configs are handled by individual package managers
-    remove(
-        config,
-        history,
-        packages,
-        false,
-        PromptBehavior::default(),
-    )
-    .await
+    remove(config, history, packages, false, PromptBehavior::default()).await
 }

@@ -55,8 +55,6 @@ pub async fn install_flatpak_packages(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn install_flatpak_packages_function_exists() {
         // This test verifies the function exists and is callable

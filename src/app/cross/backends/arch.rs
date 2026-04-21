@@ -25,7 +25,7 @@ impl CrossRepoBackend for ArchBackend {
             .join(format!("ii-cross-{}", pkg_info.name));
         std::fs::create_dir_all(&build_dir)?;
 
-        let update_info = UpdateInfo {
+        let _update_info = UpdateInfo {
             name: pkg_info.name.clone(),
             current_version: pkg_info.version.clone(),
             latest_version: pkg_info.version.clone(),
@@ -37,7 +37,7 @@ impl CrossRepoBackend for ArchBackend {
         // Create RepositoryService for generate_pkgbuild_for_cross
         let db_conn = rusqlite::Connection::open(&config.db_path)
             .map_err(crate::core::errors::IiError::DatabaseError)?;
-        let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
 
         let pkgbuild_content = super::super::generate_pkgbuild_for_cross(
             pkg_info,

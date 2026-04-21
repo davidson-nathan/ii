@@ -16,8 +16,6 @@ pub fn choose_git_release_asset<'a>(
     git_options: &crate::app::git::GitInstallOptions,
     prompt_behavior: PromptBehavior,
 ) -> Result<&'a GitAsset> {
-    use crate::app::git;
-
     if let Some(asset_option) = git_options.asset.as_deref() {
         return resolve_explicit_git_asset(assets, asset_option);
     }
@@ -46,8 +44,8 @@ pub fn choose_git_release_asset<'a>(
             .iter()
             .map(|asset| format!("{} ({:?})", asset.name, asset.format))
             .collect();
-        let selected_index = Prompt::new("Select release asset to install:")
-            .select(&choices, false, false)?;
+        let selected_index =
+            Prompt::new("Select release asset to install:").select(&choices, false, false)?;
         return assets.get(selected_index).ok_or_else(|| {
             IiError::PackageOperationFailed("Invalid asset selection index".to_string())
         });
@@ -71,8 +69,12 @@ pub fn choose_git_release_asset<'a>(
         .position(|(_, asset)| asset.name == recommended_asset_name)
         .unwrap_or(0);
 
-    let selected_index = Prompt::new("Select release asset to install:")
-        .select_with_default(&choices, false, false, default_index)?;
+    let selected_index = Prompt::new("Select release asset to install:").select_with_default(
+        &choices,
+        false,
+        false,
+        default_index,
+    )?;
     installable_assets
         .get(selected_index)
         .map(|(_, asset)| *asset)
@@ -85,14 +87,34 @@ fn is_installable_asset(name: &str) -> bool {
 
     // Non-installable extensions (metadata, signatures, checksums, blockmaps, text configs)
     const SKIP_EXTENSIONS: &[&str] = &[
-        ".json", ".txt", ".toml", ".yaml", ".yml", ".sig", ".asc", ".pem", ".sign",
-        ".blockmap", ".sha256", ".sha512", ".md5", ".sha1", ".checksum", ".hash",
+        ".json",
+        ".txt",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".sig",
+        ".asc",
+        ".pem",
+        ".sign",
+        ".blockmap",
+        ".sha256",
+        ".sha512",
+        ".md5",
+        ".sha1",
+        ".checksum",
+        ".hash",
     ];
 
     // Non-installable filename patterns
     const SKIP_SUFFIXES: &[&str] = &[
-        ".tar.gz.sig", ".tar.xz.sig", ".tar.bz2.sig", ".deb.sig", ".rpm.sig",
-        ".appimage.sig", ".dmg.sig", ".exe.sig",
+        ".tar.gz.sig",
+        ".tar.xz.sig",
+        ".tar.bz2.sig",
+        ".deb.sig",
+        ".rpm.sig",
+        ".appimage.sig",
+        ".dmg.sig",
+        ".exe.sig",
     ];
 
     // Non-installable filename prefixes (update manifests, checksums)
@@ -229,7 +251,7 @@ pub fn synthetic_git_repo_config(
     asset_format: AssetFormat,
 ) -> crate::config::RepoConfig {
     use crate::config::RepoType;
-    
+
     let repo_type = match asset_format {
         AssetFormat::Deb => RepoType::Deb {
             dist: "stable".to_string(),
@@ -325,8 +347,6 @@ pub fn find_best_executable(
     package_slug: &str,
     component: Option<&str>,
 ) -> Result<Option<PathBuf>> {
-    use std::fs;
-
     if !dir.exists() {
         return Ok(None);
     }
@@ -443,9 +463,9 @@ fn looks_like_binary_name(name_lower: &str) -> bool {
 /// Check if a filename has a non-binary extension.
 fn is_non_binary_extension(name_lower: &str) -> bool {
     const NON_BINARY_EXTS: &[&str] = &[
-        ".txt", ".md", ".rst", ".log", ".conf", ".yaml", ".yml", ".json", ".toml",
-        ".xml", ".html", ".css", ".js", ".ts", ".py", ".rb", ".sh", ".bash", ".zsh",
-        ".fish", ".1", ".2", ".3", ".4", ".5", ".6", ".7", ".8", ".n", ".l", ".man",
+        ".txt", ".md", ".rst", ".log", ".conf", ".yaml", ".yml", ".json", ".toml", ".xml", ".html",
+        ".css", ".js", ".ts", ".py", ".rb", ".sh", ".bash", ".zsh", ".fish", ".1", ".2", ".3",
+        ".4", ".5", ".6", ".7", ".8", ".n", ".l", ".man",
     ];
 
     for ext in NON_BINARY_EXTS {
@@ -465,14 +485,26 @@ fn is_common_binary_name(name_lower: &str) -> bool {
     }
 
     // Common binary prefixes
-    const BINARY_PREFIXES: &[&str] = &[
-        "run", "start", "launch", "exec", "bin", "lib", "app",
-    ];
+    const BINARY_PREFIXES: &[&str] = &["run", "start", "launch", "exec", "bin", "lib", "app"];
 
     // Common binary suffixes
     const BINARY_SUFFIXES: &[&str] = &[
-        "bin", "run", "exe", "app", "daemon", "server", "client", "agent", "proxy",
-        "driver", "manager", "controller", "service", "process", "worker", "node",
+        "bin",
+        "run",
+        "exe",
+        "app",
+        "daemon",
+        "server",
+        "client",
+        "agent",
+        "proxy",
+        "driver",
+        "manager",
+        "controller",
+        "service",
+        "process",
+        "worker",
+        "node",
     ];
 
     for prefix in BINARY_PREFIXES {
@@ -533,9 +565,7 @@ pub fn make_binaries_executable(install_dir: &Path, package_slug: &str) -> Resul
 }
 
 /// Check if a file should be made executable.
-fn should_make_file_executable(file_path: &Path, package_slug: &str) -> Result<bool> {
-    use std::fs;
-
+fn should_make_file_executable(file_path: &Path, _package_slug: &str) -> Result<bool> {
     let file_name = match file_path.file_name() {
         Some(name) => name.to_string_lossy().to_string(),
         None => return Ok(false),
@@ -608,32 +638,57 @@ pub fn smart_capitalize(s: &str) -> String {
     let mut chars = s.chars();
     match chars.next() {
         None => String::new(),
-        Some(first) => {
-            first.to_uppercase().collect::<String>() + chars.as_str()
-        }
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
     }
 }
 
 /// Check if a package is likely a GUI application based on name patterns.
 pub fn is_likely_gui_app(package_name: &str, asset_name: Option<&str>) -> bool {
     let name_lower = package_name.to_ascii_lowercase();
-    
+
     // Common GUI package patterns
     let gui_keywords = [
-        "gtk", "qt", "gui", "window", "viewer", "editor", "browser",
-        "firefox", "chrome", "chromium", "opera", "edge", "safari",
-        "gimp", "inkscape", "blender", "vlc", "mpv", "audacity",
-        "libreoffice", "openoffice", "thunderbird", "evolution",
-        "nautilus", "dolphin", "thunar", "pcmanfm",
-        " gnome ", " kde ", " xfce ", " lxqt ", " mate ", " cinnamon",
+        "gtk",
+        "qt",
+        "gui",
+        "window",
+        "viewer",
+        "editor",
+        "browser",
+        "firefox",
+        "chrome",
+        "chromium",
+        "opera",
+        "edge",
+        "safari",
+        "gimp",
+        "inkscape",
+        "blender",
+        "vlc",
+        "mpv",
+        "audacity",
+        "libreoffice",
+        "openoffice",
+        "thunderbird",
+        "evolution",
+        "nautilus",
+        "dolphin",
+        "thunar",
+        "pcmanfm",
+        " gnome ",
+        " kde ",
+        " xfce ",
+        " lxqt ",
+        " mate ",
+        " cinnamon",
     ];
-    
+
     for keyword in &gui_keywords {
         if name_lower.contains(keyword) {
             return true;
         }
     }
-    
+
     // Check asset name if provided
     if let Some(asset) = asset_name {
         let asset_lower = asset.to_ascii_lowercase();
@@ -641,26 +696,23 @@ pub fn is_likely_gui_app(package_name: &str, asset_name: Option<&str>) -> bool {
             return true;
         }
     }
-    
+
     false
 }
 
 /// Prompt user for desktop entry creation preference.
 pub fn prompt_for_desktop_creation(package_name: &str, is_likely_gui: bool) -> Result<bool> {
     use crate::cli::prompts::Prompt;
-    
+
     if !is_likely_gui {
         return Ok(false);
     }
-    
-    let prompt = Prompt::new(&format!(
-        "Create desktop entry for '{}'?",
-        package_name
-    ));
-    
+
+    let prompt = Prompt::new(&format!("Create desktop entry for '{}'?", package_name));
+
     let choices = vec!["Yes".to_string(), "No".to_string()];
     let selected = prompt.select(&choices, false, false)?;
-    
+
     Ok(selected == 0)
 }
 
@@ -668,12 +720,12 @@ pub fn prompt_for_desktop_creation(package_name: &str, is_likely_gui: bool) -> R
 pub fn repo_types_match(repo_type: &str, filter: &str) -> bool {
     let repo_lower = repo_type.to_ascii_lowercase();
     let filter_lower = filter.to_ascii_lowercase();
-    
+
     // Direct match
     if repo_lower == filter_lower {
         return true;
     }
-    
+
     // Category matches
     match filter_lower.as_str() {
         "deb" => repo_lower.starts_with("deb"),

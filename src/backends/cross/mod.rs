@@ -31,11 +31,11 @@ pub mod tarball;
 pub mod zst;
 
 // Re-exports for backward compatibility
-pub use deb::{has_deb_signature, try_find_deb_key};
 pub use deb::install::install_deb_file;
+pub use deb::{has_deb_signature, try_find_deb_key};
 pub use manager::RepoManager;
-pub use rpm::{has_repomd_signature, try_find_rpm_key};
 pub use rpm::install::install_rpm_file;
+pub use rpm::{has_repomd_signature, try_find_rpm_key};
 
 use crate::config::Config;
 use crate::core::errors::Result;
@@ -273,7 +273,10 @@ pub fn apply_package_customizations(
 }
 
 /// Search for a desktop entry file matching the package name
-fn find_desktop_entry(desktop_dir: &std::path::Path, package_name: &str) -> Option<std::path::PathBuf> {
+fn find_desktop_entry(
+    desktop_dir: &std::path::Path,
+    package_name: &str,
+) -> Option<std::path::PathBuf> {
     if !desktop_dir.exists() {
         return None;
     }
