@@ -133,7 +133,12 @@ pub async fn install(
                     };
                     // Don't log error for user interrupts (Ctrl+C)
                     if !matches!(e, IiError::AbortedByUser) {
-                        tracing::error!("Failed to install {}: {} - {}", pkg_type_label, package, e);
+                        tracing::error!(
+                            "Failed to install {}: {} - {}",
+                            pkg_type_label,
+                            package,
+                            e
+                        );
                     }
                     failed_packages.push((package.clone(), pkg_type_label.to_string()));
                     continue;

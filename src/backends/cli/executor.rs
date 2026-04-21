@@ -495,7 +495,8 @@ impl PackageManagerExecutor {
                     || error_msg.contains("authentication required")
                 {
                     return Err(IiError::PrivilegeError(
-                        "This operation requires root privileges to refresh package caches.".to_string()
+                        "This operation requires root privileges to refresh package caches."
+                            .to_string(),
                     ));
                 }
             }
@@ -503,8 +504,6 @@ impl PackageManagerExecutor {
             result
         }
     }
-
-
 
     /// Check if a command exists
     async fn command_exists(&self, cmd: &str) -> bool {

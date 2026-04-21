@@ -290,7 +290,7 @@ fn main() -> Result<()> {
             desktop,
             cli: cli_flag,
         }) => {
-        let mut pm = PackageManagerExecutor::new(config)?
+            let mut pm = PackageManagerExecutor::new(config)?
             // NOTE: .with_sudo() is intentionally NOT called here.
             //
             // Strict privilege model: The user must run `sudo ii` directly
