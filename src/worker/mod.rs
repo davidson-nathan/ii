@@ -8,11 +8,35 @@ use crate::security::Security;
 use crate::History;
 
 /// Worker for handling unprivileged tasks
+///
+/// # Security Model
+///
+/// Worker processes MUST NOT run as root. They verify this on entry:
+///
+/// - `download()`: Refuses to run if `is_root() == true`
+/// - `extract()`: Refuses to run if `is_root() == true`
+///
+/// This prevents:
+/// - Malicious downloads from writing to sensitive locations
+/// - Archive extraction bombs from exploiting root permissions
+/// - Privilege escalation via worker tasks
+///
+/// # Spawning
+///
+/// Workers are spawned by the controller (root) using:
+///
+/// ```ignore
+/// Security::spawn_as_user(binary, args, user, cwd)?
+/// ```
+///
+/// This uses `runuser -u <user>` to drop privileges before spawning.
 pub struct Worker;
 
 impl Worker {
     /// Spawn a worker process to download a file
-    /// This should be called by the privileged controller
+    ///
+    /// This should be called by the privileged controller (root).
+    /// The worker will verify it is NOT running as root before executing.
     pub fn spawn_download(
         url: &str,
         target: &Path,
@@ -41,7 +65,9 @@ impl Worker {
     }
 
     /// Spawn a worker process to extract a file
-    /// This should be called by the privileged controller
+    ///
+    /// This should be called by the privileged controller (root).
+    /// The worker will verify it is NOT running as root before executing.
     pub fn spawn_extract(source: &Path, target: &Path, user: &str, temp_dir: &Path) -> Result<()> {
         // Ensure temp_dir is writable by the unprivileged user
         Security::fix_dir_ownership(temp_dir, user)?;
@@ -62,11 +88,22 @@ impl Worker {
     }
 
     /// Execute a download task (Called by internal-worker command)
+    ///
+    /// # Security
+    ///
+    /// CRITICAL: This function verifies it is NOT running as root before
+    /// executing any download. Downloads running as root could write files
+    /// to sensitive system locations, enabling privilege escalation.
     pub async fn download(url: &str, target: &Path, sha256: Option<String>) -> Result<()> {
-        // Security check: Ensure we are NOT running as root?
-        // Ideally yes, but for now let's just do the work. The Controller is responsible for dropping privs.
-        // But we can log deeply.
-        tracing::debug!("Worker: Downloading {} to {}", url, target.display());
+        // CRITICAL SECURITY: Never run downloads as root
+        // Downloads could write to sensitive locations if running with elevated privileges
+        Security::verify_not_root()?;
+
+        tracing::debug!(
+            "Worker: Downloading {} to {} (verified not root)",
+            url,
+            target.display()
+        );
 
         // Ensure target directory exists
         if let Some(parent) = target.parent() {
@@ -86,9 +123,20 @@ impl Worker {
     }
 
     /// Execute an extract task
+    ///
+    /// # Security
+    ///
+    /// CRITICAL: This function verifies it is NOT running as root before
+    /// executing any extraction. Malicious archives could exploit root
+    /// permissions to place files anywhere on the filesystem (e.g., setuid
+    /// binaries, cron jobs, systemd services).
     pub async fn extract(source: &Path, target: &Path) -> Result<()> {
+        // CRITICAL SECURITY: Never run archive extraction as root
+        // Malicious archives could exploit root permissions to place files anywhere
+        Security::verify_not_root()?;
+
         tracing::debug!(
-            "Worker: Extracting {} to {}",
+            "Worker: Extracting {} to {} (verified not root)",
             source.display(),
             target.display()
         );

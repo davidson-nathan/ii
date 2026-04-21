@@ -1,8 +1,24 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-// use crate::core::errors::{IiError, Result};
 
 /// Abstraction for sandboxed command execution
+///
+/// # Privilege Dropping
+///
+/// When `uid`/`gid` are set, the sandbox attempts to drop privileges using:
+///
+/// 1. **bwrap** (preferred): Uses `--uid`/`--gid` flags natively
+/// 2. **setpriv** (fallback for unshare/direct): Uses `--reuid`/`--regid` flags
+///
+/// If privilege dropping is requested but no tool is available, the sandbox
+/// **fails securely** by returning a command that will fail, rather than
+/// silently running with elevated privileges.
+///
+/// # Security Model
+///
+/// - **bwrap**: Full isolation with namespace support and privilege dropping
+/// - **unshare**: Limited isolation (network only), privilege drop via setpriv
+/// - **direct**: No isolation, privilege drop via setpriv (fails if unavailable)
 #[derive(Debug)]
 pub struct Sandbox {
     program: String,
@@ -13,6 +29,15 @@ pub struct Sandbox {
     cwd: Option<PathBuf>,
     uid: Option<u32>,
     gid: Option<u32>,
+}
+
+/// Result of sandbox command construction
+enum SandboxCommandResult {
+    /// Successfully constructed command
+    Ok(Command),
+    /// Privilege dropping was requested but no tool is available
+    /// The operation must fail securely rather than run as root
+    PrivilegeDropFailed(String),
 }
 
 impl Sandbox {
@@ -93,20 +118,73 @@ impl Sandbox {
     }
 
     /// Convert to a std::process::Command
+    ///
+    /// # Security
+    ///
+    /// If privilege dropping is requested (uid/gid set) but no sandboxing
+    /// tool is available, this returns a command that will fail with a
+    /// clear error message. This prevents operations from silently running
+    /// with elevated privileges.
     pub fn into_command(self) -> Command {
+        match self.try_into_command() {
+            SandboxCommandResult::Ok(cmd) => cmd,
+            SandboxCommandResult::PrivilegeDropFailed(reason) => {
+                tracing::error!(
+                    "SECURITY: Privilege dropping requested but failed: {}",
+                    reason
+                );
+                tracing::error!(
+                    "To fix: install bubblewrap (bwrap) or util-linux (setpriv)"
+                );
+                tracing::error!(
+                    "  apt install bubblewrap util-linux | pacman -S bubblewrap util-linux"
+                );
+
+                // Fail securely: return a command that will fail with a clear message
+                // Using 'false' which always exits with code 1
+                let mut cmd = Command::new("false");
+                cmd.env("II_PRIVILEGE_DROP_ERROR", &reason);
+                cmd
+            }
+        }
+    }
+
+    /// Internal: try to construct a command, returning error info on failure
+    fn try_into_command(self) -> SandboxCommandResult {
         // Detect available sandbox tools
         if let Ok(path) = which::which("bwrap") {
-            return self.build_bwrap(path);
+            tracing::debug!("Using bwrap for sandboxing");
+            return SandboxCommandResult::Ok(self.build_bwrap(path));
         }
 
         // Fallback to unshare if available
         if let Ok(path) = which::which("unshare") {
-            return self.build_unshare(path);
+            tracing::warn!(
+                "bwrap not available, falling back to unshare (limited isolation)"
+            );
+            return self.build_unshare_with_privilege_check(path);
         }
 
         // Fallback to direct execution
-        tracing::warn!("No sandboxing tools (bwrap, unshare) found. Running command directly.");
-        self.build_direct()
+        if self.uid.is_some() || self.gid.is_some() {
+            // Privilege dropping requested but no sandboxing tools available
+            tracing::warn!(
+                "No sandboxing tools (bwrap, unshare) found. Running command directly without isolation."
+            );
+            tracing::warn!(
+                "For proper sandboxing, install bubblewrap: apt install bubblewrap | pacman -S bubblewrap"
+            );
+            return self.build_direct_with_privilege_check();
+        }
+
+        // No privilege dropping needed, direct execution is safe
+        tracing::warn!(
+            "No sandboxing tools (bwrap, unshare) found. Running command directly without isolation."
+        );
+        tracing::warn!(
+            "For proper sandboxing, install bubblewrap: apt install bubblewrap | pacman -S bubblewrap"
+        );
+        SandboxCommandResult::Ok(self.build_direct_simple())
     }
 
     fn build_bwrap(self, bwrap_path: PathBuf) -> Command {
@@ -114,8 +192,8 @@ impl Sandbox {
 
         // Core isolation
         cmd.arg("--dev-bind").arg("/").arg("/"); // Start with full access (pragmatic for build tools)
-                                                 // Note: Ideally we'd whitelist, but for makepkg we need a lot (gcc, pacman, libs, etc.)
-                                                 // We rely on network isolation and user dropping for security primarily here.
+        // Note: Ideally we'd whitelist, but for makepkg we need a lot (gcc, pacman, libs, etc.)
+        // We rely on network isolation and user dropping for security primarily here.
 
         if !self.network {
             cmd.arg("--unshare-net");
@@ -142,10 +220,8 @@ impl Sandbox {
             }
         }
 
-        // User Drop (bwrap doesn't strictly drop privs like runuser unless we use user namespaces mapping)
-        // If we are root, bwrap stays root inside standardly unless we map.
-        // But makepkg refuses to run as root.
-        // If we need to drop privs, bwrap --uid <uid> --gid <gid> works.
+        // User Drop: bwrap supports --uid/--gid natively for privilege dropping
+        // This is the preferred way to drop privileges in sandboxed builds
         if let Some(uid) = self.uid {
             cmd.arg("--uid").arg(uid.to_string());
         }
@@ -161,17 +237,64 @@ impl Sandbox {
         cmd
     }
 
-    fn build_unshare(self, unshare_path: PathBuf) -> Command {
-        // Construct the inner command (possibly wrapped in runuser if env requires it)
-        let (prog, args) = self.wrap_in_runuser_if_needed();
+    /// Build unshare command with privilege drop check
+    fn build_unshare_with_privilege_check(self, unshare_path: PathBuf) -> SandboxCommandResult {
+        match self.wrap_in_privilege_dropper() {
+            PrivilegeDropResult::Ok { program, args } => {
+                let mut cmd = Command::new(unshare_path);
 
-        let mut cmd = Command::new(unshare_path);
+                if !self.network {
+                    cmd.arg("--net");
+                }
 
-        if !self.network {
-            cmd.arg("--net");
+                // Apply envs to the unshare command (which propagates to child)
+                for (k, v) in &self.envs {
+                    cmd.env(k, v);
+                }
+
+                if let Some(cwd) = &self.cwd {
+                    cmd.current_dir(cwd);
+                }
+
+                cmd.arg(program);
+                cmd.args(args);
+
+                SandboxCommandResult::Ok(cmd)
+            }
+            PrivilegeDropResult::Failed { reason } => {
+                SandboxCommandResult::PrivilegeDropFailed(reason)
+            }
         }
+    }
 
-        // Apply envs to the unshare command (which propagates to child)
+    /// Build direct command with privilege drop check
+    fn build_direct_with_privilege_check(self) -> SandboxCommandResult {
+        match self.wrap_in_privilege_dropper() {
+            PrivilegeDropResult::Ok { program, args } => {
+                let mut cmd = Command::new(program);
+                cmd.args(args);
+
+                for (k, v) in &self.envs {
+                    cmd.env(k, v);
+                }
+
+                if let Some(cwd) = &self.cwd {
+                    cmd.current_dir(cwd);
+                }
+
+                SandboxCommandResult::Ok(cmd)
+            }
+            PrivilegeDropResult::Failed { reason } => {
+                SandboxCommandResult::PrivilegeDropFailed(reason)
+            }
+        }
+    }
+
+    /// Build direct command without privilege dropping (when uid/gid not set)
+    fn build_direct_simple(self) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args);
+
         for (k, v) in &self.envs {
             cmd.env(k, v);
         }
@@ -180,41 +303,20 @@ impl Sandbox {
             cmd.current_dir(cwd);
         }
 
-        cmd.arg(prog);
-        cmd.args(args);
-
         cmd
     }
 
-    fn build_direct(self) -> Command {
-        let (prog, args) = self.wrap_in_runuser_if_needed();
-
-        let mut cmd = Command::new(prog);
-        cmd.args(args);
-
-        for (k, v) in &self.envs {
-            cmd.env(k, v);
-        }
-
-        if let Some(cwd) = &self.cwd {
-            cmd.current_dir(cwd);
-        }
-
-        cmd
-    }
-
-    /// Helper to wrap the program/args in `runuser` if we need to drop privileges
-    /// and the sandboxer itself doesn't support it native (like unshare/direct).
-    fn wrap_in_runuser_if_needed(&self) -> (String, Vec<String>) {
+    /// Helper to wrap the program/args in a privilege-dropping tool
+    /// when the sandboxer itself doesn't support it natively (like unshare/direct).
+    ///
+    /// # Security
+    ///
+    /// If privilege dropping is requested (uid set) but no tool is available,
+    /// this returns `PrivilegeDropResult::Failed` rather than silently
+    /// continuing with elevated privileges.
+    fn wrap_in_privilege_dropper(&self) -> PrivilegeDropResult {
         if let Some(uid) = self.uid {
-            // We need to resolve UID to username because `runuser` usually takes username.
-            // Or we can use `setpriv`. `runuser` is common.
-            // Getting username from UID in Rust requires generic mapping.
-            // For simplicity, let's assume if we are calling this, we might have the username available
-            // or we use `setpriv --reuid=UID --regid=GID` which works with numeric IDs.
-
-            // NOTE: The current Sandbox struct stores uid as u32.
-            // Using `setpriv` is robust for numeric IDs.
+            // Use `setpriv` which works with numeric UIDs directly
             if let Ok(setpriv) = which::which("setpriv") {
                 let mut args = Vec::new();
                 args.push("--reuid".to_string());
@@ -225,25 +327,60 @@ impl Sandbox {
                     args.push("--clear-groups".to_string());
                 }
 
-                // Inherit envs? setpriv doesn't clear envs by default unless --reset-env
-
                 args.push(self.program.clone());
                 args.extend(self.args.clone());
 
-                return (setpriv.to_string_lossy().to_string(), args);
+                tracing::debug!(
+                    "Using setpriv to drop privileges to uid={}, gid={:?}",
+                    uid,
+                    self.gid
+                );
+                return PrivilegeDropResult::Ok {
+                    program: setpriv.to_string_lossy().to_string(),
+                    args,
+                };
             }
 
-            // Fallback: This is risky as we can't easily map UID->Name here without extra deps/libc.
-            // But MakepkgBuilder KNOWS the username.
-            // Maybe we should allow passing username to Sandbox?
-
-            // Improvised fallback: skip priv drop if setpriv missing?
-            // Or panic? Secure by default -> Panic or Warn.
-            tracing::warn!("Cannot drop privileges (setpriv not found) for DIRECT/UNSHARE execution. Process will run as invoker!");
+            // CRITICAL SECURITY: If we cannot drop privileges, we must fail
+            // rather than continue as root. The old behavior of just warning
+            // was a security vulnerability.
+            let reason = format!(
+                "Privilege dropping requested (uid={}) but setpriv not found. \
+                 Install util-linux package for setpriv, or use bwrap which supports --uid/--gid natively.",
+                uid
+            );
+            tracing::error!("{}", reason);
+            return PrivilegeDropResult::Failed { reason };
         }
 
-        (self.program.clone(), self.args.clone())
+        // No privilege dropping needed
+        PrivilegeDropResult::Ok {
+            program: self.program.clone(),
+            args: self.args.clone(),
+        }
     }
+
+    /// Legacy method kept for backward compatibility with existing tests.
+    /// Use `wrap_in_privilege_dropper` instead for new code.
+    #[cfg(test)]
+    fn wrap_in_runuser_if_needed(&self) -> (String, Vec<String>) {
+        match self.wrap_in_privilege_dropper() {
+            PrivilegeDropResult::Ok { program, args } => (program, args),
+            PrivilegeDropResult::Failed { reason } => {
+                // Return a failing command for backward compatibility
+                tracing::error!("{}", reason);
+                ("false".to_string(), vec![])
+            }
+        }
+    }
+}
+
+/// Result of attempting to wrap a command in a privilege dropper
+enum PrivilegeDropResult {
+    /// Successfully wrapped command with privilege dropping
+    Ok { program: String, args: Vec<String> },
+    /// Privilege dropping failed - operation must not proceed
+    Failed { reason: String },
 }
 
 #[cfg(test)]
@@ -272,6 +409,84 @@ mod tests {
     }
 
     #[test]
+    fn test_wrap_in_privilege_dropper_no_priv_drop() {
+        let sb = Sandbox::new("echo").arg("hello");
+        let result = sb.wrap_in_privilege_dropper();
+
+        match result {
+            PrivilegeDropResult::Ok { program, args } => {
+                assert_eq!(program, "echo");
+                assert_eq!(args, vec!["hello"]);
+            }
+            PrivilegeDropResult::Failed { reason } => {
+                panic!("Should not fail when no privilege dropping needed: {}", reason);
+            }
+        }
+    }
+
+    #[test]
+    fn test_wrap_in_privilege_dropper_with_setpriv() {
+        if which::which("setpriv").is_ok() {
+            let sb = Sandbox::new("echo").arg("hello").uid(1000).gid(1001);
+            let result = sb.wrap_in_privilege_dropper();
+
+            match result {
+                PrivilegeDropResult::Ok { program, args } => {
+                    assert!(program.contains("setpriv"));
+                    let args_str = args.join(" ");
+                    assert!(args_str.contains("--reuid 1000"));
+                    assert!(args_str.contains("--regid 1001"));
+                    assert!(args_str.contains("echo"));
+                    assert!(args_str.contains("hello"));
+                }
+                PrivilegeDropResult::Failed { reason } => {
+                    panic!("setpriv is available but privilege drop failed: {}", reason);
+                }
+            }
+        } else {
+            println!("Skipping test: setpriv not available");
+        }
+    }
+
+    #[test]
+    fn test_wrap_in_privilege_dropper_fails_without_setpriv() {
+        // This test verifies that when setpriv is not available and
+        // privilege dropping is requested, the operation fails securely
+        // rather than silently continuing with elevated privileges.
+        //
+        // We can't easily mock which::which, so we test the behavior
+        // indirectly by checking the result type.
+        let sb = Sandbox::new("echo").arg("hello").uid(1000).gid(1001);
+        let result = sb.wrap_in_privilege_dropper();
+
+        // Either setpriv is available (Ok) or it's not (Failed)
+        // Both are valid outcomes depending on the system
+        match result {
+            PrivilegeDropResult::Ok { program, args } => {
+                // setpriv was available
+                assert!(program.contains("setpriv"));
+                assert!(!args.is_empty());
+            }
+            PrivilegeDropResult::Failed { reason } => {
+                // setpriv not available - this is the secure failure
+                assert!(reason.contains("setpriv not found"));
+                assert!(reason.contains("uid=1000"));
+            }
+        }
+    }
+
+    #[test]
+    fn test_into_command_no_privilege_drop_no_sandbox() {
+        // When no privilege dropping is needed and no sandbox tools available,
+        // the command should still be constructed (direct execution)
+        let sb = Sandbox::new("echo").arg("hello");
+        let cmd = sb.into_command();
+        // Command should be valid (either echo or false depending on tool availability)
+        let _ = cmd;
+    }
+
+    // Legacy test kept for backward compatibility
+    #[test]
     fn test_wrap_in_runuser_if_needed_no_priv_drop() {
         let sb = Sandbox::new("echo").arg("hello");
         let (prog, args) = sb.wrap_in_runuser_if_needed();
@@ -280,7 +495,7 @@ mod tests {
         assert_eq!(args, vec!["hello"]);
     }
 
-    // Checking if setpriv logic works (requires setpriv being in path for the check to pass branch)
+    // Legacy test kept for backward compatibility
     #[test]
     fn test_wrap_in_runuser_if_needed_with_priv_drop() {
         if which::which("setpriv").is_ok() {
@@ -292,7 +507,6 @@ mod tests {
             assert!(prog.contains("setpriv"));
 
             // Args should contain --reuid 1000, --regid 1001, echo, hello
-            // Note: args is Vec<String>
             let args_str = args.join(" ");
             assert!(args_str.contains("--reuid 1000"));
             assert!(args_str.contains("--regid 1001"));
