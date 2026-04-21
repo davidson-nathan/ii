@@ -7,6 +7,7 @@ pub mod prompts;
 pub mod render;
 pub mod shortcuts;
 pub mod theme;
+pub mod user_messages;
 
 /// CLI argument parser for ii
 #[derive(Parser, Debug)]
