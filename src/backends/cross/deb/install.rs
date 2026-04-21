@@ -84,22 +84,19 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
         Err(_) => "unknown".to_string(),
     };
 
-    spinner.set_message(&format!(
-        "Installing '{}' from DEB package...",
-        package_name
-    ));
+    spinner.set_message(format!("Installing '{}' from DEB package...", package_name));
 
     // Route to appropriate backend based on current distribution
-    let result = distro::install_with_distro_backend(
+    let result = distro::install_with_distro_backend(distro::CrossInstallParams {
         config,
-        None, // No repo (local file)
-        None, // No URL (local file)
-        Some(&local_path),
-        &package_name,
-        "1.0", // Version (not used for local install)
-        "deb",
-        false, // Not native (we'll let the backend decide)
-    );
+        repo: None,        // No repo (local file)
+        package_url: None, // No URL (local file)
+        package_path: Some(&local_path),
+        package_name: &package_name,
+        package_version: "1.0", // Version (not used for local install)
+        format: "deb",
+        is_native_format: false, // Not native (we'll let the backend decide)
+    });
 
     // Clean up temp directory if we created one
     if let Some((temp_dir, _)) = download_temp {
@@ -107,7 +104,7 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
     }
 
     if result.is_ok() {
-        spinner.success(&format!("Successfully installed '{}'", package_name));
+        spinner.success(format!("Successfully installed '{}'", package_name));
     }
 
     result
@@ -132,16 +129,16 @@ pub async fn install_deb_file_native(config: &Config, package_path: &Path) -> Re
         package_name
     );
 
-    distro::install_with_distro_backend(
+    distro::install_with_distro_backend(distro::CrossInstallParams {
         config,
-        None,
-        None,
-        Some(package_path),
-        &package_name,
-        "1.0",
-        "deb",
-        false,
-    )
+        repo: None,
+        package_url: None,
+        package_path: Some(package_path),
+        package_name: &package_name,
+        package_version: "1.0",
+        format: "deb",
+        is_native_format: false,
+    })
 }
 
 /// Extract package name from a .deb file
@@ -184,7 +181,7 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
     let temp_dir = tempfile::Builder::new()
         .prefix("ii-deb-extract-")
         .tempdir()
-        .map_err(|e| crate::core::errors::IiError::IoError(e))?;
+        .map_err(crate::core::errors::IiError::IoError)?;
 
     let control_archive = temp_dir.path().join("control");
     let _ = Command::new("ar")
@@ -196,7 +193,7 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
 
     // Extract control archive
     let extract_dir = temp_dir.path().join("extract");
-    std::fs::create_dir_all(&extract_dir).map_err(|e| crate::core::errors::IiError::IoError(e))?;
+    std::fs::create_dir_all(&extract_dir).map_err(crate::core::errors::IiError::IoError)?;
     let _ = Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
@@ -205,8 +202,8 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
 
     // Read control file and parse package name
     let control_path = extract_dir.join("./control");
-    let content = std::fs::read_to_string(&control_path)
-        .map_err(|e| crate::core::errors::IiError::IoError(e))?;
+    let content =
+        std::fs::read_to_string(&control_path).map_err(crate::core::errors::IiError::IoError)?;
 
     for line in content.lines() {
         if let Some(name) = line.strip_prefix("Package: ") {
@@ -224,6 +221,6 @@ mod tests {
     #[test]
     fn test_module_exists() {
         // This test just verifies the module compiles
-        assert!(true);
+        // The function signatures are checked by the compiler
     }
 }

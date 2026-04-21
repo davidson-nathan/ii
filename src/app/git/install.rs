@@ -78,10 +78,10 @@ pub async fn install_git_release_package_direct(
     out.info(format!("Would download: {}", selected_asset.download_url));
 
     history.record_install_git(
-        &target
+        target
             .project_path
             .split('/')
-            .last()
+            .next_back()
             .unwrap_or(&target.project_path),
         slot,
         Some(&release.version),
