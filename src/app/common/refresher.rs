@@ -151,6 +151,9 @@ impl CrossRefresher {
                 archive_type: "tar.gz".to_string(),
                 install_path: "/usr/local".to_string(),
             },
+            "zst" | "zstd" => RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
             _ => {
                 return Err(crate::core::errors::IiError::ConfigParseError(format!(
                     "Unknown repository type: {}",

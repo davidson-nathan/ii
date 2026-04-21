@@ -31,6 +31,7 @@ pub fn add_cross_repo(
         RepoType::Deb { .. } => "deb",
         RepoType::Rpm { .. } => "rpm",
         RepoType::Tarball { .. } => "tarball",
+        RepoType::Zst { .. } => "zst",
     };
 
     repository_service.upsert(
@@ -205,6 +206,13 @@ fn parse_repo_type(repo_type: &str, extra_options: &[String]) -> Result<RepoType
                 archive_type,
                 install_path,
             })
+        }
+        "zst" | "zstd" => {
+            let arch = extra_options
+                .get(0)
+                .cloned()
+                .unwrap_or_else(|| "x86_64".to_string());
+            Ok(RepoType::Zst { arch })
         }
         _ => Err(IiError::InvalidOperation(format!(
             "Unknown repository type: {}",

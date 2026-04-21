@@ -21,7 +21,7 @@ pub async fn cmd_redo(config: &Config, history: &mut History, id: Option<i64>) -
         operation.id, operation.package
     ));
 
-    crate::app::undo::execute_action(config, history, &operation, operation.action).await?;
+    crate::app::workflow::redo(config, history, &operation).await?;
     let redo_id = history.record_redo(&operation)?;
 
     tracing::info!(

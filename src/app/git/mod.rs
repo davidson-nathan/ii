@@ -11,6 +11,8 @@ mod types;
 mod undo;
 mod update;
 
+mod install;
+
 // Re-export public types from types module
 pub use types::{
     Architecture, AssetFormat, FormatSelector, GitAsset, GitHubClient, GitInstallOptions,
@@ -28,9 +30,12 @@ pub use releases::{
 // Re-export public functions from remove module
 pub use remove::remove_git_package;
 
+// Re-export install function from install module
+pub use install::install_git_release_package_direct;
+
 // Re-export public types and functions from update module
 pub use update::{
-    install_git_release_package_direct, update_git_package, GitUndoHandler, LatestGitRelease,
+    update_git_package, GitUndoHandler, LatestGitRelease,
     UpdateChecker,
 };
 

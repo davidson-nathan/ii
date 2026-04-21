@@ -1,29 +1,17 @@
-//! Source-aware undo/redo execution handlers.
-
-use std::future::Future;
-use std::pin::Pin;
-
-use crate::config::Config;
-use crate::core::errors::Result;
-use crate::core::history::{Action, History, Operation};
-use crate::core::source::PackageSource;
+//! Redo workflow orchestration.
 
 use crate::app::appimage::AppImageUndoHandler;
+use crate::app::common::undo_handler::UndoHandler;
 use crate::app::cross::CrossUndoHandler;
 use crate::app::flatpak::FlatpakUndoHandler;
 use crate::app::git::GitUndoHandler;
 use crate::app::native::NativeUndoHandler;
+use crate::config::Config;
+use crate::core::errors::Result;
+use crate::core::history::{History, Operation};
+use crate::core::source::PackageSource;
 
-pub trait UndoHandler {
-    fn apply<'a>(
-        &'a self,
-        history: &'a mut History,
-        operation: &'a Operation,
-        action: Action,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>>;
-}
-
-pub fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHandler + 'a> {
+fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHandler + 'a> {
     match source {
         PackageSource::Native => Box::new(NativeUndoHandler::new(config)),
         PackageSource::CrossDeb | PackageSource::CrossRpm | PackageSource::CrossTar => {
@@ -35,12 +23,8 @@ pub fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn Un
     }
 }
 
-pub async fn execute_action(
-    config: &Config,
-    history: &mut History,
-    operation: &Operation,
-    action: Action,
-) -> Result<()> {
+/// Redo an undone operation by dispatching to the appropriate package handler.
+pub async fn redo(config: &Config, history: &mut History, operation: &Operation) -> Result<()> {
     let handler = get_handler(&operation.source, config);
-    handler.apply(history, operation, action).await
+    handler.apply(history, operation, operation.action).await
 }

@@ -5,10 +5,17 @@
 
 pub mod cleanup;
 pub mod conflict;
+pub mod output_capture;
 pub mod refresher;
 pub mod resolver;
 pub mod slots;
+pub mod undo_handler;
 pub mod updater;
 
 // Re-export commonly used utilities
 pub use slots::SlotManager;
+pub use undo_handler::UndoHandler;
+
+#[cfg(feature = "output-capture")]
+pub use output_capture::format_parsed_output;
+pub use output_capture::OutputFormatter;

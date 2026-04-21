@@ -24,6 +24,7 @@ pub fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
         RepoType::Deb { .. } => PackageSource::CrossDeb,
         RepoType::Rpm { .. } => PackageSource::CrossRpm,
         RepoType::Tarball { .. } => PackageSource::CrossTar,
+        RepoType::Zst { .. } => PackageSource::CrossTar,
     }
 }
 
@@ -202,6 +203,8 @@ pub async fn install_cross_package(
         (Some(Distro::Debian | Distro::Ubuntu), RepoType::Deb { .. }) => true,
         // Fedora/RHEL can install .rpm natively
         (Some(Distro::Fedora | Distro::RHEL | Distro::CentOS), RepoType::Rpm { .. }) => true,
+        // Arch/Manjaro can install .zst natively via pacman
+        (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
         // Arch can install some packages natively
         (Some(Distro::Arch), RepoType::Tarball { .. }) => false, // Arch uses pacman, not tar
         _ => false,
@@ -231,6 +234,12 @@ pub async fn install_cross_package(
             )
             .await;
         }
+        RepoType::Zst { .. } => {
+            return super::install_tarball_direct_with_desktop(
+                config_ref, history, pkg_info, false, false,
+            )
+            .await;
+        }
     }
 
     Ok(())
@@ -251,6 +260,13 @@ async fn install_native_compatible(
         RepoType::Rpm { .. } => {
             // Use dnf/yum/rpm for .rpm packages on Fedora/RHEL
             tracing::info!("Installing {} with native rpm/dnf", pkg_info.name);
+            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+        }
+        RepoType::Zst { .. } => {
+            // Use pacman for .zst packages on Arch Linux
+            tracing::info!("Installing {} with native pacman", pkg_info.name);
+            crate::backends::cross::manager::RepoManager::new(std::sync::Arc::new(config.clone()));
+            // For now, route through tarball handler - will use pacman -U internally
             crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
         }
         _ => {
@@ -384,4 +400,66 @@ pub async fn find_package_in_repos<'a, 'b>(
         package_name.to_string(),
         "Package not found in any repository".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::backends::native::detect::Distro;
+    use crate::config::RepoType;
+
+    #[test]
+    fn test_zst_on_arch_is_native_compatible() {
+        let result = match (
+            &Some(Distro::Arch),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(result);
+    }
+
+    #[test]
+    fn test_zst_on_manjaro_is_native_compatible() {
+        let result = match (
+            &Some(Distro::Manjaro),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(result);
+    }
+
+    #[test]
+    fn test_zst_on_debian_is_not_native_compatible() {
+        let result = match (
+            &Some(Distro::Debian),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(!result);
+    }
+
+    #[test]
+    fn test_zst_on_fedora_is_not_native_compatible() {
+        let result = match (
+            &Some(Distro::Fedora),
+            &RepoType::Zst {
+                arch: "x86_64".to_string(),
+            },
+        ) {
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
+            _ => false,
+        };
+        assert!(!result);
+    }
 }

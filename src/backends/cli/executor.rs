@@ -20,7 +20,7 @@ use crate::validation::InputValidator;
 use crate::backends::cli::detect::PackageManager;
 
 #[cfg(feature = "output-capture")]
-use crate::app::output::OutputFormatter;
+use crate::app::common::OutputFormatter;
 
 #[cfg(feature = "output-capture")]
 use crate::backends::cli::output_capture::get_parser;

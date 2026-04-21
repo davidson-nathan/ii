@@ -93,10 +93,10 @@ pub fn install_tarball_direct(
         crate::infra::progress::SpinnerOptions::default(),
     );
 
-    // This is a re-export from the main cross_install module
-    // The full implementation is in cross_install.rs
+    // This is a re-export from the main cross install module
+    // The full implementation is in install.rs
     // TODO: Extract full tarball installation logic here to match appimage.rs structure
-    spinner.info("Tarball installation (delegated to cross_install module)");
+    spinner.info("Tarball installation (delegated to cross install module)");
 
     // For now, delegate to the existing implementation
     // A full refactoring would move all tarball-specific code here
@@ -124,9 +124,9 @@ pub fn extract_tarball_with_progress(
         crate::infra::progress::SpinnerOptions::default(),
     );
 
-    // Re-export from cross_install for now
+    // Re-export from cross install for now
     // TODO: Move extraction logic here
-    spinner.info("Extraction (delegated to cross_install module)");
+    spinner.info("Extraction (delegated to cross install module)");
 
     Err(crate::core::errors::IiError::UnsupportedOperation(
         "Tarball extraction is being refactored.".to_string(),
