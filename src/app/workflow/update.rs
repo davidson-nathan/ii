@@ -259,7 +259,7 @@ async fn update_selected_packages(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UpdateKind {
+pub enum UpdateKind {
     Native,
     Git,
     CrossDeb,
@@ -271,13 +271,13 @@ enum UpdateKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct UpdateSpec {
-    kind: UpdateKind,
-    package: Option<String>,
+pub struct UpdateSpec {
+    pub kind: UpdateKind,
+    pub package: Option<String>,
 }
 
 impl UpdateSpec {
-    fn parse(raw: &str) -> Option<Self> {
+    pub fn parse(raw: &str) -> Option<Self> {
         let (kind_raw, package) = if let Some(kind) = raw.strip_prefix(':') {
             (kind, "")
         } else {
@@ -285,7 +285,7 @@ impl UpdateSpec {
         };
 
         let kind = match kind_raw.to_ascii_lowercase().as_str() {
-            "sys" | "system" | "pm" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper"
+            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper"
             | "apk" => UpdateKind::Native,
             "git" => UpdateKind::Git,
             "deb" => UpdateKind::CrossDeb,
@@ -357,6 +357,7 @@ async fn update_by_spec(
     } else {
         prompt_behavior
     };
+
     update_kind(
         config,
         history,

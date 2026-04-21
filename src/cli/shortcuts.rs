@@ -4,14 +4,14 @@ use std::ffi::{OsStr, OsString};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShortcutCommand {
     Install,
-    Update,
+    Ru, // refresh + update
 }
 
 impl ShortcutCommand {
     fn as_str(self) -> &'static str {
         match self {
             Self::Install => "install",
-            Self::Update => "update",
+            Self::Ru => "ru",
         }
     }
 }
@@ -46,7 +46,7 @@ where
 
 fn classify_shortcut(token: &str) -> ShortcutCommand {
     if is_empty_type_selector(token) {
-        ShortcutCommand::Update
+        ShortcutCommand::Ru
     } else {
         ShortcutCommand::Install
     }
@@ -100,6 +100,7 @@ fn is_known_command(token: &str) -> bool {
             | "update"
             | "refresh"
             | "ri"
+            | "ru"
             | "history"
             | "cleanup"
             | "undo"
@@ -129,8 +130,9 @@ fn is_empty_type_selector(token: &str) -> bool {
     matches!(
         value,
         "sys"
+            | "nat"
+            | "distro"
             | "system"
-            | "pm"
             | "native"
             | "apt"
             | "dnf"
@@ -177,9 +179,9 @@ mod tests {
     }
 
     #[test]
-    fn empty_type_selector_expands_to_update() {
-        assert_eq!(expand(&["ii", "deb:"]), vec!["ii", "update", "deb:"]);
-        assert_eq!(expand(&["ii", ":tar"]), vec!["ii", "update", ":tar"]);
+    fn empty_type_selector_expands_to_ru() {
+        assert_eq!(expand(&["ii", "deb:"]), vec!["ii", "ru", "deb:"]);
+        assert_eq!(expand(&["ii", ":tar"]), vec!["ii", "ru", ":tar"]);
     }
 
     #[test]
