@@ -292,20 +292,20 @@ impl Output {
     /// Format an error message
     pub fn format_error(&self, msg: &str) -> String {
         if !self.use_ansi() {
-            format!("error: {}", msg)
+            format!("Error: {}", msg)
         } else {
-            format!("{} {}", self.style_label("error:", self.theme.error), msg)
+            format!("{} {}", self.style_label("Error:", self.theme.error), msg)
         }
     }
 
     /// Format an error with context
     pub fn format_error_with(&self, context: &str, msg: &str) -> String {
         if !self.use_ansi() {
-            format!("error: {}: {}", context, msg)
+            format!("Error: {}: {}", context, msg)
         } else {
             format!(
                 "{} {}: {}",
-                self.style_label("error:", self.theme.error),
+                self.style_label("Error:", self.theme.error),
                 context,
                 msg
             )
@@ -733,7 +733,7 @@ mod tests {
     fn test_format_error() {
         let out = Output::new();
         let formatted = out.format_error("something failed");
-        assert!(formatted.contains("error:"));
+        assert!(formatted.contains("Error:"));
         assert!(formatted.contains("something failed"));
     }
 
@@ -798,7 +798,7 @@ mod tests {
         out.set_colors(true);
 
         let formatted = out.format_error("test");
-        assert!(formatted.contains("error:"));
+        assert!(formatted.contains("Error:"));
         assert!(!formatted.contains("[31m"));
         assert!(!formatted.contains("[32m"));
     }
