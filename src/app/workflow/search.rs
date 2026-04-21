@@ -90,8 +90,7 @@ impl SearchOutput {
         ));
 
         if result_count > 0 {
-            self.output
-                .section_header("Use 'ii install <package>' to install");
+            self.output.section_header("Use 'ii <package>' to install");
         }
     }
 }

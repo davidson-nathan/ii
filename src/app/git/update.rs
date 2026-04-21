@@ -68,7 +68,7 @@ pub async fn update_git_package(
         Some(data) => data,
         None => {
             out.error(format!(
-                "No git package metadata found for '{}'. Try reinstalling with: ii install git:{}",
+                "No git package metadata found for '{}'. Try reinstalling with: ii git:{}",
                 installed_pkg.name, installed_pkg.name
             ));
             return Ok(());

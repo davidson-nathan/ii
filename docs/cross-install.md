@@ -11,16 +11,11 @@ Cross-distribution installation allows you to install packages in formats differ
 | `deb` | `.deb` | Debian, Ubuntu, Mint |
 | `rpm` | `.rpm` | Fedora, RHEL, SUSE |
 
-You can install using either the long or short syntax; both are equivalent:
+Install packages by prefixing the package name with the source type:
 
 ```bash
-# Short syntax (recommended)
-ii install deb:package-name
-ii install rpm:package-name
-
-# Long syntax
-ii cross install deb:package-name
-ii cross install rpm:package-name
+ii deb:package-name
+ii rpm:package-name
 ```
 
 ## Prerequisites
@@ -61,10 +56,10 @@ gpg --show-keys --with-fingerprint ~/.config/ii/keyrings/mozilla.gpg
 # Expected fingerprint: 35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3
 
 # Refresh repository metadata
-ii cross refresh
+ii refresh
 
 # Install Firefox
-ii install deb:firefox
+ii deb:firefox
 ```
 
 ### Adding an RPM Repository
@@ -92,10 +87,10 @@ curl -fsSL https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.re
 ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo --key-url 'https://dl.google.com/linux/linux_signing_key.pub'
 
 # Refresh repository metadata
-ii cross refresh
+ii refresh
 
 # Install Google Chrome
-ii install rpm:google-chrome-stable
+ii rpm:google-chrome-stable
 ```
 
 ## Installation Paths
@@ -112,14 +107,14 @@ You can also install local or remote package files directly without adding a rep
 
 ```bash
 # Install local .deb file
-ii install ./package.deb
+ii ./package.deb
 
 # Install local .rpm file
-ii install ./package.rpm
+ii ./package.rpm
 
 # Install from URL
-ii install 'https://example.com/package.deb'
-ii install 'https://example.com/package.rpm'
+ii 'https://example.com/package.deb'
+ii 'https://example.com/package.rpm'
 ```
 
 ## Real-World Examples
@@ -147,17 +142,13 @@ ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_
 **Step 2: Refresh metadata**
 
 ```bash
-ii cross refresh
+ii refresh
 ```
 
 **Step 3: Install the package**
 
 ```bash
-# Short syntax
-ii install rpm:google-chrome-stable
-
-# Long syntax
-ii cross install rpm:google-chrome-stable
+ii rpm:google-chrome-stable
 ```
 
 **Step 4: Launch Google Chrome**
@@ -187,24 +178,20 @@ Expected fingerprint: `35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3`
 **Step 3: Refresh metadata**
 
 ```bash
-ii cross refresh
+ii refresh
 ```
 
 **Step 4: Install the package**
 
 ```bash
-# Short syntax
-ii install deb:firefox
-
-# Long syntax
-ii cross install deb:firefox
+ii deb:firefox
 ```
 
 **Optional: Install a language pack**
 
 ```bash
 # Install French Firefox
-ii run apt-get install firefox-l10n-fr
+ii firefox-l10n-fr
 ```
 
 ## Repository Management
@@ -224,7 +211,7 @@ ii repo remove <name>
 ### Refresh All Repositories
 
 ```bash
-ii cross refresh
+ii refresh
 ```
 
 ## Limitations

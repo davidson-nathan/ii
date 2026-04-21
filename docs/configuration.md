@@ -220,20 +220,20 @@ max_cache_size = "5GB"           # Maximum total cache size
 
 ```bash
 # Set custom cache directory
-II_CACHE_DIR=/tmp/ii-cache ii install vim
+II_CACHE_DIR=/tmp/ii-cache ii vim
 
 # Set cache TTL durations
-II_CACHE_DOWNLOAD_TTL=14d ii install vim
-II_CACHE_GIT_METADATA_TTL=2h ii install vim
+II_CACHE_DOWNLOAD_TTL=14d ii vim
+II_CACHE_GIT_METADATA_TTL=2h ii vim
 
 # Disable auto cleanup
-II_CACHE_AUTO_CLEANUP=false ii install vim
+II_CACHE_AUTO_CLEANUP=false ii vim
 
 # Set cleanup threshold
-II_CACHE_AUTO_CLEANUP_THRESHOLD=1GB ii install vim
+II_CACHE_AUTO_CLEANUP_THRESHOLD=1GB ii vim
 
 # Set max cache size
-II_CACHE_MAX_CACHE_SIZE=10GB ii install vim
+II_CACHE_MAX_CACHE_SIZE=10GB ii vim
 ```
 
 ### Theme and Display
@@ -247,10 +247,10 @@ II_CACHE_MAX_CACHE_SIZE=10GB ii install vim
 
 ```bash
 # Set dark theme
-II_THEME=dark ii install vim
+II_THEME=dark ii vim
 
 # Disable colors
-NO_COLOR=1 ii install vim
+NO_COLOR=1 ii vim
 ```
 
 ### Logging
@@ -263,10 +263,10 @@ NO_COLOR=1 ii install vim
 
 ```bash
 # Enable debug logging
-RUST_LOG=debug ii install vim
+RUST_LOG=debug ii vim
 
 # Enable trace logging
-RUST_LOG=trace ii install vim
+RUST_LOG=trace ii vim
 ```
 
 ### Priority Order
@@ -282,16 +282,16 @@ Configuration values are applied in the following priority order (highest to low
 
 ```bash
 # Built-in default is used
-ii install vim
+ii vim
 
 # Config file value is used (if set in ii.conf)
-II_THEME=light ii install vim
+II_THEME=light ii vim
 
 # Environment variable overrides config file
-II_THEME=dark ii install vim
+II_THEME=dark ii vim
 
 # CLI flag overrides everything
-ii install vim --theme monochrome
+ii vim --theme monochrome
 ```
 
 ## Logging Levels
@@ -303,7 +303,7 @@ ii install vim --theme monochrome
 - `trace` - All messages
 
 ```bash
-RUST_LOG=debug ii install vim
+RUST_LOG=debug ii vim
 ```
 
 ## Permissions

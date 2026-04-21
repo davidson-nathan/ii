@@ -132,10 +132,10 @@ Color output is automatically controlled by the following environment variables:
 
 ```bash
 # Using CLI flag
-ii install vim --theme dark
+ii vim --theme dark
 
 # Using environment variable
-II_THEME=dark ii install vim
+II_THEME=dark ii vim
 
 # Using config file
 # Add to ii.conf:
@@ -147,7 +147,7 @@ II_THEME=dark ii install vim
 
 ```bash
 # Using CLI flag
-ii install vim --animation moon
+ii vim --animation moon
 
 # Using config file
 # Add to ii.conf:
@@ -158,18 +158,18 @@ ii install vim --animation moon
 
 ```bash
 # Using environment variable
-NO_COLOR=1 ii install vim
+NO_COLOR=1 ii vim
 
 # Using monochrome theme
-ii install vim --theme monochrome
+ii vim --theme monochrome
 ```
 
 ### Verbose Output
 
 ```bash
-ii install vim --verbose
+ii vim --verbose
 # or
-ii install vim -v
+ii vim -v
 ```
 
 ## Notes

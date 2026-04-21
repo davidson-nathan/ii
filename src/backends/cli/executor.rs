@@ -746,6 +746,33 @@ impl PackageManagerExecutor {
         self.execute_command(&args).await
     }
 
+    /// Update Flatpak packages. When `package` is None, all Flatpak packages are updated.
+    pub async fn update_flatpak(
+        &self,
+        package: Option<&str>,
+        user_mode: Option<bool>,
+    ) -> Result<()> {
+        let mut args = vec!["flatpak".to_string(), "update".to_string()];
+        match user_mode {
+            Some(true) => args.push("--user".to_string()),
+            Some(false) => args.push("--system".to_string()),
+            None => {}
+        }
+        args.push("-y".to_string());
+        if let Some(package) = package {
+            args.push(
+                package
+                    .strip_prefix("flatpak:")
+                    .unwrap_or(package)
+                    .to_string(),
+            );
+        }
+
+        let label = package.unwrap_or("all Flatpak packages");
+        self.show_loading(&format!("Updating {}...", label), 2);
+        self.execute_command(&args).await
+    }
+
     /// Install AppImage to specified path
     pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
         let system_mode = install_path.starts_with('/');
