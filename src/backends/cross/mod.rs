@@ -1,24 +1,47 @@
+//! Cross-distro package installation backends
+//!
+//! This module provides unified cross-distribution package installation,
+//! supporting DEB, RPM, ZST, and tarball formats across different Linux distributions.
+//!
+//! ## Architecture
+//!
+//! The cross-install system is organized by:
+//! - **Format**: Each format (DEB, RPM, ZST, tarball) has its own handler
+//! - **Distro**: Each distribution has a backend for format conversion
+//! - **Source**: Works with both local files and repository packages
+//!
+//! ## Installation Flow
+//!
+//! 1. Detect package format (DEB, RPM, ZST, tarball)
+//! 2. Detect current distribution
+//! 3. Route to appropriate backend:
+//!    - If format matches distro → native package manager
+//!    - If format differs → cross-format conversion
+//!
+//! ## Native vs Cross Installation
+//!
+//! - **Native**: `.zst` on Arch → `pacman -U`, `.deb` on Debian → `apt install`
+//! - **Cross**: `.deb` on Arch → PKGBUILD generation → `makepkg` → `pacman -U`
+
 pub mod deb;
+pub mod distro;
 pub mod manager;
 pub mod rpm;
 pub mod tarball;
+pub mod zst;
 
-// Re-exports matching old repo/mod.rs API logic but mapped to new structure
+// Re-exports for backward compatibility
 pub use deb::{has_deb_signature, try_find_deb_key};
-// deb_installer -> deb::install
 pub use deb::install::install_deb_file;
-
 pub use manager::RepoManager;
-
 pub use rpm::{has_repomd_signature, try_find_rpm_key};
-// rpm_installer -> rpm::install
 pub use rpm::install::install_rpm_file;
 
-// We need to re-export extract_repo_info_from_url_sync.
-// It uses rpm::parser::extract_repo_info_from_url.
-// Previous repo/mod.rs used rpm_repo_parser module.
-
+use crate::config::Config;
 use crate::core::errors::Result;
+use std::path::Path;
+
+// Synchronous wrappers for async functions
 
 /// Synchronous wrapper for try_find_deb_key
 pub fn try_find_deb_key_sync(base_url: &str, dist: &str) -> Option<String> {
@@ -122,25 +145,21 @@ impl SkippedPackage {
     }
 }
 
-/// Apply package customizations for cross-distro packages (DEB/RPM)
+/// Apply package customizations for cross-distro packages
 ///
 /// This function applies customizations like custom names, desktop files, and hooks
 /// to installed packages.
 ///
 /// # Arguments
 /// * `config` - Application configuration
-/// * `package_type` - Type of package ("DEB" or "RPM")
+/// * `package_type` - Type of package ("DEB", "RPM", "ZST", or "TARBALL")
 /// * `package_name` - Name of the package to customize
 /// * `install_dir` - Optional installation directory path
-///
-/// # Returns
-/// * Ok(()) if successful
-/// * Err(IiError) if config loading fails
 pub fn apply_package_customizations(
-    config: &crate::config::Config,
+    config: &Config,
     package_type: &str,
     package_name: &str,
-    install_dir: Option<&std::path::Path>,
+    install_dir: Option<&Path>,
 ) -> Result<()> {
     use crate::core::models::app_config::{execute_hook, AppConfigManager};
 
@@ -211,8 +230,6 @@ pub fn apply_package_customizations(
 
     // Post hook execution
     if let Some(post_hook) = &app_config.post_hook {
-        // For DEB/RPM packages, use the package name as a reference point
-        // The actual install location is managed by the native package manager
         let hook_install_dir = install_dir
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from("/usr"));
@@ -256,10 +273,7 @@ pub fn apply_package_customizations(
 }
 
 /// Search for a desktop entry file matching the package name
-fn find_desktop_entry(
-    desktop_dir: &std::path::Path,
-    package_name: &str,
-) -> Option<std::path::PathBuf> {
+fn find_desktop_entry(desktop_dir: &std::path::Path, package_name: &str) -> Option<std::path::PathBuf> {
     if !desktop_dir.exists() {
         return None;
     }
@@ -329,49 +343,13 @@ mod tests {
 
     #[test]
     fn test_module_re_exports() {
-        // Test that re-exports are available
         let _manager = RepoManager::new;
         let _install_deb = install_deb_file;
         let _install_rpm = install_rpm_file;
     }
 
     #[test]
-    fn test_try_find_deb_key_sync_no_runtime() {
-        // Without tokio runtime, should return None
-        let result = try_find_deb_key_sync("https://example.com", "jammy");
-        // Should handle gracefully without panic
-        assert!(result.is_none() || result.is_some());
-    }
-
-    #[test]
-    fn test_try_find_rpm_key_sync_no_runtime() {
-        // Without tokio runtime, should return None
-        let result = try_find_rpm_key_sync("https://example.com");
-        // Should handle gracefully without panic
-        assert!(result.is_none() || result.is_some());
-    }
-
-    #[test]
-    fn test_has_deb_signature_sync_no_runtime() {
-        // Without tokio runtime, should return false
-        let result = has_deb_signature_sync("https://example.com", "jammy");
-        // Should handle gracefully without panic (returns false)
-        // Any boolean value is acceptable
-        let _ = result;
-    }
-
-    #[test]
-    fn test_has_repomd_signature_sync_no_runtime() {
-        // Without tokio runtime, should return false
-        let result = has_repomd_signature_sync("https://example.com");
-        // Should handle gracefully without panic (returns false)
-        // Any boolean value is acceptable
-        let _ = result;
-    }
-
-    #[test]
     fn test_sync_wrappers_dont_panic() {
-        // These should not panic even without a runtime
         let _ = try_find_deb_key_sync("https://example.com/debian", "jammy");
         let _ = try_find_rpm_key_sync("https://example.com/rpm");
         let _ = has_deb_signature_sync("https://example.com/debian", "jammy");

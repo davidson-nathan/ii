@@ -26,6 +26,21 @@ pub enum Distro {
     Alpine,
 }
 
+/// How repos are managed for each distro
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoManagement {
+    /// Arch: Official repos only, read-only
+    ArchOfficialOnly,
+    /// Debian/Ubuntu: Wrapper for apt-add-repository
+    AptWrapper,
+    /// Fedora/RHEL: Wrapper for dnf config-manager
+    DnfWrapper,
+    /// openSUSE: Wrapper for zypper
+    ZypperWrapper,
+    /// Cross-distro: Full management by ii
+    CrossDistroManaged,
+}
+
 /// Supported package managers
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PackageManager {
@@ -188,6 +203,25 @@ impl Distro {
             Distro::Arch | Distro::Manjaro | Distro::EndeavourOS => PackageManager::Pacman,
             Distro::OpenSUSE | Distro::SUSE | Distro::SLED | Distro::SLES => PackageManager::Zypper,
             Distro::Alpine => PackageManager::Apk,
+        }
+    }
+
+    /// Get the repo management strategy for this distribution
+    pub fn repo_management(&self) -> RepoManagement {
+        match self {
+            Distro::Arch | Distro::Manjaro | Distro::EndeavourOS => {
+                RepoManagement::ArchOfficialOnly
+            }
+            Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop => {
+                RepoManagement::AptWrapper
+            }
+            Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma => {
+                RepoManagement::DnfWrapper
+            }
+            Distro::OpenSUSE | Distro::SUSE | Distro::SLED | Distro::SLES => {
+                RepoManagement::ZypperWrapper
+            }
+            Distro::Alpine => RepoManagement::CrossDistroManaged,
         }
     }
 }

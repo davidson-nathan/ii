@@ -256,7 +256,7 @@ fn main() -> Result<()> {
     );
 
     if !skip_auto_cleanup {
-        ii::app::cleanup::check_auto_cleanup(config, prompt_behavior)?;
+        ii::app::common::cleanup::check_auto_cleanup(config, prompt_behavior)?;
     }
 
     // Dispatch commands
@@ -281,7 +281,7 @@ fn main() -> Result<()> {
                 pm = pm.with_dry_run();
             }
 
-            let git_options = ii::app::cross_install::git::GitInstallOptions {
+            let git_options = ii::app::git::GitInstallOptions {
                 format: format.or_else(|| {
                     config
                         .git_format_preference()
@@ -334,7 +334,7 @@ fn main() -> Result<()> {
             rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
         }
         Commands::Purge { packages } => {
-            rt.block_on(cmd_purge(config, &history, packages))?;
+            rt.block_on(cmd_purge(config, &mut history, packages))?;
         }
         Commands::Update { packages } => {
             rt.block_on(cmd_update(config, &history, packages, prompt_behavior))?;
@@ -359,7 +359,7 @@ fn main() -> Result<()> {
                 cli.system,
                 ii::app::workflow::InstallOptions {
                     slot: cli.slot.clone(),
-                    git: ii::app::cross_install::git::GitInstallOptions::default(),
+                    git: ii::app::git::GitInstallOptions::default(),
                     prompt: prompt_behavior,
                 },
             ))?;
