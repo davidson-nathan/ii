@@ -1,10 +1,8 @@
 use crate::backends::cross::manager::PackageInfo;
 use crate::core::errors::{IiError, Result};
-use once_cell::sync::Lazy;
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::sync::atomic::AtomicBool;
 use tokio::time::sleep;
 
 const GITHUB_PER_PAGE: usize = 100;
@@ -214,7 +212,10 @@ impl FormatSelector {
 
         let libc = if let Some(value) = options.libc.as_deref() {
             Some(Libc::from_cli(value)?)
-        } else if matches!(super::releases::detect_operating_system(), OperatingSystem::Linux) {
+        } else if matches!(
+            super::releases::detect_operating_system(),
+            OperatingSystem::Linux
+        ) {
             Some(super::releases::detect_libc())
         } else {
             None
@@ -677,7 +678,8 @@ mod tests {
 
     #[test]
     fn parse_git_target_supports_github_urls() {
-        let target = super::super::releases::parse_git_target("git:https://github.com/sharkdp/bat").unwrap();
+        let target =
+            super::super::releases::parse_git_target("git:https://github.com/sharkdp/bat").unwrap();
 
         assert_eq!(target.platform, GitPlatform::GitHub);
         assert_eq!(target.owner, "sharkdp");
@@ -687,8 +689,10 @@ mod tests {
 
     #[test]
     fn parse_git_target_supports_gitlab_subgroups() {
-        let target =
-            super::super::releases::parse_git_target("git:https://gitlab.example.com/group/subgroup/toolkit.git").unwrap();
+        let target = super::super::releases::parse_git_target(
+            "git:https://gitlab.example.com/group/subgroup/toolkit.git",
+        )
+        .unwrap();
 
         assert_eq!(target.platform, GitPlatform::GitLab);
         assert_eq!(target.owner, "group");
@@ -813,8 +817,17 @@ mod tests {
 
     #[test]
     fn compare_versions_works_for_semver_like_tags() {
-        assert_eq!(super::super::releases::compare_versions("1.0.0", "1.2.0"), Ordering::Less);
-        assert_eq!(super::super::releases::compare_versions("2.0.0", "2.0.0"), Ordering::Equal);
-        assert_eq!(super::super::releases::compare_versions("2.1.0", "2.0.0"), Ordering::Greater);
+        assert_eq!(
+            super::super::releases::compare_versions("1.0.0", "1.2.0"),
+            Ordering::Less
+        );
+        assert_eq!(
+            super::super::releases::compare_versions("2.0.0", "2.0.0"),
+            Ordering::Equal
+        );
+        assert_eq!(
+            super::super::releases::compare_versions("2.1.0", "2.0.0"),
+            Ordering::Greater
+        );
     }
 }

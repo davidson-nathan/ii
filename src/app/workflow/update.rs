@@ -191,14 +191,16 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
         .download_to_string(&checksum_asset.download_url)
         .await
         .map_err(convert_tar_error)?;
-    let checksum =
-        crate::app::tar::verifier::TarVerifier::parse_shasums256(&checksum_text, &release_asset.name)
-            .ok_or_else(|| {
-                IiError::VerificationFailed(format!(
-                    "checksum entry not found for release asset {}",
-                    release_asset.name
-                ))
-            })?;
+    let checksum = crate::app::tar::verifier::TarVerifier::parse_shasums256(
+        &checksum_text,
+        &release_asset.name,
+    )
+    .ok_or_else(|| {
+        IiError::VerificationFailed(format!(
+            "checksum entry not found for release asset {}",
+            release_asset.name
+        ))
+    })?;
 
     let temp = tempfile::tempdir().map_err(IiError::IoError)?;
     let archive_path = temp.path().join(&release_asset.name);

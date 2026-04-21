@@ -63,8 +63,6 @@ pub async fn remove_flatpak_packages(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn remove_flatpak_packages_function_exists() {
         // This test verifies the function exists and is callable

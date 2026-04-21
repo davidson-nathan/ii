@@ -90,7 +90,8 @@ impl FlatpakOutput {
     /// Display success message for installation.
     pub fn show_install_success(&self, summary: &FlatpakInstallSummary) {
         if summary.success {
-            self.output.success(format!("Installed '{}'", summary.app_id));
+            self.output
+                .success(format!("Installed '{}'", summary.app_id));
             if let Some(version) = &summary.version {
                 self.output.info(format!("Version: {}", version));
             }

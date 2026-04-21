@@ -45,8 +45,6 @@ pub async fn remove_native_packages(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn remove_native_packages_function_exists() {
         // This test verifies the function exists and is callable

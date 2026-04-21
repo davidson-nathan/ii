@@ -67,21 +67,9 @@ RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
 .PHONY: all build test test-backend lint fmt fmt-check clippy check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
-# Clean local artifacts and incremental cache without nuking heavy external dependencies
-tidy:
-	@printf "$(YELLOW)Cleaning local artifacts and incremental cache...$(NC)\n"
-	@# Clean only this specific package's artifacts
-	@$(CARGO) clean -p $(BIN_NAME)
-	@# Remove incremental compilation data (the biggest space hog, safe to delete)
-	@rm -rf target/debug/incremental
-	@rm -rf target/release/incremental
-	@# Remove old doc and coverage files (easily regenerated)
-	@rm -rf target/doc
-	@rm -rf target/cov
-
 # Build release binary - removes old binary only, keeps library cache
 build: version-generate tidy
-	@printf "$(GREEN)Building ii v$(VERSION)...$(NC)\n"
+	@printf "$(GREEN)Building ii$(VERSION)...$(NC)\n"
 	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
 	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
 	@rm -f $(RELEASE_BIN)
@@ -98,30 +86,42 @@ version-generate:
 		echo "pub const VERSION: &str = \"v0.0.0-dev\";" > $(VERSION_FILE); \
 	fi
 
+# Clean local artifacts and incremental cache without nuking heavy external dependencies
+tidy:
+	@printf "$(YELLOW)Cleaning local artifacts and incremental cache...$(NC)\n"
+	@# Clean only this specific package's artifacts
+	@$(CARGO) clean -p $(BIN_NAME)
+	@# Remove incremental compilation data (the biggest space hog, safe to delete)
+	@rm -rf target/debug/incremental
+	@rm -rf target/release/incremental
+	@# Remove old doc and coverage files (easily regenerated)
+	@rm -rf target/doc
+	@rm -rf target/cov
+
 # Build with all backends
 build-backend: version-generate
-	@printf "$(GREEN)Building ii v$(VERSION) with all backends...$(NC)\n"
+	@printf "$(GREEN)Building ii$(VERSION) with all backends...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features backend
 
 # Build with specific backend
 build-alpm: version-generate
-	@printf "$(GREEN)Building ii v$(VERSION) with alpm backend...$(NC)\n"
+	@printf "$(GREEN)Building ii$(VERSION) with alpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "alpm,flatpak"
 
 build-dpkg: version-generate
-	@printf "$(GREEN)Building ii v$(VERSION) with dpkg backend...$(NC)\n"
+	@printf "$(GREEN)Building ii$(VERSION) with dpkg backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "dpkg,flatpak"
 
 build-rpm: version-generate
-	@printf "$(GREEN)Building ii v$(VERSION) with rpm backend...$(NC)\n"
+	@printf "$(GREEN)Building ii$(VERSION) with rpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "rpm,flatpak"
 
 build-flatpak: version-generate
-	@printf "$(GREEN)Building ii v$(VERSION) with flatpak only...$(NC)\n"
+	@printf "$(GREEN)Building ii$(VERSION) with flatpak only...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features flatpak
 

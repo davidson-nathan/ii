@@ -22,7 +22,10 @@ pub use install::install_native_packages;
 pub use remove::remove_native_packages;
 
 // Re-export public types from repos module
-pub use repos::{NativeRepoManager, NativeRepoInfo, add_native_repo, remove_native_repo, list_native_repos, repo_management_description};
+pub use repos::{
+    add_native_repo, list_native_repos, remove_native_repo, repo_management_description,
+    NativeRepoInfo, NativeRepoManager,
+};
 
 // Re-export public types from undo module
 pub use undo::NativeUndoHandler;

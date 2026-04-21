@@ -34,7 +34,10 @@ pub fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
 }
 
 /// Determine the package source based on package type and prefix
-pub fn detect_package_source(prefix: Option<&str>, package_type: &crate::core::models::package::PackageType) -> crate::core::source::PackageSource {
+pub fn detect_package_source(
+    prefix: Option<&str>,
+    package_type: &crate::core::models::package::PackageType,
+) -> crate::core::source::PackageSource {
     use crate::core::models::package::PackageType;
     use crate::core::source::PackageSource;
 

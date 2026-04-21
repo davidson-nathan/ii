@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
 
-use super::types::{AssetFormat, Architecture, GitPlatform, GitTarget, Libc, OperatingSystem};
+use super::types::{Architecture, AssetFormat, GitPlatform, GitTarget, Libc, OperatingSystem};
 
 const GIT_PREFIX: &str = "git:";
 const MAX_RATE_LIMIT_DELAY_SECONDS: u64 = 30;

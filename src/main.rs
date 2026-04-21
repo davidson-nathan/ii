@@ -270,7 +270,7 @@ fn main() -> Result<()> {
             arch,
             libc,
             component,
-                link_all,
+            link_all,
             desktop,
             cli: cli_flag,
         } => {
@@ -293,7 +293,7 @@ fn main() -> Result<()> {
                 arch,
                 libc,
                 component,
-            link_all,
+                link_all,
                 create_desktop: if desktop {
                     Some(true)
                 } else if cli_flag {

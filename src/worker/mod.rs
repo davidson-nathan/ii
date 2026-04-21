@@ -169,8 +169,7 @@ impl Worker {
             .map(|path| path.to_string_lossy().to_string())
             .unwrap_or_default();
 
-        let target =
-            crate::app::git::parse_git_target(&format!("git:{}", repository_url))?;
+        let target = crate::app::git::parse_git_target(&format!("git:{}", repository_url))?;
         let source_type = match target.platform {
             crate::app::git::GitPlatform::GitHub => "git-github",
             crate::app::git::GitPlatform::GitLab => "git-gitlab",
