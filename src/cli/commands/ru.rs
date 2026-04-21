@@ -40,13 +40,8 @@ pub async fn cmd_ru(
                 "Updating {} packages...",
                 update_type_label(&update_spec.kind)
             ));
-            crate::app::workflow::update(
-                config,
-                history,
-                vec![filter.clone()],
-                prompt_behavior,
-            )
-            .await?;
+            crate::app::workflow::update(config, history, vec![filter.clone()], prompt_behavior)
+                .await?;
         } else {
             return Err(IiError::InvalidOperation(format!(
                 "Unknown type filter: '{}'. Supported: deb, rpm, tar, tarball, zst, git, appimage, flatpak, native (or: sys, system, pm, apt, dnf, pac, pacman)",

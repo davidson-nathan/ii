@@ -495,87 +495,13 @@ impl PackageManagerExecutor {
                     || error_msg.contains("authentication required")
                 {
                     return Err(IiError::PrivilegeError(
-                        "This operation requires root privileges to refresh package caches.".to_string()
+                        "This operation requires root privileges to refresh package caches."
+                            .to_string(),
                     ));
                 }
             }
 
             result
-        }
-    }
-
-    /// Execute a command with stdout live but stderr captured for formatting.
-    /// Used for refresh so we can show pacman progress live but format errors ourselves.
-    async fn execute_command_with_captured_stderr(&self, args: &[String]) -> Result<()> {
-        let cmd_args: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-
-        if cmd_args.is_empty() {
-            return Err(IiError::CommandFailed("No command specified".to_string()));
-        }
-
-        if self.dry_run {
-            let cmd_str = cmd_args.join(" ");
-            tracing::info!("Dry run: {}", cmd_str);
-            return Ok(());
-        }
-
-        if let Some(ref allowed) = self.allowed_commands {
-            if !allowed.is_empty() {
-                let cmd_name = cmd_args[0];
-                if !allowed.contains(&cmd_name.to_string()) {
-                    return Err(IiError::CommandNotAllowed(cmd_name.to_string()));
-                }
-            }
-        }
-
-        const VALID_PACKAGE_MANAGERS: &[&str] = &[
-            "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap", "sudo",
-        ];
-
-        for (i, arg) in cmd_args.iter().enumerate() {
-            if i == 0 {
-                if !VALID_PACKAGE_MANAGERS.contains(arg) {
-                    return Err(IiError::CommandFailed(format!(
-                        "Invalid command binary: '{}'. Only package manager commands are allowed.",
-                        arg
-                    )));
-                }
-                continue;
-            }
-            Self::validate_package_arg(arg)?;
-        }
-
-        // Run command: stdout goes to terminal (live pacman output), stderr is captured
-        use std::process::Stdio;
-        use tokio::process::Command;
-
-        let command = cmd_args[0].to_string();
-        let arg_strings: Vec<String> = cmd_args[1..].iter().map(|s| s.to_string()).collect();
-
-        let mut cmd = Command::new(&command);
-        cmd.args(&arg_strings)
-            .stdout(Stdio::inherit())  // live pacman output
-            .stderr(Stdio::piped());    // capture errors
-
-        let output = cmd
-            .output()
-            .await
-            .map_err(IiError::IoError)?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-
-            if !stderr.is_empty() {
-                // Return the raw stderr so the caller can format it
-                Err(IiError::CommandFailed(stderr))
-            } else {
-                Err(IiError::CommandFailed(format!(
-                    "{} exited with {}",
-                    command, output.status
-                )))
-            }
-        } else {
-            Ok(())
         }
     }
 
@@ -721,8 +647,9 @@ impl PackageManagerExecutor {
     /// Update package lists
     pub async fn refresh(&self) -> Result<()> {
         let args = self.pm.refresh_command();
-        // No loading spinner — the workflow layer shows the section header
-        self.execute_command_with_captured_stderr(&args).await
+        // No loading spinner — the workflow layer shows the section header.
+        // Uses streaming execute_command for real-time output.
+        self.execute_command(&args).await
     }
 
     /// Update all packages
