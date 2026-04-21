@@ -3,13 +3,11 @@
 use crate::app::common::refresher::CrossRefresher;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::Output;
-use crate::cli::prompts::{Prompt, PromptBehavior};
+use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
-use crate::core::errors::{IiError, Result};
+use crate::core::errors::Result;
 use crate::core::history::History;
 use std::sync::Arc;
-
-use super::is_running_as_root;
 
 // ---- Output formatting types ----
 
@@ -100,27 +98,12 @@ impl Default for RefreshOutput {
 // ---- Workflow ----
 
 /// Refresh package manager cache workflow
-pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
-    let is_root = is_running_as_root();
+///
+/// Native package manager cache (pacman -Syy, apt update, etc.) requires root.
+/// Cross-distro repository metadata refresh works without root.
+/// Running `sudo ii refresh` is the recommended way to refresh everything.
+pub async fn refresh(config: &Config, _prompt_behavior: PromptBehavior) -> Result<()> {
     let out = Output::new();
-
-    // Check if running as root and warn user
-    if is_root {
-        tracing::warn!("The 'refresh' command should NOT be run as root/sudo.");
-        out.warning("The 'refresh' command should NOT be run as root/sudo.");
-        out.warning("Running refresh as root is unnecessary and may cause issues.");
-        let proceed = Prompt::new("Do you want to continue anyway?")
-            .default_no()
-            .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
-        if !proceed {
-            tracing::warn!("Refresh cancelled by user.");
-            out.warning("Refresh cancelled by user.");
-            return Err(IiError::PrivilegeError(
-                "Refresh cancelled: Running as root is not recommended for refresh command"
-                    .to_string(),
-            ));
-        }
-    }
 
     let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
     if config.dry_run() {
@@ -136,8 +119,8 @@ pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result
             out.success("Successfully refreshed package cache");
         }
         Err(e) => {
-            tracing::error!("Failed to refresh: {}", e);
-            out.error(format!("Failed to refresh: {}", e));
+            tracing::debug!("Failed to refresh: {}", e);
+            // Don't show the error here - let it propagate so the raw pacman output is shown first
             return Err(e);
         }
     }

@@ -7,6 +7,7 @@ use ii::cli::commands::{
 };
 use ii::cli::output::{self, Output, OutputStyle, Verbosity};
 use ii::cli::theme::{ThemeConfig, ThemeName};
+use ii::cli::user_messages::ErrorReporter;
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
@@ -262,13 +263,19 @@ fn main() -> Result<()> {
     // Dispatch commands
     match cli.command {
         None => {
-            rt.block_on(cmd_refresh(config, prompt_behavior))?;
-            rt.block_on(cmd_update(
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior)) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+            if let Err(e) = rt.block_on(cmd_update(
                 config,
                 &mut history,
                 Vec::new(),
                 prompt_behavior,
-            ))?;
+            )) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
         }
         Some(Commands::Install {
             packages,
@@ -349,7 +356,10 @@ fn main() -> Result<()> {
             rt.block_on(cmd_update(config, &mut history, packages, prompt_behavior))?;
         }
         Some(Commands::Refresh) => {
-            rt.block_on(cmd_refresh(config, prompt_behavior))?;
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior)) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
         }
         Some(Commands::Ri { packages }) => {
             let mut pm = PackageManagerExecutor::new(config)?
@@ -358,8 +368,11 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            rt.block_on(cmd_refresh(config, prompt_behavior))?;
-            rt.block_on(cmd_install(
+            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior)) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
+            if let Err(e) = rt.block_on(cmd_install(
                 config,
                 &mut history,
                 packages,
@@ -371,7 +384,10 @@ fn main() -> Result<()> {
                     git: ii::app::git::GitInstallOptions::default(),
                     prompt: prompt_behavior,
                 },
-            ))?;
+            )) {
+                ErrorReporter::show_error(&e);
+                std::process::exit(1);
+            }
         }
         Some(Commands::History {
             limit,
