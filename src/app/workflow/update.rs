@@ -202,7 +202,10 @@ async fn update_native_system(
             out.info("Package lists updated successfully");
         }
         Err(e) => {
-            tracing::error!("Failed to update: {}", e);
+            // Don't log error for user interrupts (Ctrl+C)
+            if !matches!(e, IiError::AbortedByUser) {
+                tracing::error!("Failed to update: {}", e);
+            }
             out.error(format!("Failed to update: {}", e));
             return Err(e);
         }
@@ -217,7 +220,10 @@ async fn update_native_system(
                 out.success("Successfully upgraded all packages");
             }
             Err(e) => {
-                tracing::error!("Failed to upgrade: {}", e);
+                // Don't log error for user interrupts (Ctrl+C)
+                if !matches!(e, IiError::AbortedByUser) {
+                    tracing::error!("Failed to upgrade: {}", e);
+                }
                 out.error(format!("Failed to upgrade: {}", e));
                 return Err(e);
             }

@@ -233,7 +233,10 @@ pub async fn remove(
                     continue;
                 }
                 Err(e) => {
-                    tracing::error!("Failed to remove cross package {}: {}", package, e);
+                    // Don't log error for user interrupts (Ctrl+C)
+                    if !matches!(e, IiError::AbortedByUser) {
+                        tracing::error!("Failed to remove cross package {}: {}", package, e);
+                    }
                     failed_packages
                         .push((package.clone(), format!("cross package ({})", pkg_type)));
                     continue;
@@ -481,7 +484,10 @@ pub async fn remove(
                             successfully_removed += 1;
                         }
                         Err(e) => {
-                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            // Don't log error for user interrupts (Ctrl+C)
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!("Failed to remove {}: {}", package_name, e);
+                            }
                             failed_packages
                                 .push((package_name.to_string(), "git package".to_string()));
                         }
@@ -499,7 +505,10 @@ pub async fn remove(
                             successfully_removed += 1;
                         }
                         Err(e) => {
-                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            // Don't log error for user interrupts (Ctrl+C)
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!("Failed to remove {}: {}", package_name, e);
+                            }
                             failed_packages
                                 .push((package_name.to_string(), "appimage package".to_string()));
                         }
@@ -522,7 +531,10 @@ pub async fn remove(
                     successfully_removed += 1;
                 }
                 Err(e) => {
-                    tracing::error!("Failed to remove {}: {}", package_name, e);
+                    // Don't log error for user interrupts (Ctrl+C)
+                    if !matches!(e, IiError::AbortedByUser) {
+                        tracing::error!("Failed to remove {}: {}", package_name, e);
+                    }
                     failed_packages.push((
                         package_name.to_string(),
                         "native package manager".to_string(),

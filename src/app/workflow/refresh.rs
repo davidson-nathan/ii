@@ -5,7 +5,7 @@ use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
-use crate::core::errors::Result;
+use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 use std::sync::Arc;
 
@@ -174,7 +174,10 @@ pub async fn refresh(
             out.success("Successfully refreshed package cache");
         }
         Err(e) => {
-            tracing::debug!("Failed to refresh: {}", e);
+            // Don't log debug message for user interrupts (Ctrl+C)
+            if !matches!(e, IiError::AbortedByUser) {
+                tracing::debug!("Failed to refresh: {}", e);
+            }
             return Err(e);
         }
     }
@@ -204,7 +207,10 @@ async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
                     Ok(())
                 }
                 Err(e) => {
-                    tracing::debug!("Failed to refresh: {}", e);
+                    // Don't log debug message for user interrupts (Ctrl+C)
+                    if !matches!(e, IiError::AbortedByUser) {
+                        tracing::debug!("Failed to refresh: {}", e);
+                    }
                     Err(e)
                 }
             }
