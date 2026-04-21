@@ -55,10 +55,8 @@ pub async fn install_native_packages(
 mod tests {
     #[test]
     fn install_native_packages_function_exists() {
-        // This test verifies the function exists and is callable
-        // The signature is checked by the compiler
+        // This test verifies the module exists and compiles
+        // The function signatures are checked by the compiler
         // Actual functionality would require mocking the package manager
-        // We just need to verify the function is defined
-        assert!(true, "install_native_packages function exists");
     }
 }

@@ -153,7 +153,7 @@ pub async fn install_cross_packages(
                     package_name, repo.name, pkg_info.version
                 ));
 
-                let repo_config = repository_service.to_repo_config(&repo)?;
+                let repo_config = repository_service.to_repo_config(repo)?;
 
                 match install_cross_package(&config, history, &repo_config, &pkg_info, makepkg)
                     .await
@@ -311,7 +311,7 @@ pub async fn install_cross_package_direct(
     .await?;
 
     // Convert repo to RepoConfig
-    let _repo_config = repository_service.to_repo_config(&repo)?;
+    let _repo_config = repository_service.to_repo_config(repo)?;
 
     // Call the internal implementation
     install_cross_package_direct_internal_with_desktop(
@@ -373,8 +373,8 @@ pub async fn install_cross_package_direct_internal_with_desktop(
 }
 
 /// Helper function to find packages in repositories.
-pub async fn find_package_in_repos<'a, 'b>(
-    repo_manager: &'a RepoManager,
+pub async fn find_package_in_repos<'b>(
+    repo_manager: &RepoManager,
     repos: &'b [crate::core::dal::Repository],
     package_name: &str,
     repo_type_filter: Option<&str>,
@@ -411,57 +411,57 @@ mod tests {
 
     #[test]
     fn test_zst_on_arch_is_native_compatible() {
-        let result = match (
-            &Some(Distro::Arch),
-            &RepoType::Zst {
-                arch: "x86_64".to_string(),
-            },
-        ) {
-            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
-            _ => false,
-        };
+        let result = matches!(
+            (
+                &Some(Distro::Arch),
+                &RepoType::Zst {
+                    arch: "x86_64".to_string(),
+                },
+            ),
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. })
+        );
         assert!(result);
     }
 
     #[test]
     fn test_zst_on_manjaro_is_native_compatible() {
-        let result = match (
-            &Some(Distro::Manjaro),
-            &RepoType::Zst {
-                arch: "x86_64".to_string(),
-            },
-        ) {
-            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
-            _ => false,
-        };
+        let result = matches!(
+            (
+                &Some(Distro::Manjaro),
+                &RepoType::Zst {
+                    arch: "x86_64".to_string(),
+                },
+            ),
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. })
+        );
         assert!(result);
     }
 
     #[test]
     fn test_zst_on_debian_is_not_native_compatible() {
-        let result = match (
-            &Some(Distro::Debian),
-            &RepoType::Zst {
-                arch: "x86_64".to_string(),
-            },
-        ) {
-            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
-            _ => false,
-        };
+        let result = matches!(
+            (
+                &Some(Distro::Debian),
+                &RepoType::Zst {
+                    arch: "x86_64".to_string(),
+                },
+            ),
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. })
+        );
         assert!(!result);
     }
 
     #[test]
     fn test_zst_on_fedora_is_not_native_compatible() {
-        let result = match (
-            &Some(Distro::Fedora),
-            &RepoType::Zst {
-                arch: "x86_64".to_string(),
-            },
-        ) {
-            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
-            _ => false,
-        };
+        let result = matches!(
+            (
+                &Some(Distro::Fedora),
+                &RepoType::Zst {
+                    arch: "x86_64".to_string(),
+                },
+            ),
+            (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. })
+        );
         assert!(!result);
     }
 }

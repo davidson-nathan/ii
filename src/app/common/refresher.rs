@@ -213,10 +213,7 @@ impl CrossRefresher {
         let repos = repo_mgr.list_enabled_repositories()?;
 
         // Normalize repo_type for filtering
-        let normalized_type = match repo_type {
-            "tarball" => "tarball",
-            other => other,
-        };
+        let normalized_type = repo_type;
 
         // Filter to only repos matching the requested type
         let filtered: Vec<Repository> = repos

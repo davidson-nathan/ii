@@ -30,11 +30,10 @@ impl TarOutput {
     pub fn show_download(&self, package: &str, downloaded: u64, total: u64) {
         self.output
             .section_header(&format!("Downloading tar package: {}", package));
-        let percent = if total > 0 {
-            (downloaded * 100) / total
-        } else {
-            100
-        };
+        let percent = downloaded
+            .checked_div(total)
+            .map(|d| d * 100)
+            .unwrap_or(100);
         self.output
             .print(format!("Progress: {}/{} ({}%)", downloaded, total, percent));
     }

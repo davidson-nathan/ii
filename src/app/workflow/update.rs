@@ -602,7 +602,7 @@ fn latest_install_details(
     slot: &str,
 ) -> Result<Option<OperationDetails>> {
     let mut operations = history.get_package_history(package)?;
-    operations.sort_by(|left, right| right.id.cmp(&left.id));
+    operations.sort_by_key(|right| std::cmp::Reverse(right.id));
 
     for operation in operations {
         if operation.slot == slot

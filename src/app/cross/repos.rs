@@ -175,7 +175,7 @@ fn parse_repo_type(repo_type: &str, extra_options: &[String]) -> Result<RepoType
     match repo_type.to_lowercase().as_str() {
         "deb" => {
             let dist = extra_options
-                .get(0)
+                .first()
                 .cloned()
                 .unwrap_or_else(|| "stable".to_string());
             let component = extra_options
@@ -190,12 +190,12 @@ fn parse_repo_type(repo_type: &str, extra_options: &[String]) -> Result<RepoType
             })
         }
         "rpm" => {
-            let key_url = extra_options.get(0).cloned();
+            let key_url = extra_options.first().cloned();
             Ok(RepoType::Rpm { key_url })
         }
         "tar" | "tarball" => {
             let archive_type = extra_options
-                .get(0)
+                .first()
                 .cloned()
                 .unwrap_or_else(|| "tar.gz".to_string());
             let install_path = extra_options
@@ -209,7 +209,7 @@ fn parse_repo_type(repo_type: &str, extra_options: &[String]) -> Result<RepoType
         }
         "zst" | "zstd" => {
             let arch = extra_options
-                .get(0)
+                .first()
                 .cloned()
                 .unwrap_or_else(|| "x86_64".to_string());
             Ok(RepoType::Zst { arch })
