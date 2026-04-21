@@ -1,8 +1,8 @@
 //! AppImage installation logic.
 
-use super::types::{AppImageHandler, AppImageInstallResult, AppInfo, AppImageMetadata};
-use crate::app::cross::smart_capitalize;
+use super::types::{AppImageHandler, AppImageInstallResult, AppImageMetadata, AppInfo};
 use crate::app::appimage::output::AppImageSummary;
+use crate::app::cross::smart_capitalize;
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use crate::infra::download::Downloader;
@@ -69,8 +69,7 @@ impl AppImageHandler {
     ) -> Result<AppImageInstallResult> {
         let slot_name = slot.unwrap_or("default");
         if slot_name != "default" {
-            crate::core::source::validate_slot_name(slot_name)
-                .map_err(IiError::ValidationError)?;
+            crate::core::source::validate_slot_name(slot_name).map_err(IiError::ValidationError)?;
         }
 
         let downloaded = self.download(source).await?;
@@ -298,9 +297,7 @@ pub fn source_filename(source: &str) -> Result<String> {
         .file_name()
         .and_then(|name| name.to_str())
         .map(|name| name.to_string())
-        .ok_or_else(|| {
-            IiError::ValidationError(format!("Invalid AppImage path '{}'", source))
-        })
+        .ok_or_else(|| IiError::ValidationError(format!("Invalid AppImage path '{}'", source)))
 }
 
 pub fn is_url(source: &str) -> bool {

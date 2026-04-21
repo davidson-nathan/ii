@@ -44,26 +44,27 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
     );
 
     // Check if this is a URL or local file
-    let download_temp = if package_path.starts_with("http://") || package_path.starts_with("https://") {
-        // Download to temp location
-        let temp_dir = tempfile::Builder::new()
-            .prefix("ii-zst-download-")
-            .tempdir()
-            .map_err(IiError::IoError)?;
-        let filename = Path::new(package_path)
-            .file_name()
-            .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
-        let local_path = temp_dir.path().join(filename);
+    let download_temp =
+        if package_path.starts_with("http://") || package_path.starts_with("https://") {
+            // Download to temp location
+            let temp_dir = tempfile::Builder::new()
+                .prefix("ii-zst-download-")
+                .tempdir()
+                .map_err(IiError::IoError)?;
+            let filename = Path::new(package_path)
+                .file_name()
+                .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
+            let local_path = temp_dir.path().join(filename);
 
-        tracing::info!("Downloading .pkg.tar.zst file from: {}", package_path);
-        spinner.set_message("Downloading .pkg.tar.zst package...");
-        let mut downloader = Downloader::new();
-        downloader.download(package_path, &local_path).await?;
-        Some((temp_dir, local_path))
-    } else {
-        // Use local file
-        None
-    };
+            tracing::info!("Downloading .pkg.tar.zst file from: {}", package_path);
+            spinner.set_message("Downloading .pkg.tar.zst package...");
+            let mut downloader = Downloader::new();
+            downloader.download(package_path, &local_path).await?;
+            Some((temp_dir, local_path))
+        } else {
+            // Use local file
+            None
+        };
 
     let local_path = download_temp
         .as_ref()
@@ -107,13 +108,13 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
     // Route to appropriate backend based on current distribution
     let result = distro::install_with_distro_backend(
         config,
-        None,                    // No repo (local file)
-        None,                    // No URL (local file)
+        None, // No repo (local file)
+        None, // No URL (local file)
         Some(&local_path),
         &package_name,
-        "1.0",                   // Version (not used for local install)
+        "1.0", // Version (not used for local install)
         "zst",
-        false,                   // Not native (we'll let the backend decide)
+        false, // Not native (we'll let the backend decide)
     );
 
     // Clean up temp directory if we created one

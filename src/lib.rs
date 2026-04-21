@@ -46,7 +46,9 @@ pub use crate::cli::output::{
 pub use crate::cli::output::{Output, OutputStyle, Verbosity};
 
 // Re-export core types
-pub use crate::app::common::refresher::{CrossRefresher, RefreshDetail, RefreshResult, VersionCache};
+pub use crate::app::common::refresher::{
+    CrossRefresher, RefreshDetail, RefreshResult, VersionCache,
+};
 pub use crate::app::common::updater::{CrossUpdater, UpdateInfo, UpdateResult};
 pub use backends::cross::manager::{PackageInfo, RepoManager};
 pub use backends::native::detect::Distro;

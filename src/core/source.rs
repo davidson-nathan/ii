@@ -193,6 +193,13 @@ mod tests {
     }
 
     #[test]
+    fn test_package_source_display() {
+        assert_eq!(PackageSource::Native.to_string(), "Native");
+        assert_eq!(PackageSource::CrossDeb.to_string(), "Cross-DEB");
+        assert_eq!(PackageSource::Flatpak.to_string(), "Flatpak");
+    }
+
+    #[test]
     fn test_validate_slot_name() {
         assert!(validate_slot_name("nightly").is_ok());
         assert!(validate_slot_name("v1.0.0").is_ok());

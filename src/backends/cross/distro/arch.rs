@@ -82,15 +82,17 @@ impl CrossDistroBackend for ArchBackend {
             package_name
         );
 
-        let build_dir = config
-            .build_root
-            .join(format!("ii-cross-{}", package_name));
+        let build_dir = config.build_root.join(format!("ii-cross-{}", package_name));
         std::fs::create_dir_all(&build_dir)?;
 
         let package_info = PackageInfo {
             name: package_name.to_string(),
             version: package_version.to_string(),
-            filename: package_url.split('/').last().unwrap_or("package").to_string(),
+            filename: package_url
+                .split('/')
+                .last()
+                .unwrap_or("package")
+                .to_string(),
             sha256: None,
             url: package_url.to_string(),
             repo_name: repo.name.clone(),
@@ -100,7 +102,7 @@ impl CrossDistroBackend for ArchBackend {
             desktop_entry_path: None,
         };
 
-        let update_info = UpdateInfo {
+        let _update_info = UpdateInfo {
             name: package_name.to_string(),
             current_version: package_version.to_string(),
             latest_version: package_version.to_string(),
@@ -115,14 +117,12 @@ impl CrossDistroBackend for ArchBackend {
         };
 
         // Create RepositoryService for generate_pkgbuild_for_cross
-        let db_conn = rusqlite::Connection::open(&config.db_path)
-            .map_err(IiError::DatabaseError)?;
-        let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+        let db_conn =
+            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
 
-        let pkgbuild_content = crate::app::cross::generate_pkgbuild_for_cross(
-            &package_info,
-            &build_dir,
-        )?;
+        let pkgbuild_content =
+            crate::app::cross::generate_pkgbuild_for_cross(&package_info, &build_dir)?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
 
         let existing_pkg = std::fs::read_dir(&build_dir)?
@@ -170,7 +170,11 @@ impl CrossDistroBackend for ArchBackend {
         let package_info = PackageInfo {
             name: package_name.clone(),
             version: "1.0".to_string(),
-            filename: local_deb_path.file_name().unwrap().to_string_lossy().to_string(),
+            filename: local_deb_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string(),
             sha256: None,
             url: local_deb_path.to_string_lossy().to_string(),
             repo_name: "local-deb".to_string(),
@@ -180,7 +184,7 @@ impl CrossDistroBackend for ArchBackend {
             desktop_entry_path: None,
         };
 
-        let update_info = UpdateInfo {
+        let _update_info = UpdateInfo {
             name: package_name.clone(),
             current_version: "1.0".to_string(),
             latest_version: "1.0".to_string(),
@@ -189,17 +193,20 @@ impl CrossDistroBackend for ArchBackend {
             package_info: package_info.clone(),
         };
 
-        let db_conn = rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
-        let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+        let db_conn =
+            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
 
-        let pkgbuild_content = crate::app::cross::generate_pkgbuild_for_cross(
-            &package_info,
-            &build_dir,
-        )?;
+        let pkgbuild_content =
+            crate::app::cross::generate_pkgbuild_for_cross(&package_info, &build_dir)?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
 
         // Copy DEB file to build directory for makepkg
-        let deb_filename = local_deb_path.file_name().unwrap().to_string_lossy().to_string();
+        let deb_filename = local_deb_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         let pkgbuild_dir = build_dir.join("src");
         std::fs::create_dir_all(&pkgbuild_dir)?;
         std::fs::copy(&local_deb_path, pkgbuild_dir.join(&deb_filename))?;
@@ -236,7 +243,11 @@ impl CrossDistroBackend for ArchBackend {
         let package_info = PackageInfo {
             name: package_name.clone(),
             version: "1.0".to_string(),
-            filename: local_rpm_path.file_name().unwrap().to_string_lossy().to_string(),
+            filename: local_rpm_path
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string(),
             sha256: None,
             url: local_rpm_path.to_string_lossy().to_string(),
             repo_name: "local-rpm".to_string(),
@@ -246,7 +257,7 @@ impl CrossDistroBackend for ArchBackend {
             desktop_entry_path: None,
         };
 
-        let update_info = UpdateInfo {
+        let _update_info = UpdateInfo {
             name: package_name.clone(),
             current_version: "1.0".to_string(),
             latest_version: "1.0".to_string(),
@@ -255,15 +266,18 @@ impl CrossDistroBackend for ArchBackend {
             package_info: package_info.clone(),
         };
 
-        let db_conn = rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
-        let repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
+        let db_conn =
+            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
 
-        let pkgbuild_content = crate::app::cross::generate_pkgbuild_for_cross(
-            &package_info,
-            &build_dir,
-        )?;
+        let pkgbuild_content =
+            crate::app::cross::generate_pkgbuild_for_cross(&package_info, &build_dir)?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
-        let rpm_filename = local_rpm_path.file_name().unwrap().to_string_lossy().to_string();
+        let rpm_filename = local_rpm_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
         let pkgbuild_dir = build_dir.join("src");
         std::fs::create_dir_all(&pkgbuild_dir)?;
         std::fs::copy(&local_rpm_path, pkgbuild_dir.join(&rpm_filename))?;
@@ -308,7 +322,8 @@ impl CrossDistroBackend for DebianStub {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Debian/Ubuntu is not supported yet. \
              This feature is planned for future releases. \
-             For now, please use native DEB packages with apt/dpkg.".to_string()
+             For now, please use native DEB packages with apt/dpkg."
+                .to_string(),
         ))
     }
 
@@ -323,28 +338,32 @@ impl CrossDistroBackend for DebianStub {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Debian/Ubuntu is not supported yet. \
              This feature is planned for future releases. \
-             For now, please use native DEB packages with apt/dpkg.".to_string()
+             For now, please use native DEB packages with apt/dpkg."
+                .to_string(),
         ))
     }
 
     fn install_cross_deb(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             DEB packages should be installed directly with apt/dpkg.".to_string()
+             DEB packages should be installed directly with apt/dpkg."
+                .to_string(),
         ))
     }
 
     fn install_cross_rpm(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 
     fn install_cross_zst(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 }
@@ -363,7 +382,8 @@ impl CrossDistroBackend for FedoraStub {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Fedora/RHEL is not supported yet. \
              This feature is planned for future releases. \
-             For now, please use native RPM packages with dnf/yum.".to_string()
+             For now, please use native RPM packages with dnf/yum."
+                .to_string(),
         ))
     }
 
@@ -378,28 +398,32 @@ impl CrossDistroBackend for FedoraStub {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Fedora/RHEL is not supported yet. \
              This feature is planned for future releases. \
-             For now, please use native RPM packages with dnf/yum.".to_string()
+             For now, please use native RPM packages with dnf/yum."
+                .to_string(),
         ))
     }
 
     fn install_cross_deb(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Fedora/RHEL is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 
     fn install_cross_rpm(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Fedora/RHEL is not supported yet. \
-             RPM packages should be installed directly with dnf/yum.".to_string()
+             RPM packages should be installed directly with dnf/yum."
+                .to_string(),
         ))
     }
 
     fn install_cross_zst(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on Fedora/RHEL is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 }
@@ -418,7 +442,8 @@ impl CrossDistroBackend for OpenSUSEStub {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on openSUSE is not supported yet. \
              This feature is planned for future releases. \
-             For now, please use native RPM packages with zypper.".to_string()
+             For now, please use native RPM packages with zypper."
+                .to_string(),
         ))
     }
 
@@ -432,28 +457,32 @@ impl CrossDistroBackend for OpenSUSEStub {
     ) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 
     fn install_cross_deb(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 
     fn install_cross_rpm(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on openSUSE is not supported yet. \
-             RPM packages should be installed directly with zypper.".to_string()
+             RPM packages should be installed directly with zypper."
+                .to_string(),
         ))
     }
 
     fn install_cross_zst(&self, _config: &Config, _package_path: &Path) -> Result<()> {
         Err(IiError::UnsupportedOperation(
             "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases.".to_string()
+             This feature is planned for future releases."
+                .to_string(),
         ))
     }
 }
@@ -474,7 +503,7 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
 
     if !output.status.success() {
         return Err(IiError::CommandFailed(
-            "Failed to list .deb contents".to_string()
+            "Failed to list .deb contents".to_string(),
         ));
     }
 
@@ -495,8 +524,7 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
 
     // Extract to get control file
     let extract_dir = temp_dir.path().join("extract");
-    std::fs::create_dir_all(&extract_dir)
-        .map_err(|e| IiError::IoError(e))?;
+    std::fs::create_dir_all(&extract_dir).map_err(|e| IiError::IoError(e))?;
     let _ = Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
@@ -505,8 +533,7 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
 
     // Read control file and parse package name
     let control_path = extract_dir.join("./control");
-    let content = std::fs::read_to_string(&control_path)
-        .map_err(|e| IiError::IoError(e))?;
+    let content = std::fs::read_to_string(&control_path).map_err(|e| IiError::IoError(e))?;
 
     for line in content.lines() {
         if let Some(name) = line.strip_prefix("Package: ") {
@@ -514,7 +541,9 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
         }
     }
 
-    Err(IiError::InvalidDebFile("No Package field in control file".to_string()))
+    Err(IiError::InvalidDebFile(
+        "No Package field in control file".to_string(),
+    ))
 }
 
 /// Extract package name from an RPM file
@@ -535,41 +564,8 @@ fn extract_package_name_from_rpm(rpm_path: &Path) -> Result<String> {
     }
 
     Err(IiError::CommandFailed(
-        "Failed to extract package name from RPM".to_string()
+        "Failed to extract package name from RPM".to_string(),
     ))
-}
-
-/// Download a file from URL to local path
-fn download_file(url: &str, dest: &Path) -> Result<()> {
-    tracing::info!("Downloading from {} to {:?}", url, dest);
-
-    // Use blocking runtime for download
-    let runtime = tokio::runtime::Handle::try_current()
-        .map_err(|e| IiError::Unknown(format!("No tokio runtime available: {}", e)))?;
-
-    let content = runtime.block_on(async {
-        let response = reqwest::get(url).await.map_err(|e| {
-            IiError::Unknown(format!("Failed to download: {}", e))
-        })?;
-
-        if !response.status().is_success() {
-            return Err(IiError::Unknown(format!(
-                "HTTP error: {}",
-                response.status()
-            )));
-        }
-
-        response.bytes().await.map_err(|e| {
-            IiError::Unknown(format!("Failed to read response: {}", e))
-        })
-    })?;
-
-    let content_len = content.len();
-    std::fs::write(dest, &content)
-        .map_err(|e| IiError::IoError(e))?;
-
-    tracing::info!("Downloaded {} bytes", content_len);
-    Ok(())
 }
 
 #[cfg(test)]

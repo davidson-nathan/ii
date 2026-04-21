@@ -104,10 +104,8 @@ mod tests {
 
     #[test]
     fn native_install_result_failure() {
-        let result = NativeInstallResult::failure(
-            "vim".to_string(),
-            "Package not found".to_string(),
-        );
+        let result =
+            NativeInstallResult::failure("vim".to_string(), "Package not found".to_string());
         assert_eq!(result.package_name, "vim");
         assert!(!result.success);
         assert_eq!(result.error, Some("Package not found".to_string()));
@@ -115,8 +113,8 @@ mod tests {
 
     #[test]
     fn native_install_result_with_version() {
-        let result = NativeInstallResult::success("vim".to_string())
-            .with_version("9.0".to_string());
+        let result =
+            NativeInstallResult::success("vim".to_string()).with_version("9.0".to_string());
         assert_eq!(result.version, Some("9.0".to_string()));
     }
 }

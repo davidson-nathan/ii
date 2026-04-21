@@ -1,9 +1,9 @@
 use clap::Parser;
-use ii::app::cross_install::git::{
-    parse_git_target, Architecture, AssetFormat, FormatSelector, GitAsset, GitInstallOptions,
+use ii::app::common::slots::SlotManager;
+use ii::app::git::{
+    parse_git_target, Architecture, AssetFormat, FormatSelector, GitAsset, GitInstallOptions, Libc,
     OperatingSystem,
 };
-use ii::app::slots::SlotManager;
 use ii::cli::commands::cleanup::cmd_cleanup;
 use ii::cli::output::{Output, OutputStyle};
 use ii::cli::prompts::{Prompt, PromptBehavior};
@@ -97,7 +97,7 @@ fn test_git_install() {
             size: 1024,
             format: AssetFormat::TarGz,
             architecture: Some(Architecture::X86_64),
-            libc: Some(ii::app::cross_install::git::Libc::Gnu),
+            libc: Some(Libc::Gnu),
             operating_system: Some(OperatingSystem::Linux),
         },
         GitAsset {

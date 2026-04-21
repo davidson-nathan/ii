@@ -181,7 +181,7 @@ impl RpmInstallOutput {
 
     pub fn show_gpg_verification(&self, info: &RpmInstallInfo) {
         print_section(&self.output, "GPG Verification");
-        
+
         if let Some(status) = &info.gpg_status {
             self.output.print(format!("Status:       {}", status));
         }
@@ -275,13 +275,15 @@ impl TarballInstallOutput {
         speed: Option<u64>,
         eta: Option<u64>,
     ) {
-        let percent = if total_bytes > 0 {
+        let _percent = if total_bytes > 0 {
             (downloaded_bytes as f64 / total_bytes as f64 * 100.0) as u8
         } else {
             0
         };
 
-        let speed_str = speed.map(|s| format!(" ({}/s)", format_size(s))).unwrap_or_default();
+        let speed_str = speed
+            .map(|s| format!(" ({}/s)", format_size(s)))
+            .unwrap_or_default();
         let eta_str = eta.map(|e| format!(" ETA: {}s", e)).unwrap_or_default();
 
         self.output.print(format!(
@@ -313,7 +315,8 @@ impl TarballInstallOutput {
                     format_size(size)
                 ));
             } else {
-                self.output.print(format!("Extracting: {}% ({} files)", percent, files));
+                self.output
+                    .print(format!("Extracting: {}% ({} files)", percent, files));
             }
         } else {
             self.output.print(format!("Extracting: {}%", percent));
@@ -343,8 +346,11 @@ impl TarballInstallOutput {
         }
         if let Some(files) = info.extracted_files {
             if let Some(size) = info.extracted_size_bytes {
-                self.output
-                    .print(format!("Extracted:    {} files, {}", files, format_size(size)));
+                self.output.print(format!(
+                    "Extracted:    {} files, {}",
+                    files,
+                    format_size(size)
+                ));
             }
         }
 
