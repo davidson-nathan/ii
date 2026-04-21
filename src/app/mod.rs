@@ -13,18 +13,16 @@ use crate::core::errors::{IiError, Result};
 use crate::core::repository_service::RepositoryService;
 use crate::core::schema::SchemaManager;
 
-pub mod cleanup;
-pub mod conflict;
-pub mod cross_install;
-pub mod git_update;
+pub mod common;
+pub mod git;
+pub mod appimage;
+pub mod native;
+pub mod flatpak;
+pub mod cross;
+pub mod tar;
 pub mod output;
-pub mod refresher;
-pub mod resolver;
-pub mod slots;
-pub mod slots_tests;
-pub mod tar_install;
 pub mod undo;
-pub mod updater;
+pub mod slots_tests;
 pub mod workflow;
 
 /// Application state containing all initialized resources

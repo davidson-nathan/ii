@@ -1,6 +1,6 @@
 //! Cache cleanup command handler
 
-use crate::app::cleanup::human_size;
+use crate::app::common::cleanup::human_size;
 use crate::cli::output::Output;
 use crate::cli::prompts::{Prompt, PromptBehavior};
 use crate::config::Config;

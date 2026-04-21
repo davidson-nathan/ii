@@ -67,7 +67,7 @@ ii install deb:firefox
 ii install rpm:google-chrome-stable
 ```
 
-This allows you to install Debian packages on Fedora or Archlinux, or RPM packages on Ubuntu or Archlinux, bridging the gap between Linux distributions.
+This allows you to install Debian packages on Fedora or Arch Linux, or RPM packages on Ubuntu or Arch Linux, bridging the gap between Linux distributions.
 
 ### Tarball Packages
 
@@ -95,7 +95,7 @@ ii install git:https://github.com/sharkdp/bat
 ii install git:https://github.com/sharkdp/bat --version v0.26.1
 ```
 
-Git install automatically detects your platform and downloads the correct asset. GitLab is also supported.
+Git installation automatically detects your platform and downloads the correct asset. GitLab is also supported.
 
 ### AppImage Installation
 
@@ -180,7 +180,7 @@ ii run lazygit@v0.61
 
 When you install packages without specifying a slot, they use the `default` slot. Use `--slot` during installation to create named slots for multiple versions.
 
-### Component Installation
+### Git Installation
 
 Some packages contain multiple binaries (e.g., language runtimes with formatters, linters, package managers). Choose how to install them:
 
@@ -190,7 +190,6 @@ Let `ii` automatically select the best binary:
 ```bash
 ii install git:https://github.com/nathansandev/tulipscript
 # → Links the most important binary (typically the package manager or runtime)
-# → Creates: ~/.local/bin/tulipscript
 ```
 
 #### Option 2: Component Selection
@@ -214,9 +213,8 @@ ii install git:https://github.com/nathansandev/tulipscript --link-all
 # → Links ALL executables from the package
 # → Creates: ~/.local/bin/garden
 # → Creates: ~/.local/bin/soilvm
-# → Creates: ~/.local/bin/tulip-fmt
-# → Creates: ~/.local/bin/tulip-lint
-# → Plus: ~/.local/bin/tulipscript (points to primary binary)
+# → Creates: ~/.local/bin/tlp
+# → Creates: ~/.local/bin/tulipfmt
 ```
 
 **Use cases for each approach:**
@@ -237,11 +235,36 @@ Hooks are configured in the package's app configuration and execute in the packa
 
 ## Supported Distributions
 
-| Distribution  | Package Management | Git Releases | Cross-Install |
-| ------------- | :----------------: | :----------: | :-----------: |
-| Ubuntu/Debian |         ✓          |      ✓       |    Limited    |
-| Fedora/RHEL   |         ✓          |      ✓       |    Limited    |
-| Arch Linux    |         ✓          |      ✓       |       ✓       |
+| Distribution  | Package Management | Git Releases | Cross-Install | .zst Support |
+| ------------- | :----------------: | :----------: | :-----------: | :----------: |
+| Ubuntu/Debian |         ✓          |      ✓       |       ✓       |      ✓       |
+| Fedora/RHEL   |         ✓          |      ✓       |       ✓       |      ✓       |
+| Arch Linux    |         ✓          |      ✓       |       ✓       |      ✓       |
+| openSUSE      |         ✓          |      ✓       |       ✓       |      ✓       |
+| Alpine        |         ✓          |      ✓       |       ✓       |      -       |
+
+## Architecture
+
+ii uses a modular architecture organized by package type. Each package module is self-contained with its own install, remove, undo, and output logic:
+
+```
+src/app/
+├── native/     # Native package manager (apt/pacman/dnf/zypper)
+├── cross/      # Cross-distro packages (DEB/RPM/Tarball/Zst)
+├── git/        # Git release packages (GitHub/GitLab)
+├── appimage/   # AppImage packages
+├── flatpak/    # Flatpak packages
+├── tar/        # Tarball packages
+├── common/     # Shared utilities (slots, cleanup, conflict resolution)
+└── workflow/   # CLI workflow orchestration
+```
+
+Key features:
+- **Smart Routing**: Automatically uses native package manager when package format matches (e.g., `.deb` on Debian)
+- **Repo Management Separation**: Respects each distro's philosophy (Arch: read-only, Debian: apt wrapper, Fedora: dnf wrapper)
+- **Self-Contained Modules**: Each package type has its own undo and output handling
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed module documentation and [REPO_MANAGEMENT.md](REPO_MANAGEMENT.md) for repo management details.
 
 ## Documentation
 
