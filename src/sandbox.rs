@@ -133,9 +133,7 @@ impl Sandbox {
                     "SECURITY: Privilege dropping requested but failed: {}",
                     reason
                 );
-                tracing::error!(
-                    "To fix: install bubblewrap (bwrap) or util-linux (setpriv)"
-                );
+                tracing::error!("To fix: install bubblewrap (bwrap) or util-linux (setpriv)");
                 tracing::error!(
                     "  apt install bubblewrap util-linux | pacman -S bubblewrap util-linux"
                 );
@@ -159,9 +157,7 @@ impl Sandbox {
 
         // Fallback to unshare if available
         if let Ok(path) = which::which("unshare") {
-            tracing::warn!(
-                "bwrap not available, falling back to unshare (limited isolation)"
-            );
+            tracing::warn!("bwrap not available, falling back to unshare (limited isolation)");
             return self.build_unshare_with_privilege_check(path);
         }
 
@@ -192,8 +188,8 @@ impl Sandbox {
 
         // Core isolation
         cmd.arg("--dev-bind").arg("/").arg("/"); // Start with full access (pragmatic for build tools)
-        // Note: Ideally we'd whitelist, but for makepkg we need a lot (gcc, pacman, libs, etc.)
-        // We rely on network isolation and user dropping for security primarily here.
+                                                 // Note: Ideally we'd whitelist, but for makepkg we need a lot (gcc, pacman, libs, etc.)
+                                                 // We rely on network isolation and user dropping for security primarily here.
 
         if !self.network {
             cmd.arg("--unshare-net");
@@ -419,7 +415,10 @@ mod tests {
                 assert_eq!(args, vec!["hello"]);
             }
             PrivilegeDropResult::Failed { reason } => {
-                panic!("Should not fail when no privilege dropping needed: {}", reason);
+                panic!(
+                    "Should not fail when no privilege dropping needed: {}",
+                    reason
+                );
             }
         }
     }

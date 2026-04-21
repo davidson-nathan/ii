@@ -131,7 +131,15 @@ pub async fn install(
                     } else {
                         "cross package"
                     };
-                    tracing::error!("Failed to install {}: {} - {}", pkg_type_label, package, e);
+                    // Don't log error for user interrupts (Ctrl+C)
+                    if !matches!(e, IiError::AbortedByUser) {
+                        tracing::error!(
+                            "Failed to install {}: {} - {}",
+                            pkg_type_label,
+                            package,
+                            e
+                        );
+                    }
                     failed_packages.push((package.clone(), pkg_type_label.to_string()));
                     continue;
                 }
@@ -201,7 +209,10 @@ pub async fn install(
                 }
                 Err(e) => {
                     spinner.clear();
-                    tracing::error!("{}", e);
+                    // Don't log error for user interrupts (Ctrl+C)
+                    if !matches!(e, IiError::AbortedByUser) {
+                        tracing::error!("{}", e);
+                    }
                     failed_packages.push((package.clone(), "conflict".to_string()));
                     spinner.fail(format!("Failed to install '{}'", package_name));
                     continue;
@@ -267,7 +278,10 @@ pub async fn install(
                         spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install {}: {}", package, e);
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to install {}: {}", package, e);
+                        }
                         failed_packages
                             .push((package.clone(), "native package manager".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
@@ -288,7 +302,10 @@ pub async fn install(
                         spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install Flatpak {}: {}", package, e);
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to install Flatpak {}: {}", package, e);
+                        }
                         failed_packages.push((package.clone(), "Flatpak".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
@@ -350,7 +367,10 @@ pub async fn install(
                         ));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install AppImage {}: {}", package_name, e);
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to install AppImage {}: {}", package_name, e);
+                        }
                         failed_packages.push((package.clone(), "AppImage".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
@@ -378,7 +398,10 @@ pub async fn install(
                         spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install tarball {}: {}", package, e);
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to install tarball {}: {}", package, e);
+                        }
                         failed_packages.push((package.clone(), "tarball".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
@@ -401,11 +424,14 @@ pub async fn install(
                         // Success message is already shown by cross install
                     }
                     Err(e) => {
-                        tracing::error!(
-                            "Failed to install cross-distro package {}: {}",
-                            package_name,
-                            e
-                        );
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!(
+                                "Failed to install cross-distro package {}: {}",
+                                package_name,
+                                e
+                            );
+                        }
                         failed_packages.push((package.clone(), "cross-distro".to_string()));
                     }
                 }
@@ -440,7 +466,10 @@ pub async fn install(
                         spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install .deb file {}: {}", package, e);
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to install .deb file {}: {}", package, e);
+                        }
                         failed_packages.push((package.clone(), ".deb file".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
@@ -468,7 +497,10 @@ pub async fn install(
                         spinner.success(format!("Installed '{}'", package));
                     }
                     Err(e) => {
-                        tracing::error!("Failed to install .rpm file {}: {}", package, e);
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to install .rpm file {}: {}", package, e);
+                        }
                         failed_packages.push((package.clone(), ".rpm file".to_string()));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
