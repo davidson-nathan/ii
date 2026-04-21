@@ -5,6 +5,7 @@ pub mod commands;
 pub mod output;
 pub mod prompts;
 pub mod render;
+pub mod shortcuts;
 pub mod theme;
 
 /// CLI argument parser for ii
@@ -41,7 +42,7 @@ pub struct Cli {
     pub debug_log: Option<String>,
 
     /// Dry run mode (show commands without executing)
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub dry_run: bool,
 
     /// Force system-wide mode (requires root/sudo)
@@ -49,7 +50,7 @@ pub struct Cli {
     /// This flag forces system-wide installation for all package types.
     /// Note: Native packages always require system-wide mode.
     /// Flatpak and AppImage prefer user-local mode.
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub system: bool,
 
     /// Force user-local mode (no sudo required)
@@ -57,50 +58,50 @@ pub struct Cli {
     /// This flag forces user-local installation for supported package types.
     /// Note: Not valid for native packages (apt/pacman/dnf).
     /// Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro.
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub user: bool,
 
     /// Auto-answer yes to all prompts
-    #[arg(short = 'y', long)]
+    #[arg(short = 'y', long, global = true)]
     pub yes: bool,
 
     /// Skip all prompts (for scripts)
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub no_confirm: bool,
 
     /// Override cache directory for this run
-    #[arg(long, value_name = "PATH")]
+    #[arg(long, value_name = "PATH", global = true)]
     pub cache_dir: Option<PathBuf>,
 
     /// Disable startup auto-cleanup for this run
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub no_auto_cleanup: bool,
 
     /// Override startup cleanup threshold (for example: 500MB, 2GB)
-    #[arg(long, value_name = "SIZE")]
+    #[arg(long, value_name = "SIZE", global = true)]
     pub cache_threshold: Option<String>,
 
     /// Override theme (default, dark, light, monochrome)
-    #[arg(long, value_name = "THEME")]
+    #[arg(long, value_name = "THEME", global = true)]
     pub theme: Option<String>,
 
     /// Max concurrent downloads (1-16, default: 4)
-    #[arg(long, value_name = "N", default_value = "4")]
+    #[arg(long, value_name = "N", default_value = "4", global = true)]
     pub concurrent: usize,
 
     /// Disable parallel downloads (same as --concurrent 1)
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub no_parallel: bool,
 
     /// Install to a specific slot (for multiple versions)
     ///
     /// Use this flag to install a specific version of a package in a named slot.
-    /// Example: ii install firefox --slot nightly
-    #[arg(long, value_name = "SLOT")]
+    /// Example: ii firefox --slot nightly
+    #[arg(long, value_name = "SLOT", global = true)]
     pub slot: Option<String>,
 
     #[command(subcommand)]
-    pub command: Commands,
+    pub command: Option<Commands>,
 }
 
 /// Main commands for ii
@@ -242,7 +243,7 @@ pub enum Commands {
         action: RepoAction,
     },
 
-    /// Cross-distro package management (install packages from DEB/RPM/tarball repos)
+    /// Deprecated: use type: shortcuts such as deb:, rpm:, tar:, zst:, and git:
     Cross {
         #[command(subcommand)]
         action: CrossAction,
@@ -408,7 +409,7 @@ pub enum RepoAction {
     Status,
 }
 
-/// Cross-distro subcommands
+/// Deprecated cross-distro subcommands retained for compatibility.
 #[derive(Subcommand, Debug)]
 pub enum CrossAction {
     /// List all installed cross-distro packages and their update status
@@ -422,10 +423,10 @@ pub enum CrossAction {
         package: Option<String>,
     },
 
-    /// Refresh metadata from all configured repositories (DEB/RPM metadata, tarball latest versions)
+    /// Deprecated: use `ii refresh`
     Refresh,
 
-    /// Update a specific cross-distro package
+    /// Deprecated: use `ii update <type:>` or `ii <type:>`
     Update {
         /// Package name to update
         package: Option<String>,
@@ -445,7 +446,7 @@ pub enum CrossAction {
         package: String,
     },
 
-    /// Install a package from configured repositories
+    /// Deprecated: install with type: shortcuts instead
     ///
     /// Packages can be specified with a prefix to explicitly select the repository type:
     /// - rpm:package-name - Search only RPM repositories
@@ -454,9 +455,8 @@ pub enum CrossAction {
     /// - package-name - Search all repository types (default)
     ///
     /// Examples:
-    /// ii cross install vim - Search all repos for vim
-    /// ii cross install rpm:nginx - Search only RPM repos for nginx
-    /// ii cross install deb:curl - Search only DEB repos for curl
+    /// ii rpm:nginx - Search only RPM repos for nginx
+    /// ii deb:curl - Search only DEB repos for curl
     Install {
         /// Package(s) to install (with optional rpm:/deb:/tar: prefix)
         packages: Vec<String>,
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn test_cli_parsing() {
         let cli = Cli::parse_from(["ii", "install", "vim", "curl"]);
-        match cli.command {
+        match cli.command.expect("command should parse") {
             Commands::Install { packages, .. } => {
                 assert_eq!(packages, vec!["vim", "curl"]);
             }
@@ -640,7 +640,7 @@ mod tests {
             "gnu",
         ]);
 
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Install {
                 packages,
                 format,
@@ -679,7 +679,7 @@ mod tests {
             "2",
         ]);
 
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Install { asset, .. } => {
                 assert_eq!(asset, Some("2".to_string()));
             }
@@ -692,7 +692,7 @@ mod tests {
         let cli = Cli::parse_from(["ii", "--yes", "--no-confirm", "update"]);
         assert!(cli.yes);
         assert!(cli.no_confirm);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Update { packages } => {
                 assert!(packages.is_empty());
             }
@@ -704,7 +704,7 @@ mod tests {
     fn test_global_theme_flag_parsing() {
         let cli = Cli::parse_from(["ii", "--theme", "dark", "update"]);
         assert_eq!(cli.theme, Some("dark".to_string()));
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Update { packages } => {
                 assert!(packages.is_empty());
             }
@@ -736,7 +736,7 @@ mod tests {
         ]);
 
         assert_eq!(cli.debug_log, Some("tmp.log".to_string()));
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Install { packages, .. } => {
                 assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
             }
@@ -747,11 +747,36 @@ mod tests {
     #[test]
     fn test_update_specific_package_parsing() {
         let cli = Cli::parse_from(["ii", "update", "ii"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Update { packages } => {
                 assert_eq!(packages, vec!["ii"]);
             }
             _ => panic!("Expected Update command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_install_parsing() {
+        let args = crate::cli::shortcuts::expand_args(["ii", "git:https://github.com/sharkdp/bat"]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_install_keeps_global_options_after_package() {
+        let args = crate::cli::shortcuts::expand_args(["ii", "firefox", "--slot", "nightly"]);
+        let cli = Cli::parse_from(args);
+        assert_eq!(cli.slot.as_deref(), Some("nightly"));
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["firefox"]);
+            }
+            _ => panic!("Expected Install command"),
         }
     }
 
@@ -769,7 +794,7 @@ mod tests {
             "--component",
             "main",
         ]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Repo { action } => match action {
                 RepoAction::Add {
                     repo_type,
@@ -805,7 +830,7 @@ mod tests {
             "jammy",
             "main",
         ]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Repo { action } => match action {
                 RepoAction::Add {
                     repo_type,
@@ -842,7 +867,7 @@ mod tests {
             "https://example.com/keys/rpm.asc",
             "--no-key",
         ]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Repo { action } => match action {
                 RepoAction::Add {
                     repo_type,
@@ -881,7 +906,7 @@ mod tests {
             "--install-path",
             "/opt/ii/apps",
         ]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Repo { action } => match action {
                 RepoAction::Add {
                     repo_type,
@@ -906,7 +931,7 @@ mod tests {
     #[test]
     fn test_history_parsing() {
         let cli = Cli::parse_from(["ii", "history", "--limit", "20"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::History {
                 limit,
                 package,
@@ -935,7 +960,7 @@ mod tests {
             "git-github",
         ]);
 
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::History {
                 limit,
                 package,
@@ -954,7 +979,7 @@ mod tests {
     #[test]
     fn test_cleanup_parsing() {
         let cli = Cli::parse_from(["ii", "cleanup", "--expired", "--downloads"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Cleanup {
                 all,
                 expired,
@@ -975,7 +1000,7 @@ mod tests {
     #[test]
     fn test_cross_remove_parsing() {
         let cli = Cli::parse_from(["ii", "cross", "remove", "vscode"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Cross { action } => match action {
                 CrossAction::Remove { packages } => {
                     assert_eq!(packages, vec!["vscode"]);
@@ -997,7 +1022,7 @@ mod tests {
             "tar:vscode",
             "tarball:zed",
         ]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Cross { action } => match action {
                 CrossAction::Install { packages, .. } => {
                     assert_eq!(
@@ -1014,7 +1039,7 @@ mod tests {
     #[test]
     fn test_undo_parsing() {
         let cli = Cli::parse_from(["ii", "undo", "5"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Undo { id } => {
                 assert_eq!(id, Some(5));
             }
@@ -1025,7 +1050,7 @@ mod tests {
     #[test]
     fn test_undo_without_id_parsing() {
         let cli = Cli::parse_from(["ii", "undo"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Undo { id } => {
                 assert_eq!(id, None);
             }
@@ -1036,7 +1061,7 @@ mod tests {
     #[test]
     fn test_redo_parsing() {
         let cli = Cli::parse_from(["ii", "redo", "5"]);
-        match cli.command {
+        match cli.command.unwrap() {
             Commands::Redo { id } => {
                 assert_eq!(id, Some(5));
             }

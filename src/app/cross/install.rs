@@ -33,7 +33,7 @@ pub fn source_from_pkg_type(pkg_type: &str) -> Result<PackageSource> {
     match pkg_type {
         "deb" => Ok(PackageSource::CrossDeb),
         "rpm" => Ok(PackageSource::CrossRpm),
-        "tar" | "tarball" => Ok(PackageSource::CrossTar),
+        "tar" | "tarball" | "zst" => Ok(PackageSource::CrossTar),
         "git" => Ok(PackageSource::GitHub),
         _ => Err(IiError::UnsupportedOperation(format!(
             "Unknown package type: {}",
@@ -52,6 +52,8 @@ pub fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
         Ok((Some("tar".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("zst:") {
+        Ok((Some("zst".to_string()), rest.to_string()))
     } else if let Some(rest) = spec.strip_prefix("git:") {
         Ok((Some("git".to_string()), rest.to_string()))
     } else {
@@ -349,7 +351,7 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         "rpm" => {
             crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
         }
-        "tar" => {
+        "tar" | "zst" => {
             return super::install_tarball_direct_with_desktop(
                 config,
                 history,

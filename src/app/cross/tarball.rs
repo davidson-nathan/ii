@@ -36,14 +36,14 @@
 //!
 //! ```bash
 //! # Install from tarball URL
-//! ii install https://example.com/app-1.0.tar.gz
+//! ii https://example.com/app-1.0.tar.gz
 //!
 //! # Install from local tarball
-//! ii install ./app-1.0.tar.gz
+//! ii ./app-1.0.tar.gz
 //!
 //! # Install from tarball repository
 //! ii repo add tarball my-app https://example.com/releases --archive-type tar.gz
-//! ii cross install my-app
+//! ii tar:my-app
 //! ```
 
 use crate::config::RepoConfig;

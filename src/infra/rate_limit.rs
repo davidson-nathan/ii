@@ -1,6 +1,6 @@
 //! Rate limiter for HTTP requests to prevent DDOS of package providers
 //!
-//! This module provides rate limiting functionality for `ii cross refresh` and other
+//! This module provides rate limiting functionality for `ii refresh` and other
 //! operations that make HTTP requests to external package repositories.
 
 use std::collections::HashMap;

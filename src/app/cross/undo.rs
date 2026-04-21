@@ -2,11 +2,11 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use crate::app::common::undo_handler::UndoHandler;
 use crate::app::cross::{
     install::install_cross_package_direct, remove::remove_cross_package_direct,
     types::DirectInstallOptions,
 };
-use crate::app::common::undo_handler::UndoHandler;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};

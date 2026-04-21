@@ -1,10 +1,13 @@
 //! Refresh workflow orchestration and output formatting.
 
+use crate::app::common::refresher::CrossRefresher;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::Output;
 use crate::cli::prompts::{Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
+use crate::core::history::History;
+use std::sync::Arc;
 
 use super::is_running_as_root;
 
@@ -137,6 +140,28 @@ pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result
             out.error(format!("Failed to refresh: {}", e));
             return Err(e);
         }
+    }
+
+    let history = History::new(&config.db_path)?;
+    history.init()?;
+    let cross_refresher = CrossRefresher::new(Arc::new(config.clone()))?;
+    let result = cross_refresher.refresh_all(&history).await?;
+    if result.total > 0 {
+        let output = RefreshOutput::new();
+        for detail in &result.details {
+            output.show_status(&RefreshRepositoryStatus {
+                name: detail.repo_name.clone(),
+                refreshed: detail.error.is_none() && !detail.cached,
+                cached: detail.cached,
+                error: detail.error.clone(),
+            });
+        }
+        output.show_summary(&RefreshSummary {
+            total: result.total,
+            refreshed: result.refreshed,
+            cached: result.cached,
+            errors: result.errors,
+        });
     }
 
     Ok(())

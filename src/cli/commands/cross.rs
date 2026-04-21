@@ -108,8 +108,8 @@ pub async fn cmd_cross_list(
         }
 
         out.blank();
-        out.print("Use 'ii cross refresh' to check for available packages.");
-        out.print("Use 'ii cross update' to install packages from repositories.");
+        out.print("Use 'ii refresh' to check for available packages.");
+        out.print("Use 'ii <type>:<package>' to install packages from repositories.");
     } else {
         out.subheader("Installed Packages:");
         out.separator();
@@ -145,9 +145,9 @@ pub async fn cmd_cross_list(
         }
 
         out.blank();
-        out.print("Use 'ii cross refresh' to check for updates.");
-        out.print("Use 'ii cross update <package>' to update a specific package.");
-        out.print("Use 'ii cross update' to update all packages.");
+        out.print("Use 'ii refresh' to check for updates.");
+        out.print("Use 'ii update <type>:<package>' to update a specific package.");
+        out.print("Use 'ii <type>:' to update packages by source type.");
     }
 
     Ok(())
@@ -311,10 +311,7 @@ pub async fn cmd_cross_update_single(
                 "Package '{}' is not installed as a cross-distro package.",
                 pkg_name
             ));
-            out.print(format!(
-                "Use 'ii install {}' to install it first.",
-                pkg_name
-            ));
+            out.print(format!("Use 'ii {}' to install it first.", pkg_name));
             return Ok(());
         }
     };

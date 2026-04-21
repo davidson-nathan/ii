@@ -5,8 +5,8 @@ Slots let you keep multiple variants of the same package side-by-side.
 ## Install with Slot
 
 ```bash
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
-ii install https://example.com/app.AppImage --slot stable
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii appi:https://example.com/app.AppImage --slot stable
 ```
 
 Without `--slot`, `ii` uses `default`.
