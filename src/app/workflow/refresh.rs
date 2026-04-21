@@ -1,36 +1,165 @@
-//! Refresh workflow orchestration
+//! Refresh workflow orchestration and output formatting.
 
+use crate::app::common::refresher::CrossRefresher;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::Output;
-use crate::cli::prompts::{Prompt, PromptBehavior};
+use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
-use crate::core::errors::{IiError, Result};
+use crate::core::errors::Result;
+use crate::core::history::History;
+use std::sync::Arc;
 
-use super::is_running_as_root;
+// ---- Output formatting types ----
 
-/// Refresh package manager cache workflow
-pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result<()> {
-    let is_root = is_running_as_root();
-    let out = Output::new();
+#[derive(Debug, Clone, Default)]
+pub struct RefreshRepositoryStatus {
+    pub name: String,
+    pub refreshed: bool,
+    pub cached: bool,
+    pub error: Option<String>,
+}
 
-    // Check if running as root and warn user
-    if is_root {
-        tracing::warn!("The 'refresh' command should NOT be run as root/sudo.");
-        out.warning("The 'refresh' command should NOT be run as root/sudo.");
-        out.warning("Running refresh as root is unnecessary and may cause issues.");
-        let proceed = Prompt::new("Do you want to continue anyway?")
-            .default_no()
-            .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
-        if !proceed {
-            tracing::warn!("Refresh cancelled by user.");
-            out.warning("Refresh cancelled by user.");
-            return Err(IiError::PrivilegeError(
-                "Refresh cancelled: Running as root is not recommended for refresh command"
-                    .to_string(),
-            ));
+#[derive(Debug, Clone, Default)]
+pub struct RefreshSummary {
+    pub total: usize,
+    pub refreshed: usize,
+    pub cached: usize,
+    pub errors: usize,
+}
+
+pub struct RefreshOutput {
+    output: Output,
+}
+
+impl RefreshOutput {
+    pub fn new() -> Self {
+        Self {
+            output: Output::new(),
         }
     }
 
+    pub fn show_repository_refresh(&self, repo_name: &str) {
+        self.output
+            .section_header(&format!("Refreshing repository: {}", repo_name));
+    }
+
+    pub fn show_progress(
+        &self,
+        repo_name: &str,
+        downloaded: u64,
+        total: u64,
+        speed: Option<&str>,
+        eta: Option<&str>,
+    ) {
+        self.output
+            .progress_line(repo_name, downloaded, total, speed, eta);
+    }
+
+    pub fn show_status(&self, status: &RefreshRepositoryStatus) {
+        if let Some(error) = &status.error {
+            self.output
+                .error(format!("{} ... FAILED: {}", status.name, error));
+            return;
+        }
+
+        if status.cached {
+            self.output.print(format!("{} ... CACHED", status.name));
+            return;
+        }
+
+        if status.refreshed {
+            self.output.print(format!("{} ... OK", status.name));
+            return;
+        }
+
+        self.output.warning(format!("{} ... SKIPPED", status.name));
+    }
+
+    pub fn show_summary(&self, summary: &RefreshSummary) {
+        self.output.blank();
+        self.output.section_header("Database refresh complete.");
+        self.output
+            .print(format!("Total repositories: {}", summary.total));
+        self.output
+            .print(format!("Updated:            {}", summary.refreshed));
+        self.output
+            .print(format!("Cached:             {}", summary.cached));
+        self.output
+            .print(format!("Errors:             {}", summary.errors));
+    }
+}
+
+impl Default for RefreshOutput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---- Refresh type filter ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshKind {
+    Native,
+    CrossDeb,
+    CrossRpm,
+    CrossTar,
+    CrossZst,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefreshSpec {
+    pub kind: RefreshKind,
+}
+
+impl RefreshSpec {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let value = raw
+            .strip_prefix(':')
+            .or_else(|| raw.strip_suffix(':'))
+            .unwrap_or(raw);
+
+        let kind = match value.to_ascii_lowercase().as_str() {
+            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" => {
+                RefreshKind::Native
+            }
+            "deb" => RefreshKind::CrossDeb,
+            "rpm" => RefreshKind::CrossRpm,
+            "tar" | "tarball" => RefreshKind::CrossTar,
+            "zst" => RefreshKind::CrossZst,
+            _ => return None,
+        };
+
+        Some(Self { kind })
+    }
+}
+
+// ---- Workflow ----
+
+/// Refresh package manager cache workflow
+///
+/// Native package manager cache (pacman -Syy, apt update, etc.) requires root.
+/// Cross-distro repository metadata refresh works without root.
+/// Running `sudo ii refresh` is the recommended way to refresh everything.
+pub async fn refresh(
+    config: &Config,
+    _prompt_behavior: PromptBehavior,
+    type_filter: Option<String>,
+) -> Result<()> {
+    let out = Output::new();
+
+    // If a type filter is specified, only refresh that type
+    if let Some(filter) = &type_filter {
+        let spec = RefreshSpec::parse(filter).ok_or_else(|| {
+            crate::core::errors::IiError::InvalidOperation(format!(
+                "Unknown refresh type filter: '{}'. Supported: deb, rpm, tar, tarball, zst, sys (or: nat, distro, system, native, apt, dnf, pac, pacman)",
+                filter
+            ))
+        })?;
+
+        return refresh_by_kind(config, spec.kind).await;
+    }
+
+    // Default: refresh native PM cache + all cross-distro repos
     let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
     if config.dry_run() {
         pm = pm.with_dry_run();
@@ -45,11 +174,163 @@ pub async fn refresh(config: &Config, prompt_behavior: PromptBehavior) -> Result
             out.success("Successfully refreshed package cache");
         }
         Err(e) => {
-            tracing::error!("Failed to refresh: {}", e);
-            out.error(format!("Failed to refresh: {}", e));
+            tracing::debug!("Failed to refresh: {}", e);
             return Err(e);
         }
     }
 
+    refresh_cross_distro(config).await
+}
+
+/// Refresh only a specific type of repository
+async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
+    let out = Output::new();
+
+    match kind {
+        RefreshKind::Native => {
+            let mut pm =
+                PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+            if config.dry_run() {
+                pm = pm.with_dry_run();
+            }
+
+            tracing::info!("Refreshing native package cache");
+            out.section_header("Refreshing native package cache...");
+
+            match pm.refresh().await {
+                Ok(_) => {
+                    tracing::info!("Successfully refreshed native package cache");
+                    out.success("Successfully refreshed native package cache");
+                    Ok(())
+                }
+                Err(e) => {
+                    tracing::debug!("Failed to refresh: {}", e);
+                    Err(e)
+                }
+            }
+        }
+        RefreshKind::CrossDeb
+        | RefreshKind::CrossRpm
+        | RefreshKind::CrossTar
+        | RefreshKind::CrossZst => {
+            let repo_type_filter = match kind {
+                RefreshKind::CrossDeb => "deb",
+                RefreshKind::CrossRpm => "rpm",
+                RefreshKind::CrossTar => "tarball",
+                RefreshKind::CrossZst => "zst",
+                _ => unreachable!(),
+            };
+
+            tracing::info!("Refreshing {} repositories", repo_type_filter);
+            out.section_header(&format!("Refreshing {} repositories...", repo_type_filter));
+
+            let history = History::new(&config.db_path)?;
+            history.init()?;
+            let cross_refresher = CrossRefresher::new(Arc::new(config.clone()))?;
+            let result = cross_refresher
+                .refresh_by_type(&history, repo_type_filter)
+                .await?;
+
+            if result.total > 0 {
+                let output = RefreshOutput::new();
+                for detail in &result.details {
+                    output.show_status(&RefreshRepositoryStatus {
+                        name: detail.repo_name.clone(),
+                        refreshed: detail.error.is_none() && !detail.cached,
+                        cached: detail.cached,
+                        error: detail.error.clone(),
+                    });
+                }
+                output.show_summary(&RefreshSummary {
+                    total: result.total,
+                    refreshed: result.refreshed,
+                    cached: result.cached,
+                    errors: result.errors,
+                });
+            } else {
+                out.info(format!("No {} repositories configured.", repo_type_filter));
+            }
+
+            Ok(())
+        }
+    }
+}
+
+/// Refresh all cross-distro repositories
+async fn refresh_cross_distro(config: &Config) -> Result<()> {
+    let history = History::new(&config.db_path)?;
+    history.init()?;
+    let cross_refresher = CrossRefresher::new(Arc::new(config.clone()))?;
+    let result = cross_refresher.refresh_all(&history).await?;
+    if result.total > 0 {
+        let output = RefreshOutput::new();
+        for detail in &result.details {
+            output.show_status(&RefreshRepositoryStatus {
+                name: detail.repo_name.clone(),
+                refreshed: detail.error.is_none() && !detail.cached,
+                cached: detail.cached,
+                error: detail.error.clone(),
+            });
+        }
+        output.show_summary(&RefreshSummary {
+            total: result.total,
+            refreshed: result.refreshed,
+            cached: result.cached,
+            errors: result.errors,
+        });
+    }
+
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_summary_defaults_to_zero() {
+        let summary = RefreshSummary::default();
+        assert_eq!(summary.total, 0);
+        assert_eq!(summary.refreshed, 0);
+        assert_eq!(summary.cached, 0);
+        assert_eq!(summary.errors, 0);
+    }
+
+    #[test]
+    fn refresh_status_defaults_to_no_flags() {
+        let status = RefreshRepositoryStatus::default();
+        assert!(!status.refreshed);
+        assert!(!status.cached);
+        assert!(status.error.is_none());
+    }
+
+    #[test]
+    fn refresh_spec_parse_native_aliases() {
+        assert_eq!(RefreshSpec::parse("sys:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("nat:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("distro:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("system:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("native:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("apt:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("dnf:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("pac:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(RefreshSpec::parse("pacman:").unwrap().kind, RefreshKind::Native);
+    }
+
+    #[test]
+    fn refresh_spec_parse_cross_aliases() {
+        assert_eq!(RefreshSpec::parse("deb:").unwrap().kind, RefreshKind::CrossDeb);
+        assert_eq!(RefreshSpec::parse("rpm:").unwrap().kind, RefreshKind::CrossRpm);
+        assert_eq!(RefreshSpec::parse("tar:").unwrap().kind, RefreshKind::CrossTar);
+        assert_eq!(RefreshSpec::parse("tarball:").unwrap().kind, RefreshKind::CrossTar);
+        assert_eq!(RefreshSpec::parse("zst:").unwrap().kind, RefreshKind::CrossZst);
+    }
+
+    #[test]
+    fn refresh_spec_parse_unknown_returns_none() {
+        assert!(RefreshSpec::parse("unknown:").is_none());
+        assert!(RefreshSpec::parse("git:").is_none());
+        assert!(RefreshSpec::parse("flatpak:").is_none());
+        assert!(RefreshSpec::parse("appimage:").is_none());
+    }
 }

@@ -198,10 +198,7 @@ pub fn install_with_distro_backend(
             backend.install_cross_rpm(config, path)
         }
         (_, _, Some(path), "zst") => {
-            tracing::info!(
-                "Installing local ZST package on {}",
-                backend.distro_label()
-            );
+            tracing::info!("Installing local ZST package on {}", backend.distro_label());
             backend.install_cross_zst(config, path)
         }
         _ => Err(IiError::InvalidOperation(format!(
@@ -224,7 +221,10 @@ mod tests {
                 assert!(backend.supports_current_distro());
             }
             Err(e) => {
-                println!("Backend detection failed (expected on unsupported distros): {}", e);
+                println!(
+                    "Backend detection failed (expected on unsupported distros): {}",
+                    e
+                );
             }
         }
     }

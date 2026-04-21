@@ -61,7 +61,7 @@ impl InstallContext {
                 // Strict check: Must be root
                 if !has_sudo {
                     return Err(IiError::PrivilegeError(
-                        "System operations require root privileges. Please run as root (e.g. sudo ii install ...).".to_string(),
+                        "System operations require root privileges. Please run as root (e.g. sudo ii <package>).".to_string(),
                     ));
                 }
 

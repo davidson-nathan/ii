@@ -9,7 +9,6 @@ use crate::core::history::History;
 pub async fn cmd_undo(config: &Config, history: &mut History, id: Option<i64>) -> Result<()> {
     let out = Output::new();
     let operation = history.get_undo_operation(id)?;
-    let reverse_action = operation.action.reverse()?;
 
     tracing::info!(
         "Undoing operation {} ({}, package={})",
@@ -22,7 +21,7 @@ pub async fn cmd_undo(config: &Config, history: &mut History, id: Option<i64>) -
         operation.id, operation.package
     ));
 
-    crate::app::undo::execute_action(config, history, &operation, reverse_action).await?;
+    crate::app::workflow::undo(config, history, &operation).await?;
     let undo_id = history.record_undo(&operation)?;
 
     tracing::info!(

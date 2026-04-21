@@ -360,6 +360,7 @@ fn get_distro_origin(repo_type: &crate::config::RepoType) -> &'static str {
         crate::config::RepoType::Deb { .. } => "deb",
         crate::config::RepoType::Rpm { .. } => "rpm",
         crate::config::RepoType::Tarball { .. } => "tarball",
+        crate::config::RepoType::Zst { .. } => "zst",
     }
 }
 

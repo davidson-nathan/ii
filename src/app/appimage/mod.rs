@@ -1,16 +1,16 @@
 //! AppImage installation and lifecycle support.
 
 pub mod install;
+pub mod output;
 pub mod remove;
 pub mod types;
-pub mod update;
 pub mod undo;
-pub mod output;
+pub mod update;
 
 // Re-export types
 pub use types::{
-    AppImageHandler, AppImageInstallResult, AppImageMetadata, AppImageUpdateInfo, AppInfo,
-    AppImagePaths,
+    AppImageHandler, AppImageInstallResult, AppImageMetadata, AppImagePaths, AppImageUpdateInfo,
+    AppInfo,
 };
 
 // Re-export install functions

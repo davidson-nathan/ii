@@ -280,8 +280,7 @@ impl CrossUpdater {
         }
 
         // Fix chrome-sandbox permissions if needed
-        let sandbox_result =
-            crate::app::cross::check_and_fix_chromium_sandbox(&install_dir);
+        let sandbox_result = crate::app::cross::check_and_fix_chromium_sandbox(&install_dir);
         if let Err(e) = sandbox_result {
             eprintln!("warning: Failed to fix chrome-sandbox permissions: {}", e);
             // Don't fail the whole update for this
@@ -315,11 +314,7 @@ impl CrossUpdater {
         std::fs::create_dir_all(&desktop_dir)?;
 
         let desktop_path = desktop_dir.join(format!("{}.desktop", update_info.name));
-        crate::app::cross::write_desktop_entry(
-            &update_info.name,
-            &desktop_path,
-            &launcher_path,
-        )?;
+        crate::app::cross::write_desktop_entry(&update_info.name, &desktop_path, &launcher_path)?;
 
         // Success - remove backup
         if had_old_install && backup_dir.exists() {
@@ -428,11 +423,9 @@ impl CrossUpdater {
         let db_conn =
             rusqlite::Connection::open(&self.config.db_path).map_err(IiError::DatabaseError)?;
         let db_arc = Arc::new(Mutex::new(db_conn));
-        let repository_service = RepositoryService::new(db_arc);
-        let pkgbuild_content = crate::app::cross::generate_pkgbuild_for_cross(
-            &update_info.package_info,
-            &build_dir,
-        )?;
+        let _repository_service = RepositoryService::new(db_arc);
+        let pkgbuild_content =
+            crate::app::cross::generate_pkgbuild_for_cross(&update_info.package_info, &build_dir)?;
 
         // Modify PKGBUILD to use local source file
         let pkgbuild_path = build_dir.join("PKGBUILD");

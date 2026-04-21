@@ -74,10 +74,14 @@ impl PackageType {
         if package.starts_with("flatpak:") {
             return Ok(PackageType::Flatpak);
         }
+        if package.starts_with("appi:") || package.starts_with("appimage:") {
+            return Ok(PackageType::AppImage);
+        }
         if package.starts_with("deb:")
             || package.starts_with("rpm:")
             || package.starts_with("tar:")
             || package.starts_with("tarball:")
+            || package.starts_with("zst:")
             || package.starts_with("git:")
         {
             return Ok(PackageType::CrossDistro);
@@ -189,6 +193,12 @@ impl PackageType {
         if let Some(rest) = package.strip_prefix("flatpak:") {
             return rest;
         }
+        if let Some(rest) = package.strip_prefix("appi:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("appimage:") {
+            return rest;
+        }
         if let Some(rest) = package.strip_prefix("deb:") {
             return rest;
         }
@@ -199,6 +209,9 @@ impl PackageType {
             return rest;
         }
         if let Some(rest) = package.strip_prefix("tarball:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("zst:") {
             return rest;
         }
         if let Some(rest) = package.strip_prefix("git:") {

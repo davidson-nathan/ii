@@ -226,7 +226,7 @@ impl TarballHandler {
     }
 
     /// Check version from latest link using HEAD request only
-    /// This is optimized for `ii cross refresh` to check for updates without downloading
+    /// This is optimized for `ii refresh` to check for updates without downloading
     /// Follows redirects and extracts version from the final URL
     pub async fn check_version_latest_link(&self, url: &str) -> Result<String> {
         let client = reqwest::Client::builder()
@@ -410,7 +410,7 @@ impl TarballHandler {
     }
 
     /// Check the latest version from a tarball repository using a three-approach fallback strategy
-    /// This is used for `ii cross refresh` to check for updates without downloading
+    /// This is used for `ii refresh` to check for updates without downloading
     ///
     /// Strategy order (fastest to slowest):
     /// 1. URL-based extraction: Extract version from final URL after redirects

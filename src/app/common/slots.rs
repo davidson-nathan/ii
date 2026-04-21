@@ -192,6 +192,32 @@ impl std::str::FromStr for ConflictPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
+
+    fn create_test_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute(
+            "CREATE TABLE installed_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                repo_name TEXT,
+                install_mode TEXT NOT NULL,
+                install_date TEXT NOT NULL,
+                last_checked TEXT,
+                latest_available TEXT,
+                install_dir TEXT,
+                launcher_path TEXT,
+                desktop_entry_path TEXT,
+                source TEXT NOT NULL DEFAULT 'native',
+                slot TEXT NOT NULL DEFAULT 'default',
+                UNIQUE(name, source, slot)
+            )",
+            [],
+        )
+        .unwrap();
+        conn
+    }
 
     #[test]
     fn test_conflict_policy_from_str() {
@@ -215,5 +241,109 @@ mod tests {
             SlotManager::generate_binary_name("firefox", "nightly"),
             "firefox-nightly"
         );
+    }
+
+    #[test]
+    fn test_slot_manager_creation() {
+        let conn = create_test_db();
+        let _manager = SlotManager::new(conn);
+    }
+
+    #[test]
+    fn test_validate_slot_name_accepts_valid_names() {
+        assert!(SlotManager::validate_slot_name("nightly").is_ok());
+        assert!(SlotManager::validate_slot_name("esr").is_ok());
+        assert!(SlotManager::validate_slot_name("v1.0").is_ok());
+        assert!(SlotManager::validate_slot_name("testing_1").is_ok());
+    }
+
+    #[test]
+    fn test_validate_slot_name_rejects_invalid_names() {
+        assert!(SlotManager::validate_slot_name("").is_err());
+        assert!(SlotManager::validate_slot_name("has space").is_err());
+        assert!(SlotManager::validate_slot_name("has/slash").is_err());
+        assert!(SlotManager::validate_slot_name("default").is_err());
+    }
+
+    #[test]
+    fn test_slot_exists_returns_false_for_missing_slot() {
+        let conn = create_test_db();
+        let manager = SlotManager::new(conn);
+
+        assert!(!manager.slot_exists("nonexistent", "default").unwrap());
+    }
+
+    #[test]
+    fn test_slot_exists_returns_true_for_existing_slot() {
+        let conn = create_test_db();
+        conn.execute(
+            "INSERT INTO installed_packages
+                (name, version, repo_name, install_mode, install_date, source, slot)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                "test-pkg",
+                "1.0",
+                "test-repo",
+                "user",
+                "2024-01-01",
+                "native",
+                "default",
+            ],
+        )
+        .unwrap();
+
+        let manager = SlotManager::new(conn);
+        assert!(manager.slot_exists("test-pkg", "default").unwrap());
+    }
+
+    #[test]
+    fn test_get_slots_returns_all_slots_for_package() {
+        let conn = create_test_db();
+        conn.execute(
+            "INSERT INTO installed_packages
+                (name, version, repo_name, install_mode, install_date, source, slot)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                "firefox",
+                "120.0",
+                "core",
+                "user",
+                "2024-01-01",
+                "CrossDeb",
+                "default",
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO installed_packages
+                (name, version, repo_name, install_mode, install_date, source, slot)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                "firefox",
+                "115.0",
+                "core",
+                "user",
+                "2024-01-01",
+                "CrossDeb",
+                "esr",
+            ],
+        )
+        .unwrap();
+
+        let manager = SlotManager::new(conn);
+        let slots = manager.get_slots("firefox").unwrap();
+        assert_eq!(slots.len(), 2);
+    }
+
+    #[test]
+    fn test_source_supports_slots_delegates_to_package_source() {
+        assert!(SlotManager::source_supports_slots(&PackageSource::CrossDeb));
+        assert!(SlotManager::source_supports_slots(&PackageSource::CrossRpm));
+        assert!(SlotManager::source_supports_slots(&PackageSource::CrossTar));
+        assert!(SlotManager::source_supports_slots(&PackageSource::AppImage));
+        assert!(SlotManager::source_supports_slots(&PackageSource::GitHub));
+        assert!(SlotManager::source_supports_slots(&PackageSource::GitLab));
+        assert!(!SlotManager::source_supports_slots(&PackageSource::Native));
+        assert!(!SlotManager::source_supports_slots(&PackageSource::Flatpak));
     }
 }

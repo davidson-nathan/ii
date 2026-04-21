@@ -79,7 +79,8 @@ impl NativeOutput {
     /// Display success message for installation.
     pub fn show_install_success(&self, summary: &NativeInstallSummary) {
         if summary.success {
-            self.output.success(format!("Installed '{}'", summary.package));
+            self.output
+                .success(format!("Installed '{}'", summary.package));
             if let Some(version) = &summary.version {
                 self.output.info(format!("Version: {}", version));
             }
@@ -118,8 +119,8 @@ mod tests {
 
     #[test]
     fn native_install_summary_success() {
-        let summary = NativeInstallSummary::success("vim".to_string())
-            .with_version("9.0".to_string());
+        let summary =
+            NativeInstallSummary::success("vim".to_string()).with_version("9.0".to_string());
         assert_eq!(summary.package, "vim");
         assert!(summary.success);
         assert_eq!(summary.version, Some("9.0".to_string()));
@@ -128,10 +129,8 @@ mod tests {
 
     #[test]
     fn native_install_summary_failure() {
-        let summary = NativeInstallSummary::failure(
-            "vim".to_string(),
-            "Package not found".to_string(),
-        );
+        let summary =
+            NativeInstallSummary::failure("vim".to_string(), "Package not found".to_string());
         assert_eq!(summary.package, "vim");
         assert!(!summary.success);
         assert_eq!(summary.error, Some("Package not found".to_string()));

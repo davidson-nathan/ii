@@ -15,13 +15,13 @@ This guide covers installing release assets directly from GitHub and GitLab repo
 
 ```bash
 # Install latest release
-ii install git:https://github.com/OWNER/REPO
+ii git:https://github.com/OWNER/REPO
 
 # Install specific version
-ii install git:https://github.com/OWNER/REPO --version v1.2.3
+ii git:https://github.com/OWNER/REPO --version v1.2.3
 
 # Install pre-release versions
-ii install git:https://github.com/OWNER/REPO --prerelease
+ii git:https://github.com/OWNER/REPO --prerelease
 ```
 
 ## Asset Selection
@@ -42,22 +42,22 @@ Override automatic detection with flags:
 
 ```bash
 # Specify asset format
-ii install git:https://github.com/OWNER/REPO --format tar.gz
+ii git:https://github.com/OWNER/REPO --format tar.gz
 
 # Select specific asset by name
-ii install git:https://github.com/OWNER/REPO --asset "linux-amd64.tar.gz"
+ii git:https://github.com/OWNER/REPO --asset "linux-amd64.tar.gz"
 
 # Select asset by index (1-based, as shown in `ii search git:`)
-ii install git:https://github.com/OWNER/REPO --asset 3
+ii git:https://github.com/OWNER/REPO --asset 3
 
 # Override architecture
-ii install git:https://github.com/OWNER/REPO --arch aarch64
+ii git:https://github.com/OWNER/REPO --arch aarch64
 
 # Override libc
-ii install git:https://github.com/OWNER/REPO --libc musl
+ii git:https://github.com/OWNER/REPO --libc musl
 
 # Override architecture and libc
-ii install git:https://github.com/OWNER/REPO --arch armv7l --libc gnu
+ii git:https://github.com/OWNER/REPO --arch armv7l --libc gnu
 ```
 
 ## Real-World Examples
@@ -68,10 +68,10 @@ bat is a `cat` replacement with syntax highlighting and Git integration:
 
 ```bash
 # Install latest release
-ii install git:https://github.com/sharkdp/bat
+ii git:https://github.com/sharkdp/bat
 
 # Install specific version
-ii install git:https://github.com/sharkdp/bat --version v0.26.1
+ii git:https://github.com/sharkdp/bat --version v0.26.1
 ```
 
 ### Example 2: Installing lazygit (with Slots)
@@ -80,13 +80,13 @@ lazygit is a terminal UI for Git. Use slots to keep multiple versions:
 
 ```bash
 # Install latest in default slot
-ii install git:https://github.com/jesseduffield/lazygit
+ii git:https://github.com/jesseduffield/lazygit
 
 # Install older version in a named slot
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 
 # Install newer version in another slot
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.61
+ii git:https://github.com/jesseduffield/lazygit --slot v0.61
 
 # Run specific versions
 ii run lazygit        # latest
@@ -100,16 +100,16 @@ TulipScript provides multiple binaries in its release. Choose installation metho
 
 ```bash
 # Auto-detect: installs the primary binary
-ii install git:https://github.com/nathansandev/tulipscript
+ii git:https://github.com/nathansandev/tulipscript
 
 # Component: install only the package manager
-ii install git:https://github.com/nathansandev/tulipscript --component garden
+ii git:https://github.com/nathansandev/tulipscript --component garden
 
 # Component: install only the language VM
-ii install git:https://github.com/nathansandev/tulipscript --component soilvm
+ii git:https://github.com/nathansandev/tulipscript --component soilvm
 
 # Full toolchain: install all binaries
-ii install git:https://github.com/nathansandev/tulipscript --link-all
+ii git:https://github.com/nathansandev/tulipscript --link-all
 ```
 
 ### Example 4: Installing starship
@@ -118,13 +118,13 @@ starship is a cross-shell prompt customizable for any shell:
 
 ```bash
 # Install latest release
-ii install git:https://github.com/starship/starship
+ii git:https://github.com/starship/starship
 
 # Install with specific asset format
-ii install git:https://github.com/starship/starship --format tar.gz
+ii git:https://github.com/starship/starship --format tar.gz
 
 # Install for musl-based systems
-ii install git:https://github.com/starship/starship --libc musl
+ii git:https://github.com/starship/starship --libc musl
 ```
 
 ### Example 5: Complex Asset Selection
@@ -136,13 +136,13 @@ For projects with multiple release assets:
 ii search git:https://github.com/OWNER/REPO
 
 # Install with specific format
-ii install git:https://github.com/OWNER/REPO --format AppImage
+ii git:https://github.com/OWNER/REPO --format AppImage
 
 # Install specific asset by name
-ii install git:https://github.com/OWNER/REPO --asset "x86_64-unknown-linux-gnu.tar.gz"
+ii git:https://github.com/OWNER/REPO --asset "x86_64-unknown-linux-gnu.tar.gz"
 
 # Install with all options
-ii install git:https://github.com/OWNER/REPO \
+ii git:https://github.com/OWNER/REPO \
   --version v1.2.3 \
   --format tar.gz \
   --arch x86_64 \
@@ -155,10 +155,10 @@ Git release installations support slots for version management:
 
 ```bash
 # Install default version
-ii install git:https://github.com/jesseduffield/lazygit
+ii git:https://github.com/jesseduffield/lazygit
 
 # Install specific version in a named slot
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 
 # Run a specific slot
 ii run lazygit@v0.60
@@ -186,19 +186,19 @@ For packages containing multiple binaries (language runtimes, development tools)
 
 ### Auto-Detect (Default)
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript
+ii git:https://github.com/nathansandev/tulipscript
 # → Links the most important binary
 ```
 
 ### Component Selection
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript --component garden
+ii git:https://github.com/nathansandev/tulipscript --component garden
 # → Links only the specified binary
 ```
 
 ### Full Toolchain
 ```bash
-ii install git:https://github.com/nathansandev/tulipscript --link-all
+ii git:https://github.com/nathansandev/tulipscript --link-all
 # → Links all executables from the package
 ```
 
@@ -210,13 +210,13 @@ Control desktop entry creation for GUI applications:
 
 ```bash
 # Always create desktop entry
-ii install git:https://github.com/obsidianmd/obsidian-releases --desktop
+ii git:https://github.com/obsidianmd/obsidian-releases --desktop
 
 # Never create desktop entry (CLI-only)
-ii install git:https://github.com/BurntSushi/ripgrep --cli
+ii git:https://github.com/BurntSushi/ripgrep --cli
 
 # Ask interactively (default)
-ii install git:https://github.com/obsidianmd/obsidian-releases
+ii git:https://github.com/obsidianmd/obsidian-releases
 ```
 
 ## Caching
@@ -250,10 +250,10 @@ ii cleanup --all
 
 ```bash
 # Update to latest release (reinstall)
-ii install git:https://github.com/OWNER/REPO
+ii git:https://github.com/OWNER/REPO
 
 # Update specific slot
-ii install git:https://github.com/OWNER/REPO --slot nightly
+ii git:https://github.com/OWNER/REPO --slot nightly
 ```
 
 ## Troubleshooting
@@ -267,17 +267,17 @@ If `ii` can't find a matching asset:
 ii search git:https://github.com/OWNER/REPO
 
 # Manually specify asset
-ii install git:https://github.com/OWNER/REPO --asset "asset-name.tar.gz"
+ii git:https://github.com/OWNER/REPO --asset "asset-name.tar.gz"
 
 # Try different format
-ii install git:https://github.com/OWNER/REPO --format tar.xz
+ii git:https://github.com/OWNER/REPO --format tar.xz
 ```
 
 ### Wrong Architecture Detected
 
 ```bash
 # Override architecture detection
-ii install git:https://github.com/OWNER/REPO --arch aarch64
+ii git:https://github.com/OWNER/REPO --arch aarch64
 
 # View detected architecture
 ii info
@@ -302,7 +302,7 @@ For private GitLab repositories:
 # Set GitLab token
 export GITLAB_TOKEN="your_token_here"
 
-ii install git:https://gitlab.com/GROUP/PRIVATE_PROJECT
+ii git:https://gitlab.com/GROUP/PRIVATE_PROJECT
 ```
 
 ## Advanced: Search Before Installing
