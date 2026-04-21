@@ -394,7 +394,7 @@ pub async fn install(
                 .await
                 {
                     Ok(_) => {
-                        // Success message is already shown by cross_install
+                        // Success message is already shown by cross install
                     }
                     Err(e) => {
                         tracing::error!(

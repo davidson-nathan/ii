@@ -184,6 +184,9 @@ fn parse_repo_type(repo_type: &str, _url: &str) -> Result<RepoType> {
             archive_type: "tar.gz".to_string(),
             install_path: "/usr/local".to_string(),
         }),
+        "zst" | "zstd" => Ok(RepoType::Zst {
+            arch: "x86_64".to_string(),
+        }),
         "git-github" | "git-gitlab" => Ok(RepoType::Tarball {
             archive_type: "tar.gz".to_string(),
             install_path: "/usr/local".to_string(),
@@ -201,6 +204,7 @@ pub fn repo_type_to_string(repo_type: &RepoType) -> &'static str {
         RepoType::Deb { .. } => "deb",
         RepoType::Rpm { .. } => "rpm",
         RepoType::Tarball { .. } => "tarball",
+        RepoType::Zst { .. } => "zst",
     }
 }
 

@@ -111,6 +111,7 @@ impl CrossDistroBackend for ArchBackend {
                 crate::config::RepoType::Deb { .. } => "deb",
                 crate::config::RepoType::Rpm { .. } => "rpm",
                 crate::config::RepoType::Tarball { .. } => "tarball",
+                crate::config::RepoType::Zst { .. } => "zst",
             }
             .to_string(),
             package_info: package_info.clone(),

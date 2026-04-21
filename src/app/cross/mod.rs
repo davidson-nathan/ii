@@ -17,7 +17,7 @@ pub mod types;
 pub mod undo;
 
 // Re-export commonly used types
-pub use types::{DirectInstallOptions, PackageFormat, TarballInstallResult, TarballLocations};
+pub use types::{CrossInstallResult, DirectInstallOptions, PackageFormat, TarballInstallResult, TarballLocations, ZstPackageInfo};
 
 // Re-export installation functions
 pub use install::{
@@ -60,14 +60,3 @@ pub use helpers::{
     repo_type_for_history, repo_types_match, smart_capitalize, synthetic_git_repo_config,
     write_desktop_entry, write_launcher_script,
 };
-
-// Maintain backward compatibility with the original cross_install module
-// This allows existing code to use `crate::app::cross::` paths
-pub use backends as cross_backends;
-pub use install as cross_install;
-pub use output as cross_output;
-pub use remove as cross_remove;
-pub use repos as cross_repos;
-pub use tarball as cross_tarball;
-pub use types as cross_types;
-pub use undo as cross_undo;
