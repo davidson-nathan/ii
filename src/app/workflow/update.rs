@@ -291,8 +291,8 @@ impl UpdateSpec {
         };
 
         let kind = match kind_raw.to_ascii_lowercase().as_str() {
-            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper"
-            | "apk" => UpdateKind::Native,
+            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman"
+            | "zypper" | "apk" => UpdateKind::Native,
             "git" => UpdateKind::Git,
             "deb" => UpdateKind::CrossDeb,
             "rpm" => UpdateKind::CrossRpm,

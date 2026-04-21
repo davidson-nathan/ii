@@ -174,12 +174,9 @@ impl ErrorReporter {
     /// Transform an IiError into a user-friendly error and display it
     pub fn report_error(error: &IiError) -> UserError {
         match error {
-            IiError::PrivilegeError(_msg) => UserError::new(
-                "",
-                "",
-            )
-            .with_suggestion("sudo ii refresh".to_string())
-            .with_internal(error.to_string()),
+            IiError::PrivilegeError(_msg) => UserError::new("", "")
+                .with_suggestion("sudo ii refresh".to_string())
+                .with_internal(error.to_string()),
 
             IiError::CommandFailed(msg) => {
                 let msg_lower = msg.to_lowercase();
@@ -190,24 +187,18 @@ impl ErrorReporter {
                     || msg_lower.contains("unable to acquire")
                     || msg_lower.contains("being held by another process")
                 {
-                    return UserError::new(
-                        "Permission denied",
-                        "",
-                    )
-                    .with_raw_error(msg.clone())
-                    .with_suggestion("sudo ii refresh".to_string())
-                    .with_internal(error.to_string());
+                    return UserError::new("Permission denied", "")
+                        .with_raw_error(msg.clone())
+                        .with_suggestion("sudo ii refresh".to_string())
+                        .with_internal(error.to_string());
                 }
 
                 // Check if it's a self-explanatory permission error
                 if Self::is_self_explanatory_error(msg) {
-                    return UserError::new(
-                        "",
-                        "",
-                    )
-                    .with_raw_error(msg.clone())
-                    .with_suggestion("sudo ii refresh".to_string())
-                    .with_internal(error.to_string());
+                    return UserError::new("", "")
+                        .with_raw_error(msg.clone())
+                        .with_suggestion("sudo ii refresh".to_string())
+                        .with_internal(error.to_string());
                 }
 
                 // Check for other permission errors
@@ -218,78 +209,53 @@ impl ErrorReporter {
                     || msg_lower.contains("are you root")
                     || msg_lower.contains("must be root")
                 {
-                    return UserError::new(
-                        "Permission denied",
-                        "",
-                    )
-                    .with_raw_error(msg.clone())
-                    .with_suggestion("sudo ii refresh".to_string())
-                    .with_internal(error.to_string());
+                    return UserError::new("Permission denied", "")
+                        .with_raw_error(msg.clone())
+                        .with_suggestion("sudo ii refresh".to_string())
+                        .with_internal(error.to_string());
                 }
 
                 // Generic command error
-                UserError::new(
-                    "Refresh failed",
-                    "",
-                )
-                .with_raw_error(msg.clone())
-                .with_suggestion("sudo ii refresh".to_string())
-                .with_internal(error.to_string())
+                UserError::new("Refresh failed", "")
+                    .with_raw_error(msg.clone())
+                    .with_suggestion("sudo ii refresh".to_string())
+                    .with_internal(error.to_string())
             }
 
-            IiError::SudoExecutionFailed(_msg) => UserError::new(
-                "Sudo not found",
-                "",
-            )
-            .with_suggestion("Install sudo: apt install sudo | pacman -S sudo".to_string())
-            .with_internal(error.to_string()),
+            IiError::SudoExecutionFailed(_msg) => UserError::new("Sudo not found", "")
+                .with_suggestion("Install sudo: apt install sudo | pacman -S sudo".to_string())
+                .with_internal(error.to_string()),
 
-            IiError::DownloadFailed(_msg) => UserError::new(
-                "Refresh failed — download error",
-                "",
-            )
-            .with_suggestion("Check internet connection".to_string())
-            .with_internal(error.to_string()),
+            IiError::DownloadFailed(_msg) => UserError::new("Refresh failed — download error", "")
+                .with_suggestion("Check internet connection".to_string())
+                .with_internal(error.to_string()),
 
             IiError::IoError(io_err) => {
                 // Check for permission-related IO errors
                 if io_err.kind() == std::io::ErrorKind::PermissionDenied {
-                    return UserError::new(
-                        "Permission denied",
-                        "",
-                    )
-                    .with_suggestion("sudo ii refresh".to_string())
-                    .with_internal(error.to_string());
+                    return UserError::new("Permission denied", "")
+                        .with_suggestion("sudo ii refresh".to_string())
+                        .with_internal(error.to_string());
                 }
 
-                UserError::new(
-                    "Refresh failed — file system error",
-                    "",
-                )
-                .with_suggestion("Check file permissions".to_string())
-                .with_internal(error.to_string())
+                UserError::new("Refresh failed — file system error", "")
+                    .with_suggestion("Check file permissions".to_string())
+                    .with_internal(error.to_string())
             }
 
-            IiError::PackageOperationFailed(_msg) => UserError::new(
-                "Package operation failed",
-                "",
-            )
-            .with_suggestion("sudo ii refresh".to_string())
-            .with_internal(error.to_string()),
+            IiError::PackageOperationFailed(_msg) => UserError::new("Package operation failed", "")
+                .with_suggestion("sudo ii refresh".to_string())
+                .with_internal(error.to_string()),
 
-            IiError::MetadataDownloadFailed(_msg) => UserError::new(
-                "Refresh failed — metadata download error",
-                "",
-            )
-            .with_suggestion("Check internet connection".to_string())
-            .with_internal(error.to_string()),
+            IiError::MetadataDownloadFailed(_msg) => {
+                UserError::new("Refresh failed — metadata download error", "")
+                    .with_suggestion("Check internet connection".to_string())
+                    .with_internal(error.to_string())
+            }
 
-            _ => UserError::new(
-                "Refresh failed",
-                "",
-            )
-            .with_suggestion("sudo ii refresh".to_string())
-            .with_internal(error.to_string()),
+            _ => UserError::new("Refresh failed", "")
+                .with_suggestion("sudo ii refresh".to_string())
+                .with_internal(error.to_string()),
         }
     }
 
@@ -319,7 +285,10 @@ mod tests {
         assert_eq!(error.title, "Test Error");
         assert_eq!(error.description, "This is a test error");
         assert_eq!(error.suggestions.len(), 1);
-        assert_eq!(error.internal_error, Some("Internal error details".to_string()));
+        assert_eq!(
+            error.internal_error,
+            Some("Internal error details".to_string())
+        );
         assert!(error.raw_error.is_none());
     }
 
@@ -391,6 +360,9 @@ mod tests {
             .or_else(|| cleaned.strip_prefix("E: "))
             .unwrap_or(cleaned);
 
-        assert_eq!(message, "you cannot perform this operation unless you are root.");
+        assert_eq!(
+            message,
+            "you cannot perform this operation unless you are root."
+        );
     }
 }

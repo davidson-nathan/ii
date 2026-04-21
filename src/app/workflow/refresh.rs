@@ -312,24 +312,66 @@ mod tests {
 
     #[test]
     fn refresh_spec_parse_native_aliases() {
-        assert_eq!(RefreshSpec::parse("sys:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("nat:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("distro:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("system:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("native:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("apt:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("dnf:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("pac:").unwrap().kind, RefreshKind::Native);
-        assert_eq!(RefreshSpec::parse("pacman:").unwrap().kind, RefreshKind::Native);
+        assert_eq!(
+            RefreshSpec::parse("sys:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("nat:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("distro:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("system:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("native:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("apt:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("dnf:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("pac:").unwrap().kind,
+            RefreshKind::Native
+        );
+        assert_eq!(
+            RefreshSpec::parse("pacman:").unwrap().kind,
+            RefreshKind::Native
+        );
     }
 
     #[test]
     fn refresh_spec_parse_cross_aliases() {
-        assert_eq!(RefreshSpec::parse("deb:").unwrap().kind, RefreshKind::CrossDeb);
-        assert_eq!(RefreshSpec::parse("rpm:").unwrap().kind, RefreshKind::CrossRpm);
-        assert_eq!(RefreshSpec::parse("tar:").unwrap().kind, RefreshKind::CrossTar);
-        assert_eq!(RefreshSpec::parse("tarball:").unwrap().kind, RefreshKind::CrossTar);
-        assert_eq!(RefreshSpec::parse("zst:").unwrap().kind, RefreshKind::CrossZst);
+        assert_eq!(
+            RefreshSpec::parse("deb:").unwrap().kind,
+            RefreshKind::CrossDeb
+        );
+        assert_eq!(
+            RefreshSpec::parse("rpm:").unwrap().kind,
+            RefreshKind::CrossRpm
+        );
+        assert_eq!(
+            RefreshSpec::parse("tar:").unwrap().kind,
+            RefreshKind::CrossTar
+        );
+        assert_eq!(
+            RefreshSpec::parse("tarball:").unwrap().kind,
+            RefreshKind::CrossTar
+        );
+        assert_eq!(
+            RefreshSpec::parse("zst:").unwrap().kind,
+            RefreshKind::CrossZst
+        );
     }
 
     #[test]
