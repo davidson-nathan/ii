@@ -64,7 +64,7 @@ impl Security {
         let mut optional_missing = Vec::new();
 
         let tools = [
-            ("chown", true),   // Required for fix_dir_ownership
+            ("chown", true),    // Required for fix_dir_ownership
             ("runuser", false), // Optional: used by spawn_as_user
             ("setpriv", false), // Optional: used by Sandbox for privilege dropping
             ("bwrap", false),   // Optional: used by Sandbox for isolation
@@ -83,7 +83,8 @@ impl Security {
         if !required_missing.is_empty() {
             return Err(IiError::PrivilegeToolMissing {
                 tool: required_missing.join(", "),
-                context: "Required privilege-separation tools not found. Install them to continue.".to_string(),
+                context: "Required privilege-separation tools not found. Install them to continue."
+                    .to_string(),
             });
         }
 
@@ -199,7 +200,8 @@ impl Security {
                     path.display(),
                     status.code()
                 ),
-                context: "Failed to change directory ownership for privilege separation".to_string(),
+                context: "Failed to change directory ownership for privilege separation"
+                    .to_string(),
             });
         }
 
