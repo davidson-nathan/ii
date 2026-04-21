@@ -202,7 +202,10 @@ async fn update_native_system(
             out.info("Package lists updated successfully");
         }
         Err(e) => {
-            tracing::error!("Failed to update: {}", e);
+            // Don't log error for user interrupts (Ctrl+C)
+            if !matches!(e, IiError::AbortedByUser) {
+                tracing::error!("Failed to update: {}", e);
+            }
             out.error(format!("Failed to update: {}", e));
             return Err(e);
         }
@@ -217,7 +220,10 @@ async fn update_native_system(
                 out.success("Successfully upgraded all packages");
             }
             Err(e) => {
-                tracing::error!("Failed to upgrade: {}", e);
+                // Don't log error for user interrupts (Ctrl+C)
+                if !matches!(e, IiError::AbortedByUser) {
+                    tracing::error!("Failed to upgrade: {}", e);
+                }
                 out.error(format!("Failed to upgrade: {}", e));
                 return Err(e);
             }
@@ -285,8 +291,8 @@ impl UpdateSpec {
         };
 
         let kind = match kind_raw.to_ascii_lowercase().as_str() {
-            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper"
-            | "apk" => UpdateKind::Native,
+            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman"
+            | "zypper" | "apk" => UpdateKind::Native,
             "git" => UpdateKind::Git,
             "deb" => UpdateKind::CrossDeb,
             "rpm" => UpdateKind::CrossRpm,

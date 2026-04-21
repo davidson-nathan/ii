@@ -48,6 +48,10 @@ impl CommandExecutor for RealCommandExecutor {
                 .map_err(crate::core::errors::IiError::IoError)?;
 
             if !status.success() {
+                // Exit code 130 = SIGINT (Ctrl+C), treat as user abort not an error
+                if status.code() == Some(130) {
+                    return Err(crate::core::errors::IiError::AbortedByUser);
+                }
                 return Err(crate::core::errors::IiError::CommandFailed(format!(
                     "{} exited with {}",
                     command, status
@@ -75,6 +79,10 @@ impl CommandExecutor for RealCommandExecutor {
                 .map_err(crate::core::errors::IiError::IoError)?;
 
             if !output.status.success() {
+                // Exit code 130 = SIGINT (Ctrl+C), treat as user abort not an error
+                if output.status.code() == Some(130) {
+                    return Err(crate::core::errors::IiError::AbortedByUser);
+                }
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 return Err(crate::core::errors::IiError::CommandFailed(format!(
                     "{} failed: {}",
@@ -107,6 +115,10 @@ impl CommandExecutor for RealCommandExecutor {
                 .map_err(crate::core::errors::IiError::IoError)?;
 
             if !output.status.success() {
+                // Exit code 130 = SIGINT (Ctrl+C), treat as user abort not an error
+                if output.status.code() == Some(130) {
+                    return Err(crate::core::errors::IiError::AbortedByUser);
+                }
                 // On error, show the stderr for debugging
                 let stderr = String::from_utf8_lossy(&output.stderr);
                 return Err(crate::core::errors::IiError::CommandFailed(format!(
