@@ -2,10 +2,10 @@
 
 use crate::app::common::refresher::CrossRefresher;
 use crate::app::common::updater::CrossUpdater;
-use crate::app::output::refresh::{RefreshOutput, RefreshRepositoryStatus, RefreshSummary};
-use crate::app::output::remove::{RemoveOutput, RemovePackageEntry, RemoveSummary};
-use crate::app::output::search::{SearchOutput, SearchResultEntry};
-use crate::app::output::update::{UpdateOutput, UpdatePackage};
+use crate::app::workflow::refresh::{RefreshOutput, RefreshRepositoryStatus, RefreshSummary};
+use crate::app::workflow::remove::{RemoveOutput, RemovePackageEntry, RemoveSummary};
+use crate::app::workflow::search::{SearchOutput, SearchResultEntry};
+use crate::app::workflow::update::{UpdateOutput, UpdatePackage};
 use crate::app::AppState;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;

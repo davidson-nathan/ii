@@ -4,15 +4,23 @@
 //! delegating to package-specific modules for actual implementation.
 
 pub mod install;
+pub mod redo;
 pub mod refresh;
 pub mod remove;
+pub mod search;
+pub mod undo;
 pub mod update;
 
 // Re-export all public workflow functions
 pub use install::{install, InstallOptions};
-pub use refresh::refresh;
-pub use remove::{purge, remove};
-pub use update::update;
+pub use redo::redo;
+pub use refresh::{refresh, RefreshOutput, RefreshRepositoryStatus, RefreshSummary};
+pub use remove::{purge, remove, RemoveOutput, RemovePackageEntry, RemoveSummary};
+pub use search::{SearchOutput, SearchResultEntry};
+pub use undo::undo;
+pub use update::{
+    update, UpdateOutput, UpdatePackage, UpdateSummary,
+};
 
 /// Parse package specification to extract prefix and package name
 ///

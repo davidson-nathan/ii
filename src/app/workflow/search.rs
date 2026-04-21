@@ -1,4 +1,4 @@
-//! Output formatter for search operations.
+//! Search workflow and output formatting.
 
 use crate::cli::output::{CellColor, Column, Output, Row, Table};
 

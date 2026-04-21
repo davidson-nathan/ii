@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use crate::app::undo::UndoHandler;
+use crate::app::common::undo_handler::UndoHandler;
 use crate::backends::native::PackageManagerExecutor;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};

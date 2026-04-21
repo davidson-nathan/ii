@@ -109,6 +109,23 @@ pub struct TarballInstallResult {
     pub extracted_size_bytes: u64,
 }
 
+/// Zst package information (Arch Linux format)
+///
+/// Contains metadata about a .zst package for cross-distro installation.
+#[derive(Debug, Clone)]
+pub struct ZstPackageInfo {
+    /// Package name
+    pub name: String,
+    /// Package version
+    pub version: String,
+    /// Compression algorithm (typically "zstd")
+    pub compression: String,
+    /// Target architecture (e.g., "x86_64", "aarch64")
+    pub arch: String,
+    /// Package size in bytes
+    pub size_bytes: u64,
+}
+
 /// Locations for tarball package installation
 ///
 /// Defines the default installation paths for tarball packages

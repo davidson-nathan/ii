@@ -367,6 +367,7 @@ impl ConfigSync {
             crate::config::RepoType::Deb { .. } => "deb",
             crate::config::RepoType::Rpm { .. } => "rpm",
             crate::config::RepoType::Tarball { .. } => "tarball",
+            crate::config::RepoType::Zst { .. } => "zst",
         };
         if db_repo.repo_type != config_type {
             return true;
@@ -391,6 +392,7 @@ impl ConfigSync {
             crate::config::RepoType::Deb { .. } => "deb",
             crate::config::RepoType::Rpm { .. } => "rpm",
             crate::config::RepoType::Tarball { .. } => "tarball",
+            crate::config::RepoType::Zst { .. } => "zst",
         };
         if db_repo.repo_type != config_type {
             differences.push("repo_type".to_string());
@@ -408,6 +410,7 @@ impl ConfigSync {
             crate::config::RepoType::Deb { .. } => "deb",
             crate::config::RepoType::Rpm { .. } => "rpm",
             crate::config::RepoType::Tarball { .. } => "tarball",
+            crate::config::RepoType::Zst { .. } => "zst",
         };
 
         repo_mgr.add_repository(
@@ -431,6 +434,7 @@ impl ConfigSync {
             crate::config::RepoType::Deb { .. } => "deb",
             crate::config::RepoType::Rpm { .. } => "rpm",
             crate::config::RepoType::Tarball { .. } => "tarball",
+            crate::config::RepoType::Zst { .. } => "zst",
         };
 
         // Update the repository

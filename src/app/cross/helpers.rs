@@ -259,12 +259,11 @@ pub fn synthetic_git_repo_config(
             key_url: None,
         },
         AssetFormat::Rpm => RepoType::Rpm { key_url: None },
-        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 => {
             let archive_type = match asset_format {
                 AssetFormat::TarGz => "tar.gz",
                 AssetFormat::TarXz => "tar.xz",
                 AssetFormat::TarBz2 => "tar.bz2",
-                AssetFormat::TarZst => "tar.zst",
                 _ => "tar.gz",
             };
             RepoType::Tarball {
@@ -272,6 +271,9 @@ pub fn synthetic_git_repo_config(
                 install_path: "/opt".to_string(),
             }
         }
+        AssetFormat::TarZst => RepoType::Zst {
+            arch: "x86_64".to_string(),
+        },
         AssetFormat::AppImage => RepoType::Tarball {
             archive_type: "AppImage".to_string(),
             install_path: "/opt".to_string(),
