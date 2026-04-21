@@ -272,6 +272,45 @@ Key features:
 - **Smart Routing**: Automatically uses native package manager when package format matches (e.g., `.deb` on Debian)
 - **Repo Management Separation**: Respects each distro's philosophy (Arch: read-only, Debian: apt wrapper, Fedora: dnf wrapper)
 - **Self-Contained Modules**: Each package type has its own undo and output handling
+- **Privilege Separation**: Downloads and extractions run as unprivileged workers when running as root
+
+## Privilege Handling
+
+### System Mode vs User Mode
+
+`ii` supports two operation modes:
+
+#### System Mode (`sudo ii`)
+
+- **Paths**: `/etc/ii`, `/var/cache/ii`, `/var/lib/ii`
+- **Native Packages**: Required for apt/pacman/dnf operations
+- **Cross-Distro**: Installs to system-wide locations
+- **Recommended**: When managing system packages
+
+#### User Mode (`ii`)
+
+- **Paths**: `~/.config/ii`, `~/.cache/ii`, `~/.local/share/ii`
+- **Native Packages**: Not supported (requires system mode)
+- **Cross-Distro**: Installs to user-local directories
+- **Recommended**: For user-level package management
+
+### Important Notes
+
+1. **Native Package Operations** (apt, pacman, dnf):
+   - Only work in system mode (requires root)
+   - Auto-detected when running `sudo ii`
+   - Run `sudo ii refresh` before installing native packages
+
+2. **Cross-Distro Packages** (deb, rpm, tar, git):
+   - Work in both system and user modes
+   - Prefer user mode for user-level installations
+   - Use `--system` flag for system-wide installation
+
+3. **Privilege Separation**:
+   - When running as root, downloads and extractions are delegated to unprivileged worker processes
+   - Workers verify they are NOT running as root before executing
+   - Build operations drop privileges during compilation
+   - If privilege dropping fails, operations abort securely rather than running as root
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed module documentation and [REPO_MANAGEMENT.md](REPO_MANAGEMENT.md) for repo management details.
 

@@ -27,20 +27,82 @@ ii/
 │   │   └── render/              # Progress bars and spinners
 │   │
 │   ├── app/                     # Application logic and workflows
-│   │   ├── mod.rs               # App state management
-│   │   ├── workflow.rs          # Package operation orchestrator
-│   │   ├── cross_install.rs     # Cross-distro package installation
-│   │   ├── cross_install/       # Cross-install backends (DEB, RPM, tarball, git, AppImage)
-│   │   ├── tar_install/         # Tarball-specific installation logic
-│   │   ├── git_update/          # Git release update handling
-│   │   ├── undo/                # Undo/redo operation handlers
-│   │   ├── slots.rs             # Slot-aware version management
-│   │   ├── conflict.rs          # Package conflict detection
-│   │   ├── refresher.rs         # Cross-repo metadata refresher
-│   │   ├── updater.rs           # Cross-repo package updater
-│   │   ├── resolver.rs          # Package source resolution
-│   │   ├── cleanup.rs           # Cache cleanup operations
-│   │   └── output/              # Output formatting and capture
+│   │   ├── mod.rs               # Module exports, AppState, initialization
+│   │   ├── common/              # Package-agnostic shared utilities
+│   │   │   ├── mod.rs
+│   │   │   ├── cleanup.rs       # Auto-cleanup logic
+│   │   │   ├── conflict.rs      # Conflict detection
+│   │   │   ├── refresher.rs     # Repository refresh
+│   │   │   ├── resolver.rs      # Package resolution
+│   │   │   ├── slots.rs         # Slot management
+│   │   │   └── updater.rs       # Update checking
+│   │   ├── native/              # Native package manager (apt/pacman/dnf/zypper)
+│   │   │   ├── mod.rs
+│   │   │   ├── types.rs         # NativeInstallOptions, NativeInstallResult
+│   │   │   ├── install.rs       # Native installation
+│   │   │   ├── remove.rs        # Native removal
+│   │   │   ├── repos.rs         # Repo management (distro-specific)
+│   │   │   ├── undo.rs          # Native undo handler
+│   │   │   └── output.rs        # Native output formatting
+│   │   ├── cross/               # Cross-distro packages (DEB/RPM/Tarball/Zst)
+│   │   │   ├── mod.rs
+│   │   │   ├── types.rs         # PackageFormat, DirectInstallOptions
+│   │   │   ├── install.rs       # Cross installation + smart routing
+│   │   │   ├── remove.rs        # Cross removal
+│   │   │   ├── repos.rs         # Cross-distro repo management
+│   │   │   ├── undo.rs          # Cross undo handler
+│   │   │   ├── output.rs        # Cross output formatting
+│   │   │   ├── helpers.rs       # Shared helper functions
+│   │   │   ├── tarball.rs       # Tarball installation logic
+│   │   │   └── backends/        # Backend-specific implementations
+│   │   │       ├── mod.rs
+│   │   │       └── arch.rs      # Arch/ALPM backend
+│   │   ├── git/                 # Git release packages (GitHub/GitLab)
+│   │   │   ├── mod.rs
+│   │   │   ├── types.rs         # GitInstallOptions, AssetFormat, UpdateChecker
+│   │   │   ├── releases.rs      # Release detection and asset selection
+│   │   │   ├── install.rs       # Git release installation
+│   │   │   ├── remove.rs        # Git release removal
+│   │   │   ├── update.rs        # Git release update
+│   │   │   ├── undo.rs          # Git undo handler
+│   │   │   └── output.rs        # Git output formatting
+│   │   ├── appimage/            # AppImage packages
+│   │   │   ├── mod.rs
+│   │   │   ├── types.rs         # AppImage types
+│   │   │   ├── install.rs       # AppImage installation
+│   │   │   ├── remove.rs        # AppImage removal
+│   │   │   ├── undo.rs          # AppImage undo handler
+│   │   │   └── output.rs        # AppImage output formatting
+│   │   ├── flatpak/             # Flatpak packages
+│   │   │   ├── mod.rs
+│   │   │   ├── types.rs         # Flatpak types
+│   │   │   ├── install.rs       # Flatpak installation
+│   │   │   ├── remove.rs        # Flatpak removal
+│   │   │   ├── undo.rs          # Flatpak undo handler
+│   │   │   └── output.rs        # Flatpak output formatting
+│   │   ├── tar/                 # Tarball packages (universal)
+│   │   │   ├── mod.rs
+│   │   │   ├── types.rs         # Tar types
+│   │   │   ├── installer.rs     # TarInstaller
+│   │   │   ├── downloader.rs    # TarDownloader
+│   │   │   ├── verifier.rs      # TarVerifier
+│   │   │   ├── undo.rs          # Tar undo handler
+│   │   │   └── output.rs        # Tar output formatting
+│   │   ├── workflow/            # CLI workflow orchestration
+│   │   │   ├── mod.rs           # Shared helpers + re-exports
+│   │   │   ├── install.rs       # Install workflow
+│   │   │   ├── remove.rs        # Remove/purge workflow
+│   │   │   ├── update.rs        # Update workflow
+│   │   │   └── refresh.rs       # Refresh workflow
+│   │   ├── output/              # Shared output formatters (search, refresh, etc.)
+│   │   │   ├── mod.rs
+│   │   │   ├── capture.rs       # Output capture
+│   │   │   ├── refresh.rs       # Refresh output
+│   │   │   ├── remove.rs        # Remove output
+│   │   │   ├── search.rs        # Search output
+│   │   │   └── update.rs        # Update output
+│   │   └── undo/                # Shared undo dispatcher
+│   │       └── mod.rs           # Routes to package-specific undo handlers
 │   │
 │   ├── backends/                # Package manager backends
 │   │   ├── native/              # CLI-based execution (production backend)
@@ -106,6 +168,72 @@ ii/
 │           └── stage_tracker.rs # Stage-based progress tracking
 ```
 
+## Key Design Principles
+
+### Self-Contained Package Modules
+
+Each package type (native, cross, git, appimage, flatpak, tar) in `src/app/` is a self-contained module containing:
+- `types.rs` - Package-specific types and options
+- `install.rs` - Installation logic
+- `remove.rs` - Removal logic
+- `undo.rs` - Package-specific undo handler
+- `output.rs` - Package-specific output formatting
+
+This modular design ensures clear separation of concerns and makes each package type independently maintainable.
+
+### Smart Routing
+
+Cross-install automatically detects when a package format is native-compatible with the current system:
+
+| System | Package | Behavior |
+|--------|---------|----------|
+| Arch (pacman) | `.zst` | Installs natively via pacman |
+| Debian (apt) | `.deb` | Installs natively via dpkg |
+| Fedora (dnf) | `.rpm` | Installs natively via dnf |
+| Debian (apt) | `.rpm` | Converts and installs via cross-install |
+| Arch (pacman) | `.deb` | Converts and installs via cross-install |
+
+This intelligent routing ensures optimal performance by leveraging native package managers when possible.
+
+### Repo Management Separation
+
+Repository management respects each distribution's philosophy:
+
+| Distro | Strategy | Details |
+|--------|----------|---------|
+| Arch/Manjaro | Read-only | Official repos only, use AUR for user packages |
+| Debian/Ubuntu | Apt Wrapper | Uses `add-apt-repository` |
+| Fedora/RHEL | DNF Wrapper | Uses `dnf config-manager` |
+| openSUSE | Zypper Wrapper | Uses `zypper` |
+| Cross-distro | Full ii management | Managed in `~/.config/ii/repos.d/` |
+
+### Workflow Orchestration
+
+The `src/app/workflow/` module provides high-level orchestration:
+- CLI commands call `crate::app::workflow::*` functions
+- Workflow delegates to appropriate package modules
+- Each package module handles its own implementation details
+
+## Import Path Reference
+
+| Purpose | Import Path |
+|---------|-------------|
+| Install workflow | `crate::app::workflow::install` |
+| Remove workflow | `crate::app::workflow::remove` |
+| Update workflow | `crate::app::workflow::update` |
+| Refresh workflow | `crate::app::workflow::refresh` |
+| Native packages | `crate::app::native::*` |
+| Cross-distro packages | `crate::app::cross::*` |
+| Git releases | `crate::app::git::*` |
+| AppImage packages | `crate::app::appimage::*` |
+| Flatpak packages | `crate::app::flatpak::*` |
+| Tarball packages | `crate::app::tar::*` |
+| Slot management | `crate::app::common::slots` |
+| Auto-cleanup | `crate::app::common::cleanup` |
+| Security/privilege | `crate::security::Security` |
+| Sandbox execution | `crate::sandbox::Sandbox` |
+| Worker processes | `crate::worker::Worker` |
+
 ## Key Components
 
 ### Backend Architecture
@@ -134,7 +262,7 @@ Supported package managers: apt (Debian/Ubuntu), dnf (Fedora/RHEL), pacman (Arch
 
 ### Cross-Distribution Installation
 
-The `src/app/cross_install/` module handles installing packages from foreign formats:
+The `src/app/cross/` module handles installing packages from foreign formats:
 
 - **DEB packages** — Parsed, downloaded, and converted via PKGBUILD on Arch
 - **RPM packages** — Parsed, downloaded, and converted via PKGBUILD on Arch
@@ -161,12 +289,120 @@ The `src/core/history.rs` module provides SQLite-based operation tracking:
 
 ### Application Workflow
 
-The `src/app/workflow.rs` module serves as the central orchestrator:
+The `src/app/workflow/` module serves as the central orchestrator:
 
 1. **Package resolution** — Determines package type (native, cross-distro, git, tarball, AppImage)
 2. **Conflict detection** — Checks for existing installations and slot conflicts
 3. **Transaction execution** — Coordinates backend operations with database tracking
 4. **Post-install hooks** — Runs user-configured scripts and desktop integration
+
+## Privilege Separation Model
+
+### Overview
+
+The application uses a **privilege separation** model to minimize the risk of security vulnerabilities. When running with elevated privileges (root/sudo), operations are split between:
+
+1. **Controller Process** (root): Manages resources and spawns workers
+2. **Worker Processes** (unprivileged): Execute high-risk operations (downloads, extraction)
+3. **Sandboxed Operations** (dropped privileges): Build operations in restricted environments
+
+### Privilege Detection
+
+The application detects its privilege level using:
+
+- **Effective User ID**: `libc::geteuid() == 0` indicates root
+- **SUDO_USER Environment Variable**: Original user who invoked sudo
+- **Auto-Detection**: System mode if root, user mode if not root
+
+```rust
+// src/security.rs
+if Security::is_root() {
+    // Running as root - need to drop privileges for unsafe operations
+    let user = Security::get_sudo_user().unwrap_or("nobody");
+} else {
+    // Running as normal user - safe to proceed directly
+}
+```
+
+### Privilege Dropping Strategies
+
+#### 1. Worker Processes
+
+When running as root, high-risk operations delegate to worker processes:
+
+```rust
+// src/backends/cli/executor.rs
+if Security::is_root() {
+    // Download as unprivileged user
+    Worker::spawn_download(url, target, sha256, &config.worker_user, temp_dir)?;
+} else {
+    // Run directly
+    downloader.download(url, target).await?;
+}
+```
+
+The worker process:
+1. Is spawned using `runuser -u <user>` to drop privileges
+2. Verifies it's NOT running as root before executing (`Security::verify_not_root()`)
+3. Fails with a security error if the check fails
+
+#### 2. Sandboxed Builds
+
+Build operations use sandboxing with privilege dropping:
+
+```rust
+// src/builder/makepkg.rs
+let sandbox = Sandbox::new("makepkg")
+    .uid(uid)
+    .gid(gid)
+    .current_dir(build_dir);
+```
+
+The sandbox uses (in order of preference):
+- **bwrap** (primary): `bwrap --uid <uid> --gid <gid>` — full namespace isolation
+- **setpriv** (fallback for unshare/direct): `setpriv --reuid <uid> --regid <gid>`
+- **Secure failure**: If no tool is available, the operation fails rather than running as root
+
+#### 3. Directory Ownership
+
+When root creates directories for unprivileged users:
+
+```rust
+Security::fix_dir_ownership(temp_dir, "username")?;
+```
+
+This uses `chown -R` to recursively change ownership, with optimizations:
+- Skips if not running as root (no permissions to chown)
+- Skips if directory doesn't exist yet
+- Skips if already owned by target user
+
+### Security Guarantees
+
+1. **Verification**: Workers actively verify they're not running as root
+2. **Fail-Secure**: If privilege dropping fails, the operation aborts
+3. **Tool Availability**: Required tools (runuser, chown) are checked before use
+4. **Clear Errors**: Privilege failures provide actionable error messages
+
+### Configuration
+
+The privilege model is configured via:
+
+- `--system`: Force system-wide mode (requires root)
+- `--user`: Force user-local mode (no sudo required)
+- Auto-detection: System mode if root, otherwise user mode
+
+### Worker User
+
+By default, worker processes run as the `nobody` user (configurable via `worker_user` in config). When using sudo, the `SUDO_USER` is preferred to maintain file ownership.
+
+### Security Checklist
+
+- [x] Never run downloads as root (workers verify with `verify_not_root()`)
+- [x] Never run archive extraction as root (workers verify with `verify_not_root()`)
+- [x] Always verify privilege dropping succeeded (sandbox fails securely)
+- [x] Always check tool availability before using (`verify_tools_available()`)
+- [x] Provide clear error messages for privilege failures
+- [x] Sandbox privilege dropping fails securely when tools unavailable
 
 ## Configuration
 
