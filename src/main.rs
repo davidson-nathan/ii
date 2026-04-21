@@ -131,7 +131,7 @@ fn main() -> Result<()> {
         .map_err(|e| IiError::Unknown(format!("Failed to create tokio runtime: {}", e)))?;
 
     // Parse CLI arguments first to get animation preference
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(ii::cli::shortcuts::expand_args(std::env::args_os()));
 
     // Handle demo mode
     if cli.demo {
@@ -251,8 +251,8 @@ fn main() -> Result<()> {
     history.init()?;
     let prompt_behavior = ii::cli::prompts::PromptBehavior::new(cli.yes, cli.no_confirm);
     let skip_auto_cleanup = matches!(
-        &cli.command,
-        Commands::Cleanup { .. } | Commands::InternalWorker { .. }
+        cli.command.as_ref(),
+        Some(Commands::Cleanup { .. } | Commands::InternalWorker { .. })
     );
 
     if !skip_auto_cleanup {
@@ -261,7 +261,16 @@ fn main() -> Result<()> {
 
     // Dispatch commands
     match cli.command {
-        Commands::Install {
+        None => {
+            rt.block_on(cmd_refresh(config, prompt_behavior))?;
+            rt.block_on(cmd_update(
+                config,
+                &mut history,
+                Vec::new(),
+                prompt_behavior,
+            ))?;
+        }
+        Some(Commands::Install {
             packages,
             format,
             asset,
@@ -273,7 +282,7 @@ fn main() -> Result<()> {
             link_all,
             desktop,
             cli: cli_flag,
-        } => {
+        }) => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode. User must be root for system operations.
                 .with_animation(config.loading_animation());
@@ -318,10 +327,10 @@ fn main() -> Result<()> {
                 install_options,
             ))?;
         }
-        Commands::Remove {
+        Some(Commands::Remove {
             packages,
             all_slots,
-        } => {
+        }) => {
             rt.block_on(cmd_remove(
                 config,
                 &mut history,
@@ -330,19 +339,19 @@ fn main() -> Result<()> {
                 prompt_behavior,
             ))?;
         }
-        Commands::Run { package, slot } => {
+        Some(Commands::Run { package, slot }) => {
             rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
         }
-        Commands::Purge { packages } => {
+        Some(Commands::Purge { packages }) => {
             rt.block_on(cmd_purge(config, &mut history, packages))?;
         }
-        Commands::Update { packages } => {
-            rt.block_on(cmd_update(config, &history, packages, prompt_behavior))?;
+        Some(Commands::Update { packages }) => {
+            rt.block_on(cmd_update(config, &mut history, packages, prompt_behavior))?;
         }
-        Commands::Refresh => {
+        Some(Commands::Refresh) => {
             rt.block_on(cmd_refresh(config, prompt_behavior))?;
         }
-        Commands::Ri { packages } => {
+        Some(Commands::Ri { packages }) => {
             let mut pm = PackageManagerExecutor::new(config)?
                 // .with_sudo() removed: Strict mode.
                 .with_animation(config.loading_animation());
@@ -364,12 +373,12 @@ fn main() -> Result<()> {
                 },
             ))?;
         }
-        Commands::History {
+        Some(Commands::History {
             limit,
             package,
             operation,
             source,
-        } => {
+        }) => {
             cmd_history(
                 &history,
                 limit,
@@ -378,45 +387,45 @@ fn main() -> Result<()> {
                 source.as_deref(),
             )?;
         }
-        Commands::Cleanup {
+        Some(Commands::Cleanup {
             all,
             expired,
             downloads,
             git,
             repo,
-        } => {
+        }) => {
             cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
         }
-        Commands::Undo { id } => {
+        Some(Commands::Undo { id }) => {
             rt.block_on(cmd_undo(config, &mut history, id))?;
         }
-        Commands::Redo { id } => {
+        Some(Commands::Redo { id }) => {
             rt.block_on(cmd_redo(config, &mut history, id))?;
         }
-        Commands::Repo { action } => {
+        Some(Commands::Repo { action }) => {
             rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;
         }
-        Commands::Cross { action } => {
+        Some(Commands::Cross { action }) => {
             rt.block_on(cmd_cross(&app_state, &mut history, action, prompt_behavior))?;
         }
-        Commands::Version => {
+        Some(Commands::Version) => {
             cmd_version();
         }
-        Commands::Build { path, install } => {
+        Some(Commands::Build { path, install }) => {
             cmd_build(config, &path, install)?;
         }
-        Commands::Search { package } => {
+        Some(Commands::Search { package }) => {
             rt.block_on(cmd_search(&app_state, &package))?;
         }
-        Commands::Tar { action } => {
+        Some(Commands::Tar { action }) => {
             rt.block_on(cmd_tar(&app_state, action, prompt_behavior))?;
         }
-        Commands::InternalWorker { task } => {
+        Some(Commands::InternalWorker { task }) => {
             // Worker commands don't use the standard config loading/logging path usually,
             // but for now reusing them is fine.
             rt.block_on(cmd_worker(task))?;
         }
-        Commands::AppConfig { action } => {
+        Some(Commands::AppConfig { action }) => {
             rt.block_on(cmd_app_config(config, action))?;
         }
     }

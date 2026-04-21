@@ -17,7 +17,10 @@ pub mod types;
 pub mod undo;
 
 // Re-export commonly used types
-pub use types::{CrossInstallResult, DirectInstallOptions, PackageFormat, TarballInstallResult, TarballLocations, ZstPackageInfo};
+pub use types::{
+    CrossInstallResult, DirectInstallOptions, PackageFormat, TarballInstallResult,
+    TarballLocations, ZstPackageInfo,
+};
 
 // Re-export installation functions
 pub use install::{

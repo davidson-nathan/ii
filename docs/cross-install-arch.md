@@ -6,18 +6,12 @@ This guide covers cross-distro package installation on Arch Linux using `ii`, su
 
 ### Installing Packages
 
-Install packages from configured cross-distro repositories using the `ii install` command with a type prefix. Both syntaxes are equivalent; use the short form for brevity or the explicit form for clarity:
+Install packages from configured cross-distro repositories with a `type:` prefix:
 
 ```bash
-# Short syntax (recommended)
-ii install tar:vscode
-ii install rpm:google-chrome-stable
-ii install deb:firefox
-
-# Explicit syntax (also works)
-ii cross install tar:vscode
-ii cross install rpm:google-chrome-stable
-ii cross install deb:firefox
+ii tar:vscode
+ii rpm:google-chrome-stable
+ii deb:firefox
 ```
 
 ### Direct File Installation
@@ -26,12 +20,12 @@ Install local or remote `.deb` and `.rpm` files directly:
 
 ```bash
 # Local files
-ii install ./package.deb
-ii install ./package.rpm
+ii ./package.deb
+ii ./package.rpm
 
 # From URLs
-ii install 'https://example.com/package.deb'
-ii install 'https://example.com/package.rpm'
+ii 'https://example.com/package.deb'
+ii 'https://example.com/package.rpm'
 ```
 
 ### Adding Repositories
@@ -51,7 +45,7 @@ ii repo add deb mozilla https://packages.mozilla.org/apt --dist jammy --componen
 
 ## Path and Desktop Behavior
 
-### Tarball Installs (`ii install tar:<name>`)
+### Tarball Installs (`ii tar:<name>`)
 
 Tarballs are extracted and wired up with launchers automatically:
 
@@ -62,7 +56,7 @@ Tarballs are extracted and wired up with launchers automatically:
 
 **Note:** Ensure `~/.local/bin` is in your `PATH` for user installations.
 
-### DEB/RPM Installs on Arch (`ii install deb:...` / `rpm:...`)
+### DEB/RPM Installs on Arch (`ii deb:...` / `rpm:...`)
 
 When installing DEB or RPM packages on Arch:
 
@@ -93,14 +87,14 @@ sudo pacman -S debtap
 ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz
 
 # Refresh repository metadata
-ii cross refresh
+ii refresh
 
 # Install VS Code
-ii install tar:vscode  # or: ii cross install tar:vscode
+ii tar:vscode
 
 # Verify the launcher is available
 command -v code
-ii cross list
+ii history --source cross-tar
 ```
 
 **Tip:** `ii` infers the package name from tarball metadata. The final launcher may differ from the repo name (e.g., `code` instead of `vscode`).
@@ -118,8 +112,8 @@ curl -fsSL https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.re
 ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo --key-url '<gpgkey-url>'
 
 # Refresh and install
-ii cross refresh
-ii install rpm:google-chrome-stable  # or: ii cross install rpm:google-chrome-stable
+ii refresh
+ii rpm:google-chrome-stable  # or: ii rpm:google-chrome-stable
 ```
 
 ### Example 3: Firefox from APT Repository
@@ -132,8 +126,8 @@ ii repo add deb mozilla https://packages.mozilla.org/apt --dist mozilla --compon
 gpg --show-keys --with-fingerprint ~/.config/ii/keyrings/mozilla.gpg
 
 # Refresh and install
-ii cross refresh
-ii install deb:firefox  # or: ii cross install deb:firefox
+ii refresh
+ii deb:firefox  # or: ii deb:firefox
 ```
 
 ## Slot Management
@@ -142,8 +136,8 @@ Use slots to install multiple versions of the same package:
 
 | Command | Use Case |
 |---------|----------|
-| `ii install tar:package` | Default slot (one version) |
-| `ii install git:https://github.com/... --slot nightly` | Git releases (tar/AppImage only) |
+| `ii tar:package` | Default slot (one version) |
+| `ii git:https://github.com/... --slot nightly` | Git releases (tar/AppImage only) |
 | `ii tar install package --slot 1.0` | Tar-managed toolchains |
 
 **Slot limitations:**
@@ -154,7 +148,7 @@ Examples:
 
 ```bash
 # Install multiple versions via git
-ii install git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 ii run lazygit@v0.60
 
 # Remove all versions

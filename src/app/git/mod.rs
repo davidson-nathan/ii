@@ -34,10 +34,7 @@ pub use remove::remove_git_package;
 pub use install::install_git_release_package_direct;
 
 // Re-export public types and functions from update module
-pub use update::{
-    update_git_package, GitUndoHandler, LatestGitRelease,
-    UpdateChecker,
-};
+pub use update::{update_git_package, GitUndoHandler, LatestGitRelease, UpdateChecker};
 
 // Re-export public types from undo module (for backwards compatibility)
 pub use undo::{create_git_undo_handler, UndoHandlerImpl};

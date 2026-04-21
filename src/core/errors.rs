@@ -120,13 +120,13 @@ pub enum IiError {
     UnsupportedOperation(String),
 
     // Smart User Mode errors
-    #[error("Native packages (apt/pacman/dnf) require root privileges.\n\nTo install {0}, run:\n  sudo ii install {0}\n\nOr use the --system flag:\n  sudo ii install --system {0}")]
+    #[error("Native packages (apt/pacman/dnf) require root privileges.\n\nTo install {0}, run:\n  sudo ii {0}\n\nOr use the --system flag:\n  sudo ii {0} --system")]
     NativePackageRequiresSudo(String),
 
-    #[error("--user flag is not valid for native packages. Native packages are always system-wide.\n\nTo install {0}, run:\n  sudo ii install {0}\n\nOr use the --system flag:\n  sudo ii install --system {0}")]
+    #[error("--user flag is not valid for native packages. Native packages are always system-wide.\n\nTo install {0}, run:\n  sudo ii {0}\n\nOr use the --system flag:\n  sudo ii {0} --system")]
     InvalidUserFlagForNative(String),
 
-    #[error("WARNING: {0} is designed for user-local installation. System-wide installation may cause issues.\n\nConsider using:\n  ii install --user {0}")]
+    #[error("WARNING: {0} is designed for user-local installation. System-wide installation may cause issues.\n\nConsider using:\n  ii {0} --user")]
     SudoNotRecommended(String),
 
     #[error("Operation aborted by user")]

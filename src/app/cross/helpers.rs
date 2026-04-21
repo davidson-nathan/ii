@@ -733,6 +733,7 @@ pub fn repo_types_match(repo_type: &str, filter: &str) -> bool {
         "deb" => repo_lower.starts_with("deb"),
         "rpm" => repo_lower.starts_with("rpm"),
         "tar" => repo_lower.contains("tar"),
+        "zst" => repo_lower.contains("zst"),
         "git" => repo_lower.starts_with("git"),
         _ => false,
     }
