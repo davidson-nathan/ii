@@ -170,14 +170,14 @@ impl Worker {
             .unwrap_or_default();
 
         let target =
-            crate::app::cross_install::git::parse_git_target(&format!("git:{}", repository_url))?;
+            crate::app::git::parse_git_target(&format!("git:{}", repository_url))?;
         let source_type = match target.platform {
-            crate::app::cross_install::git::GitPlatform::GitHub => "git-github",
-            crate::app::cross_install::git::GitPlatform::GitLab => "git-gitlab",
+            crate::app::git::GitPlatform::GitHub => "git-github",
+            crate::app::git::GitPlatform::GitLab => "git-gitlab",
         };
         let package_source = match target.platform {
-            crate::app::cross_install::git::GitPlatform::GitHub => PackageSource::GitHub,
-            crate::app::cross_install::git::GitPlatform::GitLab => PackageSource::GitLab,
+            crate::app::git::GitPlatform::GitHub => PackageSource::GitHub,
+            crate::app::git::GitPlatform::GitLab => PackageSource::GitLab,
         };
         let repo_name = format!(
             "{}-{}",

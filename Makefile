@@ -15,14 +15,6 @@ MANDIR := $(PREFIX)/share/man/man1
 # Version generation - run script to generate version info
 VERSION_FILE := src/ii_version.rs
 
-# Generate version if script exists and file doesn't, or if requested
-$(VERSION_FILE):
-	@if [ -f scripts/generate_version.sh ]; then \
-		./scripts/generate_version.sh; \
-	else \
-		echo "pub const VERSION: &str = \"v0.0.0-dev\";" > $(VERSION_FILE); \
-	fi
-
 # Compute version from git tags (same logic as generate_version.sh)
 VERSION := $(shell git describe --tags --exact-match --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null || \
 	(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null | \
@@ -73,9 +65,29 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-backend lint fmt fmt-check clippy check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate
+.PHONY: all build test test-backend lint fmt fmt-check clippy check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
-# Default target
+# Clean local artifacts and incremental cache without nuking heavy external dependencies
+tidy:
+	@printf "$(YELLOW)Cleaning local artifacts and incremental cache...$(NC)\n"
+	@# Clean only this specific package's artifacts
+	@$(CARGO) clean -p $(BIN_NAME)
+	@# Remove incremental compilation data (the biggest space hog, safe to delete)
+	@rm -rf target/debug/incremental
+	@rm -rf target/release/incremental
+	@# Remove old doc and coverage files (easily regenerated)
+	@rm -rf target/doc
+	@rm -rf target/cov
+
+# Build release binary - removes old binary only, keeps library cache
+build: version-generate tidy
+	@printf "$(GREEN)Building ii v$(VERSION)...$(NC)\n"
+	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
+	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
+	@rm -f $(RELEASE_BIN)
+	$(CARGO) build --release --features cli
+
+# Alias for build (backward compatibility)
 all: build
 
 # Generate version info before building (always refresh)
@@ -85,14 +97,6 @@ version-generate:
 	else \
 		echo "pub const VERSION: &str = \"v0.0.0-dev\";" > $(VERSION_FILE); \
 	fi
-
-# Build release binary - removes old binary only, keeps library cache
-build: version-generate
-	@printf "$(GREEN)Building ii v$(VERSION)...$(NC)\n"
-	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
-	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
-	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features cli
 
 # Build with all backends
 build-backend: version-generate
@@ -127,12 +131,12 @@ debug: version-generate
 	$(CARGO) build
 
 # Run tests
-test: version-generate
+test: version-generate tidy
 	@printf "$(GREEN)Running tests...$(NC)\n"
 	@$(CARGO) test --lib 2>&1 | grep -v '\[TEST\]'
 
 # Run backend-specific tests (auto-detects distro)
-test-backend: version-generate
+test-backend: version-generate tidy
 	@printf "$(GREEN)Running backend tests for $(DETECTED_DISTRO)...$(NC)\n"
 	@if [ -z "$(TEST_BACKEND)" ]; then \
 		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
@@ -141,7 +145,7 @@ test-backend: version-generate
 	fi
 
 # Run tests with coverage
-test-coverage: version-generate
+test-coverage: version-generate tidy
 	@printf "$(GREEN)Running tests with coverage...$(NC)\n"
 	$(CARGO) tarpaulin --output-dir target/cov
 
@@ -213,8 +217,8 @@ help:
 	@echo "Version: $(VERSION)"
 	@echo ""
 	@echo "Targets:"
-	@echo "  all              - Build release binary (default)"
-	@echo "  build            - Build release binary"
+	@echo "  build            - Build release binary (default)"
+	@echo "  all              - Build release binary (alias for build)"
 	@echo "  build-backend    - Build with all backends (alpm, dpkg, rpm, flatpak)"
 	@echo "  build-alpm       - Build with alpm + flatpak (Arch/Manjaro)"
 	@echo "  build-dpkg       - Build with dpkg + flatpak (Debian/Ubuntu)"
@@ -227,6 +231,7 @@ help:
 	@echo "  lint             - Run clippy linter"
 	@echo "  fmt              - Format code with rustfmt"
 	@echo "  check            - Run fmt, lint, and tests"
+	@echo "  tidy             - Clean local artifacts and incremental cache (keeps deps)"
 	@echo "  clean            - Clean build artifacts"
 	@echo "  install          - Install ii to system"
 	@echo "  uninstall        - Remove ii from system"

@@ -749,8 +749,8 @@ impl PackageManagerExecutor {
     /// Install AppImage to specified path
     pub async fn install_appimage(&self, package: &str, install_path: &str) -> Result<()> {
         let system_mode = install_path.starts_with('/');
-        let package_name = crate::app::cross_install::appimage::infer_package_name(package);
-        let handler = crate::app::cross_install::appimage::AppImageHandler::new(
+        let package_name = crate::app::appimage::infer_package_name(package);
+        let handler = crate::app::appimage::AppImageHandler::new(
             &self.config,
             system_mode,
             self.dry_run,

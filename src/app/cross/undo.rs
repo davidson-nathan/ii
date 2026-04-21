@@ -1,0 +1,99 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use crate::app::cross::{
+    install::install_cross_package_direct, remove::remove_cross_package_direct, types::DirectInstallOptions,
+};
+use crate::app::undo::UndoHandler;
+use crate::cli::prompts::PromptBehavior;
+use crate::config::Config;
+use crate::core::errors::{IiError, Result};
+use crate::core::history::{Action, History, Operation};
+use crate::core::repository_service::RepositoryService;
+use crate::core::source::PackageSource;
+
+pub struct CrossUndoHandler {
+    config: Config,
+}
+
+impl CrossUndoHandler {
+    pub fn new(config: &Config) -> Self {
+        Self {
+            config: config.clone(),
+        }
+    }
+
+    fn package_prefix(source: &PackageSource) -> Result<&'static str> {
+        match source {
+            PackageSource::CrossDeb => Ok("deb"),
+            PackageSource::CrossRpm => Ok("rpm"),
+            PackageSource::CrossTar => Ok("tar"),
+            _ => Err(IiError::InvalidOperation(format!(
+                "Unsupported source for cross undo handler: {}",
+                source
+            ))),
+        }
+    }
+
+    fn repository_service(&self) -> Result<RepositoryService> {
+        let db_conn =
+            rusqlite::Connection::open(&self.config.db_path).map_err(IiError::DatabaseError)?;
+        let db_arc = Arc::new(Mutex::new(db_conn));
+        Ok(RepositoryService::new(Arc::clone(&db_arc)))
+    }
+}
+
+impl UndoHandler for CrossUndoHandler {
+    fn apply<'a>(
+        &'a self,
+        history: &'a mut History,
+        operation: &'a Operation,
+        action: Action,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + 'a>> {
+        Box::pin(async move {
+            let prefix = Self::package_prefix(&operation.source)?;
+            let package_spec = format!("{}:{}", prefix, operation.package);
+
+            match action {
+                Action::Remove | Action::Purge => {
+                    remove_cross_package_direct(&self.config, history, &package_spec, prefix).await
+                }
+                Action::Install
+                | Action::InstallCross
+                | Action::InstallSys
+                | Action::InstallGit
+                | Action::InstallAppImage
+                | Action::InstallFlatpak => {
+                    let repository_service = self.repository_service()?;
+                    let git_options = crate::app::git::GitInstallOptions::default();
+                    let slot = if operation.slot == "default" {
+                        None
+                    } else {
+                        Some(operation.slot.as_str())
+                    };
+                    let options = DirectInstallOptions {
+                        git_options: &git_options,
+                        slot,
+                        prompt_behavior: PromptBehavior::new(true, true),
+                        component: None, // No component on reinstall
+                        link_all: false, // No link-all on reinstall
+                        create_desktop: None, // Ask interactively on reinstall
+                    };
+                    install_cross_package_direct(
+                        &self.config,
+                        history,
+                        &package_spec,
+                        prefix,
+                        &repository_service,
+                        options,
+                    )
+                    .await
+                }
+                Action::Update => Err(IiError::UnsupportedOperation(
+                    "Undo/redo for cross update operations is not supported yet".to_string(),
+                )),
+            }
+        })
+    }
+}

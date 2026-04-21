@@ -1,0 +1,382 @@
+//! Cross-distro package installation functions
+//!
+//! This module provides functions for installing cross-distro packages from
+//! configured repositories, including support for DEB, RPM, tarball, and
+//! Git release packages.
+
+use crate::app::cross::types::DirectInstallOptions;
+use crate::backends::cross::manager::PackageInfo;
+use crate::backends::cross::RepoManager;
+use crate::cli::output::Output;
+use crate::cli::prompts::PromptBehavior;
+use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::errors::{IiError, Result};
+use crate::core::history::{Action, CrossDebDetails, CrossRpmDetails, CrossTarDetails, History, NativeDetails, OperationDetails};
+use crate::core::repository_service::RepositoryService;
+use crate::core::source::PackageSource;
+use crate::infra::progress::{Spinner, SpinnerOptions, SpinnerType};
+use std::path::{Path, PathBuf};
+
+const DEFAULT_SYSTEM_TARBALL_ROOT: &str = "/opt/ii/apps";
+const DEFAULT_USER_TARBALL_ROOT: &str = "~/.local/share/ii/apps";
+const DEFAULT_SYSTEM_BIN_DIR: &str = "/usr/local/bin";
+const DEFAULT_USER_BIN_DIR: &str = "~/.local/bin";
+const DEFAULT_SYSTEM_DESKTOP_DIR: &str = "/usr/local/share/applications";
+const DEFAULT_USER_DESKTOP_DIR: &str = "~/.local/share/applications";
+const CROSS_ROLLBACK_HINT: &str = "Use 'ii undo' to rollback this installation.";
+
+/// Convert repository type to package source
+pub fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
+    match repo_type {
+        RepoType::Deb { .. } => PackageSource::CrossDeb,
+        RepoType::Rpm { .. } => PackageSource::CrossRpm,
+        RepoType::Tarball { .. } => PackageSource::CrossTar,
+    }
+}
+
+/// Convert package type string to package source
+pub fn source_from_pkg_type(pkg_type: &str) -> Result<PackageSource> {
+    match pkg_type {
+        "deb" => Ok(PackageSource::CrossDeb),
+        "rpm" => Ok(PackageSource::CrossRpm),
+        "tar" | "tarball" => Ok(PackageSource::CrossTar),
+        "git" => Ok(PackageSource::GitHub),
+        _ => Err(IiError::UnsupportedOperation(format!(
+            "Unknown package type: {}",
+            pkg_type
+        ))),
+    }
+}
+
+/// Parse package specification to extract optional prefix and package name
+pub fn parse_package_spec(spec: &str) -> Result<(Option<String>, String)> {
+    if let Some(rest) = spec.strip_prefix("rpm:") {
+        Ok((Some("rpm".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("deb:") {
+        Ok((Some("deb".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("tar:") {
+        Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("tarball:") {
+        Ok((Some("tar".to_string()), rest.to_string()))
+    } else if let Some(rest) = spec.strip_prefix("git:") {
+        Ok((Some("git".to_string()), rest.to_string()))
+    } else {
+        Ok((None, spec.to_string()))
+    }
+}
+
+/// Get spinner options for cross-install operations
+pub fn cross_spinner_options(config: &Config) -> SpinnerOptions {
+    SpinnerOptions {
+        spinner_type: SpinnerType::Dots,
+        theme: config.spinner_theme,
+        show_message: true,
+        tick_interval: std::time::Duration::from_millis(100),
+        min_message_interval: std::time::Duration::from_millis(config.spinner_min_message_interval_ms),
+    }
+}
+
+/// Create operation details for cross-install
+pub fn details_for_cross_install(source: &PackageSource, pkg: &crate::backends::cross::manager::PackageInfo) -> OperationDetails {
+    match source {
+        PackageSource::CrossDeb => OperationDetails::CrossDeb(CrossDebDetails {
+            url: pkg.url.clone(),
+            install_dir: pkg.install_dir.clone(),
+            launcher_path: pkg.launcher_path.clone(),
+            desktop_entry_path: pkg.desktop_entry_path.clone(),
+            file_manifest: Vec::new(),
+        }),
+        PackageSource::CrossRpm => OperationDetails::CrossRpm(CrossRpmDetails {
+            url: pkg.url.clone(),
+            install_dir: pkg.install_dir.clone(),
+            launcher_path: pkg.launcher_path.clone(),
+            desktop_entry_path: pkg.desktop_entry_path.clone(),
+            file_manifest: Vec::new(),
+        }),
+        PackageSource::CrossTar => OperationDetails::CrossTar(CrossTarDetails {
+            url: pkg.url.clone(),
+            install_dir: pkg.install_dir.clone(),
+            launcher_path: pkg.launcher_path.clone(),
+            desktop_entry_path: pkg.desktop_entry_path.clone(),
+            extracted_files: Vec::new(),
+        }),
+        _ => OperationDetails::Native(NativeDetails {
+            repository: pkg.repo_name.clone(),
+        }),
+    }
+}
+
+/// Install packages from cross-distro repositories
+pub async fn install_cross_packages(
+    config: &Config,
+    history: &mut History,
+    packages: &[String],
+    repository_service: &RepositoryService,
+    prompt_behavior: PromptBehavior,
+    makepkg: bool,
+) -> Result<()> {
+    let config = std::sync::Arc::new(config.clone());
+    let repo_manager = RepoManager::new(std::sync::Arc::clone(&config));
+    let repos = repository_service.list()?;
+
+    if repos.is_empty() {
+        tracing::info!("No repositories configured.");
+        tracing::info!("Add a repository with: ii repo add <type> <name> <url>");
+        return Ok(());
+    }
+
+    for package_spec in packages {
+        let (repo_type_filter, package_name) = parse_package_spec(package_spec)?;
+
+        let spinner = Spinner::start_with_options(
+            format!(
+                "Searching for '{}' in {} repositories...",
+                package_name,
+                repo_type_filter.as_deref().unwrap_or("all")
+            ),
+            cross_spinner_options(&config),
+        );
+
+        match find_package_in_repos(
+            &repo_manager,
+            &repos,
+            &package_name,
+            repo_type_filter.as_deref(),
+            prompt_behavior,
+        )
+        .await
+        {
+            Ok((repo, pkg_info)) => {
+                spinner.success(format!(
+                    "Found '{}' in repository [{}] (version: {})",
+                    package_name, repo.name, pkg_info.version
+                ));
+
+                let repo_config = repository_service.to_repo_config(&repo)?;
+
+                match install_cross_package(&config, history, &repo_config, &pkg_info, makepkg).await {
+                    Ok(()) => {
+                        let _source = source_from_repo_type(&repo_config.repo_type);
+                        let out = Output::new();
+                        out.success(format!("Installed '{}' from repository '{}'", package_name, repo.name));
+                    }
+                    Err(e) => {
+                        let out = Output::new();
+                        out.error(format!("Failed to install '{}': {}", package_name, e));
+                        tracing::error!("Failed to install package {}: {}", package_name, e);
+                    }
+                }
+            }
+            Err(e) => {
+                spinner.fail(format!("Package '{}' not found", package_name));
+                tracing::error!("Failed to find package {}: {}", package_name, e);
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Install a cross-distro package from a repository
+///
+/// Smart routing: If the package is native-compatible with the current system,
+/// uses the native package manager instead of cross-install conversion.
+pub async fn install_cross_package(
+    config: &Config,
+    history: &mut History,
+    repo_config: &RepoConfig,
+    pkg_info: &PackageInfo,
+    _makepkg: bool,
+) -> Result<()> {
+    use crate::backends::native::detect::Distro;
+
+    let config_ref: &Config = config;
+
+    // Smart routing: Check if package is native-compatible
+    let distro = Distro::detect().ok();
+    let is_native_compatible = match (&distro, &repo_config.repo_type) {
+        // Debian-based systems can install .deb natively
+        (Some(Distro::Debian | Distro::Ubuntu), RepoType::Deb { .. }) => true,
+        // Fedora/RHEL can install .rpm natively
+        (Some(Distro::Fedora | Distro::RHEL | Distro::CentOS), RepoType::Rpm { .. }) => true,
+        // Arch can install some packages natively
+        (Some(Distro::Arch), RepoType::Tarball { .. }) => false, // Arch uses pacman, not tar
+        _ => false,
+    };
+
+    if is_native_compatible {
+        tracing::info!(
+            "Package {} is native-compatible, using native package manager",
+            pkg_info.name
+        );
+        // Use native package manager for compatible packages
+        return install_native_compatible(config_ref, repo_config, pkg_info).await;
+    }
+
+    // Route to appropriate cross-distro backend
+    match &repo_config.repo_type {
+        RepoType::Deb { .. } => {
+            use crate::backends::cross::deb;
+            deb::install_deb_file(config_ref, &pkg_info.filename).await?;
+        }
+        RepoType::Rpm { .. } => {
+            crate::backends::cross::install_rpm_file(config_ref, &pkg_info.filename).await?;
+        }
+        RepoType::Tarball { .. } => {
+            return super::install_tarball_direct_with_desktop(config_ref, history, pkg_info, false, false).await;
+        }
+    }
+
+    Ok(())
+}
+
+/// Install a native-compatible package using the system package manager
+async fn install_native_compatible(
+    config: &Config,
+    repo_config: &RepoConfig,
+    pkg_info: &PackageInfo,
+) -> Result<()> {
+    match &repo_config.repo_type {
+        RepoType::Deb { .. } => {
+            // Use apt/dpkg for .deb packages on Debian-based systems
+            tracing::info!("Installing {} with native dpkg/apt", pkg_info.name);
+            crate::backends::cross::deb::install_deb_file(config, &pkg_info.filename).await?;
+        }
+        RepoType::Rpm { .. } => {
+            // Use dnf/yum/rpm for .rpm packages on Fedora/RHEL
+            tracing::info!("Installing {} with native rpm/dnf", pkg_info.name);
+            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+        }
+        _ => {
+            return Err(IiError::UnsupportedOperation(
+                "Native installation not supported for this package type".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Install a cross-distro package directly (public API)
+///
+/// This is the main entry point for installing cross-distro packages.
+/// It delegates to the internal implementation function.
+pub async fn install_cross_package_direct(
+    config: &Config,
+    history: &mut History,
+    package_spec: &str,
+    pkg_type: &str,
+    repository_service: &RepositoryService,
+    options: DirectInstallOptions<'_>,
+) -> Result<()> {
+    // Parse the package specification
+    let (_, package_name) = parse_package_spec(package_spec)?;
+
+    // Find the package in repositories
+    let config_arc = std::sync::Arc::new(config.clone());
+    let repo_manager = RepoManager::new(std::sync::Arc::clone(&config_arc));
+    let repos = repository_service.list()?;
+
+    let (repo, pkg_info) = find_package_in_repos(
+        &repo_manager,
+        &repos,
+        &package_name,
+        Some(pkg_type),
+        PromptBehavior::default(),
+    ).await?;
+
+    // Convert repo to RepoConfig
+    let repo_config = repository_service.to_repo_config(&repo)?;
+
+    // Call the internal implementation
+    install_cross_package_direct_internal_with_desktop(
+        config,
+        history,
+        &pkg_info,
+        pkg_type,
+        options,
+    ).await
+}
+
+/// Internal function to install a cross package with desktop entry creation.
+pub async fn install_cross_package_direct_internal_with_desktop(
+    config: &Config,
+    history: &mut History,
+    pkg_info: &PackageInfo,
+    pkg_type: &str,
+    options: DirectInstallOptions<'_>,
+) -> Result<()> {
+    use crate::backends::cross::{deb, rpm};
+
+    // Check if this is likely a GUI application
+    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
+
+    // Prompt for desktop creation
+    let create_desktop = if is_likely_gui {
+        Some(crate::app::cross::helpers::prompt_for_desktop_creation(&pkg_info.name, is_likely_gui)?)
+    } else {
+        None
+    };
+
+    // Install based on package type
+    match pkg_type {
+        "deb" => {
+            deb::install_deb_file(config, &pkg_info.filename).await?;
+        }
+        "rpm" => {
+            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+        }
+        "tar" => {
+            return super::install_tarball_direct_with_desktop(
+                config,
+                history,
+                pkg_info,
+                false,
+                create_desktop.unwrap_or(false),
+            )
+            .await;
+        }
+        _ => {
+            return Err(IiError::UnsupportedOperation(format!(
+                "Unsupported package type: {}",
+                pkg_type
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+/// Helper function to find packages in repositories.
+pub async fn find_package_in_repos<'a, 'b>(
+    repo_manager: &'a RepoManager,
+    repos: &'b [crate::core::dal::Repository],
+    package_name: &str,
+    repo_type_filter: Option<&str>,
+    prompt_behavior: PromptBehavior,
+) -> Result<(&'b crate::core::dal::Repository, PackageInfo)> {
+    use crate::backends::cross::manager::PackageInfo;
+
+    // Search through repositories
+    for repo in repos {
+        // Apply repo type filter if specified
+        if let Some(filter) = repo_type_filter {
+            if !super::repo_types_match(&repo.repo_type, filter) {
+                continue;
+            }
+        }
+
+        // Try to find the package in this repository
+        match repo_manager.find_package(package_name).await {
+            Ok((_repo, pkg_info)) => {
+                return Ok((repo, pkg_info));
+            }
+            _ => continue,
+        }
+    }
+
+    Err(IiError::PackageNotFoundInRepo(
+        package_name.to_string(),
+        "Package not found in any repository".to_string(),
+    ))
+}

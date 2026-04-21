@@ -1,0 +1,448 @@
+//! Remove workflow orchestration
+
+use crate::app::common::slots::SlotManager;
+use crate::backends::native::PackageManagerExecutor;
+use crate::cli::output::Output;
+use crate::cli::prompts::{self, Prompt, PromptBehavior};
+use crate::config::Config;
+use crate::core::errors::{IiError, Result};
+use crate::core::history::History;
+use crate::core::source::PackageSource;
+use std::fs;
+use std::path::PathBuf;
+
+use super::parse_cross_package_prefix;
+
+/// Parse package name and optional slot from input
+/// Supports: "package" -> (package, None), "package@slot" -> (package, Some(slot))
+fn parse_package_and_slot(input: &str) -> (String, Option<String>) {
+    if let Some((name, slot)) = input.split_once('@') {
+        (name.to_string(), Some(slot.to_string()))
+    } else {
+        (input.to_string(), None)
+    }
+}
+
+fn remove_self_package(
+    history: &mut History,
+    package_name: &str,
+    slot: Option<&str>,
+) -> Result<()> {
+    let slot_name = slot.unwrap_or("default");
+    let row = history.db.query_row(
+        "SELECT id, launcher_path FROM installed_packages
+         WHERE name = ? AND slot = ? AND source = 'git-github'
+         LIMIT 1",
+        rusqlite::params![package_name, slot_name],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+    );
+    let (row_id, launcher_path) = match row {
+        Ok(value) => value,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return Err(IiError::PackageNotInstalled(format!(
+                "{}@{}",
+                package_name, slot_name
+            )))
+        }
+        Err(error) => return Err(IiError::DatabaseError(error)),
+    };
+
+    if let Some(path) = launcher_path {
+        let binary = PathBuf::from(path);
+        if binary.exists() && binary.is_file() {
+            fs::remove_file(&binary).map_err(IiError::IoError)?;
+        }
+    }
+
+    history.record_remove_for_installed(package_name, Some(slot_name))?;
+    history.db.execute(
+        "DELETE FROM installed_packages WHERE id = ?",
+        rusqlite::params![row_id],
+    )?;
+    history.db.execute(
+        "DELETE FROM git_packages WHERE name = ? AND source_type = 'git-github'",
+        [package_name],
+    )?;
+
+    Ok(())
+}
+
+/// Remove packages workflow
+pub async fn remove(
+    config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+    all_slots: bool,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    tracing::info!("Removing packages: {:?}", packages);
+
+    let out = Output::new();
+
+    // Print initial message
+    tracing::info!("Removing {} package(s)", packages.len());
+    out.section_header(&format!("Removing {} package(s)", packages.len()));
+
+    if !prompts::confirm_remove(
+        &packages,
+        prompt_behavior.auto_yes,
+        prompt_behavior.no_confirm,
+    )? {
+        tracing::warn!("Removal cancelled by user.");
+        out.warning("Removal cancelled by user.");
+        return Ok(());
+    }
+
+    let mut successfully_removed = 0;
+    let mut failed_packages: Vec<(String, String)> = Vec::new();
+
+    for package in &packages {
+        // Check for cross package prefixes (tar:, deb:, rpm:)
+        let (prefix, _package_name) = parse_cross_package_prefix(package);
+
+        if let Some(pkg_type) = prefix {
+            // Direct cross package removal - bypass the install system
+            match crate::app::cross::remove_cross_package_direct(
+                config, history, package, pkg_type,
+            )
+            .await
+            {
+                Ok(_) => {
+                    tracing::info!("Successfully removed cross package: {}", package);
+                    successfully_removed += 1;
+                    continue;
+                }
+                Err(e) => {
+                    tracing::error!("Failed to remove cross package {}: {}", package, e);
+                    failed_packages
+                        .push((package.clone(), format!("cross package ({})", pkg_type)));
+                    continue;
+                }
+            }
+        }
+
+        // Parse package and slot from input (e.g., firefox@nightly)
+        let (package_name, slot) = parse_package_and_slot(package);
+
+        if package_name == "ii" {
+            let reinstall_cmd =
+                "curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sh";
+            out.warning("WARNING: This will remove ii itself.");
+            out.warning("After removal, you will not have the ii package manager available.");
+            out.warning(format!("Reinstall with: {}", reinstall_cmd));
+            let confirmed = Prompt::new("Continue removing ii?")
+                .default_no()
+                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+            if !confirmed {
+                out.warning("Skipping ii removal.");
+                continue;
+            }
+
+            remove_self_package(history, &package_name, slot.as_deref())?;
+            successfully_removed += 1;
+            out.success("Removed ii");
+            continue;
+        }
+
+        // Handle slot-specific removal or --all-slots
+        let db_conn =
+            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let slot_manager = SlotManager::new(db_conn);
+
+        if all_slots {
+            // Remove all slots for this package
+            let slots = slot_manager.get_slots(&package_name)?;
+            if slots.is_empty() {
+                tracing::warn!("Package {} is not installed", package_name);
+                continue;
+            }
+
+            for slot_info in slots {
+                if matches!(
+                    slot_info.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_info.slot),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if slot_info.source == PackageSource::AppImage {
+                    match crate::app::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some(&slot_info.slot),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+
+                // Use the package manager to remove each slot
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_silent();
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
+                }
+
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history
+                            .record_remove_for_installed(&package_name, Some(&slot_info.slot))?;
+                        tracing::info!(
+                            "Successfully removed {} (slot: {})",
+                            package_name,
+                            slot_info.slot
+                        );
+                        successfully_removed += 1;
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            "Failed to remove {} (slot: {}): {}",
+                            package_name,
+                            slot_info.slot,
+                            e
+                        );
+                        failed_packages
+                            .push((package_name.clone(), "slot removal failed".to_string()));
+                    }
+                }
+            }
+        } else if let Some(slot_name) = slot {
+            // Remove specific slot
+            if let Some(slot_info) = slot_manager.get_slot(&package_name, &slot_name)? {
+                if matches!(
+                    slot_info.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::git::remove_git_package(
+                        history,
+                        &package_name,
+                        Some(&slot_name),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if slot_info.source == PackageSource::AppImage {
+                    match crate::app::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some(&slot_name),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_silent();
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
+                }
+
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history.record_remove_for_installed(&package_name, Some(&slot_name))?;
+                        tracing::info!(
+                            "Successfully removed {} (slot: {})",
+                            package_name,
+                            slot_name
+                        );
+                        successfully_removed += 1;
+                    }
+                    Err(e) => {
+                        tracing::error!(
+                            "Failed to remove {} (slot: {}): {}",
+                            package_name,
+                            slot_name,
+                            e
+                        );
+                        failed_packages
+                            .push((package_name.clone(), "slot removal failed".to_string()));
+                    }
+                }
+            } else {
+                tracing::error!(
+                    "Slot '{}' not found for package '{}'",
+                    slot_name,
+                    package_name
+                );
+                failed_packages.push((package_name.clone(), "slot not found".to_string()));
+            }
+        } else {
+            // Remove default slot only
+            if let Some(default_slot) = slot_manager.get_default_slot(&package_name)? {
+                if matches!(
+                    default_slot.source,
+                    PackageSource::GitHub | PackageSource::GitLab
+                ) {
+                    match crate::app::git::remove_git_package(history, &package_name, Some("default"))
+                    {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            failed_packages
+                                .push((package_name.to_string(), "git package".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if default_slot.source == PackageSource::AppImage {
+                    match crate::app::appimage::AppImageHandler::remove_installed_slot(
+                        history,
+                        &package_name,
+                        Some("default"),
+                    ) {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                            failed_packages
+                                .push((package_name.to_string(), "appimage package".to_string()));
+                        }
+                    }
+                    continue;
+                }
+            }
+
+            let mut pm = PackageManagerExecutor::new(config)?
+                .with_animation(config.loading_animation())
+                .with_silent();
+            if config.dry_run() {
+                pm = pm.with_dry_run();
+            }
+
+            match pm.remove(&[package_name.to_string()]).await {
+                Ok(_) => {
+                    history.record_remove_for_installed(&package_name, Some("default"))?;
+                    tracing::info!("Successfully removed {}", package_name);
+                    successfully_removed += 1;
+                }
+                Err(e) => {
+                    tracing::error!("Failed to remove {}: {}", package_name, e);
+                    failed_packages.push((
+                        package_name.to_string(),
+                        "native package manager".to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Show summary
+    tracing::info!(
+        "Successfully removed {} package(s)",
+        successfully_removed
+    );
+    out.success(format!(
+        "Successfully removed {} package(s)",
+        successfully_removed
+    ));
+
+    if !failed_packages.is_empty() {
+        let error_msg = failed_packages
+            .iter()
+            .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::error!("{}", error_msg);
+        out.error(&error_msg);
+        return Err(IiError::PackageOperationFailed(error_msg));
+    }
+
+    Ok(())
+}
+
+/// Purge packages workflow (remove + delete configs)
+pub async fn purge(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+    tracing::info!("Purging packages: {:?}", packages);
+    // Purge is currently aliased to remove - configs are handled by individual package managers
+    remove(
+        config,
+        history,
+        packages,
+        false,
+        PromptBehavior::default(),
+    )
+    .await
+}

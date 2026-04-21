@@ -7,7 +7,7 @@
 
 #[cfg(test)]
 mod slot_tests {
-    use crate::app::slots::SlotManager;
+    use crate::app::common::slots::SlotManager;
     use rusqlite::Connection;
 
     /// Create a test database with the schema

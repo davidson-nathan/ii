@@ -649,6 +649,8 @@ mod tests {
                 version,
                 arch,
                 libc,
+                component: _,
+                link_all: _,
                 desktop: _,
                 cli: _,
             } => {

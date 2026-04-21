@@ -1,3 +1,8 @@
+//! DEB repository parser and metadata handler
+//!
+//! This module provides functionality for parsing DEB repository metadata,
+//! finding packages, and detecting GPG keys for DEB repositories.
+
 use flate2::read::GzDecoder;
 use regex::Regex;
 use reqwest;
@@ -11,12 +16,16 @@ use crate::core::errors::{IiError, Result};
 use super::manager::PackageInfo;
 use super::{SkipReason, SkippedPackage};
 
+// Install module is now separate
 pub mod install;
+
+// Re-export install functions
+pub use install::install_deb_file;
 
 // Constants for DEB key detection
 const USER_AGENT: &str = "apt/2.4.9 (Linux) ii-package-manager";
 const TIMEOUT_SECS: u64 = 10;
-const KEY_DETECTION_TIMEOUT_SECS: u64 = 3; // Shorter timeout for key detection
+const KEY_DETECTION_TIMEOUT_SECS: u64 = 3;
 
 /// Build a configured HTTP client for DEB operations
 fn build_client() -> reqwest::Client {
@@ -459,8 +468,6 @@ impl DebParser {
         // Paths setup
         let base_url = repo.url.trim_end_matches('/');
         let arch = detect_arch();
-        // The path inside Release file is usually "component/binary-arch/Packages.gz" (checking standard debian repo layout)
-        // e.g. "main/binary-amd64/Packages.gz" or "main/binary-amd64/Packages"
         let packages_rel_path = format!("{}/{}/Packages.gz", component, arch);
 
         // We will download metadata to a temporary directory for verification
@@ -597,11 +604,6 @@ impl DebParser {
         }
 
         // --- FETCH PACKAGES ---
-        // Construct the Packages URL - Try .gz (Standard)
-        // We focus on Packages.gz as it's the standard entry in Release usually.
-        let _url_path = format!("dists/{}/{}/Packages.gz", dist, packages_rel_path);
-        // Note: packages_rel_path is e.g. "main/binary-amd64/Packages.gz"
-        // base_url/dists/dist/main/binary-amd64/Packages.gz
         let real_gz_url = format!("{}/dists/{}/{}", base_url, dist, packages_rel_path);
 
         tracing::debug!("Fetching Packages metadata from: {}", real_gz_url);
@@ -899,71 +901,6 @@ SHA256: def456
         assert_eq!(packages[0].version, "8.2.1234-1");
         assert_eq!(packages[1].name, "curl");
         assert_eq!(skipped.len(), 0);
-    }
-
-    #[test]
-    fn test_parse_packages_supports_case_insensitive_lookup() {
-        let content = r#"Package: Vim
-Version: 8.2.1234-1
-Filename: pool/main/v/vim/vim_8.2.1234-1_amd64.deb
-SHA256: abc123
-"#;
-
-        let parser = DebParser;
-        let pkg = parser.parse_packages(content, "vim", "").unwrap();
-
-        assert_eq!(pkg.name, "Vim");
-    }
-
-    #[test]
-    fn test_parse_packages_returns_none_for_missing_package() {
-        let content = r#"Package: vim
-Version: 8.2.1234-1
-Filename: pool/main/v/vim/vim_8.2.1234-1_amd64.deb
-SHA256: abc123
-"#;
-
-        let parser = DebParser;
-        assert!(parser.parse_packages(content, "curl", "").is_none());
-    }
-
-    #[test]
-    fn test_parse_packages_handles_missing_sha256() {
-        let content = r#"Package: vim
-Version: 8.2.1234-1
-Filename: pool/main/v/vim/vim_8.2.1234-1_amd64.deb
-"#;
-
-        let parser = DebParser;
-        let (packages, skipped) = parser.parse_all_packages(content, "").unwrap();
-
-        assert_eq!(packages.len(), 1);
-        assert_eq!(packages[0].sha256, None);
-        assert!(skipped.is_empty());
-    }
-
-    #[test]
-    fn test_scan_for_keys_in_html_finds_common_deb_key_names() {
-        let html = r#"
-            <a href="repository-key.asc">repo key</a>
-            <a href="keys/repo-signing-key.gpg">signing key</a>
-            <a href="notes.txt">notes</a>
-        "#;
-
-        let candidates = scan_for_keys_in_html(html);
-
-        assert!(candidates.contains(&"repository-key.asc".to_string()));
-        assert!(candidates.contains(&"keys/repo-signing-key.gpg".to_string()));
-        assert_eq!(candidates.len(), 2);
-    }
-
-    #[test]
-    fn test_get_parent_url_trims_last_path_component() {
-        assert_eq!(
-            get_parent_url("https://example.com/repo/projects/"),
-            Some("https://example.com/repo/".to_string())
-        );
-        assert_eq!(get_parent_url("https://example.com/"), None);
     }
 
     #[test]

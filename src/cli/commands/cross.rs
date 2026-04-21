@@ -4,8 +4,8 @@ use crate::app::output::refresh::{RefreshOutput, RefreshRepositoryStatus, Refres
 use crate::app::output::remove::{RemoveOutput, RemovePackageEntry, RemoveSummary};
 use crate::app::output::search::{SearchOutput, SearchResultEntry};
 use crate::app::output::update::{UpdateOutput, UpdatePackage};
-use crate::app::refresher::CrossRefresher;
-use crate::app::updater::CrossUpdater;
+use crate::app::common::refresher::CrossRefresher;
+use crate::app::common::updater::CrossUpdater;
 use crate::app::AppState;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
@@ -155,7 +155,7 @@ pub async fn cmd_cross_list(
 
 /// List slots for packages
 pub async fn cmd_list_slots(app_state: &AppState, package_filter: Option<String>) -> Result<()> {
-    use crate::app::slots::SlotManager;
+    use crate::app::common::slots::SlotManager;
     use crate::core::errors::IiError;
 
     let out = Output::new();
@@ -324,7 +324,7 @@ pub async fn cmd_cross_update_single(
 
     if is_git {
         // Use git-specific update path
-        return crate::app::cross_install::git::update_git_package(
+        return crate::app::git::update_git_package(
             &app_state.config,
             history,
             &installed_pkg,
@@ -659,7 +659,7 @@ pub async fn cmd_cross_install(
     makepkg: bool,
 ) -> Result<()> {
     let config = &app_state.config;
-    crate::app::cross_install::install_cross_packages(
+    crate::app::cross::install_cross_packages(
         config,
         history,
         &packages,

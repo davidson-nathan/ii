@@ -1,11 +1,5 @@
 //! Source-aware undo/redo execution handlers.
 
-pub mod appimage;
-pub mod cross;
-pub mod flatpak;
-pub mod git;
-pub mod native;
-
 use std::future::Future;
 use std::pin::Pin;
 
@@ -14,11 +8,11 @@ use crate::core::errors::Result;
 use crate::core::history::{Action, History, Operation};
 use crate::core::source::PackageSource;
 
-use appimage::AppImageUndoHandler;
-use cross::CrossUndoHandler;
-use flatpak::FlatpakUndoHandler;
-use git::GitUndoHandler;
-use native::NativeUndoHandler;
+use crate::app::appimage::AppImageUndoHandler;
+use crate::app::cross::CrossUndoHandler;
+use crate::app::flatpak::FlatpakUndoHandler;
+use crate::app::git::GitUndoHandler;
+use crate::app::native::NativeUndoHandler;
 
 pub trait UndoHandler {
     fn apply<'a>(
