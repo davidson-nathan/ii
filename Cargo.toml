@@ -11,13 +11,8 @@ explicit_outlives_requirements = "warn"
 dead_code = "allow"  # Allow for scaffolded features (e.g., flatpak bindings)
 
 [workspace.lints.clippy]
-# Clippy lints - warn by default
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
-
-# Allow specific pedantic lints (with justification)
+# Allow specific lints that are not useful for this project
+too_many_arguments = "allow"  # Install/update functions naturally need many params
 missing_errors_doc = "allow"  # Error cases documented in IiError types
 missing_panics_doc = "allow"  # Panics rare and documented
 module_name_repetitions = "allow"  # Repetition improves clarity
@@ -32,6 +27,9 @@ license = "GPL-3.0"
 repository = "https://github.com/nathansandev/ii"
 homepage = "https://github.com/nathansandev/ii"
 rust-version = "1.70"
+
+[lints]
+workspace = true
 
 [dependencies]
 # CLI

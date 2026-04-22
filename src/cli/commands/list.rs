@@ -24,7 +24,7 @@ pub async fn cmd_list(
     let config = &app_state.config;
 
     // Parse the type filter if provided
-    let source_filter = type_filter.map(|f| parse_type_filter(f)).transpose()?;
+    let source_filter = type_filter.map(parse_type_filter).transpose()?;
 
     // Get packages from ii database
     let mut ii_packages = history.list_packages()?;
@@ -157,7 +157,7 @@ fn display_packages(out: &Output, packages: &[crate::core::history::PackageInfo]
     let mut grouped: HashMap<String, Vec<&crate::core::history::PackageInfo>> = HashMap::new();
     for pkg in packages {
         let type_label = get_type_label(&pkg.source).to_string();
-        grouped.entry(type_label).or_insert_with(Vec::new).push(pkg);
+        grouped.entry(type_label).or_default().push(pkg);
     }
 
     // Sort by type label
@@ -224,9 +224,9 @@ fn display_packages_with_slots(out: &Output, packages: &[crate::core::history::P
         let type_label = get_type_label(&pkg.source);
         by_type
             .entry(type_label.to_string())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .entry(pkg.name.clone())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push(pkg);
     }
 
@@ -316,7 +316,7 @@ fn display_native_packages(out: &Output, packages: &[NativePackage]) {
 fn get_native_packages(_config: &crate::config::Config) -> Result<Vec<NativePackage>> {
     use crate::backends::native::detect::Distro;
 
-    let distro = Distro::detect().unwrap_or_else(|_| Distro::Arch); // Fallback to Arch
+    let distro = Distro::detect().unwrap_or(Distro::Arch); // Fallback to Arch
     let pm = distro.package_manager();
     let cmd = pm.list_command();
 
