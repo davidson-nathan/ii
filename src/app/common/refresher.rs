@@ -10,6 +10,7 @@ use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::Result;
 use crate::core::history::History;
+use crate::infra::progress::Spinner;
 use crate::infra::rate_limit::RateLimiter;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -118,6 +119,7 @@ impl VersionCache {
 /// Cross-distro repository refresher
 #[derive(Debug)]
 pub struct CrossRefresher {
+    config: Arc<Config>,
     repo_manager: RepoManager,
     rate_limiter: RateLimiter,
     version_cache: VersionCache,
@@ -132,6 +134,7 @@ impl CrossRefresher {
         let version_cache = VersionCache::new(cache_path, 60)?; // 60 minute TTL
 
         Ok(Self {
+            config: Arc::clone(&config),
             repo_manager: RepoManager::new(Arc::clone(&config)),
             rate_limiter: RateLimiter::new(),
             version_cache,
@@ -269,19 +272,28 @@ impl CrossRefresher {
         };
 
         for (index, repo) in repos.iter().enumerate() {
-            // Show which repository is being refreshed
-            println!("Refreshing {}/{}: {}", index + 1, total_repos, repo.name);
+            // Show which repository is being refreshed with a spinner
+            let spinner = Spinner::start_with_options(
+                format!("Refreshing {}/{}: {}", index + 1, total_repos, repo.name),
+                self.config.spinner_options(),
+            );
+
+            // Add a tiny delay to ensure spinner renders
+            tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
             match self.refresh_repo(repo, history).await {
                 Ok(detail) => {
                     if detail.cached {
+                        spinner.info(format!("{} ... CACHED", repo.name));
                         result.cached += 1;
                     } else {
+                        spinner.success(format!("{} ... OK", repo.name));
                         result.refreshed += 1;
                     }
                     result.details.push(detail);
                 }
                 Err(e) => {
+                    spinner.fail(format!("{} ... FAILED: {}", repo.name, e));
                     result.errors += 1;
                     result.details.push(RefreshDetail {
                         repo_name: repo.name.clone(),
