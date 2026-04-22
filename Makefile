@@ -68,7 +68,7 @@ RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 .PHONY: all build test test-backend lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
 # Build release binary - removes old binary only, keeps library cache
-build: version-generate tidy
+build: fmt version-generate tidy
 	@printf "$(GREEN)Building ii$(VERSION)...$(NC)\n"
 	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
 	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
@@ -99,44 +99,44 @@ tidy:
 	@rm -rf target/cov
 
 # Build with all backends
-build-backend: version-generate
+build-backend: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with all backends...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features backend
 
 # Build with specific backend
-build-alpm: version-generate
+build-alpm: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with alpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "alpm,flatpak"
 
-build-dpkg: version-generate
+build-dpkg: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with dpkg backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "dpkg,flatpak"
 
-build-rpm: version-generate
+build-rpm: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with rpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features "rpm,flatpak"
 
-build-flatpak: version-generate
+build-flatpak: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with flatpak only...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
 	$(CARGO) build --release --features flatpak
 
 # Build debug binary
-debug: version-generate
+debug: fmt version-generate
 	@printf "$(YELLOW)Building ii in debug mode v$(VERSION)...$(NC)\n"
 	$(CARGO) build
 
 # Run tests
-test: version-generate tidy
+test: fmt version-generate tidy
 	@printf "$(GREEN)Running tests...$(NC)\n"
 	@$(CARGO) test --lib 2>&1 | grep -v '\[TEST\]'
 
 # Run backend-specific tests (auto-detects distro)
-test-backend: version-generate tidy
+test-backend: fmt version-generate tidy
 	@printf "$(GREEN)Running backend tests for $(DETECTED_DISTRO)...$(NC)\n"
 	@if [ -z "$(TEST_BACKEND)" ]; then \
 		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
@@ -145,12 +145,12 @@ test-backend: version-generate tidy
 	fi
 
 # Run tests with coverage
-test-coverage: version-generate tidy
+test-coverage: fmt version-generate tidy
 	@printf "$(GREEN)Running tests with coverage...$(NC)\n"
 	$(CARGO) tarpaulin --output-dir target/cov
 
 # Run clippy linter
-lint: version-generate
+lint: fmt version-generate
 	@printf "$(YELLOW)Running clippy linter...$(NC)\n"
 	$(CARGO) clippy --all-targets --all-features -- -W clippy::all -W clippy::pedantic -W clippy::cargo
 
@@ -227,12 +227,12 @@ version: version-generate
 	$(CARGO) pkg --manifest-path Cargo.toml
 
 # Generate documentation
-doc: version-generate
+doc: fmt version-generate
 	@printf "$(GREEN)Generating documentation...$(NC)\n"
 	$(CARGO) doc --no-deps --open
 
 # Build static binary
-static: version-generate
+static: fmt version-generate
 	@printf "$(GREEN)Building static binary...$(NC)\n"
 	$(CARGO) build --release --target x86_64-unknown-linux-musl
 
