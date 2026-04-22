@@ -110,6 +110,7 @@ fn is_known_command(token: &str) -> bool {
             | "version"
             | "build"
             | "search"
+            | "list"
             | "tar"
             | "internal-worker"
             | "app-config"
@@ -189,6 +190,16 @@ mod tests {
         assert_eq!(
             expand(&["ii", "update", "git:"]),
             vec!["ii", "update", "git:"]
+        );
+    }
+
+    #[test]
+    fn list_command_is_left_unchanged() {
+        assert_eq!(expand(&["ii", "list"]), vec!["ii", "list"]);
+        assert_eq!(expand(&["ii", "list", "git:"]), vec!["ii", "list", "git:"]);
+        assert_eq!(
+            expand(&["ii", "list", "--updates"]),
+            vec!["ii", "list", "--updates"]
         );
     }
 

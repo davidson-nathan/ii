@@ -20,11 +20,8 @@ pub async fn cmd_ru(
     if let Some(filter) = &type_filter {
         // With a type filter: refresh that type's repos, then update that type
         // First, try to parse as a refresh type (deb, rpm, tar, native, etc.)
-        if let Some(refresh_spec) = RefreshSpec::parse(filter) {
-            out.section_header(&format!(
-                "Refreshing {} repositories...",
-                refresh_type_label(&refresh_spec.kind)
-            ));
+        if RefreshSpec::parse(filter).is_some() {
+            // The refresh workflow already prints its own header
             crate::app::workflow::refresh(config, prompt_behavior, Some(filter.clone())).await?;
         } else {
             // Not a refreshable type (git, appimage, flatpak) — skip refresh
@@ -35,11 +32,8 @@ pub async fn cmd_ru(
         }
 
         // Now update that type
-        if let Some(update_spec) = UpdateSpec::parse(filter) {
-            out.section_header(&format!(
-                "Updating {} packages...",
-                update_type_label(&update_spec.kind)
-            ));
+        if UpdateSpec::parse(filter).is_some() {
+            // The update workflow already prints its own header
             crate::app::workflow::update(config, history, vec![filter.clone()], prompt_behavior)
                 .await?;
         } else {
@@ -50,37 +44,13 @@ pub async fn cmd_ru(
         }
     } else {
         // No filter: refresh everything, then update everything
-        out.section_header("Refreshing all repositories...");
+        // The workflow functions already print their own headers
         crate::app::workflow::refresh(config, prompt_behavior, None).await?;
 
-        out.section_header("Updating all packages...");
         crate::app::workflow::update(config, history, Vec::new(), prompt_behavior).await?;
     }
 
     Ok(())
-}
-
-fn refresh_type_label(kind: &crate::app::workflow::refresh::RefreshKind) -> &'static str {
-    match kind {
-        crate::app::workflow::refresh::RefreshKind::Native => "native",
-        crate::app::workflow::refresh::RefreshKind::CrossDeb => "DEB",
-        crate::app::workflow::refresh::RefreshKind::CrossRpm => "RPM",
-        crate::app::workflow::refresh::RefreshKind::CrossTar => "tarball",
-        crate::app::workflow::refresh::RefreshKind::CrossZst => "zst",
-    }
-}
-
-fn update_type_label(kind: &crate::app::workflow::update::UpdateKind) -> &'static str {
-    match kind {
-        crate::app::workflow::update::UpdateKind::Native => "native",
-        crate::app::workflow::update::UpdateKind::Git => "git",
-        crate::app::workflow::update::UpdateKind::CrossDeb => "DEB",
-        crate::app::workflow::update::UpdateKind::CrossRpm => "RPM",
-        crate::app::workflow::update::UpdateKind::CrossTar => "tarball",
-        crate::app::workflow::update::UpdateKind::CrossZst => "zst",
-        crate::app::workflow::update::UpdateKind::AppImage => "AppImage",
-        crate::app::workflow::update::UpdateKind::Flatpak => "Flatpak",
-    }
 }
 
 #[cfg(test)]

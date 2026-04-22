@@ -95,9 +95,37 @@ impl AppImageHandler {
             .install_root
             .join(format!("{}.AppImage", app_info.binary_name));
 
-        if !self.dry_run {
-            fs::copy(&downloaded, &install_path).to_io_result()?;
+        // Backup existing AppImage if present (atomic approach)
+        let backup_path = install_path.with_extension("old");
+        let had_backup = if install_path.exists() {
+            if backup_path.exists() {
+                fs::remove_file(&backup_path).to_io_result()?;
+            }
+            fs::rename(&install_path, &backup_path).to_io_result()?;
+            true
+        } else {
+            false
+        };
+
+        // Copy new AppImage
+        let copy_result = if !self.dry_run {
+            fs::copy(&downloaded, &install_path).to_io_result()
+        } else {
+            Ok(0)
+        };
+
+        // If copy failed, restore backup
+        if let Err(ref copy_err) = copy_result {
+            if had_backup {
+                let _ = fs::remove_file(&install_path);
+                let _ = fs::rename(&backup_path, &install_path);
+            }
+            return Err(IiError::IoError(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                copy_err.to_string(),
+            )));
         }
+
         self.make_executable(&install_path)?;
         self.output.show_install("Making executable...", 100);
 
@@ -106,6 +134,11 @@ impl AppImageHandler {
 
         let desktop_entry = self.create_desktop_entry(&app_info, &launcher)?;
         self.output.show_install("Creating desktop entry...", 100);
+
+        // Clean up backup on success
+        if had_backup && backup_path.exists() {
+            let _ = fs::remove_file(&backup_path);
+        }
 
         let summary = AppImageSummary {
             name: package_name.to_string(),

@@ -639,6 +639,58 @@ Search for packages across all repositories.
 ii search <package>
 ```
 
+### list
+
+List installed packages with optional filtering.
+
+```bash
+ii list [type_filter] [options]
+```
+
+**List Options:**
+
+| Option | Description |
+| --- | --- |
+| `<type_filter>` | Optional source type filter: `git:`, `tar:`, `deb:`, `rpm:`, `appi:`, `flatpak:`, `native:`, `sys:` |
+| `--name <NAME>` | Filter by package name (case-insensitive substring match) |
+| `--updates` | Show only packages with updates available |
+| `--slots` | Show packages with slot information (display multiple versions) |
+
+**Examples:**
+
+```bash
+# List all packages
+ii list
+
+# List only git-installed packages
+ii list git:
+
+# List only tarball packages
+ii list tar:
+
+# List only native packages
+ii list native:
+
+# List packages with updates available
+ii list --updates
+
+# List packages with slot information
+ii list --slots
+
+# Combine filters
+ii list git: --name firefox --updates
+```
+
+**Type Filters:**
+
+- `git:` - Git-installed packages (GitHub, GitLab)
+- `tar:` - Tarball packages
+- `deb:` - DEB packages
+- `rpm:` - RPM packages
+- `appi:` - AppImage packages
+- `flatpak:` - Flatpak packages
+- `native:` / `sys:` - Native system packages
+
 ### run
 
 Run an installed package.

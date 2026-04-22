@@ -754,26 +754,46 @@ pub fn find_package_in_repos(
     Ok(None)
 }
 
-/// Write a launcher script for a package.
+/// Write a launcher script (symlink) for a package.
+///
+/// Creates a symlink from launcher_path pointing to executable_path.
 pub fn write_launcher_script(
-    _install_dir: &Path,
+    launcher_path: &Path,
     _package_name: &str,
-    _executable_path: &Path,
+    executable_path: &Path,
 ) -> Result<()> {
-    // This is a placeholder implementation
-    // The real implementation would write a launcher script
-    Ok(())
+    // Remove existing link/file if present
+    if launcher_path.exists() || launcher_path.is_symlink() {
+        if launcher_path.is_dir() && !launcher_path.is_symlink() {
+            std::fs::remove_dir_all(launcher_path)?;
+        } else {
+            std::fs::remove_file(launcher_path)?;
+        }
+    }
+
+    // Create symlink
+    std::os::unix::fs::symlink(executable_path, launcher_path)
+        .map_err(crate::core::errors::IiError::IoError)
 }
 
 /// Write a desktop entry for a GUI application.
 pub fn write_desktop_entry(
-    _package_name: &str,
-    _install_dir: &Path,
-    _executable_path: &Path,
+    package_name: &str,
+    desktop_path: &Path,
+    launcher_path: &Path,
 ) -> Result<()> {
-    // This is a placeholder implementation
-    // The real implementation would write a .desktop file
-    Ok(())
+    let content = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={}\n\
+         Exec={} %F\n\
+         Terminal=false\n\
+         Categories=Utility;\n",
+        package_name,
+        launcher_path.display()
+    );
+
+    std::fs::write(desktop_path, content).map_err(crate::core::errors::IiError::IoError)
 }
 
 /// Generate a PKGBUILD for cross-installation (Arch-specific).

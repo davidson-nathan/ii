@@ -1,91 +1,930 @@
 //! Git package installation logic.
 //!
-//! This module handles direct installation of git release packages,
-//! including asset selection, download, and installation through cross-install.
+//! This module handles direct installation of git release packages.
+//! It is a standalone install method, independent from tar/appimage/cross installs.
+//! It shares common utilities (e.g. asset selection) but does NOT couple to other installers.
 
-use crate::app::cross;
-use crate::backends::cross::manager::PackageInfo;
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
+
+use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
-use crate::core::errors::Result;
+use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 
 use super::releases::parse_git_target;
-use super::types::{GitInstallOptions, GitReleaseClient};
+use super::types::{AssetFormat, GitInstallOptions, GitReleaseClient};
 
-/// Install a git release package directly.
-/// This function is called from the cross module when installing git: packages.
+/// Install a git release package directly from URL.
 pub async fn install_git_release_package_direct(
-    _config: &Config,
+    config: &Config,
     history: &mut History,
     package_spec: &str,
     git_options: &GitInstallOptions,
     slot: Option<&str>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    let out = crate::cli::output::Output::new();
+    let out = Output::new();
 
     // Parse the git target
     let target = parse_git_target(package_spec)?;
 
     // Fetch the release
     let client = GitReleaseClient::new()?;
-    let release = client.fetch_latest(&target, false).await?;
+    let release = if let Some(ref version) = git_options.version {
+        client.fetch_version(&target, version).await?
+    } else {
+        client.fetch_latest(&target, git_options.prerelease).await?
+    };
+
+    // Derive package name from the repo
+    let package_name = target
+        .project_path
+        .split('/')
+        .next_back()
+        .unwrap_or(&target.project_path)
+        .to_string();
+    let slot_name = slot.unwrap_or("default");
+
+    // Check for existing installation (allow reinstall / downgrade)
+    let existing_package = history.get_package(&package_name)?;
+    if let Some(ref existing) = existing_package {
+        if existing.slot == slot_name {
+            if existing.version == release.version {
+                out.warning(format!(
+                    "{}-{} is up to date -- reinstalling",
+                    package_name, existing.version
+                ));
+            } else {
+                out.warning(format!(
+                    "downgrading {} from {} to {}",
+                    package_name, existing.version, release.version
+                ));
+            }
+        } else {
+            out.print(format!(
+                "Installing {} in slot '@{}' (slot '@{}' already exists)",
+                package_name, slot_name, existing.slot
+            ));
+        }
+    }
 
     // Choose the best asset
     let recommended_format = crate::app::git::releases::detect_format(&release.assets[0].name);
-    let recommended_name = {
-        // Find first asset with this format
-        release
-            .assets
-            .iter()
-            .find(|a| a.format == recommended_format)
-            .map(|a| a.name.as_str())
-            .unwrap_or(&release.assets[0].name)
-    };
+    let recommended_name = release
+        .assets
+        .iter()
+        .find(|a| a.format == recommended_format)
+        .map(|a| a.name.as_str())
+        .unwrap_or(&release.assets[0].name);
 
-    let selected_asset = cross::choose_git_release_asset(
+    let selected_asset = crate::app::cross::choose_git_release_asset(
         &release.assets,
         recommended_name,
         git_options,
         prompt_behavior,
     )?;
 
-    // Create package info
-    let pkg_info = PackageInfo {
-        name: target.repo.clone(),
-        version: release.version.clone(),
-        filename: selected_asset.name.clone(),
-        sha256: None,
-        url: selected_asset.download_url.clone(),
-        repo_name: String::new(),
-        dependencies: Vec::new(),
-        install_dir: None,
-        launcher_path: None,
-        desktop_entry_path: None,
-    };
-
-    // Install through cross-install
-    let source = crate::core::source::PackageSource::GitHub;
-    let details = cross::details_for_cross_install(&source, &pkg_info);
-
-    // Download and install the package
     out.info(format!("Downloading {}...", selected_asset.name));
 
-    // This would normally call the cross-install machinery
-    // For now, return a placeholder result
-    out.warning("Git release installation is not fully implemented yet");
-    out.info(format!("Would download: {}", selected_asset.download_url));
+    // Download the asset
+    let downloads_dir = config.cache_dir.join("downloads");
+    std::fs::create_dir_all(&downloads_dir)?;
 
-    history.record_install_git(
-        target
-            .project_path
-            .split('/')
-            .next_back()
-            .unwrap_or(&target.project_path),
+    let download_path = downloads_dir.join(&selected_asset.name);
+    let mut downloader =
+        crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
+    downloader
+        .download_with_progress(&selected_asset.download_url, &download_path)
+        .await?;
+
+    // Install based on asset format (each is its own independent path)
+    match selected_asset.format {
+        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+            install_git_tarball(
+                config,
+                history,
+                &package_name,
+                &release.version,
+                &download_path,
+                slot_name,
+                git_options,
+                &target.original_url,
+                &selected_asset.name,
+                &format!("{:?}", selected_asset.format),
+            )
+            .await?;
+        }
+        AssetFormat::Deb => {
+            install_git_deb(
+                config,
+                history,
+                &package_name,
+                &release.version,
+                &download_path,
+                slot_name,
+                &target.original_url,
+                &selected_asset.name,
+            )
+            .await?;
+        }
+        AssetFormat::Rpm => {
+            install_git_rpm(
+                config,
+                history,
+                &package_name,
+                &release.version,
+                &download_path,
+                slot_name,
+                &target.original_url,
+                &selected_asset.name,
+            )
+            .await?;
+        }
+        AssetFormat::AppImage => {
+            install_git_appimage(
+                config,
+                history,
+                &package_name,
+                &release.version,
+                &download_path,
+                slot_name,
+                &target.original_url,
+                &selected_asset.name,
+            )
+            .await?;
+        }
+        AssetFormat::Unknown => {
+            return Err(IiError::UnsupportedOperation(format!(
+                "Unknown asset format for: {}",
+                selected_asset.name
+            )));
+        }
+    }
+
+    out.success(format!("Installed {} {}", package_name, release.version));
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tarball-based git install (independent from tar: command)
+// ---------------------------------------------------------------------------
+
+/// Install a git package whose asset is a tarball archive.
+async fn install_git_tarball(
+    _config: &Config,
+    history: &mut History,
+    package_name: &str,
+    version: &str,
+    archive_path: &Path,
+    slot: &str,
+    git_options: &GitInstallOptions,
+    repo_url: &str,
+    asset_name: &str,
+    asset_format: &str,
+) -> Result<()> {
+    use crate::security::Security;
+
+    let is_root = Security::is_root();
+
+    // Resolve install directory
+    let install_root = git_install_root(is_root)?;
+    let install_dir = if slot == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot))
+    };
+
+    // Backup existing installation (safe reinstall / downgrade)
+    let backup_dir = install_dir.with_extension("backup");
+    let had_existing = install_dir.exists();
+    if had_existing {
+        if backup_dir.exists() {
+            std::fs::remove_dir_all(&backup_dir)?;
+        }
+        std::fs::rename(&install_dir, &backup_dir)?;
+    }
+
+    // Extract archive into install dir
+    std::fs::create_dir_all(&install_dir)?;
+    if let Err(e) = extract_archive(archive_path, &install_dir) {
+        // Restore backup on failure
+        if had_existing {
+            let _ = std::fs::remove_dir_all(&install_dir);
+            let _ = std::fs::rename(&backup_dir, &install_dir);
+        }
+        return Err(e);
+    }
+
+    // Fix chrome-sandbox permissions if present
+    fix_chromium_sandbox(&install_dir);
+
+    // Find the best executable
+    let executable = find_executable(&install_dir, package_name, git_options.component.as_deref())
+        .ok_or_else(|| {
+            // Restore backup on failure
+            if had_existing {
+                let _ = std::fs::remove_dir_all(&install_dir);
+                let _ = std::fs::rename(&backup_dir, &install_dir);
+            }
+            IiError::PackageOperationFailed("No executable found in package".to_string())
+        })?;
+
+    // Create symlink in bin dir
+    let bin_dir = git_bin_dir(is_root)?;
+    std::fs::create_dir_all(&bin_dir)?;
+
+    let launcher_path = if slot == "default" {
+        bin_dir.join(package_name)
+    } else {
+        bin_dir.join(format!("{}-{}", package_name, slot))
+    };
+    create_symlink(&executable, &launcher_path)?;
+
+    // Optionally create desktop entry
+    if git_options.create_desktop.unwrap_or(false) {
+        let desktop_dir = git_desktop_dir(is_root)?;
+        std::fs::create_dir_all(&desktop_dir)?;
+        let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
+        let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
+    }
+
+    // Clean up backup on success
+    if had_existing && backup_dir.exists() {
+        let _ = std::fs::remove_dir_all(&backup_dir);
+    }
+
+    // Record in history
+    let details = crate::core::history::OperationDetails::git(
+        repo_url,
+        Some(asset_format.to_string()),
+        None, // arch
+        None, // libc
+        Some(slot.to_string()),
+        Some(executable.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().to_string()),
+        None, // desktop_entry_path
+        Some(asset_name.to_string()),
+    );
+
+    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+
+    // Upsert git package metadata for future updates
+    history.upsert_git_package_metadata(
+        package_name,
+        "git-github",
+        repo_url,
+        version,
+        None, // commit_hash
+        &install_dir.to_string_lossy(),
+        &executable.to_string_lossy(),
+        None,  // desktop_entry_path
+        None,  // checksum
+        false, // is_self
+        Some(asset_name),
+        Some(asset_format),
         slot,
-        Some(&release.version),
-        Some(details),
+    )?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// DEB-based git install
+// ---------------------------------------------------------------------------
+
+async fn install_git_deb(
+    config: &Config,
+    history: &mut History,
+    package_name: &str,
+    version: &str,
+    deb_path: &Path,
+    slot: &str,
+    repo_url: &str,
+    asset_name: &str,
+) -> Result<()> {
+    // Install DEB through native package manager
+    crate::backends::cross::deb::install_deb_file(config, &deb_path.to_string_lossy()).await?;
+
+    let details = crate::core::history::OperationDetails::git(
+        repo_url,
+        Some("deb".to_string()),
+        None,
+        None,
+        Some(slot.to_string()),
+        None,
+        None,
+        None,
+        Some(asset_name.to_string()),
+    );
+
+    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+
+    history.upsert_git_package_metadata(
+        package_name,
+        "git-github",
+        repo_url,
+        version,
+        None,
+        "",
+        "",
+        None,
+        None,
+        false,
+        Some(asset_name),
+        Some("deb"),
+        slot,
+    )?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// RPM-based git install
+// ---------------------------------------------------------------------------
+
+async fn install_git_rpm(
+    config: &Config,
+    history: &mut History,
+    package_name: &str,
+    version: &str,
+    rpm_path: &Path,
+    slot: &str,
+    repo_url: &str,
+    asset_name: &str,
+) -> Result<()> {
+    // Install RPM through native package manager
+    crate::backends::cross::install_rpm_file(config, &rpm_path.to_string_lossy()).await?;
+
+    let details = crate::core::history::OperationDetails::git(
+        repo_url,
+        Some("rpm".to_string()),
+        None,
+        None,
+        Some(slot.to_string()),
+        None,
+        None,
+        None,
+        Some(asset_name.to_string()),
+    );
+
+    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+
+    history.upsert_git_package_metadata(
+        package_name,
+        "git-github",
+        repo_url,
+        version,
+        None,
+        "",
+        "",
+        None,
+        None,
+        false,
+        Some(asset_name),
+        Some("rpm"),
+        slot,
+    )?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// AppImage-based git install
+// ---------------------------------------------------------------------------
+
+async fn install_git_appimage(
+    _config: &Config,
+    history: &mut History,
+    package_name: &str,
+    version: &str,
+    appimage_path: &Path,
+    slot: &str,
+    repo_url: &str,
+    asset_name: &str,
+) -> Result<()> {
+    use crate::security::Security;
+
+    let is_root = Security::is_root();
+
+    // Resolve install directory
+    let install_root = git_install_root(is_root)?;
+    let install_dir = if slot == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot))
+    };
+
+    // Backup existing
+    let backup_dir = install_dir.with_extension("backup");
+    let had_existing = install_dir.exists();
+    if had_existing {
+        if backup_dir.exists() {
+            std::fs::remove_dir_all(&backup_dir)?;
+        }
+        std::fs::rename(&install_dir, &backup_dir)?;
+    }
+
+    // Copy AppImage to install dir
+    std::fs::create_dir_all(&install_dir)?;
+    let dest_appimage = install_dir.join(asset_name);
+    if let Err(e) = std::fs::copy(appimage_path, &dest_appimage) {
+        if had_existing {
+            let _ = std::fs::remove_dir_all(&install_dir);
+            let _ = std::fs::rename(&backup_dir, &install_dir);
+        }
+        return Err(IiError::IoError(e));
+    }
+
+    // Make executable
+    let mut perms = std::fs::metadata(&dest_appimage)?.permissions();
+    perms.set_mode(perms.mode() | 0o755);
+    std::fs::set_permissions(&dest_appimage, perms)?;
+
+    // Create symlink
+    let bin_dir = git_bin_dir(is_root)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    let launcher_path = if slot == "default" {
+        bin_dir.join(package_name)
+    } else {
+        bin_dir.join(format!("{}-{}", package_name, slot))
+    };
+    create_symlink(&dest_appimage, &launcher_path)?;
+
+    // Clean up backup
+    if had_existing && backup_dir.exists() {
+        let _ = std::fs::remove_dir_all(&backup_dir);
+    }
+
+    let details = crate::core::history::OperationDetails::git(
+        repo_url,
+        Some("appimage".to_string()),
+        None,
+        None,
+        Some(slot.to_string()),
+        Some(dest_appimage.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().to_string()),
+        None,
+        Some(asset_name.to_string()),
+    );
+
+    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+
+    history.upsert_git_package_metadata(
+        package_name,
+        "git-github",
+        repo_url,
+        version,
+        None,
+        &install_dir.to_string_lossy(),
+        &dest_appimage.to_string_lossy(),
+        None,
+        None,
+        false,
+        Some(asset_name),
+        Some("appimage"),
+        slot,
+    )?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Shared git install utilities (NOT coupled to tar/appimage/cross modules)
+// ---------------------------------------------------------------------------
+
+/// Get the install root directory for git packages.
+fn git_install_root(is_root: bool) -> Result<PathBuf> {
+    if is_root {
+        Ok(PathBuf::from("/opt/ii/apps"))
+    } else {
+        dirs::data_local_dir()
+            .map(|p| p.join("ii/apps"))
+            .ok_or_else(|| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Cannot determine data directory",
+                ))
+            })
+    }
+}
+
+/// Get the bin directory for git package symlinks.
+fn git_bin_dir(is_root: bool) -> Result<PathBuf> {
+    if is_root {
+        Ok(PathBuf::from("/usr/local/bin"))
+    } else {
+        dirs::executable_dir().ok_or_else(|| {
+            IiError::IoError(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "Cannot determine executable directory",
+            ))
+        })
+    }
+}
+
+/// Get the desktop entries directory.
+fn git_desktop_dir(is_root: bool) -> Result<PathBuf> {
+    if is_root {
+        Ok(PathBuf::from("/usr/share/applications"))
+    } else {
+        dirs::data_dir()
+            .map(|p| p.join("applications"))
+            .ok_or_else(|| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Cannot determine applications directory",
+                ))
+            })
+    }
+}
+
+/// Extract a tarball archive to a destination directory.
+pub fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
+    let file = std::fs::File::open(archive_path)?;
+    let file_name = archive_path.to_string_lossy().to_ascii_lowercase();
+
+    let reader: Box<dyn Read> = if file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz") {
+        Box::new(flate2::read::GzDecoder::new(file))
+    } else if file_name.ends_with(".tar.xz") {
+        Box::new(xz2::read::XzDecoder::new(file))
+    } else if file_name.ends_with(".tar.bz2") {
+        Box::new(bzip2::read::BzDecoder::new(file))
+    } else if file_name.ends_with(".tar.zst") || file_name.ends_with(".tar.zstd") {
+        Box::new(zstd::Decoder::new(file)?)
+    } else if file_name.ends_with(".tar") {
+        Box::new(file)
+    } else {
+        return Err(IiError::UnsupportedOperation(format!(
+            "Unsupported archive format: {}",
+            archive_path.display()
+        )));
+    };
+
+    let mut archive = tar::Archive::new(reader);
+    archive.set_preserve_permissions(true);
+
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let entry_path = entry.path()?;
+        let relative = sanitize_archive_path(&entry_path)?;
+
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+
+        let target = destination.join(&relative);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        entry.unpack(&target)?;
+
+        // Ensure executable bit is preserved
+        if target.is_file() {
+            let mut perms = std::fs::metadata(&target)?.permissions();
+            let mode = perms.mode();
+            // If any execute bit was set in the archive, keep it
+            if mode & 0o111 != 0 {
+                perms.set_mode(mode);
+                std::fs::set_permissions(&target, perms)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Sanitize archive paths to prevent path traversal attacks.
+fn sanitize_archive_path(path: &Path) -> Result<PathBuf> {
+    let mut output = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => output.push(part),
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(IiError::ValidationError(format!(
+                    "Archive contains unsafe path: {}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(output)
+}
+
+/// Find the best executable in an install directory.
+pub fn find_executable(
+    install_dir: &Path,
+    package_name: &str,
+    component: Option<&str>,
+) -> Option<PathBuf> {
+    if !install_dir.exists() {
+        return None;
+    }
+
+    // If a component is specified, look for it first
+    if let Some(comp) = component {
+        let comp_path = install_dir.join(comp);
+        if comp_path.exists() && is_executable(&comp_path) {
+            return Some(comp_path);
+        }
+    }
+
+    // Collect all executable files
+    let mut candidates: Vec<(PathBuf, i32)> = Vec::new();
+    collect_executables_recursive(install_dir, package_name, &mut candidates);
+
+    // Return the best scoring candidate
+    candidates
+        .into_iter()
+        .max_by_key(|(_, score)| *score)
+        .map(|(path, _)| path)
+}
+
+/// Recursively collect executable files and score them.
+fn collect_executables_recursive(
+    dir: &Path,
+    package_name: &str,
+    candidates: &mut Vec<(PathBuf, i32)>,
+) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                // Skip common non-binary directories
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if name.starts_with('.')
+                    || name == "lib"
+                    || name == "share"
+                    || name == "locale"
+                    || name == "doc"
+                    || name == "man"
+                    || name == "etc"
+                    || name == "resources"
+                    || name == "chrome-sandbox"
+                {
+                    continue;
+                }
+                collect_executables_recursive(&path, package_name, candidates);
+            } else if path.is_file() && is_executable(&path) {
+                let score = score_executable(&path, package_name);
+                candidates.push((path, score));
+            }
+        }
+    }
+}
+
+/// Check if a file is executable.
+fn is_executable(path: &Path) -> bool {
+    if let Ok(metadata) = std::fs::metadata(path) {
+        metadata.permissions().mode() & 0o111 != 0
+    } else {
+        false
+    }
+}
+
+/// Score an executable candidate based on name match.
+fn score_executable(path: &Path, package_name: &str) -> i32 {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+        .to_lowercase();
+
+    let pkg_lower = package_name.to_lowercase();
+
+    let mut score = 0;
+
+    // Exact name match
+    if name == pkg_lower {
+        score += 100;
+    }
+    // Name starts with package name
+    else if name.starts_with(&pkg_lower) {
+        score += 50;
+    }
+    // Package name contained in name
+    else if name.contains(&pkg_lower) {
+        score += 25;
+    }
+
+    // Prefer files in bin/ subdirectory
+    if path.parent().map(|p| p.file_name()).flatten() == Some(std::ffi::OsStr::new("bin")) {
+        score += 20;
+    }
+
+    // Penalize deeply nested files
+    let depth = path.components().count();
+    score -= (depth as i32) * 2;
+
+    score
+}
+
+/// Create a symlink, replacing any existing one.
+pub fn create_symlink(target: &Path, link_path: &Path) -> Result<()> {
+    // Remove existing link/file if present
+    if link_path.exists() || link_path.is_symlink() {
+        if link_path.is_dir() && !link_path.is_symlink() {
+            std::fs::remove_dir_all(link_path)?;
+        } else {
+            std::fs::remove_file(link_path)?;
+        }
+    }
+    std::os::unix::fs::symlink(target, link_path).map_err(IiError::IoError)
+}
+
+/// Fix chrome-sandbox permissions if present (Electron apps).
+pub fn fix_chromium_sandbox(install_dir: &Path) {
+    let sandbox_path = install_dir.join("chrome-sandbox");
+    if sandbox_path.exists() {
+        if let Ok(mut perms) = std::fs::metadata(&sandbox_path).map(|m| m.permissions()) {
+            perms.set_mode(0o4755);
+            let _ = std::fs::set_permissions(&sandbox_path, perms);
+        }
+    }
+}
+
+/// Write a .desktop entry for a GUI application.
+pub fn write_desktop_entry(
+    package_name: &str,
+    desktop_path: &Path,
+    executable_path: &Path,
+) -> Result<()> {
+    let content = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={}\n\
+         Exec={} %F\n\
+         Terminal=false\n\
+         Categories=Utility;\n",
+        package_name,
+        executable_path.display()
+    );
+    std::fs::write(desktop_path, content).map_err(IiError::IoError)
+}
+
+// ---------------------------------------------------------------------------
+// Update helpers (called by update flow after backup is created)
+// ---------------------------------------------------------------------------
+
+/// Update a git tarball package (already backed up by update flow).
+pub async fn update_git_tarball(
+    _config: &Config,
+    history: &mut History,
+    package_name: &str,
+    version: &str,
+    archive_path: &Path,
+    slot: &str,
+    repo_url: &str,
+    asset_name: &str,
+    asset_format: &str,
+) -> Result<()> {
+    use crate::security::Security;
+
+    let is_root = Security::is_root();
+
+    // Resolve install directory
+    let install_root = git_install_root(is_root)?;
+    let install_dir = if slot == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot))
+    };
+
+    // Extract archive into install dir (backup already created by update flow)
+    std::fs::create_dir_all(&install_dir)?;
+    extract_archive(archive_path, &install_dir)?;
+
+    // Fix chrome-sandbox permissions if present
+    fix_chromium_sandbox(&install_dir);
+
+    // Find the best executable
+    let executable = find_executable(&install_dir, package_name, None).ok_or_else(|| {
+        IiError::PackageOperationFailed("No executable found in package".to_string())
+    })?;
+
+    // Create/update symlink in bin dir
+    let bin_dir = git_bin_dir(is_root)?;
+    std::fs::create_dir_all(&bin_dir)?;
+
+    let launcher_path = if slot == "default" {
+        bin_dir.join(package_name)
+    } else {
+        bin_dir.join(format!("{}-{}", package_name, slot))
+    };
+    create_symlink(&executable, &launcher_path)?;
+
+    let _details = crate::core::history::OperationDetails::git(
+        repo_url,
+        Some(asset_format.to_string()),
+        None,
+        None,
+        Some(slot.to_string()),
+        Some(executable.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().to_string()),
+        None,
+        Some(asset_name.to_string()),
+    );
+
+    history.update_package_version(package_name, version)?;
+
+    history.upsert_git_package_metadata(
+        package_name,
+        "git-github",
+        repo_url,
+        version,
+        None,
+        &install_dir.to_string_lossy(),
+        &executable.to_string_lossy(),
+        Some(&launcher_path.to_string_lossy().to_string()),
+        None,
+        false,
+        Some(asset_name),
+        Some(asset_format),
+        slot,
+    )?;
+
+    Ok(())
+}
+
+/// Update a git AppImage package (already backed up by update flow).
+pub async fn update_git_appimage(
+    _config: &Config,
+    history: &mut History,
+    package_name: &str,
+    version: &str,
+    appimage_path: &Path,
+    slot: &str,
+    repo_url: &str,
+    asset_name: &str,
+) -> Result<()> {
+    use crate::security::Security;
+
+    let is_root = Security::is_root();
+
+    // Resolve install directory
+    let install_root = git_install_root(is_root)?;
+    let install_dir = if slot == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot))
+    };
+
+    // Copy AppImage to install dir (backup already created by update flow)
+    std::fs::create_dir_all(&install_dir)?;
+    let dest_appimage = install_dir.join(asset_name);
+    std::fs::copy(appimage_path, &dest_appimage)?;
+
+    // Make executable
+    let mut perms = std::fs::metadata(&dest_appimage)?.permissions();
+    perms.set_mode(perms.mode() | 0o755);
+    std::fs::set_permissions(&dest_appimage, perms)?;
+
+    // Create/update symlink
+    let bin_dir = git_bin_dir(is_root)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    let launcher_path = if slot == "default" {
+        bin_dir.join(package_name)
+    } else {
+        bin_dir.join(format!("{}-{}", package_name, slot))
+    };
+    create_symlink(&dest_appimage, &launcher_path)?;
+
+    let _details = crate::core::history::OperationDetails::git(
+        repo_url,
+        Some("appimage".to_string()),
+        None,
+        None,
+        Some(slot.to_string()),
+        Some(dest_appimage.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().to_string()),
+        None,
+        Some(asset_name.to_string()),
+    );
+
+    history.update_package_version(package_name, version)?;
+
+    history.upsert_git_package_metadata(
+        package_name,
+        "git-github",
+        repo_url,
+        version,
+        None,
+        &install_dir.to_string_lossy(),
+        &dest_appimage.to_string_lossy(),
+        Some(&launcher_path.to_string_lossy().to_string()),
+        None,
+        false,
+        Some(asset_name),
+        Some("appimage"),
+        slot,
     )?;
 
     Ok(())
