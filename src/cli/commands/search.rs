@@ -1,6 +1,6 @@
 //! Search command handler
 
-use crate::app::workflow::search::{SearchOutput, SearchResultEntry};
+use crate::app::workflow::search::{repo_type_to_package_type, SearchOutput, SearchResultEntry};
 use crate::app::AppState;
 use crate::backends::cross::manager::RepoManager;
 use crate::cli::output::Output;
@@ -31,8 +31,10 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
                 if let Some(sha) = &pkg_info.sha256 {
                     description = format!("{} | sha256: {}", description, sha);
                 }
+                let pkg_type = repo_type_to_package_type(&repo.repo_type).to_string();
                 results.push(SearchResultEntry {
                     source: repo.name.clone(),
+                    package_type: pkg_type,
                     package: pkg_info.name,
                     version: pkg_info.version,
                     description,
@@ -59,6 +61,7 @@ pub async fn cmd_search(app_state: &AppState, package: &str) -> Result<()> {
     if pm.search(package).await? {
         results.push(SearchResultEntry {
             source: "native".to_string(),
+            package_type: "native".to_string(),
             package: package.to_string(),
             version: "available".to_string(),
             description: "Found in native package manager index".to_string(),

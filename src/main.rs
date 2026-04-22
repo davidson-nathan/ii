@@ -431,10 +431,10 @@ fn main() -> Result<()> {
             cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
         }
         Some(Commands::Undo { id }) => {
-            rt.block_on(cmd_undo(config, &mut history, id))?;
+            rt.block_on(cmd_undo(config, &mut history, id, cli.yes, cli.no_confirm))?;
         }
         Some(Commands::Redo { id }) => {
-            rt.block_on(cmd_redo(config, &mut history, id))?;
+            rt.block_on(cmd_redo(config, &mut history, id, cli.yes, cli.no_confirm))?;
         }
         Some(Commands::Repo { action }) => {
             rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;

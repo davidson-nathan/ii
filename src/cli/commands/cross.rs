@@ -615,6 +615,9 @@ pub async fn cmd_cross_search(app_state: &AppState, package: &str) -> Result<()>
 
                 results.push(SearchResultEntry {
                     source: repo.name.clone(),
+                    package_type: crate::app::workflow::search::repo_type_to_package_type(
+                        &repo.repo_type,
+                    ),
                     package: pkg_info.name.clone(),
                     version: pkg_info.version.clone(),
                     description,

@@ -204,9 +204,9 @@ fn display_packages(out: &Output, packages: &[crate::core::history::PackageInfo]
 fn get_type_label(source: &str) -> &'static str {
     match source {
         "git-github" | "git-gitlab" => "git",
-        "Cross-Tarball" => "tar",
-        "Cross-DEB" => "deb",
-        "Cross-RPM" => "rpm",
+        "cross-tar" | "Cross-Tarball" => "tar",
+        "cross-deb" | "Cross-DEB" => "deb",
+        "cross-rpm" | "Cross-RPM" => "rpm",
         "appimage" => "appimage",
         "flatpak" => "flatpak",
         _ => "other",
@@ -406,4 +406,31 @@ fn parse_native_output(output: &str, pm: &PackageManager) -> Vec<NativePackage> 
 struct NativePackage {
     name: String,
     version: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_get_type_label() {
+        // Test cross-tar packages (database format)
+        assert_eq!(get_type_label("cross-tar"), "tar");
+        // Test Cross-Tarball (Display format)
+        assert_eq!(get_type_label("Cross-Tarball"), "tar");
+        // Test cross-deb packages
+        assert_eq!(get_type_label("cross-deb"), "deb");
+        assert_eq!(get_type_label("Cross-DEB"), "deb");
+        // Test cross-rpm packages
+        assert_eq!(get_type_label("cross-rpm"), "rpm");
+        assert_eq!(get_type_label("Cross-RPM"), "rpm");
+        // Test git packages
+        assert_eq!(get_type_label("git-github"), "git");
+        assert_eq!(get_type_label("git-gitlab"), "git");
+        // Test other package types
+        assert_eq!(get_type_label("appimage"), "appimage");
+        assert_eq!(get_type_label("flatpak"), "flatpak");
+        // Test unknown package types
+        assert_eq!(get_type_label("unknown"), "other");
+    }
 }
