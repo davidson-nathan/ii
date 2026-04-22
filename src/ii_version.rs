@@ -3,4 +3,4 @@
 // DO NOT EDIT - version is set at build time via git tags
 
 /// Full version string (e.g., "v1.2.3-dev+5.abc123")
-pub const VERSION: &str = "v0.1.1-dev+14.2bee6d6";
+pub const VERSION: &str = "v0.1.1-dev+21.ede98ae";
