@@ -310,12 +310,37 @@ impl CrossDistroBackend for ArchBackend {
 }
 
 /// Stub implementation for Debian/Ubuntu
+///
+/// ⚠️  TODO: Implement Debian/Ubuntu backend
+///
+/// This stub allows the code to compile and detection to work, but cross-format
+/// installation is not yet implemented for Debian-based distributions.
+///
+/// WHEN IMPLEMENTING:
+/// 1. Rename `DebianStub` → `DebianBackend`
+/// 2. Change `supports_current_distro()` to return `true`
+/// 3. Implement the following methods:
+///    - install_native(): Install .deb files with apt/dkg
+///    - install_cross_deb(): Natively install DEB (no conversion needed)
+///    - install_cross_rpm(): Convert RPM → DEB using alien (or similar)
+///    - install_cross_zst(): Extract Arch package, manual install to /opt
+///    - install_cross_repo(): Handle repository-based installations
+/// 4. Update test_backend_detection() in distro.rs to mark Debian as fully supported
+/// 5. Test on actual Debian/Ubuntu systems
+///
+/// REFERENCE: See `ArchBackend` above for a full implementation example.
+///
+/// Debian/Ubuntu packages to consider:
+/// - alien: Converts between package formats (rpm→deb, etc.)
+/// - dpkg: Low-level package manager
+/// - apt: High-level package manager
 impl CrossDistroBackend for DebianStub {
     fn distro_label(&self) -> &'static str {
         "Debian/Ubuntu"
     }
 
     fn supports_current_distro(&self) -> bool {
+        // TODO: Change to `true` when implementing Debian backend
         false
     }
 
@@ -370,12 +395,37 @@ impl CrossDistroBackend for DebianStub {
 }
 
 /// Stub implementation for Fedora/RHEL
+///
+/// ⚠️  TODO: Implement Fedora/RHEL backend
+///
+/// This stub allows the code to compile and detection to work, but cross-format
+/// installation is not yet implemented for Red Hat-based distributions.
+///
+/// WHEN IMPLEMENTING:
+/// 1. Rename `FedoraStub` → `FedoraBackend`
+/// 2. Change `supports_current_distro()` to return `true`
+/// 3. Implement the following methods:
+///    - install_native(): Install .rpm files with dnf/yum
+///    - install_cross_rpm(): Natively install RPM (no conversion needed)
+///    - install_cross_deb(): Convert DEB → RPM using alien (or similar)
+///    - install_cross_zst(): Extract Arch package, manual install to /opt
+///    - install_cross_repo(): Handle repository-based installations
+/// 4. Update test_backend_detection() in distro.rs to mark Fedora as fully supported
+/// 5. Test on actual Fedora/RHEL/CentOS/Alma/Rocky systems
+///
+/// REFERENCE: See `ArchBackend` above for a full implementation example.
+///
+/// Fedora/RHEL packages to consider:
+/// - alien: Converts between package formats (deb→rpm, etc.)
+/// - rpm: Low-level package manager
+/// - dnf/yum: High-level package manager
 impl CrossDistroBackend for FedoraStub {
     fn distro_label(&self) -> &'static str {
         "Fedora/RHEL"
     }
 
     fn supports_current_distro(&self) -> bool {
+        // TODO: Change to `true` when implementing Fedora backend
         false
     }
 
@@ -430,12 +480,37 @@ impl CrossDistroBackend for FedoraStub {
 }
 
 /// Stub implementation for openSUSE
+///
+/// ⚠️  TODO: Implement openSUSE backend
+///
+/// This stub allows the code to compile and detection to work, but cross-format
+/// installation is not yet implemented for openSUSE.
+///
+/// WHEN IMPLEMENTING:
+/// 1. Rename `OpenSUSEStub` → `OpenSUSEBackend`
+/// 2. Change `supports_current_distro()` to return `true`
+/// 3. Implement the following methods:
+///    - install_native(): Install .rpm files with zypper
+///    - install_cross_rpm(): Natively install RPM (no conversion needed)
+///    - install_cross_deb(): Convert DEB → RPM using alien (or similar)
+///    - install_cross_zst(): Extract Arch package, manual install to /opt
+///    - install_cross_repo(): Handle repository-based installations
+/// 4. Update test_backend_detection() in distro.rs to mark openSUSE as fully supported
+/// 5. Test on actual openSUSE systems (Tumbleweed/Leap)
+///
+/// REFERENCE: See `ArchBackend` above for a full implementation example.
+///
+/// openSUSE packages to consider:
+/// - alien: Converts between package formats (deb→rpm, etc.)
+/// - rpm: Low-level package manager
+/// - zypper: High-level package manager
 impl CrossDistroBackend for OpenSUSEStub {
     fn distro_label(&self) -> &'static str {
         "openSUSE"
     }
 
     fn supports_current_distro(&self) -> bool {
+        // TODO: Change to `true` when implementing openSUSE backend
         false
     }
 
