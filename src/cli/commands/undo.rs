@@ -1,14 +1,131 @@
 //! Undo command handler
 
 use crate::cli::output::Output;
+use crate::cli::prompts::Prompt;
 use crate::config::Config;
 use crate::core::errors::Result;
-use crate::core::history::History;
+use crate::core::history::{Action, History};
+
+/// Get a human-readable description of the reverse action.
+fn reverse_action_description(action: &Action) -> &'static str {
+    match action {
+        Action::Install
+        | Action::InstallSys
+        | Action::InstallCross
+        | Action::InstallGit
+        | Action::InstallAppImage
+        | Action::InstallFlatpak => "remove",
+        Action::Remove | Action::Purge => "install",
+        Action::Update => "revert update",
+    }
+}
+
+/// Get a human-readable label for an action.
+fn action_label(action: &Action) -> &'static str {
+    match action {
+        Action::Install => "install",
+        Action::Remove => "remove",
+        Action::InstallSys => "install (native)",
+        Action::InstallCross => "install (cross)",
+        Action::InstallGit => "install (git)",
+        Action::InstallAppImage => "install (appimage)",
+        Action::InstallFlatpak => "install (flatpak)",
+        Action::Update => "update",
+        Action::Purge => "purge",
+    }
+}
 
 /// Undo an operation
-pub async fn cmd_undo(config: &Config, history: &mut History, id: Option<i64>) -> Result<()> {
+pub async fn cmd_undo(
+    config: &Config,
+    history: &mut History,
+    id: Option<i64>,
+    auto_yes: bool,
+    no_confirm: bool,
+) -> Result<()> {
     let out = Output::new();
     let operation = history.get_undo_operation(id)?;
+
+    let reverse_label = reverse_action_description(&operation.action);
+    let action_label = action_label(&operation.action);
+
+    // Show the operation that will be undone
+    let slot = if operation.slot == "default" {
+        String::new()
+    } else {
+        format!(" @{}", operation.slot)
+    };
+    let version = operation
+        .version
+        .as_deref()
+        .map(|v| format!(" v{}", v))
+        .unwrap_or_default();
+
+    out.blank();
+    out.section_header("Undo Operation");
+    out.blank();
+
+    // Show the original operation details
+    out.print(format!("  Original operation:"));
+    out.print(format!(
+        "    ID:        #{}",
+        operation.id
+    ));
+    out.print(format!(
+        "    Date:      {}",
+        operation.timestamp.format("%Y-%m-%d %H:%M:%S")
+    ));
+    out.print(format!(
+        "    Action:    {}",
+        action_label
+    ));
+    out.print(format!(
+        "    Package:   {}{}{}",
+        operation.package, slot, version
+    ));
+    out.print(format!(
+        "    Source:    {}",
+        operation.source
+    ));
+    if let Some(cmd) = &operation.command {
+        out.print(format!("    Command:   {}", cmd));
+    }
+
+    out.blank();
+    out.print(format!("  Reverse action: {}", reverse_label));
+
+    // Build the reverse command for display
+    let reverse_cmd = match operation.action {
+        Action::Install
+        | Action::InstallSys
+        | Action::InstallCross
+        | Action::InstallGit
+        | Action::InstallAppImage
+        | Action::InstallFlatpak => {
+            format!("ii remove {}", operation.package)
+        }
+        Action::Remove | Action::Purge => {
+            format!("ii install {}", operation.package)
+        }
+        Action::Update => {
+            format!("ii update {}", operation.package)
+        }
+    };
+    out.print(format!("  Equivalent: {}", reverse_cmd));
+    out.blank();
+
+    // Ask for confirmation
+    let confirmed = Prompt::new(&format!(
+        "Undo operation #{} ({})?",
+        operation.id, operation.package
+    ))
+    .default_no()
+    .ask(auto_yes, no_confirm)?;
+
+    if !confirmed {
+        out.print("Undo cancelled.");
+        return Ok(());
+    }
 
     tracing::info!(
         "Undoing operation {} ({}, package={})",
@@ -16,10 +133,6 @@ pub async fn cmd_undo(config: &Config, history: &mut History, id: Option<i64>) -
         operation.action,
         operation.package
     );
-    out.section_header(&format!(
-        "Undoing operation #{} ({})",
-        operation.id, operation.package
-    ));
 
     crate::app::workflow::undo(config, history, &operation).await?;
     let undo_id = history.record_undo(&operation)?;

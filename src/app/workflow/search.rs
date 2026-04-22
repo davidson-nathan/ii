@@ -2,9 +2,25 @@
 
 use crate::cli::output::{CellColor, Column, Output, Row, Table};
 
+/// Normalize a repo type string to a short, user-friendly package type label.
+pub fn repo_type_to_package_type(repo_type: &str) -> String {
+    match repo_type.to_ascii_lowercase().as_str() {
+        "deb" | "debian" => "deb".to_string(),
+        "rpm" => "rpm".to_string(),
+        "tarball" | "tar" | "cross-tar" => "tar".to_string(),
+        "zst" | "zstd" => "zst".to_string(),
+        "appimage" | "appi" => "appimage".to_string(),
+        "flatpak" => "flatpak".to_string(),
+        "git" | "github" | "gitlab" | "git-github" | "git-gitlab" => "git".to_string(),
+        "native" | "sys" | "system" => "native".to_string(),
+        other => other.to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SearchResultEntry {
     pub source: String,
+    pub package_type: String,
     pub package: String,
     pub version: String,
     pub description: String,
@@ -36,10 +52,10 @@ impl SearchOutput {
         }
 
         let mut table = Table::new()
-            .column(Column::new("Source", 14).color(CellColor::Cyan))
-            .column(Column::new("Package", 20))
+            .column(Column::new("Type", 10).color(CellColor::Cyan))
+            .column(Column::new("Package", 22))
             .column(Column::new("Version", 14))
-            .column(Column::new("Description", 30));
+            .column(Column::new("Description", 32));
 
         for result in results {
             let package_label = if result.exact_match {
@@ -48,27 +64,27 @@ impl SearchOutput {
                 result.package.clone()
             };
 
-            let source_cell = if result.installed {
-                format!("{} [installed]", result.source)
+            let type_label = if result.installed {
+                format!("{} [installed]", result.package_type)
             } else {
-                result.source.clone()
+                result.package_type.clone()
             };
 
             let row = if result.installed {
                 Row::new()
-                    .cell_with_color(source_cell, CellColor::Green)
+                    .cell_with_color(type_label, CellColor::Green)
                     .cell_with_color(package_label, CellColor::Green)
                     .cell_with_color(result.version.as_str(), CellColor::Green)
                     .cell(result.description.as_str())
             } else if result.exact_match {
                 Row::new()
-                    .cell(source_cell)
+                    .cell(type_label)
                     .cell_with_color(package_label, CellColor::Bold)
                     .cell(result.version.as_str())
                     .cell(result.description.as_str())
             } else {
                 Row::new()
-                    .cell(source_cell)
+                    .cell(type_label)
                     .cell(result.package.as_str())
                     .cell(result.version.as_str())
                     .cell(result.description.as_str())
@@ -115,5 +131,22 @@ mod tests {
     #[test]
     fn search_output_constructor_builds_default_instance() {
         let _ = SearchOutput::new();
+    }
+
+    #[test]
+    fn test_repo_type_to_package_type() {
+        assert_eq!(repo_type_to_package_type("deb"), "deb");
+        assert_eq!(repo_type_to_package_type("rpm"), "rpm");
+        assert_eq!(repo_type_to_package_type("tarball"), "tar");
+        assert_eq!(repo_type_to_package_type("tar"), "tar");
+        assert_eq!(repo_type_to_package_type("Tarball"), "tar");
+        assert_eq!(repo_type_to_package_type("TARBALL"), "tar");
+        assert_eq!(repo_type_to_package_type("zst"), "zst");
+        assert_eq!(repo_type_to_package_type("native"), "native");
+        assert_eq!(repo_type_to_package_type("git"), "git");
+        assert_eq!(repo_type_to_package_type("github"), "git");
+        assert_eq!(repo_type_to_package_type("appimage"), "appimage");
+        assert_eq!(repo_type_to_package_type("flatpak"), "flatpak");
+        assert_eq!(repo_type_to_package_type("unknown"), "unknown");
     }
 }

@@ -224,7 +224,7 @@ run: debug
 
 # Show version
 version: version-generate
-	$(CARGO) pkg --manifest-path Cargo.toml
+	@echo "$(VERSION)"
 
 # Generate documentation
 doc: fmt version-generate

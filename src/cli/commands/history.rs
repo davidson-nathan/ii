@@ -7,6 +7,35 @@ use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History};
 use crate::core::source::PackageSource;
 
+/// Convert an action to a human-readable label for display.
+fn action_display_label(action: &Action) -> &'static str {
+    match action {
+        Action::Install => "install",
+        Action::Remove => "remove",
+        Action::InstallSys => "install (native)",
+        Action::InstallCross => "install (cross)",
+        Action::InstallGit => "install (git)",
+        Action::InstallAppImage => "install (appimage)",
+        Action::InstallFlatpak => "install (flatpak)",
+        Action::Update => "update",
+        Action::Purge => "purge",
+    }
+}
+
+/// Convert a package source to a short display label.
+fn source_display_label(source: &PackageSource) -> &'static str {
+    match source {
+        PackageSource::Native => "native",
+        PackageSource::CrossDeb => "deb",
+        PackageSource::CrossRpm => "rpm",
+        PackageSource::CrossTar => "tar",
+        PackageSource::GitHub => "git",
+        PackageSource::GitLab => "git",
+        PackageSource::AppImage => "appimage",
+        PackageSource::Flatpak => "flatpak",
+    }
+}
+
 /// Show operation history
 pub fn cmd_history(
     history: &History,
@@ -39,15 +68,22 @@ pub fn cmd_history(
 
     let operations = history.list_filtered(limit, package, operation_filter, source_filter)?;
 
-    out.section_header("Operation History");
-
     if operations.is_empty() {
-        out.print("No operations recorded.");
+        out.section_header("Transaction History");
+        out.print("No transactions recorded.");
         return Ok(());
     }
 
+    out.section_header("Transaction History");
     out.blank();
-    out.section_header("Recent operations");
+
+    // Display header like dnf history
+    out.print(format!(
+        "{:<6} {:<20} {:<14} {:<12} {:<24} {}",
+        "ID", "Date", "Action", "Type", "Package", "Command"
+    ));
+    out.separator_with('-', 110);
+
     for op in &operations {
         let slot = if op.slot == "default" {
             String::new()
@@ -59,35 +95,46 @@ pub fn cmd_history(
             .as_deref()
             .map(|v| format!(" v{}", v))
             .unwrap_or_default();
-        let undone = if op.undone { " [undone]" } else { "" };
+        let undone_marker = if op.undone {
+            " [undone]"
+        } else {
+            ""
+        };
+
+        let action_label = action_display_label(&op.action);
+        let source_label = source_display_label(&op.source);
+        let pkg_display = format!("{}{}{}{}", op.package, slot, version, undone_marker);
+
+        let date_display = op.timestamp.format("%Y-%m-%d %H:%M:%S").to_string();
+        let cmd_display = op
+            .command
+            .as_deref()
+            .unwrap_or("-");
 
         out.print(format!(
-            "[#{:>4}] {:<16} {:<15} {}{}{} [{}]{}",
-            op.id,
-            op.timestamp.format("%Y-%m-%d %H:%M"),
-            op.action,
-            op.package,
-            slot,
-            version,
-            op.source,
-            undone
+            "{:<6} {:<20} {:<14} {:<12} {:<24} {}",
+            op.id, date_display, action_label, source_label, pkg_display, cmd_display
         ));
     }
 
+    // Summary
     let mut counts = BTreeMap::new();
     for op in &operations {
-        *counts.entry(op.action.as_str()).or_insert(0usize) += 1;
+        *counts
+            .entry(action_display_label(&op.action))
+            .or_insert(0usize) += 1;
     }
 
     out.blank();
-    out.section_header("Summary");
-    out.print(format!("Total shown: {}", operations.len()));
+    out.separator_with('-', 110);
+    out.print(format!("Transactions shown: {}", operations.len()));
     for (action, count) in counts {
-        out.print(format!("{}: {}", action, count));
+        out.print(format!("  - {}: {}", action, count));
     }
 
     out.blank();
-    out.print(":: Use 'ii undo <id>' to undo an operation");
+    out.print(":: Use 'ii undo <id>' to undo a transaction");
+    out.print(":: Use 'ii redo <id>' to redo an undone transaction");
 
     Ok(())
 }

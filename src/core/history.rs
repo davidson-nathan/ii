@@ -10,7 +10,7 @@ use crate::core::DbResultExt;
 
 const DEFAULT_SLOT: &str = "default";
 const OPERATION_COLUMNS: &str =
-    "id, action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id";
+    "id, action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command";
 
 /// Action types for history tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +264,7 @@ pub struct OperationMeta {
     pub version: Option<String>,
     pub details: Option<OperationDetails>,
     pub output: Option<String>,
+    pub command: Option<String>,
 }
 
 impl Default for OperationMeta {
@@ -274,6 +275,7 @@ impl Default for OperationMeta {
             version: None,
             details: None,
             output: None,
+            command: None,
         }
     }
 }
@@ -314,6 +316,11 @@ impl OperationMetaBuilder {
         self
     }
 
+    pub fn command(mut self, command: impl Into<String>) -> Self {
+        self.meta.command = Some(command.into());
+        self
+    }
+
     pub fn build(self) -> OperationMeta {
         self.meta
     }
@@ -335,6 +342,7 @@ pub struct Operation {
     pub undone: bool,
     pub undone_at: Option<DateTime<Utc>>,
     pub undone_by_id: Option<i64>,
+    pub command: Option<String>,
 }
 
 /// Package information from installed_packages table.
@@ -409,6 +417,7 @@ impl History {
         self.ensure_operations_column("undone", "INTEGER DEFAULT 0")?;
         self.ensure_operations_column("undone_at", "TEXT")?;
         self.ensure_operations_column("undone_by_id", "INTEGER")?;
+        self.ensure_operations_column("command", "TEXT")?;
 
         self.db
             .execute(
@@ -471,10 +480,15 @@ impl History {
             None => None,
         };
 
+        // Capture the command if not already set in meta
+        let command = meta.command.unwrap_or_else(|| {
+            std::env::args().collect::<Vec<_>>().join(" ")
+        });
+
         self.db
             .execute(
-                "INSERT INTO operations (action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)",
+                "INSERT INTO operations (action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)",
                 rusqlite::params![
                     action.as_str(),
                     package,
@@ -485,6 +499,7 @@ impl History {
                     timestamp,
                     if success { 1 } else { 0 },
                     meta.output,
+                    command,
                 ],
             )
             .to_db_result()?;
@@ -1323,6 +1338,7 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         undone: row.get::<_, i32>(10)? != 0,
         undone_at,
         undone_by_id: row.get(12)?,
+        command: row.get(13)?,
     })
 }
 
