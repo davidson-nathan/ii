@@ -33,10 +33,10 @@ sudo make install
 
 ## Quick Start
 
-### Basic Package Management
+### Installing Packages
 
 ```bash
-# Install packages
+# Install by package name (uses native package manager)
 ii package-name
 
 # Install by source type
@@ -46,10 +46,17 @@ ii tar:vscode
 ii git:https://github.com/sharkdp/bat
 ii appi:https://example.com/MyTool-x86_64.AppImage
 ii flatpak:com.spotify.Client
+```
 
-# Remove packages
+### Removing Packages
+
+```bash
 ii remove package-name
+```
 
+### Updating Packages
+
+```bash
 # Refresh package metadata only
 ii refresh
 
@@ -58,45 +65,38 @@ ii update
 
 # Refresh and update everything
 ii
-
-# Search for packages
-ii search query
-
-# View operation history
-ii history
 ```
+
+## Package Sources
 
 ### Cross-Distribution Installation
 
 Install packages from other distributions using their native package formats:
 
 ```bash
-# Install DEB packages (e.g., Firefox on Fedora)
+# Install a DEB package on Fedora or Arch
 ii deb:firefox
 
-# Install RPM packages (e.g., Chrome on Ubuntu)
+# Install an RPM package on Ubuntu or Arch
 ii rpm:google-chrome-stable
 ```
-
-This allows you to install Debian packages on Fedora or Arch Linux, or RPM packages on Ubuntu or Arch Linux, bridging the gap between Linux distributions.
 
 ### Tarball Packages
 
 Install pre-built binaries distributed as tarball archives:
 
 ```bash
-# Install from tarball repositories
 ii tar:vscode
 
-# Install with specific format
+# Specify format
 ii tar:vscode --format tar.xz
 ```
 
-Tarball packages are universal and work on any Linux distribution, making them ideal for applications that don't provide distro-specific packages.
+Tarball packages work on any Linux distribution and are ideal for applications that don't provide distro-specific packages.
 
-### Git Release Installation
+### Git Releases
 
-Install directly from GitHub releases:
+Install directly from GitHub or GitLab releases:
 
 ```bash
 # Install latest release
@@ -106,37 +106,65 @@ ii git:https://github.com/sharkdp/bat
 ii git:https://github.com/sharkdp/bat --version v0.26.1
 ```
 
-Git installation automatically detects your platform and downloads the correct asset. GitLab is also supported.
+ii automatically detects your platform and downloads the correct asset.
 
-### AppImage Installation
+#### Multi-Binary Packages
+
+Some packages contain multiple binaries (e.g., language runtimes with formatters, linters, package managers). Choose how to install them:
+
+**Auto-detect** (default) — let ii select the best binary:
+
+```bash
+ii git:https://github.com/nathansandev/tulipscript
+# → Links the most important binary (typically the package manager or runtime)
+```
+
+**Component selection** — install a specific binary:
+
+```bash
+ii git:https://github.com/nathansandev/tulipscript --component garden
+# → Creates: ~/.local/bin/garden
+
+ii git:https://github.com/nathansandev/tulipscript --component soilvm
+# → Creates: ~/.local/bin/soilvm
+```
+
+**Full toolchain** — install all binaries:
+
+```bash
+ii git:https://github.com/nathansandev/tulipscript --link-all
+# → Links ALL executables from the package
+# → Creates: ~/.local/bin/garden, soilvm, tlp, tulipfmt
+```
+
+- **Auto-detect** — End users installing applications (VS Code, Firefox)
+- **Component** — Installing specific tools (package manager, linter only)
+- **Full toolchain** — Language developers needing all tools (formatters, linters, VM)
+
+### AppImage
 
 Install AppImage packages directly from URLs:
 
 ```bash
-# Install AppImage
 ii appi:https://example.com/MyTool-x86_64.AppImage
-
-# Install with slot support
-ii appi:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
-AppImage packages are self-contained applications that include all dependencies. They work on any Linux distribution and support slots for multiple versions.
+AppImage packages are self-contained and work on any Linux distribution.
 
-### Flatpak Installation
+### Flatpak
 
 Install Flatpak applications from Flathub:
 
 ```bash
-# Install Flatpak application
 ii flatpak:com.spotify.Client
 
-# Install specific version
+# Install from a specific branch
 ii flatpak:com.spotify.Client//stable
 ```
 
-Flatpak is a universal package format for Linux that includes all dependencies and isolates applications from the host system.
+## Repositories
 
-### Adding Repositories
+Add and manage DEB, RPM, and tarball repositories:
 
 ```bash
 # Add tarball repository
@@ -152,86 +180,48 @@ ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_
 ii refresh
 ```
 
-### Operation History
+## Version Management
 
-```bash
-# View operation history
-ii history
+### Slots
 
-# Undo an operation
-ii undo <operation-id>
-```
-
-### Running Applications
-
-Run installed packages directly through `ii`:
-
-```bash
-# Run default version
-ii run lazygit
-
-# Run specific version using slot syntax
-ii run lazygit@v0.61
-
-# Run specific version using flag
-ii run lazygit --slot v0.61
-```
-
-**Slots** allow you to maintain multiple versions side-by-side:
+Slots allow you to maintain multiple versions of a package side-by-side:
 
 ```bash
 # Install different versions in different slots
 ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 ii git:https://github.com/jesseduffield/lazygit --slot v0.61
 
-# Run specific versions
+# Install with a named slot
+ii appi:https://example.com/MyTool-x86_64.AppImage --slot nightly
+```
+
+When you install without specifying a slot, the `default` slot is used.
+
+### Running Applications
+
+Run installed packages directly through ii:
+
+```bash
+# Run default version
+ii run lazygit
+
+# Run specific version by slot
 ii run lazygit@v0.60
 ii run lazygit@v0.61
 ```
 
-When you install packages without specifying a slot, they use the `default` slot. Use `--slot` during installation to create named slots for multiple versions.
-
-### Git Installation
-
-Some packages contain multiple binaries (e.g., language runtimes with formatters, linters, package managers). Choose how to install them:
-
-#### Option 1: Auto-Detect (Default)
-Let `ii` automatically select the best binary:
+## Search & History
 
 ```bash
-ii git:https://github.com/nathansandev/tulipscript
-# → Links the most important binary (typically the package manager or runtime)
+# Search for packages
+ii search query
+
+# View operation history
+ii history
+
+# Undo an operation
+ii undo <operation-id>
 ```
-
-#### Option 2: Component Selection
-Install a specific binary from the package:
-
-```bash
-# Install just the package manager
-ii git:https://github.com/nathansandev/tulipscript --component garden
-# → Creates: ~/.local/bin/garden
-
-# Install just the language VM
-ii git:https://github.com/nathansandev/tulipscript --component soilvm
-# → Creates: ~/.local/bin/soilvm
-```
-
-#### Option 3: Full Toolchain
-Install all binaries (useful for language development):
-
-```bash
-ii git:https://github.com/nathansandev/tulipscript --link-all
-# → Links ALL executables from the package
-# → Creates: ~/.local/bin/garden
-# → Creates: ~/.local/bin/soilvm
-# → Creates: ~/.local/bin/tlp
-# → Creates: ~/.local/bin/tulipfmt
-```
-
-**Use cases for each approach:**
-- **Auto-detect** - End users installing applications (VS Code, Firefox)
-- **Component** - Installing specific tools (package manager, linter only)
-- **Full toolchain** - Language developers needing all tools (formatters, linters, VM)
 
 ### Post-Installation Hooks
 
@@ -251,68 +241,6 @@ Hooks are configured in the package's app configuration and execute in the packa
 | Ubuntu/Debian |         ✓          |       ✗       |      ✓       |      ✓       |         ✓         |
 | Fedora/RHEL   |         ✓          |       ✗       |      ✓       |      ✓       |         ✓         |
 | Arch Linux    |         ✓          |       ✓       |      ✓       |      ✓       |         ✓         |
-
-## Architecture
-
-ii uses a modular architecture organized by package type. Each package module is self-contained with its own install, remove, undo, and output logic:
-
-```
-src/app/
-├── native/     # Native package manager (apt/pacman/dnf/zypper)
-├── cross/      # Cross-distro packages (DEB/RPM/Tarball/Zst)
-├── git/        # Git release packages (GitHub/GitLab)
-├── appimage/   # AppImage packages
-├── flatpak/    # Flatpak packages
-├── tar/        # Tarball packages
-├── common/     # Shared utilities (slots, cleanup, conflict resolution)
-└── workflow/   # CLI workflow orchestration
-```
-
-Key features:
-- **Smart Routing**: Automatically uses native package manager when package format matches (e.g., `.deb` on Debian)
-- **Repo Management Separation**: Respects each distro's philosophy (Arch: read-only, Debian: apt wrapper, Fedora: dnf wrapper)
-- **Self-Contained Modules**: Each package type has its own undo and output handling
-- **Privilege Separation**: Downloads and extractions run as unprivileged workers when running as root
-
-## Privilege Handling
-
-### System Mode vs User Mode
-
-`ii` supports two operation modes:
-
-#### System Mode (`sudo ii`)
-
-- **Paths**: `/etc/ii`, `/var/cache/ii`, `/var/lib/ii`
-- **Native Packages**: Required for apt/pacman/dnf operations
-- **Cross-Distro**: Installs to system-wide locations
-- **Recommended**: When managing system packages
-
-#### User Mode (`ii`)
-
-- **Paths**: `~/.config/ii`, `~/.cache/ii`, `~/.local/share/ii`
-- **Native Packages**: Not supported (requires system mode)
-- **Cross-Distro**: Installs to user-local directories
-- **Recommended**: For user-level package management
-
-### Important Notes
-
-1. **Native Package Operations** (apt, pacman, dnf):
-   - Only work in system mode (requires root)
-   - Auto-detected when running `sudo ii`
-   - Run `sudo ii refresh` before installing native packages
-
-2. **Cross-Distro Packages** (deb, rpm, tar, git):
-   - Work in both system and user modes
-   - Prefer user mode for user-level installations
-   - Use `--system` flag for system-wide installation
-
-3. **Privilege Separation**:
-   - When running as root, downloads and extractions are delegated to unprivileged worker processes
-   - Workers verify they are NOT running as root before executing
-   - Build operations drop privileges during compilation
-   - If privilege dropping fails, operations abort securely rather than running as root
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed module documentation and [REPO_MANAGEMENT.md](REPO_MANAGEMENT.md) for repo management details.
 
 ## Documentation
 
