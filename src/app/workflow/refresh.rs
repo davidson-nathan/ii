@@ -239,14 +239,7 @@ async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
 
             if result.total > 0 {
                 let output = RefreshOutput::new();
-                for detail in &result.details {
-                    output.show_status(&RefreshRepositoryStatus {
-                        name: detail.repo_name.clone(),
-                        refreshed: detail.error.is_none() && !detail.cached,
-                        cached: detail.cached,
-                        error: detail.error.clone(),
-                    });
-                }
+                // Spinner already showed individual status, just show summary now
                 output.show_summary(&RefreshSummary {
                     total: result.total,
                     refreshed: result.refreshed,
@@ -270,14 +263,7 @@ async fn refresh_cross_distro(config: &Config) -> Result<()> {
     let result = cross_refresher.refresh_all(&history).await?;
     if result.total > 0 {
         let output = RefreshOutput::new();
-        for detail in &result.details {
-            output.show_status(&RefreshRepositoryStatus {
-                name: detail.repo_name.clone(),
-                refreshed: detail.error.is_none() && !detail.cached,
-                cached: detail.cached,
-                error: detail.error.clone(),
-            });
-        }
+        // Spinner already showed individual status, just show summary now
         output.show_summary(&RefreshSummary {
             total: result.total,
             refreshed: result.refreshed,
