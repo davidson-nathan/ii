@@ -716,7 +716,7 @@ fn score_executable(path: &Path, package_name: &str) -> i32 {
     }
 
     // Prefer files in bin/ subdirectory
-    if path.parent().map(|p| p.file_name()).flatten() == Some(std::ffi::OsStr::new("bin")) {
+    if path.parent().and_then(|p| p.file_name()) == Some(std::ffi::OsStr::new("bin")) {
         score += 20;
     }
 
@@ -843,7 +843,7 @@ pub async fn update_git_tarball(
         None,
         &install_dir.to_string_lossy(),
         &executable.to_string_lossy(),
-        Some(&launcher_path.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().as_ref()),
         None,
         false,
         Some(asset_name),
@@ -919,7 +919,7 @@ pub async fn update_git_appimage(
         None,
         &install_dir.to_string_lossy(),
         &dest_appimage.to_string_lossy(),
-        Some(&launcher_path.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().as_ref()),
         None,
         false,
         Some(asset_name),
