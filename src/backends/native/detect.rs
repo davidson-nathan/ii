@@ -463,7 +463,10 @@ mod tests {
         assert_eq!(apt.refresh_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.update_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade", "-y"]);
-        assert_eq!(apt.check_installed_command("vim"), vec!["dpkg", "-s", "vim"]);
+        assert_eq!(
+            apt.check_installed_command("vim"),
+            vec!["dpkg", "-s", "vim"]
+        );
         assert!(!apt.update_includes_upgrade());
 
         // Test Dnf commands
@@ -503,7 +506,10 @@ mod tests {
         assert_eq!(zypper.refresh_command(), vec!["zypper", "refresh"]);
         assert_eq!(zypper.update_command(), vec!["zypper", "update"]);
         assert_eq!(zypper.upgrade_command(), vec!["zypper", "update"]);
-        assert_eq!(zypper.check_installed_command("vim"), vec!["rpm", "-q", "vim"]);
+        assert_eq!(
+            zypper.check_installed_command("vim"),
+            vec!["rpm", "-q", "vim"]
+        );
         assert!(!zypper.update_includes_upgrade());
 
         // Test Pacman commands (for completeness)
@@ -516,14 +522,8 @@ mod tests {
 
         // Test Apk commands
         let apk = PackageManager::Apk;
-        assert_eq!(
-            apk.install_command(&["vim"]),
-            vec!["apk", "add", "vim"]
-        );
-        assert_eq!(
-            apk.remove_command(&["vim"]),
-            vec!["apk", "del", "vim"]
-        );
+        assert_eq!(apk.install_command(&["vim"]), vec!["apk", "add", "vim"]);
+        assert_eq!(apk.remove_command(&["vim"]), vec!["apk", "del", "vim"]);
         assert_eq!(
             apk.purge_command(&["vim"]),
             vec!["apk", "del", "--purge", "vim"]
@@ -556,7 +556,10 @@ mod tests {
         // Test Arch family maps to Pacman
         assert_eq!(Distro::Arch.package_manager(), PackageManager::Pacman);
         assert_eq!(Distro::Manjaro.package_manager(), PackageManager::Pacman);
-        assert_eq!(Distro::EndeavourOS.package_manager(), PackageManager::Pacman);
+        assert_eq!(
+            Distro::EndeavourOS.package_manager(),
+            PackageManager::Pacman
+        );
 
         // Test SUSE family maps to Zypper
         assert_eq!(Distro::OpenSUSE.package_manager(), PackageManager::Zypper);
