@@ -284,7 +284,7 @@ async fn install_native_compatible(
 /// Install a cross-distro package directly (public API)
 ///
 /// This is the main entry point for installing cross-distro packages.
-/// It delegates to the internal implementation function.
+/// Git packages are handled specially and bypass repository lookup.
 pub async fn install_cross_package_direct(
     config: &Config,
     history: &mut History,
@@ -293,6 +293,11 @@ pub async fn install_cross_package_direct(
     repository_service: &RepositoryService,
     options: DirectInstallOptions<'_>,
 ) -> Result<()> {
+    // Special handling for git packages - install directly from URL
+    if pkg_type == "git" {
+        return install_git_package_direct(config, history, package_spec, options).await;
+    }
+
     // Parse the package specification
     let (_, package_name) = parse_package_spec(package_spec)?;
 
@@ -316,6 +321,24 @@ pub async fn install_cross_package_direct(
     // Call the internal implementation
     install_cross_package_direct_internal_with_desktop(
         config, history, &pkg_info, pkg_type, options,
+    )
+    .await
+}
+
+/// Install a git package directly from URL (bypassing repositories)
+async fn install_git_package_direct(
+    config: &Config,
+    history: &mut History,
+    package_spec: &str,
+    options: DirectInstallOptions<'_>,
+) -> Result<()> {
+    crate::app::git::install_git_release_package_direct(
+        config,
+        history,
+        package_spec,
+        options.git_options,
+        options.slot,
+        options.prompt_behavior,
     )
     .await
 }

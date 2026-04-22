@@ -1,9 +1,9 @@
 use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
-    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_purge,
-    cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search, cmd_tar, cmd_undo,
-    cmd_update, cmd_version, cmd_worker,
+    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_list,
+    cmd_purge, cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search, cmd_tar,
+    cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
 use ii::cli::output::{self, Output, OutputStyle, Verbosity};
 use ii::cli::theme::{ThemeConfig, ThemeName};
@@ -450,6 +450,21 @@ fn main() -> Result<()> {
         }
         Some(Commands::Search { package }) => {
             rt.block_on(cmd_search(&app_state, &package))?;
+        }
+        Some(Commands::List {
+            type_filter,
+            name,
+            updates,
+            slots,
+        }) => {
+            rt.block_on(cmd_list(
+                &app_state,
+                &history,
+                type_filter.as_deref(),
+                name.as_deref(),
+                updates,
+                slots,
+            ))?;
         }
         Some(Commands::Tar { action }) => {
             rt.block_on(cmd_tar(&app_state, action, prompt_behavior))?;

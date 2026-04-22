@@ -302,6 +302,34 @@ pub enum Commands {
         package: String,
     },
 
+    /// List installed packages
+    List {
+        /// Optional source type filter (git:, tar:, deb:, rpm:, appi:, flatpak:, native:, sys:)
+        ///
+        /// Examples:
+        ///   ii list git:      — List only git-installed packages
+        ///   ii list tar:      — List only tarball packages
+        ///   ii list deb:      — List only DEB packages
+        ///   ii list rpm:      — List only RPM packages
+        ///   ii list appi:     — List only AppImage packages
+        ///   ii list flatpak:  — List only Flatpak packages
+        ///   ii list native:   — List only native packages (sys:)
+        ///   ii list           — List all packages
+        type_filter: Option<String>,
+
+        /// Filter by package name (case-insensitive substring match)
+        #[arg(long)]
+        name: Option<String>,
+
+        /// Show packages with updates available
+        #[arg(long)]
+        updates: bool,
+
+        /// Show slots for packages (display multiple versions)
+        #[arg(long)]
+        slots: bool,
+    },
+
     /// Tarball tool management (slot-aware installs)
     Tar {
         #[command(subcommand)]
@@ -1045,6 +1073,90 @@ mod tests {
                 _ => panic!("Expected Cross remove action"),
             },
             _ => panic!("Expected Cross command"),
+        }
+    }
+
+    #[test]
+    fn test_list_parsing() {
+        let cli = Cli::parse_from(["ii", "list"]);
+        match cli.command.unwrap() {
+            Commands::List {
+                type_filter,
+                name,
+                updates,
+                slots,
+            } => {
+                assert!(type_filter.is_none());
+                assert!(name.is_none());
+                assert!(!updates);
+                assert!(!slots);
+            }
+            _ => panic!("Expected List command"),
+        }
+    }
+
+    #[test]
+    fn test_list_with_filter_parsing() {
+        let cli = Cli::parse_from(["ii", "list", "git:"]);
+        match cli.command.unwrap() {
+            Commands::List {
+                type_filter,
+                name,
+                updates,
+                slots,
+            } => {
+                assert_eq!(type_filter, Some("git:".to_string()));
+                assert!(name.is_none());
+                assert!(!updates);
+                assert!(!slots);
+            }
+            _ => panic!("Expected List command"),
+        }
+    }
+
+    #[test]
+    fn test_list_with_name_filter_parsing() {
+        let cli = Cli::parse_from(["ii", "list", "--name", "firefox"]);
+        match cli.command.unwrap() {
+            Commands::List {
+                type_filter,
+                name,
+                updates,
+                slots,
+            } => {
+                assert!(type_filter.is_none());
+                assert_eq!(name, Some("firefox".to_string()));
+                assert!(!updates);
+                assert!(!slots);
+            }
+            _ => panic!("Expected List command"),
+        }
+    }
+
+    #[test]
+    fn test_list_with_multiple_filters_parsing() {
+        let cli = Cli::parse_from([
+            "ii",
+            "list",
+            "tar:",
+            "--name",
+            "vscode",
+            "--updates",
+            "--slots",
+        ]);
+        match cli.command.unwrap() {
+            Commands::List {
+                type_filter,
+                name,
+                updates,
+                slots,
+            } => {
+                assert_eq!(type_filter, Some("tar:".to_string()));
+                assert_eq!(name, Some("vscode".to_string()));
+                assert!(updates);
+                assert!(slots);
+            }
+            _ => panic!("Expected List command"),
         }
     }
 

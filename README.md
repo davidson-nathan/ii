@@ -221,6 +221,21 @@ ii history
 
 # Undo an operation
 ii undo <operation-id>
+
+# List installed packages
+ii list
+
+# List packages by type
+ii list git:
+ii list tar:
+ii list deb:
+ii list native:
+
+# List packages with updates available
+ii list --updates
+
+# List packages with slot information
+ii list --slots
 ```
 
 ### Post-Installation Hooks

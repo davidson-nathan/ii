@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
+use std::os::unix::fs::PermissionsExt;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -221,98 +222,278 @@ pub async fn update_git_package(
         installed_pkg.name, current_version, release.version, selected_asset.name
     ));
 
-    // Build the package info from the release + selected asset
-    let mut pkg_info = release.to_package_info(&target, &selected_asset);
-    if installed_pkg.slot != "default" {
-        pkg_info.name = format!("{}-{}", pkg_info.name, installed_pkg.slot);
-    }
+    // ============================================================
+    // STEP 1: Download the asset to cache
+    // ============================================================
+    out.info(format!("Downloading {}...", selected_asset.name));
 
-    // Remove old installation
-    if let Some(ref install_dir) = installed_pkg.install_dir {
-        let install_path = std::path::PathBuf::from(install_dir);
-        if install_path.exists() {
-            std::fs::remove_dir_all(&install_path)
-                .map_err(crate::core::errors::IiError::IoError)?;
-        }
-    }
-    if let Some(ref launcher) = installed_pkg.launcher_path {
-        let launcher = std::path::PathBuf::from(launcher);
-        if launcher.exists() {
-            std::fs::remove_file(&launcher).map_err(crate::core::errors::IiError::IoError)?;
-        }
-    }
-    if let Some(ref desktop) = installed_pkg.desktop_entry_path {
-        let desktop = std::path::PathBuf::from(desktop);
-        if desktop.exists() {
-            std::fs::remove_file(&desktop).map_err(crate::core::errors::IiError::IoError)?;
-        }
-    }
+    let downloads_dir = config.cache_dir.join("downloads");
+    std::fs::create_dir_all(&downloads_dir)?;
 
-    // Install the new version
-    let _repo_config =
-        crate::app::cross::synthetic_git_repo_config(config, &target, selected_asset.format);
+    let download_path = downloads_dir.join(&selected_asset.name);
+    let mut downloader =
+        crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
 
-    // For updates, preserve the desktop creation preference from the original install
-    // Default to None (ask interactively) if not saved
-    let create_desktop = if installed_pkg.desktop_entry_path.is_some() {
-        Some(true) // Had a desktop file, preserve it
+    downloader
+        .download_with_progress(&selected_asset.download_url, &download_path)
+        .await?;
+
+    // ============================================================
+    // STEP 2: Extract to TEMPORARY location
+    // DON'T touch existing files yet!
+    // ============================================================
+    out.info("Extracting package...");
+
+    use crate::security::Security;
+    let is_root = Security::is_root();
+
+    let install_root = if is_root {
+        std::path::PathBuf::from("/opt/ii/apps")
     } else {
-        None // No desktop file, ask interactively
+        dirs::data_local_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+            .join("ii/apps")
     };
 
-    crate::app::cross::install_cross_package_direct_internal_with_desktop(
-        config,
-        history,
-        &pkg_info,
-        match selected_asset.format {
-            AssetFormat::Deb => "deb",
-            AssetFormat::Rpm => "rpm",
-            _ => "tar",
-        },
-        crate::app::cross::DirectInstallOptions {
-            git_options: &crate::app::git::GitInstallOptions::default(),
-            slot: if installed_pkg.slot != "default" {
-                Some(&installed_pkg.slot)
+    let install_dir = if installed_pkg.slot == "default" {
+        install_root.join(&installed_pkg.name)
+    } else {
+        install_root.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
+    };
+
+    // Create a temp directory for extraction
+    let temp_extract_dir = install_root.with_extension("tmp");
+    if temp_extract_dir.exists() {
+        std::fs::remove_dir_all(&temp_extract_dir)?;
+    }
+    std::fs::create_dir_all(&temp_extract_dir)?;
+
+    // Extract to temp directory
+    let extract_result = match selected_asset.format {
+        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+            crate::app::git::install::extract_archive(&download_path, &temp_extract_dir)
+        }
+        AssetFormat::AppImage => {
+            // For AppImage, just copy to temp
+            let temp_appimage = temp_extract_dir.join(&selected_asset.name);
+            std::fs::copy(&download_path, &temp_appimage)?;
+            Ok(())
+        }
+        _ => Err(crate::core::errors::IiError::UnsupportedOperation(format!(
+            "Unsupported format for update: {:?}",
+            selected_asset.format
+        ))),
+    };
+
+    // If extraction failed, clean up temp and return error
+    if let Err(ref extract_err) = extract_result {
+        out.error(format!("Extraction failed: {}", extract_err));
+        let _ = std::fs::remove_dir_all(&temp_extract_dir);
+        return extract_result;
+    }
+
+    // ============================================================
+    // STEP 3: Extraction succeeded! Now rename old version to backup
+    // This is our backup - use mv (fast!)
+    // ============================================================
+    out.info("Backing up current version...");
+
+    let backup_dir = if install_dir.exists() {
+        let backup = install_dir.with_extension("old");
+        if backup.exists() {
+            std::fs::remove_dir_all(&backup)?;
+        }
+        std::fs::rename(&install_dir, &backup)?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    // ============================================================
+    // STEP 4: Move extracted files to final location (atomic)
+    // ============================================================
+    out.info("Installing new version...");
+
+    let install_result = match selected_asset.format {
+        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+            // Move temp extract to final location
+            if let Err(e) = std::fs::rename(&temp_extract_dir, &install_dir) {
+                // Move failed, restore backup
+                if let Some(ref backup) = backup_dir {
+                    let _ = std::fs::rename(backup, &install_dir);
+                }
+                Err(crate::core::errors::IiError::IoError(e))
             } else {
-                None
-            },
-            prompt_behavior: PromptBehavior::default(),
-            component: None,
-            link_all: false,
-            create_desktop,
-        },
-    )
-    .await?;
+                // Success - find executable and create symlink
+                let executable = crate::app::git::install::find_executable(
+                    &install_dir,
+                    &installed_pkg.name,
+                    None,
+                )
+                .ok_or_else(|| {
+                    // Restore backup if executable not found
+                    if let Some(ref backup) = backup_dir {
+                        let _ = std::fs::remove_dir_all(&install_dir);
+                        let _ = std::fs::rename(backup, &install_dir);
+                    }
+                    crate::core::errors::IiError::PackageOperationFailed(
+                        "No executable found".to_string(),
+                    )
+                })?;
 
-    // Update database records
-    history.update_package_version(&installed_pkg.name, &release.version)?;
+                let bin_dir = if is_root {
+                    std::path::PathBuf::from("/usr/local/bin")
+                } else {
+                    dirs::executable_dir()
+                        .unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+                };
+                std::fs::create_dir_all(&bin_dir)?;
 
-    let _source_tag = &source_type;
-    let asset_format_str = format!("{:?}", selected_asset.format);
+                let launcher_path = if installed_pkg.slot == "default" {
+                    bin_dir.join(&installed_pkg.name)
+                } else {
+                    bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
+                };
 
-    history.upsert_git_package_metadata(
-        &installed_pkg.name,
-        &source_type,
-        &target.original_url,
-        &release.version,
-        None,  // commit_hash - not available from release
-        "",    // install_path - will be updated later
-        "",    // binary_path - will be updated later
-        None,  // desktop_entry_path
-        None,  // checksum
-        false, // is_self
-        Some(&selected_asset.name),
-        Some(&asset_format_str),
-        &installed_pkg.slot,
-    )?;
+                crate::app::git::install::create_symlink(&executable, &launcher_path)?;
 
-    out.section_header(&format!(
-        "Successfully updated '{}' from {} to {}.",
-        installed_pkg.name, current_version, release.version
-    ));
-    out.success(format!("Asset: {}", selected_asset.name));
+                // Fix chrome-sandbox if present
+                crate::app::git::install::fix_chromium_sandbox(&install_dir);
 
-    Ok(())
+                Ok(())
+            }
+        }
+        AssetFormat::AppImage => {
+            // For AppImage, the temp dir contains the appimage file
+            let temp_appimage = temp_extract_dir.join(&selected_asset.name);
+            if !temp_appimage.exists() {
+                // Restore backup
+                if let Some(ref backup) = backup_dir {
+                    let _ = std::fs::rename(backup, &install_dir);
+                }
+                return Err(crate::core::errors::IiError::PackageOperationFailed(
+                    "AppImage not found in temp".to_string(),
+                ));
+            }
+
+            // Create install dir
+            std::fs::create_dir_all(&install_dir)?;
+
+            // Move AppImage to install dir
+            let dest_appimage = install_dir.join(&selected_asset.name);
+            if let Err(e) = std::fs::rename(&temp_appimage, &dest_appimage) {
+                // Move failed, restore backup
+                if let Some(ref backup) = backup_dir {
+                    let _ = std::fs::remove_dir_all(&install_dir);
+                    let _ = std::fs::rename(backup, &install_dir);
+                }
+                return Err(crate::core::errors::IiError::IoError(e));
+            }
+
+            // Make executable
+            let mut perms = std::fs::metadata(&dest_appimage)?.permissions();
+            perms.set_mode(perms.mode() | 0o755);
+            std::fs::set_permissions(&dest_appimage, perms)?;
+
+            // Create symlink
+            let bin_dir = if is_root {
+                std::path::PathBuf::from("/usr/local/bin")
+            } else {
+                dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+            };
+            std::fs::create_dir_all(&bin_dir)?;
+
+            let launcher_path = if installed_pkg.slot == "default" {
+                bin_dir.join(&installed_pkg.name)
+            } else {
+                bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
+            };
+
+            crate::app::git::install::create_symlink(&dest_appimage, &launcher_path)?;
+
+            Ok(())
+        }
+        _ => Ok(()),
+    };
+
+    // ============================================================
+    // STEP 5: Handle result
+    // ============================================================
+    match install_result {
+        Ok(_) => {
+            // Success! Clean up backup
+            if let Some(backup) = backup_dir {
+                out.info("Cleaning up backup...");
+                let _ = std::fs::remove_dir_all(&backup);
+            }
+
+            // Clean up temp dir if it still exists
+            if temp_extract_dir.exists() {
+                let _ = std::fs::remove_dir_all(&temp_extract_dir);
+            }
+
+            // Update database records
+            history.update_package_version(&installed_pkg.name, &release.version)?;
+
+            let source_tag = match target.platform {
+                crate::app::git::types::GitPlatform::GitHub => "git-github",
+                crate::app::git::types::GitPlatform::GitLab => "git-gitlab",
+            };
+
+            let asset_format_str = format!("{:?}", selected_asset.format);
+
+            history.upsert_git_package_metadata(
+                &installed_pkg.name,
+                source_tag,
+                &target.original_url,
+                &release.version,
+                None, // commit_hash
+                &install_dir.to_string_lossy(),
+                "",    // binary_path - updated below
+                None,  // desktop_entry_path
+                None,  // checksum
+                false, // is_self
+                Some(&selected_asset.name),
+                Some(&asset_format_str),
+                &installed_pkg.slot,
+            )?;
+
+            out.section_header(&format!(
+                "Successfully updated '{}' from {} to {}.",
+                installed_pkg.name, current_version, release.version
+            ));
+            out.success(format!("Asset: {}", selected_asset.name));
+
+            Ok(())
+        }
+        Err(e) => {
+            // Installation failed - restore backup
+            out.error(format!("Installation failed: {}", e));
+            out.print("Restoring previous version...");
+
+            if let Some(backup) = backup_dir {
+                // Delete failed installation
+                if install_dir.exists() {
+                    let _ = std::fs::remove_dir_all(&install_dir);
+                }
+
+                // Move backup back
+                if let Err(restore_err) = std::fs::rename(&backup, &install_dir) {
+                    out.error(format!("Failed to restore backup: {}", restore_err));
+                    return Err(e);
+                }
+
+                out.success("Previous version restored successfully");
+            }
+
+            // Clean up temp dir
+            if temp_extract_dir.exists() {
+                let _ = std::fs::remove_dir_all(&temp_extract_dir);
+            }
+
+            Err(e)
+        }
+    }
 }
 
 #[derive(Debug, Clone)]

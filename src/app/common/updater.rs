@@ -210,8 +210,13 @@ impl CrossUpdater {
         self.perform_makepkg_update(update_info).await
     }
 
-    /// Update a tarball package using direct extraction
+    /// Update a tarball package using direct extraction (safe atomic update)
     async fn perform_tarball_update(&self, update_info: &UpdateInfo) -> Result<()> {
+        use crate::app::git::install as git_install;
+
+        // ============================================================
+        // STEP 1: Download the tarball to cache
+        // ============================================================
         let downloads_dir =
             crate::core::cache::CacheManager::new(self.config.cache_runtime_config())
                 .map(|manager| manager.downloads_path())
@@ -219,7 +224,6 @@ impl CrossUpdater {
 
         let download_path = downloads_dir.join(&update_info.package_info.filename);
 
-        // Download if needed
         if !download_path.exists() {
             std::fs::create_dir_all(&downloads_dir)?;
             println!("==> Downloading source...");
@@ -230,7 +234,12 @@ impl CrossUpdater {
                 .await?;
         }
 
-        // Get install directory from config
+        // ============================================================
+        // STEP 2: Extract to TEMPORARY location
+        // DON'T touch existing files yet!
+        // ============================================================
+        println!("==> Extracting package to temporary location...");
+
         let is_root = crate::security::Security::is_root();
         let install_root = if is_root {
             std::path::PathBuf::from("/opt/ii/apps")
@@ -239,91 +248,146 @@ impl CrossUpdater {
                 .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
                 .join("ii/apps")
         };
+
         let install_dir = install_root.join(&update_info.name);
-        let backup_dir = install_root.join(format!("{}.backup", update_info.name));
 
-        // Backup old installation (rename instead of delete)
-        let had_old_install = install_dir.exists();
-        if had_old_install {
-            println!("==> Backing up old version...");
-            // Remove old backup if exists
-            if backup_dir.exists() {
-                std::fs::remove_dir_all(&backup_dir)?;
+        // Create a temp directory for extraction
+        let temp_extract_dir = install_root.with_extension("tmp");
+        if temp_extract_dir.exists() {
+            std::fs::remove_dir_all(&temp_extract_dir)?;
+        }
+        std::fs::create_dir_all(&temp_extract_dir)?;
+
+        // Extract to temp directory
+        let extract_result = git_install::extract_archive(&download_path, &temp_extract_dir);
+
+        // If extraction failed, clean up temp and return error
+        if let Err(ref extract_err) = extract_result {
+            eprintln!("error: Extraction failed: {}", extract_err);
+            let _ = std::fs::remove_dir_all(&temp_extract_dir);
+            return extract_result;
+        }
+
+        // ============================================================
+        // STEP 3: Extraction succeeded! Now rename old version to backup
+        // This is our backup - use mv (fast!)
+        // ============================================================
+        println!("==> Backing up current version...");
+
+        let backup_dir = if install_dir.exists() {
+            let backup = install_dir.with_extension("old");
+            if backup.exists() {
+                std::fs::remove_dir_all(&backup)?;
             }
-            // Rename current installation to backup
-            std::fs::rename(&install_dir, &backup_dir)?;
-        }
-
-        // Create new installation directory
-        std::fs::create_dir_all(&install_dir)?;
-
-        // Extract tarball
-        println!("==> Extracting package...");
-        let extract_result =
-            crate::app::cross::extract_tarball_with_progress(&download_path, &install_dir);
-
-        // If extraction failed, restore backup
-        if let Err(e) = extract_result {
-            eprintln!("error: Extraction failed: {}", e);
-            if had_old_install {
-                println!("==> Restoring backup...");
-                // Remove failed extraction
-                let _ = std::fs::remove_dir_all(&install_dir);
-                // Restore backup
-                if let Err(restore_err) = std::fs::rename(&backup_dir, &install_dir) {
-                    eprintln!("error: Failed to restore backup: {}", restore_err);
-                    return Err(e);
-                }
-                println!("==> Backup restored successfully");
-            }
-            return Err(e);
-        }
-
-        // Fix chrome-sandbox permissions if needed
-        let sandbox_result = crate::app::cross::check_and_fix_chromium_sandbox(&install_dir);
-        if let Err(e) = sandbox_result {
-            eprintln!("warning: Failed to fix chrome-sandbox permissions: {}", e);
-            // Don't fail the whole update for this
-        }
-
-        // Create launcher
-        let bin_dir = if is_root {
-            std::path::PathBuf::from("/usr/local/bin")
+            std::fs::rename(&install_dir, &backup)?;
+            Some(backup)
         } else {
-            dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+            None
         };
-        std::fs::create_dir_all(&bin_dir)?;
 
-        let executable =
-            crate::app::cross::find_best_executable(&install_dir, &update_info.name, None)?
+        // ============================================================
+        // STEP 4: Move extracted files to final location (atomic)
+        // ============================================================
+        println!("==> Installing new version...");
+
+        let install_result = || -> Result<()> {
+            // Move temp extract to final location
+            std::fs::rename(&temp_extract_dir, &install_dir)
+                .map_err(crate::core::errors::IiError::IoError)?;
+
+            // Fix chrome-sandbox if present
+            git_install::fix_chromium_sandbox(&install_dir);
+
+            // Find executable
+            let executable = git_install::find_executable(&install_dir, &update_info.name, None)
                 .ok_or_else(|| {
-                    IiError::PackageOperationFailed("No executable found".to_string())
+                    // Restore backup if executable not found
+                    if let Some(ref backup) = backup_dir {
+                        let _ = std::fs::remove_dir_all(&install_dir);
+                        let _ = std::fs::rename(backup, &install_dir);
+                    }
+                    crate::core::errors::IiError::PackageOperationFailed(
+                        "No executable found".to_string(),
+                    )
                 })?;
 
-        let launcher_path = bin_dir.join(&update_info.name);
-        crate::app::cross::write_launcher_script(&launcher_path, &update_info.name, &executable)?;
+            // Create launcher symlink
+            let bin_dir = if is_root {
+                std::path::PathBuf::from("/usr/local/bin")
+            } else {
+                dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+            };
+            std::fs::create_dir_all(&bin_dir)?;
 
-        // Create desktop entry
-        let desktop_dir = if is_root {
-            std::path::PathBuf::from("/usr/share/applications")
-        } else {
-            dirs::data_dir()
-                .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
-                .join("applications")
-        };
-        std::fs::create_dir_all(&desktop_dir)?;
+            let launcher_path = bin_dir.join(&update_info.name);
+            git_install::create_symlink(&executable, &launcher_path)?;
 
-        let desktop_path = desktop_dir.join(format!("{}.desktop", update_info.name));
-        crate::app::cross::write_desktop_entry(&update_info.name, &desktop_path, &launcher_path)?;
+            // Create desktop entry
+            let desktop_dir = if is_root {
+                std::path::PathBuf::from("/usr/share/applications")
+            } else {
+                dirs::data_dir()
+                    .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+                    .join("applications")
+            };
+            std::fs::create_dir_all(&desktop_dir)?;
 
-        // Success - remove backup
-        if had_old_install && backup_dir.exists() {
-            println!("==> Cleaning up backup...");
-            std::fs::remove_dir_all(&backup_dir)?;
+            let desktop_path = desktop_dir.join(format!("{}.desktop", update_info.name));
+            let _ =
+                git_install::write_desktop_entry(&update_info.name, &desktop_path, &launcher_path);
+
+            Ok(())
+        }();
+
+        // ============================================================
+        // STEP 5: Handle result
+        // ============================================================
+        match install_result {
+            Ok(_) => {
+                // Success! Clean up backup
+                if let Some(backup) = backup_dir {
+                    println!("==> Cleaning up backup...");
+                    let _ = std::fs::remove_dir_all(&backup);
+                }
+
+                // Clean up temp dir if it still exists
+                if temp_extract_dir.exists() {
+                    let _ = std::fs::remove_dir_all(&temp_extract_dir);
+                }
+
+                // Update database
+                std::fs::remove_dir_all(&temp_extract_dir)?;
+                println!("==> Successfully updated {}", update_info.name);
+                Ok(())
+            }
+            Err(e) => {
+                // Installation failed - restore backup
+                eprintln!("error: Installation failed: {}", e);
+                println!("==> Restoring previous version...");
+
+                if let Some(backup) = backup_dir {
+                    // Delete failed installation
+                    if install_dir.exists() {
+                        let _ = std::fs::remove_dir_all(&install_dir);
+                    }
+
+                    // Move backup back
+                    if let Err(restore_err) = std::fs::rename(&backup, &install_dir) {
+                        eprintln!("error: Failed to restore backup: {}", restore_err);
+                        return Err(e);
+                    }
+
+                    println!("==> Backup restored successfully");
+                }
+
+                // Clean up temp dir
+                if temp_extract_dir.exists() {
+                    let _ = std::fs::remove_dir_all(&temp_extract_dir);
+                }
+
+                Err(e)
+            }
         }
-
-        println!("==> Successfully updated {}", update_info.name);
-        Ok(())
     }
 
     /// Update a deb/rpm package using makepkg

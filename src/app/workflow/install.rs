@@ -312,10 +312,28 @@ pub async fn install(
                 }
             }
             PackageType::AppImage => {
+                use crate::cli::output::Output;
+
                 spinner.set_message("Installing AppImage...");
                 let appimage_source =
                     crate::core::models::package::PackageType::extract_package_name(package);
                 let system_mode = context.mode == InstallMode::System;
+
+                // Check for existing installation (reinstall/downgrade)
+                let existing_package = history.get_package(&package_name);
+                if let Ok(Some(ref existing)) = existing_package {
+                    if existing.slot == slot_name
+                        || existing.slot == "default" && slot_name == "default"
+                    {
+                        // Can't easily get version from AppImage before download, so skip version check
+                        // Just warn about reinstall
+                        Output::new().warning(format!(
+                            "{} is already installed -- reinstalling",
+                            package_name
+                        ));
+                    }
+                }
+
                 let appimage_handler = crate::app::appimage::AppImageHandler::new(
                     config,
                     system_mode,
