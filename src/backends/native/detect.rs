@@ -446,16 +446,125 @@ mod tests {
 
     #[test]
     fn test_package_manager_commands() {
+        // Test Apt commands
         let apt = PackageManager::Apt;
         assert_eq!(
             apt.install_command(&["vim", "curl"]),
             vec!["apt-get", "install", "-y", "vim", "curl"]
         );
+        assert_eq!(
+            apt.remove_command(&["vim"]),
+            vec!["apt-get", "remove", "-y", "vim"]
+        );
+        assert_eq!(
+            apt.purge_command(&["vim"]),
+            vec!["apt-get", "purge", "-y", "vim"]
+        );
+        assert_eq!(apt.refresh_command(), vec!["apt-get", "update"]);
+        assert_eq!(apt.update_command(), vec!["apt-get", "update"]);
+        assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade", "-y"]);
+        assert_eq!(apt.check_installed_command("vim"), vec!["dpkg", "-s", "vim"]);
+        assert!(!apt.update_includes_upgrade());
 
+        // Test Dnf commands
+        let dnf = PackageManager::Dnf;
+        assert_eq!(
+            dnf.install_command(&["vim", "curl"]),
+            vec!["dnf", "install", "-y", "vim", "curl"]
+        );
+        assert_eq!(
+            dnf.remove_command(&["vim"]),
+            vec!["dnf", "remove", "-y", "vim"]
+        );
+        assert_eq!(
+            dnf.purge_command(&["vim"]),
+            vec!["dnf", "remove", "-y", "vim"]
+        );
+        assert_eq!(dnf.refresh_command(), vec!["dnf", "makecache"]);
+        assert_eq!(dnf.update_command(), vec!["dnf", "update", "-y"]);
+        assert_eq!(dnf.upgrade_command(), vec!["dnf", "upgrade", "-y"]);
+        assert_eq!(dnf.check_installed_command("vim"), vec!["rpm", "-q", "vim"]);
+        assert!(dnf.update_includes_upgrade());
+
+        // Test Zypper commands
+        let zypper = PackageManager::Zypper;
+        assert_eq!(
+            zypper.install_command(&["vim", "curl"]),
+            vec!["zypper", "install", "-y", "vim", "curl"]
+        );
+        assert_eq!(
+            zypper.remove_command(&["vim"]),
+            vec!["zypper", "remove", "-y", "vim"]
+        );
+        assert_eq!(
+            zypper.purge_command(&["vim"]),
+            vec!["zypper", "remove", "--clean-deps", "vim"]
+        );
+        assert_eq!(zypper.refresh_command(), vec!["zypper", "refresh"]);
+        assert_eq!(zypper.update_command(), vec!["zypper", "update"]);
+        assert_eq!(zypper.upgrade_command(), vec!["zypper", "update"]);
+        assert_eq!(zypper.check_installed_command("vim"), vec!["rpm", "-q", "vim"]);
+        assert!(!zypper.update_includes_upgrade());
+
+        // Test Pacman commands (for completeness)
         let pacman = PackageManager::Pacman;
         assert_eq!(
             pacman.remove_command(&["vim"]),
             vec!["pacman", "-R", "--noconfirm", "vim"]
         );
+        assert!(pacman.update_includes_upgrade());
+
+        // Test Apk commands
+        let apk = PackageManager::Apk;
+        assert_eq!(
+            apk.install_command(&["vim"]),
+            vec!["apk", "add", "vim"]
+        );
+        assert_eq!(
+            apk.remove_command(&["vim"]),
+            vec!["apk", "del", "vim"]
+        );
+        assert_eq!(
+            apk.purge_command(&["vim"]),
+            vec!["apk", "del", "--purge", "vim"]
+        );
+        assert_eq!(apk.refresh_command(), vec!["apk", "update"]);
+        assert_eq!(apk.update_command(), vec!["apk", "update"]);
+        assert_eq!(apk.upgrade_command(), vec!["apk", "upgrade"]);
+        assert_eq!(
+            apk.check_installed_command("vim"),
+            vec!["apk", "info", "-e", "vim"]
+        );
+        assert!(!apk.update_includes_upgrade());
+    }
+
+    #[test]
+    fn test_distro_to_package_manager_mapping() {
+        // Test Debian/Ubuntu family maps to Apt
+        assert_eq!(Distro::Debian.package_manager(), PackageManager::Apt);
+        assert_eq!(Distro::Ubuntu.package_manager(), PackageManager::Apt);
+        assert_eq!(Distro::LinuxMint.package_manager(), PackageManager::Apt);
+        assert_eq!(Distro::Pop.package_manager(), PackageManager::Apt);
+
+        // Test Fedora/RHEL family maps to Dnf
+        assert_eq!(Distro::Fedora.package_manager(), PackageManager::Dnf);
+        assert_eq!(Distro::RHEL.package_manager(), PackageManager::Dnf);
+        assert_eq!(Distro::CentOS.package_manager(), PackageManager::Dnf);
+        assert_eq!(Distro::Rocky.package_manager(), PackageManager::Dnf);
+        assert_eq!(Distro::Alma.package_manager(), PackageManager::Dnf);
+
+        // Test Arch family maps to Pacman
+        assert_eq!(Distro::Arch.package_manager(), PackageManager::Pacman);
+        assert_eq!(Distro::Manjaro.package_manager(), PackageManager::Pacman);
+        assert_eq!(Distro::EndeavourOS.package_manager(), PackageManager::Pacman);
+
+        // Test SUSE family maps to Zypper
+        assert_eq!(Distro::OpenSUSE.package_manager(), PackageManager::Zypper);
+        assert_eq!(Distro::SUSE.package_manager(), PackageManager::Zypper);
+        assert_eq!(Distro::SLED.package_manager(), PackageManager::Zypper);
+        assert_eq!(Distro::SLES.package_manager(), PackageManager::Zypper);
+
+        // Test Alpine maps to Apk
+        assert_eq!(Distro::Alpine.package_manager(), PackageManager::Apk);
     }
 }
