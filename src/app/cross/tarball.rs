@@ -48,7 +48,6 @@
 
 use crate::config::RepoConfig;
 use crate::core::errors::Result;
-use crate::core::history::Action;
 use crate::core::source::PackageSource;
 use crate::infra::progress::Spinner;
 
@@ -108,14 +107,14 @@ pub fn install_tarball_direct(
 /// Extract a tarball archive with progress display
 ///
 /// # Arguments
-/// * `_archive_path` - Path to the tarball file
-/// * `_destination` - Directory to extract to
+/// * `archive_path` - Path to the tarball file
+/// * `destination` - Directory to extract to
 ///
 /// # Returns
 /// Ok(()) on success
 pub fn extract_tarball_with_progress(
-    _archive_path: &std::path::Path,
-    _destination: &std::path::Path,
+    archive_path: &std::path::Path,
+    destination: &std::path::Path,
 ) -> Result<()> {
     use crate::infra::progress::Spinner;
 
@@ -124,13 +123,11 @@ pub fn extract_tarball_with_progress(
         crate::infra::progress::SpinnerOptions::default(),
     );
 
-    // Re-export from cross install for now
-    // TODO: Move extraction logic here
-    spinner.info("Extraction (delegated to cross install module)");
+    // Delegate to the real extraction function
+    crate::app::git::install::extract_archive(archive_path, destination)?;
 
-    Err(crate::core::errors::IiError::UnsupportedOperation(
-        "Tarball extraction is being refactored.".to_string(),
-    ))
+    spinner.success("Extraction complete");
+    Ok(())
 }
 
 /// Resolve tarball installation root directory
@@ -172,46 +169,201 @@ pub fn resolve_install_root(repo: &RepoConfig) -> Result<std::path::PathBuf> {
 
 /// Install a tarball with desktop entry creation support.
 ///
-/// This is a variant of install_tarball_direct that supports desktop entry creation.
+/// This installs tarball packages from repositories with:
+/// - Download support
+/// - Reinstall/downgrade warnings
+/// - Safe atomic installation
 pub async fn install_tarball_direct_with_desktop(
-    _config: &crate::config::Config,
+    config: &crate::config::Config,
     history: &mut crate::core::history::History,
     pkg_info: &crate::backends::cross::manager::PackageInfo,
     _makepkg: bool,
-    _create_desktop: bool,
+    create_desktop: bool,
 ) -> Result<()> {
-    use crate::infra::progress::Spinner;
+    use crate::app::git::install as git_install;
+    use crate::cli::output::Output;
 
-    let spinner = Spinner::start_with_options(
-        format!("Installing tarball '{}'...", pkg_info.name),
-        crate::infra::progress::SpinnerOptions::default(),
-    );
+    let out = Output::new();
 
-    // For now, delegate to the existing install_tarball_direct
-    // A full implementation would:
-    // 1. Extract the tarball
-    // 2. Install binaries to appropriate location
-    // 3. Create desktop entries if requested
-    // 4. Update history database
+    // Check for existing installation (reinstall/downgrade)
+    let existing_package = history.get_package(&pkg_info.name)?;
+    if let Some(ref existing) = existing_package {
+        if existing.version == pkg_info.version {
+            out.warning(format!(
+                "{}-{} is up to date -- reinstalling",
+                pkg_info.name, existing.version
+            ));
+        } else {
+            out.warning(format!(
+                "downgrading {} from {} to {}",
+                pkg_info.name, existing.version, pkg_info.version
+            ));
+        }
+    }
 
-    spinner.info("Tarball installation (being refactored)");
+    // ============================================================
+    // STEP 1: Download the tarball
+    // ============================================================
+    out.info(format!("Downloading {}...", pkg_info.filename));
 
-    // Placeholder - mark as installed in history
-    let source = crate::core::source::PackageSource::CrossTar;
-    let details = crate::app::cross::details_for_cross_install(&source, pkg_info);
+    let downloads_dir = config.cache_dir.join("downloads");
+    std::fs::create_dir_all(&downloads_dir)?;
 
-    history.record_install_cross(
-        Action::InstallCross,
-        &pkg_info.name,
-        PackageSource::CrossTar,
-        None,
-        Some(&pkg_info.version),
-        Some(details),
-    )?;
+    let download_path = downloads_dir.join(&pkg_info.filename);
+    let mut downloader =
+        crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
 
-    spinner.success(format!("Installed {} {}", pkg_info.name, pkg_info.version));
+    // Only download if not cached
+    if !download_path.exists() {
+        downloader
+            .download_with_progress(&pkg_info.url, &download_path)
+            .await?;
+    }
 
-    Ok(())
+    // ============================================================
+    // STEP 2: Extract to TEMPORARY location
+    // ============================================================
+    out.info("Extracting package...");
+
+    let is_root = crate::security::Security::is_root();
+    let install_root = if is_root {
+        std::path::PathBuf::from("/opt/ii/apps")
+    } else {
+        dirs::data_local_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+            .join("ii/apps")
+    };
+
+    let install_dir = install_root.join(&pkg_info.name);
+
+    // Create temp directory for extraction
+    let temp_extract_dir = install_root.with_extension("tmp");
+    if temp_extract_dir.exists() {
+        std::fs::remove_dir_all(&temp_extract_dir)?;
+    }
+    std::fs::create_dir_all(&temp_extract_dir)?;
+
+    // Extract to temp
+    git_install::extract_archive(&download_path, &temp_extract_dir)?;
+
+    // ============================================================
+    // STEP 3: Extraction succeeded! Backup old version if exists
+    // ============================================================
+    let backup_dir = if install_dir.exists() {
+        let backup = install_dir.with_extension("old");
+        if backup.exists() {
+            std::fs::remove_dir_all(&backup)?;
+        }
+        std::fs::rename(&install_dir, &backup)?;
+        Some(backup)
+    } else {
+        None
+    };
+
+    // ============================================================
+    // STEP 4: Move extracted files to final location
+    // ============================================================
+    let install_result = || -> Result<()> {
+        // Move temp to final
+        std::fs::rename(&temp_extract_dir, &install_dir)?;
+
+        // Fix chrome-sandbox
+        git_install::fix_chromium_sandbox(&install_dir);
+
+        // Find executable
+        let executable = git_install::find_executable(&install_dir, &pkg_info.name, None)
+            .ok_or_else(|| {
+                // Restore backup
+                if let Some(ref backup) = backup_dir {
+                    let _ = std::fs::remove_dir_all(&install_dir);
+                    let _ = std::fs::rename(backup, &install_dir);
+                }
+                crate::core::errors::IiError::PackageOperationFailed(
+                    "No executable found".to_string(),
+                )
+            })?;
+
+        // Create launcher symlink
+        let bin_dir = if is_root {
+            std::path::PathBuf::from("/usr/local/bin")
+        } else {
+            dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+        };
+        std::fs::create_dir_all(&bin_dir)?;
+
+        let launcher_path = bin_dir.join(&pkg_info.name);
+        git_install::create_symlink(&executable, &launcher_path)?;
+
+        // Create desktop entry if requested
+        if create_desktop {
+            let desktop_dir = if is_root {
+                std::path::PathBuf::from("/usr/share/applications")
+            } else {
+                dirs::data_dir()
+                    .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+                    .join("applications")
+            };
+            std::fs::create_dir_all(&desktop_dir)?;
+
+            let desktop_path = desktop_dir.join(format!("{}.desktop", pkg_info.name));
+            let _ = git_install::write_desktop_entry(&pkg_info.name, &desktop_path, &launcher_path);
+        }
+
+        Ok(())
+    }();
+
+    // ============================================================
+    // STEP 5: Handle result
+    // ============================================================
+    match install_result {
+        Ok(_) => {
+            // Clean up backup
+            if let Some(backup) = backup_dir {
+                let _ = std::fs::remove_dir_all(&backup);
+            }
+
+            // Clean up temp
+            if temp_extract_dir.exists() {
+                let _ = std::fs::remove_dir_all(&temp_extract_dir);
+            }
+
+            // Record in history
+            let source = crate::core::source::PackageSource::CrossTar;
+            let details = crate::app::cross::details_for_cross_install(&source, pkg_info);
+
+            history.record_install_cross(
+                crate::core::history::Action::InstallCross,
+                &pkg_info.name,
+                PackageSource::CrossTar,
+                None,
+                Some(&pkg_info.version),
+                Some(details),
+            )?;
+
+            out.success(format!("Installed {} {}", pkg_info.name, pkg_info.version));
+            Ok(())
+        }
+        Err(e) => {
+            // Failed - restore backup
+            out.error(format!("Installation failed: {}", e));
+            out.print("Restoring previous version...");
+
+            if let Some(backup) = backup_dir {
+                if install_dir.exists() {
+                    let _ = std::fs::remove_dir_all(&install_dir);
+                }
+                let _ = std::fs::rename(&backup, &install_dir);
+                out.success("Previous version restored successfully");
+            }
+
+            // Clean up temp
+            if temp_extract_dir.exists() {
+                let _ = std::fs::remove_dir_all(&temp_extract_dir);
+            }
+
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]

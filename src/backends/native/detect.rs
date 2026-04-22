@@ -429,6 +429,41 @@ impl PackageManager {
             }
         }
     }
+
+    /// Generate the command to list all installed packages
+    pub fn list_command(&self) -> Vec<String> {
+        match self {
+            PackageManager::Apt => {
+                vec![
+                    "dpkg-query".to_string(),
+                    "-W".to_string(),
+                    "-f=${Package}\t${Version}\t${Architecture}\n".to_string(),
+                ]
+            }
+            PackageManager::Dnf => {
+                vec![
+                    "rpm".to_string(),
+                    "-qa".to_string(),
+                    "--queryformat".to_string(),
+                    "%{NAME}\t%{VERSION}-%{RELEASE}\t%{ARCH}\n".to_string(),
+                ]
+            }
+            PackageManager::Pacman => {
+                vec!["pacman".to_string(), "-Q".to_string()]
+            }
+            PackageManager::Zypper => {
+                vec![
+                    "rpm".to_string(),
+                    "-qa".to_string(),
+                    "--queryformat".to_string(),
+                    "%{NAME}\t%{VERSION}-%{RELEASE}\t%{ARCH}\n".to_string(),
+                ]
+            }
+            PackageManager::Apk => {
+                vec!["apk".to_string(), "info".to_string(), "-vv".to_string()]
+            }
+        }
+    }
 }
 
 #[cfg(test)]

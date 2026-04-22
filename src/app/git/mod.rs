@@ -11,7 +11,7 @@ mod types;
 mod undo;
 mod update;
 
-mod install;
+pub mod install;
 
 // Re-export public types from types module
 pub use types::{
@@ -31,7 +31,11 @@ pub use releases::{
 pub use remove::remove_git_package;
 
 // Re-export install function from install module
-pub use install::install_git_release_package_direct;
+pub use install::{
+    create_symlink, extract_archive, find_executable, fix_chromium_sandbox,
+    install_git_release_package_direct, update_git_appimage, update_git_tarball,
+    write_desktop_entry,
+};
 
 // Re-export public types and functions from update module
 pub use update::{update_git_package, GitUndoHandler, LatestGitRelease, UpdateChecker};
