@@ -202,16 +202,16 @@ pub fn cmd_history(
             match &op.action {
                 Action::Install => format!("ii install {}", op.package),
                 Action::Remove => format!("ii remove {}", op.package),
-                Action::InstallSys => format!("ii install native: {}", op.package),
+                Action::InstallSys => format!("ii install native:{}", op.package),
                 Action::InstallCross => match op.source {
-                    PackageSource::CrossTar => format!("ii install tar: {}", op.package),
-                    PackageSource::CrossDeb => format!("ii install deb: {}", op.package),
-                    PackageSource::CrossRpm => format!("ii install rpm: {}", op.package),
+                    PackageSource::CrossTar => format!("ii install tar:{}", op.package),
+                    PackageSource::CrossDeb => format!("ii install deb:{}", op.package),
+                    PackageSource::CrossRpm => format!("ii install rpm:{}", op.package),
                     _ => format!("ii install {}", op.package),
                 },
-                Action::InstallGit => format!("ii install git: {}", op.package),
-                Action::InstallAppImage => format!("ii install appimage: {}", op.package),
-                Action::InstallFlatpak => format!("ii install flatpak: {}", op.package),
+                Action::InstallGit => format!("ii install git:{}", op.package),
+                Action::InstallAppImage => format!("ii install appimage:{}", op.package),
+                Action::InstallFlatpak => format!("ii install flatpak:{}", op.package),
                 Action::Update => "ii update".to_string(),
                 Action::Purge => format!("ii purge {}", op.package),
             }
