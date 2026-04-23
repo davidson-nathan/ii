@@ -50,27 +50,18 @@ pub async fn cmd_redo(
     out.section_header("Redo Operation");
     out.blank();
 
-    out.print(format!("  Operation to redo:"));
-    out.print(format!(
-        "    ID:        #{}",
-        operation.id
-    ));
+    out.print("  Operation to redo:");
+    out.print(format!("    ID:        #{}", operation.id));
     out.print(format!(
         "    Date:      {}",
         operation.timestamp.format("%Y-%m-%d %H:%M:%S")
     ));
-    out.print(format!(
-        "    Action:    {}",
-        action_label
-    ));
+    out.print(format!("    Action:    {}", action_label));
     out.print(format!(
         "    Package:   {}{}{}",
         operation.package, slot, version
     ));
-    out.print(format!(
-        "    Source:    {}",
-        operation.source
-    ));
+    out.print(format!("    Source:    {}", operation.source));
     if let Some(cmd) = &operation.command {
         out.print(format!("    Command:   {}", cmd));
     }
@@ -78,7 +69,7 @@ pub async fn cmd_redo(
     out.blank();
 
     // Ask for confirmation
-    let confirmed = Prompt::new(&format!(
+    let confirmed = Prompt::new(format!(
         "Redo operation #{} ({})?",
         operation.id, operation.package
     ))

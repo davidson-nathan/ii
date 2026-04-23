@@ -481,9 +481,9 @@ impl History {
         };
 
         // Capture the command if not already set in meta
-        let command = meta.command.unwrap_or_else(|| {
-            std::env::args().collect::<Vec<_>>().join(" ")
-        });
+        let command = meta
+            .command
+            .unwrap_or_else(|| std::env::args().collect::<Vec<_>>().join(" "));
 
         self.db
             .execute(

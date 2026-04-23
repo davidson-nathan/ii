@@ -36,6 +36,60 @@ fn source_display_label(source: &PackageSource) -> &'static str {
     }
 }
 
+/// Wrap text to fit within a specified width, preserving column alignment
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    if text.len() <= width {
+        return vec![text.to_string()];
+    }
+
+    let mut lines = Vec::new();
+    let mut current_line = String::new();
+    let mut current_len = 0;
+
+    for word in text.split_whitespace() {
+        let word_len = word.len();
+
+        if current_len == 0 {
+            // First word in line
+            if word_len <= width {
+                current_line = word.to_string();
+                current_len = word_len;
+            } else {
+                // Word is longer than width, break it
+                for c in word.chars() {
+                    if current_len >= width {
+                        lines.push(current_line.clone());
+                        current_line = String::new();
+                        current_len = 0;
+                    }
+                    current_line.push(c);
+                    current_len += 1;
+                }
+            }
+        } else if current_len + 1 + word_len <= width {
+            // Word fits in current line
+            current_line.push(' ');
+            current_line.push_str(word);
+            current_len += 1 + word_len;
+        } else {
+            // Word doesn't fit, start new line
+            lines.push(current_line.clone());
+            current_line = word.to_string();
+            current_len = word_len;
+        }
+    }
+
+    if !current_line.is_empty() {
+        lines.push(current_line);
+    }
+
+    if lines.is_empty() {
+        lines.push(text[..width.min(text.len())].to_string());
+    }
+
+    lines
+}
+
 /// Show operation history
 pub fn cmd_history(
     history: &History,
@@ -77,12 +131,42 @@ pub fn cmd_history(
     out.section_header("Transaction History");
     out.blank();
 
-    // Display header like dnf history
+    // Column widths
+    const ID_WIDTH: usize = 6;
+    const DATE_WIDTH: usize = 20;
+    const ACTION_WIDTH: usize = 17;
+    const TYPE_WIDTH: usize = 8;
+    const PACKAGE_WIDTH: usize = 30;
+    const COMMAND_WIDTH: usize = 40;
+    const TOTAL_WIDTH: usize = ID_WIDTH
+        + 1
+        + DATE_WIDTH
+        + 1
+        + ACTION_WIDTH
+        + 1
+        + TYPE_WIDTH
+        + 1
+        + PACKAGE_WIDTH
+        + 1
+        + COMMAND_WIDTH;
+
+    // Display header
     out.print(format!(
-        "{:<6} {:<20} {:<14} {:<12} {:<24} {}",
-        "ID", "Date", "Action", "Type", "Package", "Command"
+        "{:<id_width$} {:<date_width$} {:<action_width$} {:<type_width$} {:<package_width$} {:<command_width$}",
+        "ID",
+        "Date",
+        "Action",
+        "Type",
+        "Package",
+        "Command",
+        id_width = ID_WIDTH,
+        date_width = DATE_WIDTH,
+        action_width = ACTION_WIDTH,
+        type_width = TYPE_WIDTH,
+        package_width = PACKAGE_WIDTH,
+        command_width = COMMAND_WIDTH
     ));
-    out.separator_with('-', 110);
+    out.separator_with('-', TOTAL_WIDTH);
 
     for op in &operations {
         let slot = if op.slot == "default" {
@@ -90,31 +174,91 @@ pub fn cmd_history(
         } else {
             format!("@{}", op.slot)
         };
-        let version = op
-            .version
-            .as_deref()
-            .map(|v| format!(" v{}", v))
-            .unwrap_or_default();
-        let undone_marker = if op.undone {
-            " [undone]"
-        } else {
-            ""
-        };
+        let undone_marker = if op.undone { " [undone]" } else { "" };
 
         let action_label = action_display_label(&op.action);
         let source_label = source_display_label(&op.source);
-        let pkg_display = format!("{}{}{}{}", op.package, slot, version, undone_marker);
+
+        // Avoid duplicate 'v' in version display
+        let version_display = if let Some(ver) = op.version.as_deref() {
+            if ver.starts_with('v') {
+                format!(" {}", ver)
+            } else {
+                format!(" v{}", ver)
+            }
+        } else {
+            String::new()
+        };
+
+        let pkg_display = format!("{}{}{}{}", op.package, slot, version_display, undone_marker);
 
         let date_display = op.timestamp.format("%Y-%m-%d %H:%M:%S").to_string();
-        let cmd_display = op
-            .command
-            .as_deref()
-            .unwrap_or("-");
 
-        out.print(format!(
-            "{:<6} {:<20} {:<14} {:<12} {:<24} {}",
-            op.id, date_display, action_label, source_label, pkg_display, cmd_display
-        ));
+        // Get the command or construct one from the action and package
+        let cmd_display = if let Some(cmd) = op.command.as_deref() {
+            cmd.to_string()
+        } else {
+            // Construct a short command using type filter syntax (e.g., git:package)
+            match &op.action {
+                Action::Install => format!("ii install {}", op.package),
+                Action::Remove => format!("ii remove {}", op.package),
+                Action::InstallSys => format!("ii install native: {}", op.package),
+                Action::InstallCross => match op.source {
+                    PackageSource::CrossTar => format!("ii install tar: {}", op.package),
+                    PackageSource::CrossDeb => format!("ii install deb: {}", op.package),
+                    PackageSource::CrossRpm => format!("ii install rpm: {}", op.package),
+                    _ => format!("ii install {}", op.package),
+                },
+                Action::InstallGit => format!("ii install git: {}", op.package),
+                Action::InstallAppImage => format!("ii install appimage: {}", op.package),
+                Action::InstallFlatpak => format!("ii install flatpak: {}", op.package),
+                Action::Update => "ii update".to_string(),
+                Action::Purge => format!("ii purge {}", op.package),
+            }
+        };
+
+        // Wrap text for each column if needed
+        let id_lines = wrap_text(&op.id.to_string(), ID_WIDTH);
+        let date_lines = wrap_text(&date_display, DATE_WIDTH);
+        let action_lines = wrap_text(action_label, ACTION_WIDTH);
+        let type_lines = wrap_text(source_label, TYPE_WIDTH);
+        let pkg_lines = wrap_text(&pkg_display, PACKAGE_WIDTH);
+        let cmd_lines = wrap_text(&cmd_display, COMMAND_WIDTH);
+
+        // Find the maximum number of lines
+        let max_lines = id_lines
+            .len()
+            .max(date_lines.len())
+            .max(action_lines.len())
+            .max(type_lines.len())
+            .max(pkg_lines.len())
+            .max(cmd_lines.len());
+
+        // Print each row with proper alignment
+        for i in 0..max_lines {
+            let id = id_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+            let date = date_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+            let action = action_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+            let type_ = type_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+            let pkg = pkg_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+            let cmd = cmd_lines.get(i).map(|s| s.as_str()).unwrap_or("");
+
+            out.print(format!(
+                "{:<id_width$} {:<date_width$} {:<action_width$} {:<type_width$} {:<package_width$} {:<command_width$}",
+                id,
+                date,
+                action,
+                type_,
+                pkg,
+                cmd,
+                id_width = ID_WIDTH,
+                date_width = DATE_WIDTH,
+                action_width = ACTION_WIDTH,
+                type_width = TYPE_WIDTH,
+                package_width = PACKAGE_WIDTH,
+                command_width = COMMAND_WIDTH
+            ));
+        }
     }
 
     // Summary
@@ -125,8 +269,7 @@ pub fn cmd_history(
             .or_insert(0usize) += 1;
     }
 
-    out.blank();
-    out.separator_with('-', 110);
+    out.separator_with('-', TOTAL_WIDTH);
     out.print(format!("Transactions shown: {}", operations.len()));
     for (action, count) in counts {
         out.print(format!("  - {}: {}", action, count));

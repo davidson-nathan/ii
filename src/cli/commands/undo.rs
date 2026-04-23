@@ -66,27 +66,18 @@ pub async fn cmd_undo(
     out.blank();
 
     // Show the original operation details
-    out.print(format!("  Original operation:"));
-    out.print(format!(
-        "    ID:        #{}",
-        operation.id
-    ));
+    out.print("  Original operation:");
+    out.print(format!("    ID:        #{}", operation.id));
     out.print(format!(
         "    Date:      {}",
         operation.timestamp.format("%Y-%m-%d %H:%M:%S")
     ));
-    out.print(format!(
-        "    Action:    {}",
-        action_label
-    ));
+    out.print(format!("    Action:    {}", action_label));
     out.print(format!(
         "    Package:   {}{}{}",
         operation.package, slot, version
     ));
-    out.print(format!(
-        "    Source:    {}",
-        operation.source
-    ));
+    out.print(format!("    Source:    {}", operation.source));
     if let Some(cmd) = &operation.command {
         out.print(format!("    Command:   {}", cmd));
     }
@@ -115,7 +106,7 @@ pub async fn cmd_undo(
     out.blank();
 
     // Ask for confirmation
-    let confirmed = Prompt::new(&format!(
+    let confirmed = Prompt::new(format!(
         "Undo operation #{} ({})?",
         operation.id, operation.package
     ))
