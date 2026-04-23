@@ -1,8 +1,8 @@
 //! Cross-distro package management module
 //!
 //! This module provides functionality for managing cross-distro packages,
-//! supporting DEB, RPM, tarball, and Git release packages across different
-//! Linux distributions.
+//! supporting DEB and RPM packages across different Linux distributions.
+//! Tar packages are now handled independently via the `tar` module.
 
 // Re-export all public types and functions from submodules
 
@@ -12,15 +12,11 @@ pub mod install;
 pub mod output;
 pub mod remove;
 pub mod repos;
-pub mod tarball;
 pub mod types;
 pub mod undo;
 
 // Re-export commonly used types
-pub use types::{
-    CrossInstallResult, DirectInstallOptions, PackageFormat, TarballInstallResult,
-    TarballLocations, ZstPackageInfo,
-};
+pub use types::{CrossInstallResult, DirectInstallOptions, PackageFormat, ZstPackageInfo};
 
 // Re-export installation functions
 pub use install::{
@@ -43,13 +39,7 @@ pub use undo::CrossUndoHandler;
 // Re-export output types
 pub use output::{
     CrossInstallOutput, CrossInstallSummary, CrossPackageType, DebInstallInfo, DebInstallOutput,
-    RpmInstallInfo, RpmInstallOutput, TarballInstallInfo, TarballInstallOutput,
-};
-
-// Re-export tarball functions
-pub use tarball::{
-    extract_tarball_with_progress, install_tarball_direct, install_tarball_direct_with_desktop,
-    resolve_install_root,
+    RpmInstallInfo, RpmInstallOutput,
 };
 
 // Re-export backend modules

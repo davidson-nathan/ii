@@ -51,10 +51,10 @@ pub fn detect_package_source(
 
     if let Some(pkg_type) = prefix {
         match pkg_type {
-            "tar" => PackageSource::CrossTar,
+            "tar" | "tarball" => PackageSource::Tar,
             "deb" => PackageSource::CrossDeb,
             "rpm" => PackageSource::CrossRpm,
-            "zst" => PackageSource::CrossTar,
+            "zst" => PackageSource::CrossZst,
             "git" => PackageSource::GitHub,
             _ => PackageSource::Native,
         }
@@ -64,8 +64,8 @@ pub fn detect_package_source(
             PackageType::Flatpak => PackageSource::Flatpak,
             PackageType::AppImage => PackageSource::AppImage,
             PackageType::CrossDistro => PackageSource::CrossDeb,
-            PackageType::Build => PackageSource::CrossTar,
-            PackageType::Tarball => PackageSource::CrossTar,
+            PackageType::Build => PackageSource::CrossDeb,
+            PackageType::Tarball => PackageSource::Tar,
             PackageType::DebFile => PackageSource::CrossDeb,
             PackageType::RpmFile => PackageSource::CrossRpm,
         }

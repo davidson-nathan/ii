@@ -88,7 +88,8 @@ pub enum OperationDetails {
     Native(NativeDetails),
     CrossDeb(CrossDebDetails),
     CrossRpm(CrossRpmDetails),
-    CrossTar(CrossTarDetails),
+    CrossZst(CrossZstDetails),
+    Tar(TarDetails),
     Git(GitDetails),
     AppImage(AppImageDetails),
     Flatpak(FlatpakDetails),
@@ -133,14 +134,30 @@ impl OperationDetails {
         })
     }
 
-    pub fn cross_tar(
+    pub fn cross_zst(
+        url: impl Into<String>,
+        install_dir: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+        file_manifest: Vec<String>,
+    ) -> Self {
+        Self::CrossZst(CrossZstDetails {
+            url: url.into(),
+            install_dir,
+            launcher_path,
+            desktop_entry_path,
+            file_manifest,
+        })
+    }
+
+    pub fn tar(
         url: impl Into<String>,
         install_dir: Option<String>,
         launcher_path: Option<String>,
         desktop_entry_path: Option<String>,
         extracted_files: Vec<String>,
     ) -> Self {
-        Self::CrossTar(CrossTarDetails {
+        Self::Tar(TarDetails {
             url: url.into(),
             install_dir,
             launcher_path,
@@ -220,7 +237,16 @@ pub struct CrossRpmDetails {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CrossTarDetails {
+pub struct CrossZstDetails {
+    pub url: String,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+    pub file_manifest: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TarDetails {
     pub url: String,
     pub install_dir: Option<String>,
     pub launcher_path: Option<String>,
@@ -1347,7 +1373,8 @@ fn source_to_db(source: &PackageSource) -> &'static str {
         PackageSource::Native => "native",
         PackageSource::CrossDeb => "cross-deb",
         PackageSource::CrossRpm => "cross-rpm",
-        PackageSource::CrossTar => "cross-tar",
+        PackageSource::CrossZst => "cross-zst",
+        PackageSource::Tar => "tar",
         PackageSource::GitHub => "git-github",
         PackageSource::GitLab => "git-gitlab",
         PackageSource::AppImage => "appimage",

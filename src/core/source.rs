@@ -16,8 +16,10 @@ pub enum PackageSource {
     CrossDeb,
     /// Cross-installed RPM package
     CrossRpm,
-    /// Cross-installed Tarball
-    CrossTar,
+    /// Cross-installed Zst package (Arch Linux)
+    CrossZst,
+    /// Tarball package
+    Tar,
     /// GitHub release
     GitHub,
     /// GitLab release
@@ -39,7 +41,8 @@ impl PackageSource {
             // All others we control, can use slots
             PackageSource::CrossDeb
             | PackageSource::CrossRpm
-            | PackageSource::CrossTar
+            | PackageSource::CrossZst
+            | PackageSource::Tar
             | PackageSource::GitHub
             | PackageSource::GitLab
             | PackageSource::AppImage => true,
@@ -56,12 +59,17 @@ impl PackageSource {
         matches!(self, PackageSource::Native)
     }
 
-    /// Check if this is a cross-distro package
+    /// Check if this is a cross-distro package (deb/rpm/zst)
     pub fn is_cross(&self) -> bool {
         matches!(
             self,
-            PackageSource::CrossDeb | PackageSource::CrossRpm | PackageSource::CrossTar
+            PackageSource::CrossDeb | PackageSource::CrossRpm | PackageSource::CrossZst
         )
+    }
+
+    /// Check if this is a tarball package
+    pub fn is_tar(&self) -> bool {
+        matches!(self, PackageSource::Tar)
     }
 
     /// Get a human-readable name for the source
@@ -70,7 +78,8 @@ impl PackageSource {
             PackageSource::Native => "Native",
             PackageSource::CrossDeb => "Cross-DEB",
             PackageSource::CrossRpm => "Cross-RPM",
-            PackageSource::CrossTar => "Cross-Tarball",
+            PackageSource::CrossZst => "Cross-Zst",
+            PackageSource::Tar => "Tarball",
             PackageSource::GitHub => "GitHub",
             PackageSource::GitLab => "GitLab",
             PackageSource::AppImage => "appimage",
@@ -93,7 +102,8 @@ impl std::str::FromStr for PackageSource {
             "native" => Ok(PackageSource::Native),
             "cross-deb" | "crossdeb" | "deb" => Ok(PackageSource::CrossDeb),
             "cross-rpm" | "crossrpm" | "rpm" => Ok(PackageSource::CrossRpm),
-            "cross-tar" | "crosstar" | "tar" | "tarball" => Ok(PackageSource::CrossTar),
+            "cross-zst" | "crosszst" | "zst" => Ok(PackageSource::CrossZst),
+            "tar" | "tarball" => Ok(PackageSource::Tar),
             "github" | "git-github" => Ok(PackageSource::GitHub),
             "gitlab" | "git-gitlab" => Ok(PackageSource::GitLab),
             "appimage" => Ok(PackageSource::AppImage),
@@ -169,7 +179,7 @@ mod tests {
         assert!(!PackageSource::Flatpak.supports_slots());
         assert!(PackageSource::CrossDeb.supports_slots());
         assert!(PackageSource::CrossRpm.supports_slots());
-        assert!(PackageSource::CrossTar.supports_slots());
+        assert!(PackageSource::Tar.supports_slots());
         assert!(PackageSource::GitHub.supports_slots());
         assert!(PackageSource::GitLab.supports_slots());
         assert!(PackageSource::AppImage.supports_slots());

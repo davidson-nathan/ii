@@ -252,7 +252,8 @@ impl CrossUpdater {
         let install_dir = install_root.join(&update_info.name);
 
         // Create a temp directory for extraction
-        let temp_extract_dir = install_root.with_extension("tmp");
+        // Use a sibling temp directory to ensure same filesystem for atomic rename
+        let temp_extract_dir = install_dir.with_extension("tmp");
         if temp_extract_dir.exists() {
             std::fs::remove_dir_all(&temp_extract_dir)?;
         }
@@ -355,8 +356,6 @@ impl CrossUpdater {
                     let _ = std::fs::remove_dir_all(&temp_extract_dir);
                 }
 
-                // Update database
-                std::fs::remove_dir_all(&temp_extract_dir)?;
                 println!("==> Successfully updated {}", update_info.name);
                 Ok(())
             }
@@ -653,5 +652,64 @@ mod tests {
 
         assert_eq!(result.name, "test-pkg");
         assert!(result.success);
+    }
+
+    #[test]
+    fn test_temp_extract_dir_same_parent_as_install_dir() {
+        // Test that temp_extract_dir is created as a sibling of install_dir
+        // This ensures they're on the same filesystem for atomic rename
+        let install_root = std::path::PathBuf::from("/opt/ii/apps");
+        let package_name = "vscode";
+
+        let install_dir = install_root.join(package_name);
+        let temp_extract_dir = install_dir.with_extension("tmp");
+
+        // Verify they have the same parent directory
+        assert_eq!(
+            install_dir.parent(),
+            temp_extract_dir.parent(),
+            "temp_extract_dir and install_dir must be in the same parent directory"
+        );
+
+        // Verify the temp directory has the correct extension
+        assert_eq!(
+            temp_extract_dir.extension().unwrap_or_default(),
+            "tmp",
+            "temp_extract_dir should have .tmp extension"
+        );
+
+        // Verify the install_dir has the correct name
+        assert_eq!(
+            install_dir.file_name().unwrap_or_default(),
+            package_name,
+            "install_dir should be named after the package"
+        );
+    }
+
+    #[test]
+    fn test_temp_extract_dir_path_construction() {
+        // Test path construction for various install_root scenarios
+        let test_cases = vec![
+            ("/opt/ii/apps", "vscode", "/opt/ii/apps/vscode.tmp"),
+            (
+                "/home/user/.local/share/ii/apps",
+                "node",
+                "/home/user/.local/share/ii/apps/node.tmp",
+            ),
+            ("/usr/local", "myapp", "/usr/local/myapp.tmp"),
+        ];
+
+        for (install_root, package_name, expected_temp) in test_cases {
+            let install_root = std::path::PathBuf::from(install_root);
+            let install_dir = install_root.join(package_name);
+            let temp_extract_dir = install_dir.with_extension("tmp");
+
+            assert_eq!(
+                temp_extract_dir.to_str().unwrap(),
+                expected_temp,
+                "temp_extract_dir path should be correct for install_root: {}",
+                install_root.display()
+            );
+        }
     }
 }

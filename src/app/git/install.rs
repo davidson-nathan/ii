@@ -741,14 +741,51 @@ pub fn create_symlink(target: &Path, link_path: &Path) -> Result<()> {
 }
 
 /// Fix chrome-sandbox permissions if present (Electron apps).
+///
+/// Searches recursively up to 3 levels deep to handle archives that extract
+/// into a subdirectory (e.g. VSCode extracts into `VSCode-linux-x64/`).
 pub fn fix_chromium_sandbox(install_dir: &Path) {
-    let sandbox_path = install_dir.join("chrome-sandbox");
-    if sandbox_path.exists() {
+    let sandbox_names = [
+        "chrome-sandbox",
+        "chrome-sandbox-bin",
+        "chromium-sandbox",
+        "google-chrome-sandbox",
+    ];
+
+    if let Some(sandbox_path) = find_sandbox_recursive(install_dir, &sandbox_names, 3) {
         if let Ok(mut perms) = std::fs::metadata(&sandbox_path).map(|m| m.permissions()) {
             perms.set_mode(0o4755);
             let _ = std::fs::set_permissions(&sandbox_path, perms);
         }
     }
+}
+
+/// Recursively search for a sandbox binary inside a directory.
+fn find_sandbox_recursive(dir: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+
+    // Check directly in this directory first
+    for name in names {
+        let path = dir.join(name);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+
+    // Recurse into subdirectories
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_sandbox_recursive(&path, names, depth - 1) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
 }
 
 /// Write a .desktop entry for a GUI application.

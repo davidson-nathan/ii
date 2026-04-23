@@ -88,59 +88,129 @@ pub async fn install(
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
         if let Some(pkg_type) = prefix {
-            if crate::infra::debug::is_enabled() {
-                crate::infra::debug::log(
-                    "workflow.install",
-                    &format!(
-                        "dispatch_cross_direct package={} type={}",
-                        package, pkg_type
-                    ),
-                );
-            }
-
-            let install_result = crate::app::cross::install_cross_package_direct(
-                config,
-                history,
-                package,
-                pkg_type,
-                &repository_service,
-                crate::app::cross::DirectInstallOptions {
-                    git_options: &git_options,
-                    slot: slot.as_deref(),
-                    prompt_behavior,
-                    component: git_options.component.as_deref(),
-                    link_all: git_options.link_all,
-                    create_desktop: git_options.create_desktop,
-                },
-            )
-            .await;
-
-            match install_result {
-                Ok(_) => {
-                    let pkg_type_label = if pkg_type == "git" {
-                        "git package"
-                    } else {
-                        "cross package"
-                    };
-                    tracing::info!("Successfully installed {}: {}", pkg_type_label, package);
-                    continue;
-                }
-                Err(e) => {
-                    let pkg_type_label = if pkg_type == "git" {
-                        "git package"
-                    } else {
-                        "cross package"
-                    };
-                    // Don't log error for user interrupts (Ctrl+C)
-                    if !matches!(e, IiError::AbortedByUser) {
-                        tracing::error!(
-                            "Failed to install {}: {} - {}",
-                            pkg_type_label,
-                            package,
-                            e
+            match pkg_type {
+                "tar" | "tarball" => {
+                    // Route to independent tar module
+                    if crate::infra::debug::is_enabled() {
+                        crate::infra::debug::log(
+                            "workflow.install",
+                            &format!("dispatch_tar package={}", package),
                         );
                     }
-                    failed_packages.push((package.clone(), pkg_type_label.to_string()));
+
+                    let tar_result = crate::app::tar::install(
+                        config,
+                        history,
+                        package,
+                        slot.as_deref(),
+                        prompt_behavior,
+                    )
+                    .await;
+
+                    match tar_result {
+                        Ok(_) => {
+                            tracing::info!("Successfully installed tar package: {}", package);
+                            continue;
+                        }
+                        Err(e) => {
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!(
+                                    "Failed to install tar package: {} - {}",
+                                    package,
+                                    e
+                                );
+                            }
+                            failed_packages.push((package.clone(), "tar package".to_string()));
+                            continue;
+                        }
+                    }
+                }
+                "git" => {
+                    // Git packages go through cross module (which handles git)
+                    let install_result = crate::app::cross::install_cross_package_direct(
+                        config,
+                        history,
+                        package,
+                        pkg_type,
+                        &repository_service,
+                        crate::app::cross::DirectInstallOptions {
+                            git_options: &git_options,
+                            slot: slot.as_deref(),
+                            prompt_behavior,
+                            component: git_options.component.as_deref(),
+                            link_all: git_options.link_all,
+                            create_desktop: git_options.create_desktop,
+                        },
+                    )
+                    .await;
+
+                    match install_result {
+                        Ok(_) => {
+                            tracing::info!("Successfully installed git package: {}", package);
+                            continue;
+                        }
+                        Err(e) => {
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!(
+                                    "Failed to install git package: {} - {}",
+                                    package,
+                                    e
+                                );
+                            }
+                            failed_packages.push((package.clone(), "git package".to_string()));
+                            continue;
+                        }
+                    }
+                }
+                "deb" | "rpm" | "zst" => {
+                    // Route to cross module
+                    if crate::infra::debug::is_enabled() {
+                        crate::infra::debug::log(
+                            "workflow.install",
+                            &format!(
+                                "dispatch_cross_direct package={} type={}",
+                                package, pkg_type
+                            ),
+                        );
+                    }
+
+                    let install_result = crate::app::cross::install_cross_package_direct(
+                        config,
+                        history,
+                        package,
+                        pkg_type,
+                        &repository_service,
+                        crate::app::cross::DirectInstallOptions {
+                            git_options: &git_options,
+                            slot: slot.as_deref(),
+                            prompt_behavior,
+                            component: git_options.component.as_deref(),
+                            link_all: git_options.link_all,
+                            create_desktop: git_options.create_desktop,
+                        },
+                    )
+                    .await;
+
+                    match install_result {
+                        Ok(_) => {
+                            tracing::info!("Successfully installed cross package: {}", package);
+                            continue;
+                        }
+                        Err(e) => {
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!(
+                                    "Failed to install cross package: {} - {}",
+                                    package,
+                                    e
+                                );
+                            }
+                            failed_packages.push((package.clone(), "cross package".to_string()));
+                            continue;
+                        }
+                    }
+                }
+                _ => {
+                    failed_packages.push((package.clone(), "unknown package type".to_string()));
                     continue;
                 }
             }
@@ -401,10 +471,10 @@ pub async fn install(
                         history.record_install_cross(
                             Action::InstallCross,
                             package,
-                            PackageSource::CrossTar,
+                            PackageSource::Tar,
                             Some(&slot_name),
                             None,
-                            Some(OperationDetails::cross_tar(
+                            Some(OperationDetails::tar(
                                 package.clone(),
                                 Some(context.install_path.clone()),
                                 None,
