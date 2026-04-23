@@ -12,7 +12,14 @@ pub mod registry;
 pub mod runner;
 pub mod slot_manager;
 pub mod undo;
+pub mod update;
 pub mod verifier;
+
+// Public API for tar installation
+pub mod install;
+
+// Re-export the install function for easier access
+pub use install::install;
 
 #[derive(Debug, Error)]
 pub enum TarInstallError {
@@ -50,3 +57,6 @@ pub use undo::TarUndoHandler;
 
 // Re-export output types
 pub use output::{TarInstallSummary, TarOutput};
+
+// Re-export update function
+pub use update::{reinstall_tar_package, update_tar_package};

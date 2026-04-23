@@ -356,14 +356,21 @@ pub async fn cmd_cross_update_single(
                         crate::backends::cross::RepoManager::new(std::sync::Arc::clone(&config));
                     match repo_manager.search_repo(repo, pkg_name).await? {
                         Some(pkg_info) => {
-                            // Perform reinstall using direct extraction for tarball
-                            let result = updater
-                                .reinstall_package(history, pkg_name, &pkg_info)
-                                .await?;
-                            if result.success {
-                                out.success(result.message);
-                            } else {
-                                out.error(result.message);
+                            // Perform reinstall using dedicated tar module
+                            match crate::app::tar::reinstall_tar_package(
+                                &app_state.config,
+                                history,
+                                pkg_name,
+                                &pkg_info,
+                            )
+                            .await
+                            {
+                                Ok(()) => {
+                                    out.success(format!("Successfully reinstalled '{}'", pkg_name));
+                                }
+                                Err(e) => {
+                                    out.error(format!("Failed to reinstall '{}': {}", pkg_name, e));
+                                }
                             }
                         }
                         None => {

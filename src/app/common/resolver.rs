@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_for_package_cross_tar() {
+    fn test_resolve_for_package_tar() {
         let config = crate::config::Config::new().unwrap();
         let resolver = Resolver::new(&config);
 
