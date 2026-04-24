@@ -54,7 +54,7 @@ ii <type>:<package>
 
 | Option | Description |
 | --- | --- |
-| `--format <FORMAT>` | Preferred release asset format for git installs. Supported: tar.gz, tar.xz, tar.bz2, rpm, deb, appimage |
+| `--format <FORMAT>` | Preferred release asset format for git installs. Supported: tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, appimage |
 | `--asset <NUMBER\|NAME>` | Release asset selection for git installs (1-based index or exact file name) |
 | `--prerelease` | Include pre-release versions when selecting the latest git release |
 | `--version <VERSION>` | Install a specific git release tag/version (for git: URLs) |
