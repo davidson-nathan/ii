@@ -17,7 +17,8 @@ use crate::core::models::package_info::PackageInfo;
 use crate::infra::progress::Spinner;
 
 use super::common::{
-    estimate_extracted_size, extract_with_progress, repo_to_config, tar_spinner_options,
+    estimate_extracted_size, extract_with_progress, repo_to_config, tar_launcher_bin_dir,
+    tar_spinner_options,
 };
 
 /// List all installed tar packages from the database
@@ -346,11 +347,7 @@ fn install_new_version(
         })?;
 
     // ── Create launcher symlink ──────────────────────────────────
-    let bin_dir = if is_root {
-        std::path::PathBuf::from("/usr/local/bin")
-    } else {
-        dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
-    };
+    let bin_dir = tar_launcher_bin_dir(is_root)?;
     std::fs::create_dir_all(&bin_dir)?;
 
     let launcher_path = bin_dir.join(package_name);

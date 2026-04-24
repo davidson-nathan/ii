@@ -16,7 +16,12 @@ pub fn parse_package_slot(input: &str) -> (String, Option<String>) {
 }
 
 /// Run an installed package
-pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()> {
+pub async fn run(
+    app: &AppState,
+    package: &str,
+    slot: Option<&str>,
+    background: bool,
+) -> Result<()> {
     // Parse package@slot syntax if present in package name
     let (package_name, parsed_slot) = parse_package_slot(package);
 
@@ -31,7 +36,22 @@ pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()
             [&package_name, slot_name],
             |row| row.get(0),
         )
-        .ok();
+        .ok()
+        .filter(|path: &String| !path.trim().is_empty())
+        .or_else(|| {
+            // Compatibility fallback for legacy git installs that only populated git_packages.
+            db.query_row(
+                "SELECT binary_path
+                 FROM git_packages
+                 WHERE name = ? AND slot = ? AND source_type IN ('git-github', 'git-gitlab')
+                 ORDER BY id DESC
+                 LIMIT 1",
+                [&package_name, slot_name],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .filter(|path: &String| !path.trim().is_empty())
+        });
 
     match binary_path {
         Some(path) => {
@@ -43,7 +63,15 @@ pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()
 
             match result {
                 Ok(mut child) => {
-                    child.wait().map_err(IiError::from)?;
+                    if background {
+                        out.success(format!(
+                            "{} started in background (PID: {})",
+                            package_name,
+                            child.id()
+                        ));
+                    } else {
+                        child.wait().map_err(IiError::from)?;
+                    }
                     Ok(())
                 }
                 Err(e) => Err(IiError::IoError(e)),
@@ -51,13 +79,23 @@ pub async fn run(app: &AppState, package: &str, slot: Option<&str>) -> Result<()
         }
         None => {
             // Check if package exists at all
-            let exists: bool = db
+            let exists_in_installed: bool = db
                 .query_row(
                     "SELECT COUNT(*) > 0 FROM installed_packages WHERE name = ?",
                     [&package_name],
                     |row| row.get(0),
                 )
                 .unwrap_or(false);
+            let exists_in_git: bool = db
+                .query_row(
+                    "SELECT COUNT(*) > 0
+                     FROM git_packages
+                     WHERE name = ? AND source_type IN ('git-github', 'git-gitlab')",
+                    [&package_name],
+                    |row| row.get(0),
+                )
+                .unwrap_or(false);
+            let exists = exists_in_installed || exists_in_git;
 
             if exists {
                 Err(IiError::PackageOperationFailed(format!(

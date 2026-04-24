@@ -6,7 +6,8 @@
 use std::path::PathBuf;
 
 use super::common::{
-    estimate_extracted_size, extract_with_progress, repo_to_config, tar_spinner_options,
+    estimate_extracted_size, extract_with_progress, repo_to_config, tar_launcher_bin_dir,
+    tar_spinner_options,
 };
 use crate::app::git::install as git_install;
 use crate::backends::tarball::TarballHandler;
@@ -64,6 +65,12 @@ pub async fn install(
         package_name,
         slot_name
     );
+    if slot_name != "default" {
+        out.info(format!(
+            "Installing '{}' into slot '{}'",
+            package_name, slot_name
+        ));
+    }
 
     // ── 2. Find package in repositories ─────────────────────────────────
     let repo_mgr = RepositoryManager::new(&history.db);
@@ -239,11 +246,7 @@ pub async fn install(
         })?;
 
     // ── 9. Create launcher symlink ────────────────────────────────────────
-    let bin_dir = if is_root {
-        PathBuf::from("/usr/local/bin")
-    } else {
-        dirs::executable_dir().unwrap_or_else(|| PathBuf::from("~/.local/bin"))
-    };
+    let bin_dir = tar_launcher_bin_dir(is_root)?;
     std::fs::create_dir_all(&bin_dir)?;
 
     let launcher_path = if slot_name == "default" {
