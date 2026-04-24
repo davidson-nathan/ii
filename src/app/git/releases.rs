@@ -109,6 +109,8 @@ pub fn detect_format(filename: &str) -> AssetFormat {
         AssetFormat::TarBz2
     } else if lower.ends_with(".tar.zst") || lower.ends_with(".zst") {
         AssetFormat::TarZst
+    } else if lower.ends_with(".zip") {
+        AssetFormat::Zip
     } else if lower.ends_with(".rpm") {
         AssetFormat::Rpm
     } else if lower.ends_with(".deb") {
@@ -208,6 +210,7 @@ pub fn default_format_preference() -> Vec<AssetFormat> {
             AssetFormat::TarGz,
             AssetFormat::TarXz,
             AssetFormat::TarBz2,
+            AssetFormat::Zip,
             AssetFormat::Rpm,
             AssetFormat::AppImage,
         ],
@@ -226,6 +229,7 @@ pub fn default_format_preference() -> Vec<AssetFormat> {
             AssetFormat::TarGz,
             AssetFormat::TarXz,
             AssetFormat::TarBz2,
+            AssetFormat::Zip,
             AssetFormat::Deb,
             AssetFormat::AppImage,
         ],
@@ -233,6 +237,7 @@ pub fn default_format_preference() -> Vec<AssetFormat> {
             AssetFormat::TarGz,
             AssetFormat::TarXz,
             AssetFormat::TarBz2,
+            AssetFormat::Zip,
             AssetFormat::Deb,
             AssetFormat::Rpm,
             AssetFormat::AppImage,

@@ -1,6 +1,7 @@
 //! Integration tests for Chrome Sandbox Permission Detection and Fix System
 
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -45,22 +46,19 @@ fn test_check_sandbox_permissions_with_correct_mode() {
     set_permissions(&sandbox_path, 0o4755);
 
     // Check what the actual mode is (setuid may not work as non-root)
-    let actual_mode = std::fs::metadata(&sandbox_path)
-        .unwrap()
-        .permissions()
-        .mode();
+    let metadata = std::fs::metadata(&sandbox_path).unwrap();
+    let actual_mode = metadata.permissions().mode();
     let mode_without_file_type = actual_mode & 0o7777;
+    let owner_is_root = metadata.uid() == 0;
 
     let needs_fix = sandbox_fix::check_sandbox_permissions(&sandbox_path).unwrap();
 
-    if mode_without_file_type == 0o4755 {
-        // setuid bit was set correctly
-        assert!(!needs_fix, "Should not need fix when mode is 0o4755");
-    } else {
-        // Running as non-root, setuid bit couldn't be set
-        // The function should report needs_fix = true
-        assert!(needs_fix, "Should need fix when setuid bit is not set");
-    }
+    let expected_needs_fix = mode_without_file_type != 0o4755 || !owner_is_root;
+    assert_eq!(
+        needs_fix, expected_needs_fix,
+        "Mismatch for mode={:o}, owner_is_root={}",
+        mode_without_file_type, owner_is_root
+    );
 }
 
 #[test]
