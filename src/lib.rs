@@ -50,7 +50,7 @@ pub use crate::app::common::refresher::{
     CrossRefresher, RefreshDetail, RefreshResult, VersionCache,
 };
 pub use crate::app::common::updater::{CrossUpdater, UpdateInfo, UpdateResult};
-pub use backends::cross::manager::{PackageInfo, RepoManager};
+pub use backends::cross::manager::RepoManager;
 pub use backends::native::detect::Distro;
 pub use backends::native::PackageManagerExecutor;
 pub use builder::MakepkgBuilder;
@@ -61,5 +61,6 @@ pub use core::history::{Action, History, VersionCompare};
 pub use core::models::install_mode::InstallContext;
 pub use core::models::package::InstallMode;
 pub use core::models::package::PackageType;
+pub use core::models::package_info::PackageInfo;
 pub use infra::loading_animations::{AsyncLoadingAnimator, LoadingAnimation, LoadingAnimator};
 pub use infra::rate_limit::{RateLimitPermit, RateLimiter, RateLimiterConfig};

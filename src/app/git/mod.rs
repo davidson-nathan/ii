@@ -32,9 +32,8 @@ pub use remove::remove_git_package;
 
 // Re-export install function from install module
 pub use install::{
-    create_symlink, extract_archive, find_executable, fix_chromium_sandbox,
-    install_git_release_package_direct, update_git_appimage, update_git_tarball,
-    write_desktop_entry,
+    create_symlink, extract_archive, find_executable, install_git_release_package_direct,
+    update_git_appimage, update_git_tarball, write_desktop_entry,
 };
 
 // Re-export public types and functions from update module

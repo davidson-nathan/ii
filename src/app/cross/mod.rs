@@ -47,7 +47,7 @@ pub use backends::*;
 
 // Re-export helper functions
 pub use helpers::{
-    check_and_fix_chromium_sandbox, choose_git_release_asset, find_best_executable,
+    choose_git_release_asset, find_best_executable,
     find_package_in_repos as cross_find_package_in_repos, generate_pkgbuild_for_cross,
     is_likely_gui_app, make_binaries_executable, make_file_executable, prompt_for_desktop_creation,
     repo_type_for_history, repo_types_match, smart_capitalize, synthetic_git_repo_config,

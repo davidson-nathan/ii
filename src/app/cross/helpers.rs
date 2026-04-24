@@ -296,31 +296,12 @@ pub fn synthetic_git_repo_config(
 
 /// Check and fix Chromium sandbox permissions if needed.
 pub fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
-    use std::fs;
-
-    // This is a no-op placeholder for now
-    // The actual implementation would check for chrome-sandbox and fix permissions
-    if let Some(chrome_sandbox) = find_chrome_sandbox(install_dir) {
-        if chrome_sandbox.exists() {
-            // Check if it's executable
-            let metadata = fs::metadata(&chrome_sandbox)?;
-            let permissions = metadata.permissions();
-            let mode = permissions.mode();
-
-            // Check if execute bit is set
-            if mode & 0o111 == 0 {
-                // Make it executable
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mut new_permissions = metadata.permissions();
-                    new_permissions.set_mode(mode | 0o644);
-                    fs::set_permissions(&chrome_sandbox, new_permissions)?;
-                }
-            }
-        }
-    }
-
+    // Use the new centralized sandbox fix system
+    use crate::app::common::sandbox_fix;
+    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
+        install_dir,
+        crate::cli::prompts::PromptBehavior::default(),
+    );
     Ok(())
 }
 
@@ -748,7 +729,7 @@ pub fn repo_type_for_history(repo_type: &str) -> String {
 pub fn find_package_in_repos(
     _config: &Config,
     _package_name: &str,
-) -> Result<Option<crate::backends::cross::manager::PackageInfo>> {
+) -> Result<Option<crate::core::models::package_info::PackageInfo>> {
     // This is a placeholder implementation
     // The real implementation would search through configured repositories
     Ok(None)
@@ -798,7 +779,7 @@ pub fn write_desktop_entry(
 
 /// Generate a PKGBUILD for cross-installation (Arch-specific).
 pub fn generate_pkgbuild_for_cross(
-    _package_info: &crate::backends::cross::manager::PackageInfo,
+    _package_info: &crate::core::models::package_info::PackageInfo,
     _install_dir: &Path,
 ) -> Result<String> {
     // This is a placeholder implementation

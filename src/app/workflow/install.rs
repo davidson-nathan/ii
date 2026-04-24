@@ -1,18 +1,21 @@
 //! Install workflow orchestration
 
 use crate::app::common::slots::SlotManager;
+use crate::app::git::{parse_git_target, GitReleaseClient, GitTarget};
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
+use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
-use crate::config::Config;
+use crate::config::{Config, RepoConfig, RepoType};
+use crate::core::dal::models::Repository;
+use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::{Action, History, OperationDetails};
+use crate::core::history::{compare_versions, Action, History, OperationDetails, VersionCompare};
 use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
-use rusqlite::params;
 use std::sync::{Arc, Mutex};
 
 use crate::infra::progress::Spinner;
@@ -24,6 +27,160 @@ pub struct InstallOptions {
     pub slot: Option<String>,
     pub git: crate::app::git::GitInstallOptions,
     pub prompt: PromptBehavior,
+}
+
+fn parse_package_slot(spec: &str) -> (&str, Option<&str>) {
+    if let Some((package_name, slot_name)) = spec.split_once('@') {
+        (package_name, Some(slot_name))
+    } else {
+        (spec, None)
+    }
+}
+
+fn find_installed_package_for_slot(
+    history: &History,
+    package_name: &str,
+    slot_name: &str,
+    source_candidates: &[&str],
+) -> Result<Option<(String, String)>> {
+    let mut stmt = history
+        .db
+        .prepare(
+            "SELECT version, source
+             FROM installed_packages
+             WHERE name = ? AND slot = ?
+             ORDER BY id DESC",
+        )
+        .map_err(IiError::DatabaseError)?;
+
+    let mut rows = stmt
+        .query(rusqlite::params![package_name, slot_name])
+        .map_err(IiError::DatabaseError)?;
+
+    while let Some(row) = rows.next().map_err(IiError::DatabaseError)? {
+        let version: String = row.get(0).map_err(IiError::DatabaseError)?;
+        let source: String = row.get(1).map_err(IiError::DatabaseError)?;
+        if source_candidates
+            .iter()
+            .any(|candidate| source.eq_ignore_ascii_case(candidate))
+        {
+            return Ok(Some((version, source)));
+        }
+    }
+
+    Ok(None)
+}
+
+async fn resolve_git_release_version(
+    target: &GitTarget,
+    git_options: &crate::app::git::GitInstallOptions,
+) -> Result<String> {
+    let client = GitReleaseClient::new()?;
+    let release = if let Some(ref version) = git_options.version {
+        client.fetch_version(target, version).await?
+    } else {
+        client.fetch_latest(target, git_options.prerelease).await?
+    };
+    Ok(release.version)
+}
+
+fn tar_repo_to_config(repo: &Repository) -> Result<RepoConfig> {
+    if repo.repo_type != "tarball" {
+        return Err(IiError::InvalidOperation(format!(
+            "Not a tarball repository: {}",
+            repo.repo_type
+        )));
+    }
+
+    let (archive_type, install_path) = if let Some(metadata) = &repo.metadata {
+        use serde_json::Value;
+        if let Ok(Value::Object(map)) = serde_json::from_str(metadata) {
+            let archive_type = map
+                .get("archive_type")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tar.gz")
+                .to_string();
+            let install_path = map
+                .get("install_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("/opt")
+                .to_string();
+            (archive_type, install_path)
+        } else {
+            ("tar.gz".to_string(), "/opt".to_string())
+        }
+    } else {
+        ("tar.gz".to_string(), "/opt".to_string())
+    };
+
+    Ok(RepoConfig {
+        name: repo.name.clone(),
+        url: repo.url.clone(),
+        repo_type: RepoType::Tarball {
+            archive_type,
+            install_path,
+        },
+        enabled: repo.enabled,
+    })
+}
+
+async fn resolve_tar_target_version(
+    history: &History,
+    package_name: &str,
+) -> Result<Option<String>> {
+    let repo_mgr = RepositoryManager::new(&history.db);
+    let repos = repo_mgr.list_enabled_repositories()?;
+    if repos.is_empty() {
+        return Ok(None);
+    }
+
+    let tarball_handler = TarballHandler;
+    for repo in repos {
+        if repo.repo_type != "tarball" {
+            continue;
+        }
+
+        let repo_config = match tar_repo_to_config(&repo) {
+            Ok(config) => config,
+            Err(_) => continue,
+        };
+
+        match tarball_handler
+            .find_package(&repo_config, &repo.name, package_name)
+            .await
+        {
+            Ok(Some(info)) => return Ok(Some(info.version)),
+            Ok(None) => continue,
+            Err(_) => continue,
+        }
+    }
+
+    Ok(None)
+}
+
+fn print_reinstall_or_downgrade_warning(
+    out: &Output,
+    package_name: &str,
+    installed_version: &str,
+    target_version: &str,
+) {
+    match compare_versions(installed_version, target_version) {
+        VersionCompare::Equal => {
+            out.warning(format!(
+                "{}-{} is up to date -- reinstalling",
+                package_name, installed_version
+            ));
+        }
+        VersionCompare::Lesser => {
+            out.warning(format!(
+                "downgrading {} from {} to {}",
+                package_name, installed_version, target_version
+            ));
+        }
+        VersionCompare::Greater => {
+            // Upgrade path: no warning.
+        }
+    }
 }
 
 /// Install packages workflow
@@ -70,6 +227,100 @@ pub async fn install(
     // Print initial message
     tracing::info!("Installing {} package(s)", packages.len());
     out.section_header(&format!("Installing {} package(s)", packages.len()));
+
+    // Show reinstall warnings before the confirmation prompt.
+    for package in &packages {
+        let (prefix, package_spec) = parse_cross_package_prefix(package);
+        match prefix {
+            Some("tar") | Some("tarball") => {
+                let (package_name, slot_from_spec) = parse_package_slot(package_spec);
+                let slot_name = slot.as_deref().or(slot_from_spec).unwrap_or("default");
+                if let Some((installed_version, _source)) = find_installed_package_for_slot(
+                    history,
+                    package_name,
+                    slot_name,
+                    &["tar", "tarball", "cross-tar"],
+                )? {
+                    match resolve_tar_target_version(history, package_name).await {
+                        Ok(Some(target_version)) => {
+                            print_reinstall_or_downgrade_warning(
+                                &out,
+                                package_name,
+                                &installed_version,
+                                &target_version,
+                            );
+                        }
+                        Ok(None) => {
+                            out.warning(format!(
+                                "{}-{} is already installed -- reinstalling",
+                                package_name, installed_version
+                            ));
+                        }
+                        Err(e) => {
+                            tracing::debug!(
+                                "Could not resolve tar target version for '{}': {}",
+                                package_name,
+                                e
+                            );
+                            out.warning(format!(
+                                "{}-{} is already installed -- reinstalling",
+                                package_name, installed_version
+                            ));
+                        }
+                    }
+                }
+            }
+            Some("git") => {
+                let slot_name = slot.as_deref().unwrap_or("default");
+                let target = match parse_git_target(package) {
+                    Ok(target) => target,
+                    Err(e) => {
+                        tracing::debug!(
+                            "Skipping pre-confirm git reinstall warning for '{}': {}",
+                            package,
+                            e
+                        );
+                        continue;
+                    }
+                };
+                let package_name = target
+                    .project_path
+                    .split('/')
+                    .next_back()
+                    .unwrap_or(&target.project_path)
+                    .to_string();
+                if let Some((installed_version, _source)) = find_installed_package_for_slot(
+                    history,
+                    &package_name,
+                    slot_name,
+                    &["git-github", "git-gitlab", "github", "gitlab", "git"],
+                )? {
+                    match resolve_git_release_version(&target, &git_options).await {
+                        Ok(target_version) => {
+                            print_reinstall_or_downgrade_warning(
+                                &out,
+                                &package_name,
+                                &installed_version,
+                                &target_version,
+                            );
+                        }
+                        Err(e) => {
+                            tracing::debug!(
+                                "Could not resolve git release version for '{}': {}",
+                                package,
+                                e
+                            );
+                            out.warning(format!(
+                                "{}-{} is already installed -- reinstalling",
+                                package_name, installed_version
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 
     if !prompts::confirm_install(
         &packages,
@@ -415,7 +666,7 @@ pub async fn install(
                     .await
                 {
                     Ok(install_result) => {
-                        let row_id = history.record_package(
+                        let _row_id = history.record_package(
                             "appimage",
                             &install_result.package_name,
                             &install_result.version,
@@ -423,12 +674,10 @@ pub async fn install(
                             Some(&install_result.install_path),
                             Some(&install_result.launcher_path),
                             Some(&install_result.desktop_entry_path),
+                            "appimage",
+                            &slot_name,
                         )?;
 
-                        history.db.execute(
-                            "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
-                            params!["appimage", install_result.slot.as_str(), row_id],
-                        )?;
                         history.record_install_appimage(
                             &install_result.package_name,
                             Some(install_result.slot.as_str()),

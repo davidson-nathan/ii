@@ -5,6 +5,7 @@ use thiserror::Error;
 use crate::core::errors::IiError;
 
 pub mod cleanup;
+pub(crate) mod common;
 pub mod downloader;
 pub mod installer;
 pub mod output;
@@ -58,5 +59,5 @@ pub use undo::TarUndoHandler;
 // Re-export output types
 pub use output::{TarInstallSummary, TarOutput};
 
-// Re-export update function
-pub use update::{reinstall_tar_package, update_tar_package};
+// Re-export update functions
+pub use update::{list_installed_tar_packages, reinstall_tar_package, update_tar_package};

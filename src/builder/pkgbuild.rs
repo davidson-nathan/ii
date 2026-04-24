@@ -80,7 +80,7 @@ impl PkgBuildGenerator {
     /// Generate a PKGBUILD for a DEB package
     pub fn generate_deb_pkgbuild(
         pkg_name: &str,
-        pkg_info: &crate::backends::cross::manager::PackageInfo,
+        pkg_info: &crate::core::models::package_info::PackageInfo,
         deb_path: &Path,
     ) -> Result<String> {
         let options = PkgBuildOptions {
@@ -110,7 +110,7 @@ impl PkgBuildGenerator {
     /// Generate a PKGBUILD for an RPM package
     pub fn generate_rpm_pkgbuild(
         pkg_name: &str,
-        pkg_info: &crate::backends::cross::manager::PackageInfo,
+        pkg_info: &crate::core::models::package_info::PackageInfo,
         rpm_path: &Path,
     ) -> Result<String> {
         let options = PkgBuildOptions {
@@ -140,7 +140,7 @@ impl PkgBuildGenerator {
     /// Generate a PKGBUILD for a tarball
     pub fn generate_tarball_pkgbuild(
         pkg_name: &str,
-        pkg_info: &crate::backends::cross::manager::PackageInfo,
+        pkg_info: &crate::core::models::package_info::PackageInfo,
         tarball_path: &Path,
     ) -> Result<String> {
         let options = PkgBuildOptions {
@@ -370,7 +370,7 @@ fn get_distro_origin(repo_type: &crate::config::RepoType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backends::cross::manager::PackageInfo;
+    use crate::core::models::package_info::PackageInfo;
     use std::path::Path;
 
     fn sample_package_info(name: &str, version: &str, filename: &str, url: &str) -> PackageInfo {

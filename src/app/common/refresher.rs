@@ -4,7 +4,7 @@
 //! and checking tarball latest versions with rate limiting to prevent DDOS.
 
 use crate::backends::cross::manager::RepoManager;
-use crate::backends::cross::tarball::TarballHandler;
+use crate::backends::tarball::TarballHandler;
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
@@ -283,17 +283,19 @@ impl CrossRefresher {
 
             match self.refresh_repo(repo, history).await {
                 Ok(detail) => {
+                    spinner.clear();
                     if detail.cached {
-                        spinner.info(format!("{} ... CACHED", repo.name));
+                        println!(" {} ... CACHED", repo.name);
                         result.cached += 1;
                     } else {
-                        spinner.success(format!("{} ... OK", repo.name));
+                        println!(" {} ... OK", repo.name);
                         result.refreshed += 1;
                     }
                     result.details.push(detail);
                 }
                 Err(e) => {
-                    spinner.fail(format!("{} ... FAILED: {}", repo.name, e));
+                    spinner.clear();
+                    println!(" {} ... FAILED: {}", repo.name, e);
                     result.errors += 1;
                     result.details.push(RefreshDetail {
                         repo_name: repo.name.clone(),
