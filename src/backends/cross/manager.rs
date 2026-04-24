@@ -1,30 +1,15 @@
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
+use crate::core::models::package_info::PackageInfo;
 use crate::core::repository_service::RepositoryService;
 use std::sync::{Arc, Mutex};
 
 use super::deb::DebParser;
 use super::rpm::RpmParser;
-use super::tarball::TarballHandler;
 use super::SkippedPackage;
+use crate::backends::tarball::TarballHandler;
 use crate::core::history::VersionCompare;
-
-/// Package information structure
-#[derive(Debug, Clone)]
-pub struct PackageInfo {
-    pub name: String,
-    pub version: String,
-    pub filename: String,
-    pub sha256: Option<String>,
-    pub url: String,
-    pub repo_name: String,
-    pub dependencies: Vec<String>,
-    // Installation paths (populated after installation)
-    pub install_dir: Option<String>,
-    pub launcher_path: Option<String>,
-    pub desktop_entry_path: Option<String>,
-}
 
 /// Repository manager for handling package operations
 #[derive(Debug, Clone)]

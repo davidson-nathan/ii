@@ -136,7 +136,8 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
 
     match filter_type {
         "git" | "github" | "gitlab" => Ok(PackageSource::GitHub), // GitHub as representative
-        "tar" | "tarball" => Ok(PackageSource::CrossTar),
+        "tar" | "tarball" => Ok(PackageSource::Tar),
+        "zst" => Ok(PackageSource::CrossZst),
         "deb" => Ok(PackageSource::CrossDeb),
         "rpm" => Ok(PackageSource::CrossRpm),
         "appi" | "appimage" => Ok(PackageSource::AppImage),
@@ -204,7 +205,8 @@ fn display_packages(out: &Output, packages: &[crate::core::history::PackageInfo]
 fn get_type_label(source: &str) -> &'static str {
     match source {
         "git-github" | "git-gitlab" => "git",
-        "cross-tar" | "Cross-Tarball" => "tar",
+        "tar" => "tar",
+        "cross-zst" => "zst",
         "cross-deb" | "Cross-DEB" => "deb",
         "cross-rpm" | "Cross-RPM" => "rpm",
         "appimage" => "appimage",
@@ -414,10 +416,8 @@ mod tests {
 
     #[test]
     fn test_get_type_label() {
-        // Test cross-tar packages (database format)
-        assert_eq!(get_type_label("cross-tar"), "tar");
-        // Test Cross-Tarball (Display format)
-        assert_eq!(get_type_label("Cross-Tarball"), "tar");
+        // Test tar packages (database format)
+        assert_eq!(get_type_label("tar"), "tar");
         // Test cross-deb packages
         assert_eq!(get_type_label("cross-deb"), "deb");
         assert_eq!(get_type_label("Cross-DEB"), "deb");

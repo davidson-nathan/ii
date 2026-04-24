@@ -4,8 +4,7 @@ use scraper::{Html, Selector};
 
 use crate::config::RepoConfig;
 use crate::core::errors::{IiError, Result};
-
-use super::manager::PackageInfo;
+use crate::core::models::package_info::PackageInfo;
 
 /// Lazy-initialized regex for version extraction
 static VERSION_REGEX: Lazy<regex::Regex> = Lazy::new(|| {

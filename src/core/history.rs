@@ -88,7 +88,8 @@ pub enum OperationDetails {
     Native(NativeDetails),
     CrossDeb(CrossDebDetails),
     CrossRpm(CrossRpmDetails),
-    CrossTar(CrossTarDetails),
+    CrossZst(CrossZstDetails),
+    Tar(TarDetails),
     Git(GitDetails),
     AppImage(AppImageDetails),
     Flatpak(FlatpakDetails),
@@ -133,14 +134,30 @@ impl OperationDetails {
         })
     }
 
-    pub fn cross_tar(
+    pub fn cross_zst(
+        url: impl Into<String>,
+        install_dir: Option<String>,
+        launcher_path: Option<String>,
+        desktop_entry_path: Option<String>,
+        file_manifest: Vec<String>,
+    ) -> Self {
+        Self::CrossZst(CrossZstDetails {
+            url: url.into(),
+            install_dir,
+            launcher_path,
+            desktop_entry_path,
+            file_manifest,
+        })
+    }
+
+    pub fn tar(
         url: impl Into<String>,
         install_dir: Option<String>,
         launcher_path: Option<String>,
         desktop_entry_path: Option<String>,
         extracted_files: Vec<String>,
     ) -> Self {
-        Self::CrossTar(CrossTarDetails {
+        Self::Tar(TarDetails {
             url: url.into(),
             install_dir,
             launcher_path,
@@ -220,7 +237,16 @@ pub struct CrossRpmDetails {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct CrossTarDetails {
+pub struct CrossZstDetails {
+    pub url: String,
+    pub install_dir: Option<String>,
+    pub launcher_path: Option<String>,
+    pub desktop_entry_path: Option<String>,
+    pub file_manifest: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TarDetails {
     pub url: String,
     pub install_dir: Option<String>,
     pub launcher_path: Option<String>,
@@ -399,25 +425,17 @@ impl History {
                     version TEXT,
                     details TEXT,
                     timestamp TEXT NOT NULL,
-                    success INTEGER NOT NULL,
-                    output TEXT,
-                    undone INTEGER DEFAULT 0,
-                    undone_at TEXT,
-                    undone_by_id INTEGER,
-                    FOREIGN KEY (undone_by_id) REFERENCES operations(id)
-                )",
+                  success INTEGER NOT NULL,
+                  output TEXT,
+                  undone INTEGER DEFAULT 0,
+                  undone_at TEXT,
+                  undone_by_id INTEGER,
+                  command TEXT,
+                  FOREIGN KEY (undone_by_id) REFERENCES operations(id)
+              )",
                 [],
             )
             .to_db_result()?;
-
-        self.ensure_operations_column("source", "TEXT NOT NULL DEFAULT 'native'")?;
-        self.ensure_operations_column("slot", "TEXT DEFAULT 'default'")?;
-        self.ensure_operations_column("version", "TEXT")?;
-        self.ensure_operations_column("details", "TEXT")?;
-        self.ensure_operations_column("undone", "INTEGER DEFAULT 0")?;
-        self.ensure_operations_column("undone_at", "TEXT")?;
-        self.ensure_operations_column("undone_by_id", "INTEGER")?;
-        self.ensure_operations_column("command", "TEXT")?;
 
         self.db
             .execute(
@@ -1083,38 +1101,6 @@ impl History {
         }
     }
 
-    fn ensure_operations_column(&self, column_name: &str, definition: &str) -> Result<(), IiError> {
-        let mut stmt = self
-            .db
-            .prepare("PRAGMA table_info(operations)")
-            .to_db_result()?;
-        let columns = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .to_db_result()?;
-
-        let mut has_column = false;
-        for column in columns {
-            if column.to_db_result()? == column_name {
-                has_column = true;
-                break;
-            }
-        }
-
-        if !has_column {
-            self.db
-                .execute(
-                    &format!(
-                        "ALTER TABLE operations ADD COLUMN {} {}",
-                        column_name, definition
-                    ),
-                    [],
-                )
-                .to_db_result()?;
-        }
-
-        Ok(())
-    }
-
     /// Record an installed package with repo_name FK.
     #[allow(clippy::too_many_arguments)]
     pub fn record_package(
@@ -1126,12 +1112,14 @@ impl History {
         install_dir: Option<&str>,
         launcher_path: Option<&str>,
         desktop_entry_path: Option<&str>,
+        source: &str,
+        slot: &str,
     ) -> Result<i64, IiError> {
         let install_date = Utc::now().to_rfc3339();
 
         let mut stmt = self.db.prepare(
-        "INSERT OR REPLACE INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT OR REPLACE INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).to_db_result()?;
 
         stmt.execute(rusqlite::params![
@@ -1145,6 +1133,8 @@ impl History {
             install_dir,
             launcher_path,
             desktop_entry_path,
+            source,
+            slot,
         ])
         .to_db_result()?;
 
@@ -1347,7 +1337,8 @@ fn source_to_db(source: &PackageSource) -> &'static str {
         PackageSource::Native => "native",
         PackageSource::CrossDeb => "cross-deb",
         PackageSource::CrossRpm => "cross-rpm",
-        PackageSource::CrossTar => "cross-tar",
+        PackageSource::CrossZst => "cross-zst",
+        PackageSource::Tar => "tar",
         PackageSource::GitHub => "git-github",
         PackageSource::GitLab => "git-gitlab",
         PackageSource::AppImage => "appimage",
@@ -1793,10 +1784,8 @@ mod tests {
             Some("/opt/ii/apps/bat"),
             Some("/usr/local/bin/bat"),
             Some("/usr/local/share/applications/bat.desktop"),
-        )?;
-        history.db.execute(
-            "UPDATE installed_packages SET source = 'appimage', slot = 'nightly' WHERE name = 'bat'",
-            [],
+            "appimage",
+            "nightly",
         )?;
 
         history.record_install_appimage(
@@ -1865,6 +1854,8 @@ mod tests {
             Some("/opt/ii/apps/vscode"),
             Some("/usr/local/bin/code"),
             Some("/usr/local/share/applications/code.desktop"),
+            "test",
+            "default",
         )?;
         assert!(id > 0);
 
@@ -1918,6 +1909,8 @@ mod tests {
             Some("/opt/app1"),
             None,
             None,
+            "test",
+            "default",
         )?;
 
         history.record_package(
@@ -1928,6 +1921,8 @@ mod tests {
             Some("/opt/app2"),
             None,
             None,
+            "test",
+            "default",
         )?;
 
         let packages = history.list_packages()?;
@@ -2015,6 +2010,8 @@ mod tests {
             Some("/opt/vscode"),
             None,
             None,
+            "test",
+            "default",
         )?;
 
         history.record_package(
@@ -2025,6 +2022,8 @@ mod tests {
             Some("/opt/code-insiders"),
             None,
             None,
+            "test",
+            "default",
         )?;
 
         // Record a package from a different repository
@@ -2036,6 +2035,8 @@ mod tests {
             Some("/opt/other"),
             None,
             None,
+            "test",
+            "default",
         )?;
 
         // Update all packages from vscode-repo

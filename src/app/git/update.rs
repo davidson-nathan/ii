@@ -357,8 +357,12 @@ pub async fn update_git_package(
 
                 crate::app::git::install::create_symlink(&executable, &launcher_path)?;
 
-                // Fix chrome-sandbox if present
-                crate::app::git::install::fix_chromium_sandbox(&install_dir);
+                // Detect and prompt to fix chrome-sandbox permissions
+                use crate::app::common::sandbox_fix;
+                let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
+                    &install_dir,
+                    crate::cli::prompts::PromptBehavior::default(),
+                );
 
                 Ok(())
             }

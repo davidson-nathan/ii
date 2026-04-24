@@ -14,9 +14,10 @@ use crate::core::source::PackageSource;
 fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHandler + 'a> {
     match source {
         PackageSource::Native => Box::new(NativeUndoHandler::new(config)),
-        PackageSource::CrossDeb | PackageSource::CrossRpm | PackageSource::CrossTar => {
+        PackageSource::CrossDeb | PackageSource::CrossRpm | PackageSource::CrossZst => {
             Box::new(CrossUndoHandler::new(config))
         }
+        PackageSource::Tar => Box::new(crate::app::tar::TarUndoHandler::new(config)),
         PackageSource::GitHub | PackageSource::GitLab => Box::new(GitUndoHandler::new(config)),
         PackageSource::AppImage => Box::new(AppImageUndoHandler::new(config)),
         PackageSource::Flatpak => Box::new(FlatpakUndoHandler::new(config)),

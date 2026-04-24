@@ -11,8 +11,8 @@ use zstd;
 use crate::config::RepoConfig;
 use crate::core::errors::{IiError, Result};
 
-use super::manager::PackageInfo;
 use super::{SkipReason, SkippedPackage};
+use crate::core::models::package_info::PackageInfo;
 
 pub mod install;
 pub mod parser;

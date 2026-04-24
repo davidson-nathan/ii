@@ -268,9 +268,9 @@ async fn update_selected_packages(
 pub enum UpdateKind {
     Native,
     Git,
+    Tar,
     CrossDeb,
     CrossRpm,
-    CrossTar,
     CrossZst,
     AppImage,
     Flatpak,
@@ -296,7 +296,7 @@ impl UpdateSpec {
             "git" => UpdateKind::Git,
             "deb" => UpdateKind::CrossDeb,
             "rpm" => UpdateKind::CrossRpm,
-            "tar" | "tarball" => UpdateKind::CrossTar,
+            "tar" | "tarball" => UpdateKind::Tar,
             "zst" => UpdateKind::CrossZst,
             "appi" | "appimage" => UpdateKind::AppImage,
             "flatpak" | "fp" => UpdateKind::Flatpak,
@@ -342,7 +342,7 @@ async fn update_all_package_types(
 
     update_kind(config, history, UpdateKind::Git, None, prompt_behavior).await?;
     update_kind(config, history, UpdateKind::AppImage, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::CrossTar, None, prompt_behavior).await?;
+    update_kind(config, history, UpdateKind::Tar, None, prompt_behavior).await?;
     update_kind(config, history, UpdateKind::CrossZst, None, prompt_behavior).await?;
     update_kind(config, history, UpdateKind::CrossDeb, None, prompt_behavior).await?;
     update_kind(config, history, UpdateKind::CrossRpm, None, prompt_behavior).await?;
@@ -389,7 +389,13 @@ async fn update_kind(
         return update_flatpak_packages(config, history, package).await;
     }
 
-    let installed = matching_installed_packages(history, kind, package)?;
+    // For tar packages, use the dedicated query function
+    let installed: Vec<crate::core::history::PackageInfo> = if kind == UpdateKind::Tar {
+        crate::app::tar::list_installed_tar_packages(history)?
+    } else {
+        matching_installed_packages(history, kind, package)?
+    };
+
     let out = Output::new();
     if installed.is_empty() {
         let target = package.unwrap_or_else(|| update_kind_label(kind));
@@ -405,10 +411,10 @@ async fn update_kind(
             UpdateKind::AppImage => {
                 update_appimage_package(config, history, &pkg).await?;
             }
-            UpdateKind::CrossDeb
-            | UpdateKind::CrossRpm
-            | UpdateKind::CrossTar
-            | UpdateKind::CrossZst => {
+            UpdateKind::Tar => {
+                crate::app::tar::update_tar_package(config, history, &pkg).await?;
+            }
+            UpdateKind::CrossDeb | UpdateKind::CrossRpm | UpdateKind::CrossZst => {
                 update_cross_package(config, history, &pkg).await?;
             }
             UpdateKind::Native | UpdateKind::Flatpak => unreachable!(),
@@ -461,7 +467,7 @@ fn matching_installed_packages(
     Ok(matches)
 }
 
-fn kind_for_installed_package(history: &History, pkg: &PackageInfo) -> Result<Option<UpdateKind>> {
+fn kind_for_installed_package(_history: &History, pkg: &PackageInfo) -> Result<Option<UpdateKind>> {
     let source = match pkg.source.parse::<PackageSource>() {
         Ok(source) => source,
         Err(_) => return Ok(None),
@@ -470,16 +476,10 @@ fn kind_for_installed_package(history: &History, pkg: &PackageInfo) -> Result<Op
     match source {
         PackageSource::GitHub | PackageSource::GitLab => Ok(Some(UpdateKind::Git)),
         PackageSource::AppImage => Ok(Some(UpdateKind::AppImage)),
+        PackageSource::Tar => Ok(Some(UpdateKind::Tar)),
         PackageSource::CrossDeb => Ok(Some(UpdateKind::CrossDeb)),
         PackageSource::CrossRpm => Ok(Some(UpdateKind::CrossRpm)),
-        PackageSource::CrossTar => {
-            let repo_type = repository_type_for_package(history, pkg)?;
-            if repo_type.as_deref() == Some("zst") {
-                Ok(Some(UpdateKind::CrossZst))
-            } else {
-                Ok(Some(UpdateKind::CrossTar))
-            }
-        }
+        PackageSource::CrossZst => Ok(Some(UpdateKind::CrossZst)),
         PackageSource::Flatpak => Ok(Some(UpdateKind::Flatpak)),
         PackageSource::Native => Ok(Some(UpdateKind::Native)),
     }
@@ -630,7 +630,7 @@ fn update_kind_label(kind: UpdateKind) -> &'static str {
         UpdateKind::Git => "git",
         UpdateKind::CrossDeb => "deb",
         UpdateKind::CrossRpm => "rpm",
-        UpdateKind::CrossTar => "tar",
+        UpdateKind::Tar => "tar",
         UpdateKind::CrossZst => "zst",
         UpdateKind::AppImage => "AppImage",
         UpdateKind::Flatpak => "Flatpak",

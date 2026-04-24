@@ -1,18 +1,18 @@
 //! Cross-distro package installation backends
 //!
 //! This module provides unified cross-distribution package installation,
-//! supporting DEB, RPM, ZST, and tarball formats across different Linux distributions.
+//! supporting DEB, RPM, and ZST formats across different Linux distributions.
 //!
 //! ## Architecture
 //!
 //! The cross-install system is organized by:
-//! - **Format**: Each format (DEB, RPM, ZST, tarball) has its own handler
+//! - **Format**: Each format (DEB, RPM, ZST) has its own handler
 //! - **Distro**: Each distribution has a backend for format conversion
 //! - **Source**: Works with both local files and repository packages
 //!
 //! ## Installation Flow
 //!
-//! 1. Detect package format (DEB, RPM, ZST, tarball)
+//! 1. Detect package format (DEB, RPM, ZST)
 //! 2. Detect current distribution
 //! 3. Route to appropriate backend:
 //!    - If format matches distro → native package manager
@@ -27,7 +27,6 @@ pub mod deb;
 pub mod distro;
 pub mod manager;
 pub mod rpm;
-pub mod tarball;
 pub mod zst;
 
 // Re-exports for backward compatibility
