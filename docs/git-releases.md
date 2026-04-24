@@ -34,7 +34,7 @@ By default, `ii` automatically picks the best asset for your platform and archit
 - **Operating System**: Linux, macOS, Windows (via architecture)
 - **Architecture**: x86_64, aarch64, armv7l, armhf, i686
 - **Libc**: gnu or musl (Linux only)
-- **Asset Format**: tar.gz, tar.xz, tar.bz2, rpm, deb, AppImage
+- **Asset Format**: tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, AppImage
 
 ### Manual Asset Selection
 

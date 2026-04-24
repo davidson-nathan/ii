@@ -209,10 +209,11 @@ pub async fn update_git_package(
         }
     };
 
-    if matches!(selected_asset.format, AssetFormat::Unknown) {
+    if !selected_asset.format.is_supported_install_format() {
         out.error(format!(
-            "Unable to detect installable format for asset '{}'. Use --reselect to choose manually.",
-            selected_asset.name
+            "Unsupported format for asset '{}'. Supported formats: {}",
+            selected_asset.name,
+            AssetFormat::supported_install_formats_display()
         ));
         return Ok(());
     }
@@ -237,6 +238,53 @@ pub async fn update_git_package(
     downloader
         .download_with_progress(&selected_asset.download_url, &download_path)
         .await?;
+
+    // DEB/RPM updates are delegated to the cross backend directly.
+    if matches!(selected_asset.format, AssetFormat::Deb | AssetFormat::Rpm) {
+        out.info("Installing update via cross backend...");
+        match selected_asset.format {
+            AssetFormat::Deb => {
+                crate::app::git::install::install_git_deb_via_cross(config, &download_path).await?
+            }
+            AssetFormat::Rpm => {
+                crate::app::git::install::install_git_rpm_via_cross(config, &download_path).await?
+            }
+            _ => unreachable!(),
+        }
+
+        history.update_package_version(&installed_pkg.name, &release.version)?;
+
+        let source_tag = match target.platform {
+            crate::app::git::types::GitPlatform::GitHub => "git-github",
+            crate::app::git::types::GitPlatform::GitLab => "git-gitlab",
+        };
+
+        let asset_format_str = format!("{:?}", selected_asset.format);
+
+        history.upsert_git_package_metadata(
+            &installed_pkg.name,
+            source_tag,
+            &target.original_url,
+            &release.version,
+            None, // commit_hash
+            "",
+            "",
+            None,  // desktop_entry_path
+            None,  // checksum
+            false, // is_self
+            Some(&selected_asset.name),
+            Some(&asset_format_str),
+            &installed_pkg.slot,
+        )?;
+
+        out.section_header(&format!(
+            "Successfully updated '{}' from {} to {}.",
+            installed_pkg.name, current_version, release.version
+        ));
+        out.success(format!("Asset: {}", selected_asset.name));
+
+        return Ok(());
+    }
 
     // ============================================================
     // STEP 2: Extract to TEMPORARY location
@@ -270,7 +318,11 @@ pub async fn update_git_package(
 
     // Extract to temp directory
     let extract_result = match selected_asset.format {
-        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+        AssetFormat::TarGz
+        | AssetFormat::TarXz
+        | AssetFormat::TarBz2
+        | AssetFormat::TarZst
+        | AssetFormat::Zip => {
             crate::app::git::install::extract_archive(&download_path, &temp_extract_dir)
         }
         AssetFormat::AppImage => {
@@ -315,7 +367,11 @@ pub async fn update_git_package(
     out.info("Installing new version...");
 
     let install_result = match selected_asset.format {
-        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+        AssetFormat::TarGz
+        | AssetFormat::TarXz
+        | AssetFormat::TarBz2
+        | AssetFormat::TarZst
+        | AssetFormat::Zip => {
             // Move temp extract to final location
             if let Err(e) = std::fs::rename(&temp_extract_dir, &install_dir) {
                 // Move failed, restore backup
