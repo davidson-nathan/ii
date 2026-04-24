@@ -15,7 +15,7 @@ use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 
 use super::releases::parse_git_target;
-use super::types::{AssetFormat, GitInstallOptions, GitReleaseClient};
+use super::types::{AssetFormat, GitInstallOptions, GitPlatform, GitReleaseClient};
 
 /// Install a git release package directly from URL.
 pub async fn install_git_release_package_direct(
@@ -47,6 +47,16 @@ pub async fn install_git_release_package_direct(
         .unwrap_or(&target.project_path)
         .to_string();
     let slot_name = slot.unwrap_or("default");
+    let source_type = match target.platform {
+        GitPlatform::GitHub => "git-github",
+        GitPlatform::GitLab => "git-gitlab",
+    };
+    if slot_name != "default" {
+        out.info(format!(
+            "Installing '{}' into slot '{}'",
+            package_name, slot_name
+        ));
+    }
 
     // Choose the best asset
     let recommended_format = crate::app::git::releases::detect_format(&release.assets[0].name);
@@ -89,6 +99,7 @@ pub async fn install_git_release_package_direct(
                 slot_name,
                 git_options,
                 &target.original_url,
+                source_type,
                 &selected_asset.name,
                 &format!("{:?}", selected_asset.format),
                 prompt_behavior,
@@ -104,6 +115,7 @@ pub async fn install_git_release_package_direct(
                 &download_path,
                 slot_name,
                 &target.original_url,
+                source_type,
                 &selected_asset.name,
             )
             .await?;
@@ -117,6 +129,7 @@ pub async fn install_git_release_package_direct(
                 &download_path,
                 slot_name,
                 &target.original_url,
+                source_type,
                 &selected_asset.name,
             )
             .await?;
@@ -130,6 +143,7 @@ pub async fn install_git_release_package_direct(
                 &download_path,
                 slot_name,
                 &target.original_url,
+                source_type,
                 &selected_asset.name,
             )
             .await?;
@@ -161,6 +175,7 @@ async fn install_git_tarball(
     slot: &str,
     git_options: &GitInstallOptions,
     repo_url: &str,
+    source_type: &str,
     asset_name: &str,
     asset_format: &str,
     prompt_behavior: crate::cli::prompts::PromptBehavior,
@@ -225,12 +240,15 @@ async fn install_git_tarball(
     create_symlink(&executable, &launcher_path)?;
 
     // Optionally create desktop entry
-    if git_options.create_desktop.unwrap_or(false) {
+    let desktop_entry_path = if git_options.create_desktop.unwrap_or(false) {
         let desktop_dir = git_desktop_dir(is_root)?;
         std::fs::create_dir_all(&desktop_dir)?;
         let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
         let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
-    }
+        Some(desktop_path)
+    } else {
+        None
+    };
 
     // Clean up backup on success
     if had_existing && backup_dir.exists() {
@@ -246,22 +264,41 @@ async fn install_git_tarball(
         Some(slot.to_string()),
         Some(executable.to_string_lossy().to_string()),
         Some(launcher_path.to_string_lossy().to_string()),
-        None, // desktop_entry_path
+        desktop_entry_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string()),
         Some(asset_name.to_string()),
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_package(
+        "",
+        package_name,
+        version,
+        if is_root { "system" } else { "user" },
+        Some(install_dir.to_string_lossy().as_ref()),
+        Some(launcher_path.to_string_lossy().as_ref()),
+        desktop_entry_path
+            .as_ref()
+            .map(|path| path.to_string_lossy())
+            .as_deref(),
+        source_type,
+        slot,
+    )?;
 
     // Upsert git package metadata for future updates
     history.upsert_git_package_metadata(
         package_name,
-        "git-github",
+        source_type,
         repo_url,
         version,
         None, // commit_hash
         &install_dir.to_string_lossy(),
         &executable.to_string_lossy(),
-        None,  // desktop_entry_path
+        desktop_entry_path
+            .as_ref()
+            .map(|path| path.to_string_lossy())
+            .as_deref(),
         None,  // checksum
         false, // is_self
         Some(asset_name),
@@ -284,6 +321,7 @@ async fn install_git_deb(
     deb_path: &Path,
     slot: &str,
     repo_url: &str,
+    source_type: &str,
     asset_name: &str,
 ) -> Result<()> {
     // Install DEB through native package manager
@@ -302,10 +340,21 @@ async fn install_git_deb(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_package(
+        "",
+        package_name,
+        version,
+        "git",
+        None,
+        None,
+        None,
+        source_type,
+        slot,
+    )?;
 
     history.upsert_git_package_metadata(
         package_name,
-        "git-github",
+        source_type,
         repo_url,
         version,
         None,
@@ -334,6 +383,7 @@ async fn install_git_rpm(
     rpm_path: &Path,
     slot: &str,
     repo_url: &str,
+    source_type: &str,
     asset_name: &str,
 ) -> Result<()> {
     // Install RPM through native package manager
@@ -352,10 +402,21 @@ async fn install_git_rpm(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_package(
+        "",
+        package_name,
+        version,
+        "git",
+        None,
+        None,
+        None,
+        source_type,
+        slot,
+    )?;
 
     history.upsert_git_package_metadata(
         package_name,
-        "git-github",
+        source_type,
         repo_url,
         version,
         None,
@@ -384,6 +445,7 @@ async fn install_git_appimage(
     appimage_path: &Path,
     slot: &str,
     repo_url: &str,
+    source_type: &str,
     asset_name: &str,
 ) -> Result<()> {
     use crate::security::Security;
@@ -452,10 +514,21 @@ async fn install_git_appimage(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_package(
+        "",
+        package_name,
+        version,
+        if is_root { "system" } else { "user" },
+        Some(install_dir.to_string_lossy().as_ref()),
+        Some(launcher_path.to_string_lossy().as_ref()),
+        None,
+        source_type,
+        slot,
+    )?;
 
     history.upsert_git_package_metadata(
         package_name,
-        "git-github",
+        source_type,
         repo_url,
         version,
         None,
