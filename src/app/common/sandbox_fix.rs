@@ -1,0 +1,403 @@
+//! Chrome/Electron Sandbox Permission Detection and Fix System
+//!
+//! This module provides utilities to detect Chrome/Electron apps with
+//! incorrect sandbox permissions and interactively prompt the user
+//! to fix them during installation.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use crate::core::errors::{IiError, Result};
+
+/// Sandbox binary names to search for
+pub const SANDBOX_NAMES: &[&str] = &[
+    "chrome-sandbox",
+    "chrome-sandbox-bin",
+    "chromium-sandbox",
+    "google-chrome-sandbox",
+];
+
+/// Default maximum recursion depth for sandbox search.
+///
+/// This is intentionally conservative to avoid expensive deep traversals in
+/// large extracted trees while still handling common archive layouts where
+/// binaries are nested a few levels down.
+const DEFAULT_MAX_SEARCH_DEPTH: usize = 3;
+const SANDBOX_PERMISSIONS_MODE: u32 = 0o4755;
+
+/// Recursively search for a chrome-sandbox binary in the install directory.
+///
+/// Searches up to DEFAULT_MAX_SEARCH_DEPTH levels deep to handle archives that
+/// extract into subdirectories (e.g., VSCode extracts to VSCode-linux-x64/).
+pub fn find_sandbox_binary(install_dir: &Path) -> Option<PathBuf> {
+    find_sandbox_binary_with_depth(install_dir, DEFAULT_MAX_SEARCH_DEPTH)
+}
+
+/// Search for a chrome-sandbox binary with an explicit max recursion depth.
+pub fn find_sandbox_binary_with_depth(install_dir: &Path, max_depth: usize) -> Option<PathBuf> {
+    if max_depth == 0 {
+        return None;
+    }
+    find_sandbox_recursive(install_dir, SANDBOX_NAMES, max_depth)
+}
+
+fn find_sandbox_recursive(dir: &Path, names: &[&str], depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+
+    // Check directly in this directory
+    for name in names {
+        let path = dir.join(name);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+
+    // Recurse into subdirectories
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if let Some(found) = find_sandbox_recursive(&path, names, depth - 1) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Check if the chrome-sandbox binary has correct permissions.
+///
+/// Correct permissions for chrome-sandbox are:
+/// - Owned by root
+/// - setuid bit set (0o4000)
+/// - Mode 4755 (setuid + rwxr-xr-x)
+///
+/// Returns:
+/// - Ok(true): Permissions are incorrect, need fixing
+/// - Ok(false): Permissions are correct, no action needed
+/// - Err(e): Failed to check permissions
+pub fn check_sandbox_permissions(sandbox_path: &Path) -> Result<bool> {
+    let metadata = std::fs::metadata(sandbox_path).map_err(IiError::IoError)?;
+
+    let perms = metadata.permissions();
+    let mode = perms.mode();
+
+    // Mask out file type bits (top 4 bits) to get permission bits only
+    let permission_bits = mode & 0o7777;
+
+    // Check if setuid bit is set and mode is 4755
+    let expected_mode = SANDBOX_PERMISSIONS_MODE;
+    let mode_correct = permission_bits == expected_mode;
+
+    // Check if owned by root (uid 0)
+    // On linux, use nix to check the uid
+    #[cfg(unix)]
+    let owner_is_root = {
+        use std::os::unix::fs::MetadataExt;
+        metadata.uid() == 0
+    };
+    #[cfg(not(unix))]
+    let owner_is_root = true; // non-unix: skip ownership check
+
+    let needs_fix = !mode_correct || !owner_is_root;
+
+    if needs_fix {
+        tracing::debug!(
+            "Sandbox permissions incorrect: mode={:o} (expected {:o}), owner_is_root={}",
+            permission_bits,
+            expected_mode,
+            owner_is_root
+        );
+    }
+
+    Ok(needs_fix)
+}
+
+/// Fix chrome-sandbox permissions to 4755 (setuid + rwxr-xr-x) and ownership to root.
+///
+/// Chrome/Electron requires the sandbox binary to be:
+/// - Owned by root
+/// - Have mode 4755 (setuid + rwxr-xr-x)
+///
+/// If running as root, directly sets ownership and permissions.
+/// If not root, uses sudo to escalate privileges (will prompt for password).
+///
+/// Returns:
+/// - Ok(()) if permissions were fixed successfully
+/// - Err(e) if the fix failed
+pub fn fix_sandbox_permissions(sandbox_path: &Path) -> Result<()> {
+    use crate::security::Security;
+
+    let is_root = Security::is_root();
+
+    if is_root {
+        // Direct fix: chown root + chmod 4755
+        use std::os::unix::fs::PermissionsExt;
+
+        // chown root:root
+        let status = std::process::Command::new("chown")
+            .arg("root:root")
+            .arg(sandbox_path.as_os_str())
+            .status()
+            .map_err(IiError::IoError)?;
+        if !status.success() {
+            return Err(IiError::PackageOperationFailed(format!(
+                "chown root:root {} failed",
+                sandbox_path.display()
+            )));
+        }
+
+        // chmod 4755
+        let mut perms = std::fs::metadata(sandbox_path)
+            .map_err(IiError::IoError)?
+            .permissions();
+        perms.set_mode(SANDBOX_PERMISSIONS_MODE);
+        std::fs::set_permissions(sandbox_path, perms).map_err(IiError::IoError)?;
+        tracing::info!(
+            "Fixed sandbox permissions (direct): {}",
+            sandbox_path.display()
+        );
+    } else {
+        // Check if sudo is available
+        if !crate::security::Security::command_available("sudo") {
+            return Err(IiError::PrivilegeToolMissing {
+                tool: "sudo".to_string(),
+                context:
+                    "Cannot fix sandbox permissions without sudo. Install sudo or run ii as root."
+                        .to_string(),
+            });
+        }
+
+        // Use sudo: chown root:root + chmod 4755
+        let chown_status = std::process::Command::new("sudo")
+            .arg("chown")
+            .arg("root:root")
+            .arg(sandbox_path.as_os_str())
+            .status()
+            .map_err(IiError::IoError)?;
+
+        if !chown_status.success() {
+            return Err(IiError::SudoExecutionFailed(format!(
+                "sudo chown root:root {} failed (exit code: {:?})",
+                sandbox_path.display(),
+                chown_status.code()
+            )));
+        }
+
+        let chmod_status = std::process::Command::new("sudo")
+            .arg("chmod")
+            .arg("4755")
+            .arg(sandbox_path.as_os_str())
+            .status()
+            .map_err(IiError::IoError)?;
+
+        if !chmod_status.success() {
+            return Err(IiError::SudoExecutionFailed(format!(
+                "sudo chmod 4755 {} failed (exit code: {:?})",
+                sandbox_path.display(),
+                chmod_status.code()
+            )));
+        }
+
+        tracing::info!(
+            "Fixed sandbox permissions (via sudo): {}",
+            sandbox_path.display()
+        );
+    }
+
+    Ok(())
+}
+
+/// Detect chrome-sandbox issues and interactively prompt user to fix.
+///
+/// This is the main entry point that should be called at the end of
+/// tar: and git: installation flows.
+///
+/// Flow:
+/// 1. Find chrome-sandbox binary
+/// 2. If found, check if permissions are incorrect
+/// 3. If incorrect, show interactive prompt (default YES, since without fix the app crashes)
+/// 4. If user confirms, fix permissions (with sudo if needed — will prompt for password)
+///
+/// # Arguments
+/// * `install_dir` - The installation directory to scan
+/// * `prompt_behavior` - Controls auto-yes and no-confirm behavior
+///
+/// # Returns
+/// * `Ok(())` - Either no issue found, user declined, or fix succeeded
+/// * `Err(e)` - Detection or fix failed
+pub fn detect_and_prompt_sandbox_fix(
+    install_dir: &Path,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
+) -> Result<()> {
+    use crate::cli::prompts::Prompt;
+    use crate::security::Security;
+
+    // Step 1: Find sandbox binary
+    let sandbox_path = match find_sandbox_binary(install_dir) {
+        Some(path) => path,
+        None => {
+            tracing::debug!("No chrome-sandbox found in {}", install_dir.display());
+            return Ok(());
+        }
+    };
+
+    // Step 2: Check if permissions need fixing
+    let needs_fix = match check_sandbox_permissions(&sandbox_path) {
+        Ok(needs_fix) => needs_fix,
+        Err(e) => {
+            tracing::warn!("Failed to check sandbox permissions: {}", e);
+            return Ok(()); // Don't fail the installation
+        }
+    };
+
+    if !needs_fix {
+        tracing::debug!("Sandbox permissions are correct, skipping prompt");
+        return Ok(());
+    }
+
+    // Step 3: Show interactive prompt (default YES — without fix, app crashes)
+    let is_root = Security::is_root();
+    let prompt_msg = if is_root {
+        format!(
+            "Fix chrome-sandbox permissions? (chmod 4755) for '{}'",
+            sandbox_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        )
+    } else {
+        format!(
+            "Fix chrome-sandbox permissions? (sudo chown root + chmod 4755) for '{}' — requires sudo password",
+            sandbox_path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+        )
+    };
+    let prompt = Prompt::new(prompt_msg).default_yes();
+
+    let should_fix = prompt.ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+
+    if !should_fix {
+        println!("    Skipped chrome-sandbox permission fix.");
+        println!("    Note: Without this fix, the app may crash with a sandbox error.");
+        return Ok(());
+    }
+
+    // Step 4: Fix permissions
+    match fix_sandbox_permissions(&sandbox_path) {
+        Ok(()) => println!(
+            "    Fixed chrome-sandbox: {} (root:root 4755)",
+            sandbox_path.display()
+        ),
+        Err(e) => println!("    Warning: could not fix sandbox permissions: {}", e),
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_find_sandbox_binary_found() {
+        let temp_dir = TempDir::new().unwrap();
+        let sandbox_path = temp_dir.path().join("chrome-sandbox");
+        fs::File::create(&sandbox_path).unwrap();
+
+        let result = find_sandbox_binary(temp_dir.path());
+        assert!(result.is_some());
+        assert_eq!(result.unwrap(), sandbox_path);
+    }
+
+    #[test]
+    fn test_find_sandbox_binary_not_found() {
+        let temp_dir = TempDir::new().unwrap();
+        let result = find_sandbox_binary(temp_dir.path());
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_find_sandbox_in_subdirectory() {
+        let temp_dir = TempDir::new().unwrap();
+        let sub_dir = temp_dir.path().join("app-dir");
+        fs::create_dir(&sub_dir).unwrap();
+        let sandbox_path = sub_dir.join("chrome-sandbox");
+        fs::File::create(&sandbox_path).unwrap();
+
+        let result = find_sandbox_binary(temp_dir.path());
+        assert!(result.is_some());
+    }
+
+    #[test]
+    fn test_check_sandbox_permissions_needs_fix() {
+        let temp_dir = TempDir::new().unwrap();
+        let sandbox_path = temp_dir.path().join("chrome-sandbox");
+        fs::File::create(&sandbox_path).unwrap();
+
+        // Set wrong permissions (644)
+        let mut perms = fs::metadata(&sandbox_path).unwrap().permissions();
+        perms.set_mode(0o644);
+        fs::set_permissions(&sandbox_path, perms).unwrap();
+
+        let needs_fix = check_sandbox_permissions(&sandbox_path).unwrap();
+        assert!(needs_fix);
+    }
+
+    #[test]
+    fn test_check_sandbox_permissions_correct() {
+        let temp_dir = TempDir::new().unwrap();
+        let sandbox_path = temp_dir.path().join("chrome-sandbox");
+        fs::File::create(&sandbox_path).unwrap();
+
+        // Set correct permissions (4755)
+        let mut perms = fs::metadata(&sandbox_path).unwrap().permissions();
+        perms.set_mode(SANDBOX_PERMISSIONS_MODE);
+        fs::set_permissions(&sandbox_path, perms).unwrap();
+
+        // Check what the actual mode is (setuid may not work as non-root)
+        let actual_mode = fs::metadata(&sandbox_path).unwrap().permissions().mode();
+        let mode_without_file_type = actual_mode & 0o7777;
+        println!("Actual mode after setting 0o4755: {:o}", actual_mode);
+
+        let needs_fix = check_sandbox_permissions(&sandbox_path).unwrap();
+        // Only assert if we could actually set the setuid bit
+        if mode_without_file_type == SANDBOX_PERMISSIONS_MODE {
+            assert!(
+                !needs_fix,
+                "Should not need fix when mode is {:o}",
+                SANDBOX_PERMISSIONS_MODE
+            );
+        } else {
+            println!("Could not set setuid bit (running as non-root?), skipping assertion");
+            // When we can't set setuid, the function should report needs_fix = true
+            assert!(needs_fix, "Should need fix when setuid bit is not set");
+        }
+    }
+
+    #[test]
+    fn test_find_sandbox_binary_respects_max_depth_limit() {
+        let temp_dir = TempDir::new().unwrap();
+        let deep_dir = temp_dir.path().join("level1/level2/level3");
+        fs::create_dir_all(&deep_dir).unwrap();
+        let sandbox_path = deep_dir.join("chrome-sandbox");
+        fs::File::create(&sandbox_path).unwrap();
+
+        // Default depth is 3, which should not reach level3 in this recursion model.
+        let result = find_sandbox_binary(temp_dir.path());
+        assert!(result.is_none());
+
+        // Verify that increasing depth would find the same binary.
+        let deeper_result = find_sandbox_binary_with_depth(temp_dir.path(), 4);
+        assert_eq!(deeper_result, Some(sandbox_path));
+    }
+}

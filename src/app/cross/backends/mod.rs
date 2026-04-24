@@ -1,7 +1,7 @@
-use crate::backends::cross::manager::PackageInfo;
 use crate::backends::native::detect::Distro;
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
+use crate::core::models::package_info::PackageInfo;
 
 pub mod arch;
 

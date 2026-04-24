@@ -1,5 +1,5 @@
-use crate::backends::cross::manager::PackageInfo;
 use crate::core::errors::{IiError, Result};
+use crate::core::models::package_info::PackageInfo;
 use reqwest::header::AUTHORIZATION;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;

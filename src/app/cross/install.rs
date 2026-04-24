@@ -5,13 +5,13 @@
 //! Git release packages.
 
 use crate::app::cross::types::DirectInstallOptions;
-use crate::backends::cross::manager::PackageInfo;
 use crate::backends::cross::RepoManager;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{History, NativeDetails, OperationDetails};
+use crate::core::models::package_info::PackageInfo;
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use crate::infra::progress::{Spinner, SpinnerOptions, SpinnerType};
@@ -76,7 +76,7 @@ pub fn cross_spinner_options(config: &Config) -> SpinnerOptions {
 /// Create operation details for cross-install
 pub fn details_for_cross_install(
     source: &PackageSource,
-    pkg: &crate::backends::cross::manager::PackageInfo,
+    pkg: &crate::core::models::package_info::PackageInfo,
 ) -> OperationDetails {
     match source {
         PackageSource::CrossDeb => OperationDetails::cross_deb(

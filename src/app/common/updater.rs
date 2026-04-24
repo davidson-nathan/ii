@@ -3,11 +3,12 @@
 //! This module provides functionality for updating cross-distro packages
 //! with version comparison and dependency resolution.
 
-use crate::backends::cross::manager::{PackageInfo, RepoManager};
+use crate::backends::cross::manager::RepoManager;
 use crate::config::Config;
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{History, VersionCompare};
+use crate::core::models::package_info::PackageInfo;
 use crate::core::repository_service::RepositoryService;
 use std::sync::{Arc, Mutex};
 
@@ -296,8 +297,12 @@ impl CrossUpdater {
             std::fs::rename(&temp_extract_dir, &install_dir)
                 .map_err(crate::core::errors::IiError::IoError)?;
 
-            // Fix chrome-sandbox if present
-            git_install::fix_chromium_sandbox(&install_dir);
+            // Detect and prompt to fix chrome-sandbox if present
+            use crate::app::common::sandbox_fix;
+            let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
+                &install_dir,
+                crate::cli::prompts::PromptBehavior::default(),
+            );
 
             // Find executable
             let executable = git_install::find_executable(&install_dir, &update_info.name, None)

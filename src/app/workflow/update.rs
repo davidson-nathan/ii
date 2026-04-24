@@ -389,7 +389,13 @@ async fn update_kind(
         return update_flatpak_packages(config, history, package).await;
     }
 
-    let installed = matching_installed_packages(history, kind, package)?;
+    // For tar packages, use the dedicated query function
+    let installed: Vec<crate::core::history::PackageInfo> = if kind == UpdateKind::Tar {
+        crate::app::tar::list_installed_tar_packages(history)?
+    } else {
+        matching_installed_packages(history, kind, package)?
+    };
+
     let out = Output::new();
     if installed.is_empty() {
         let target = package.unwrap_or_else(|| update_kind_label(kind));

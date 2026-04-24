@@ -1,8 +1,8 @@
 use super::CrossRepoBackend;
 use crate::app::common::updater::UpdateInfo;
-use crate::backends::cross::manager::PackageInfo;
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
+use crate::core::models::package_info::PackageInfo;
 use crate::core::repository_service::RepositoryService;
 use crate::infra::command::run_command_with_status;
 use std::sync::{Arc, Mutex};

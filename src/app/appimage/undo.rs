@@ -67,7 +67,7 @@ impl UndoHandler for AppImageUndoHandler {
                         self.config.dry_run(),
                     );
                     let install_result = handler.install(&url, &operation.package, slot).await?;
-                    let row_id = history.record_package(
+                    let _row_id = history.record_package(
                         "appimage",
                         &install_result.package_name,
                         &install_result.version,
@@ -79,10 +79,8 @@ impl UndoHandler for AppImageUndoHandler {
                         Some(&install_result.install_path),
                         Some(&install_result.launcher_path),
                         Some(&install_result.desktop_entry_path),
-                    )?;
-                    history.db.execute(
-                        "UPDATE installed_packages SET source = ?, slot = ? WHERE id = ?",
-                        rusqlite::params!["appimage", install_result.slot.as_str(), row_id],
+                        "appimage",
+                        slot.unwrap_or("default"),
                     )?;
                     Ok(())
                 }
