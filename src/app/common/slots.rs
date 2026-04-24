@@ -339,7 +339,7 @@ mod tests {
     fn test_source_supports_slots_delegates_to_package_source() {
         assert!(SlotManager::source_supports_slots(&PackageSource::CrossDeb));
         assert!(SlotManager::source_supports_slots(&PackageSource::CrossRpm));
-        assert!(SlotManager::source_supports_slots(&PackageSource::CrossTar));
+        assert!(SlotManager::source_supports_slots(&PackageSource::Tar));
         assert!(SlotManager::source_supports_slots(&PackageSource::AppImage));
         assert!(SlotManager::source_supports_slots(&PackageSource::GitHub));
         assert!(SlotManager::source_supports_slots(&PackageSource::GitLab));

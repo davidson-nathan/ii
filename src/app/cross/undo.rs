@@ -29,7 +29,7 @@ impl CrossUndoHandler {
         match source {
             PackageSource::CrossDeb => Ok("deb"),
             PackageSource::CrossRpm => Ok("rpm"),
-            PackageSource::CrossTar => Ok("tar"),
+            // CrossZst will be added later
             _ => Err(IiError::InvalidOperation(format!(
                 "Unsupported source for cross undo handler: {}",
                 source

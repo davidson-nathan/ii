@@ -100,9 +100,9 @@ impl Default for RefreshOutput {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshKind {
     Native,
+    Tar,
     CrossDeb,
     CrossRpm,
-    CrossTar,
     CrossZst,
 }
 
@@ -124,7 +124,7 @@ impl RefreshSpec {
             }
             "deb" => RefreshKind::CrossDeb,
             "rpm" => RefreshKind::CrossRpm,
-            "tar" | "tarball" => RefreshKind::CrossTar,
+            "tar" | "tarball" => RefreshKind::Tar,
             "zst" => RefreshKind::CrossZst,
             _ => return None,
         };
@@ -217,12 +217,12 @@ async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
         }
         RefreshKind::CrossDeb
         | RefreshKind::CrossRpm
-        | RefreshKind::CrossTar
+        | RefreshKind::Tar
         | RefreshKind::CrossZst => {
             let repo_type_filter = match kind {
                 RefreshKind::CrossDeb => "deb",
                 RefreshKind::CrossRpm => "rpm",
-                RefreshKind::CrossTar => "tarball",
+                RefreshKind::Tar => "tarball",
                 RefreshKind::CrossZst => "zst",
                 _ => unreachable!(),
             };
@@ -346,13 +346,10 @@ mod tests {
             RefreshSpec::parse("rpm:").unwrap().kind,
             RefreshKind::CrossRpm
         );
-        assert_eq!(
-            RefreshSpec::parse("tar:").unwrap().kind,
-            RefreshKind::CrossTar
-        );
+        assert_eq!(RefreshSpec::parse("tar:").unwrap().kind, RefreshKind::Tar);
         assert_eq!(
             RefreshSpec::parse("tarball:").unwrap().kind,
-            RefreshKind::CrossTar
+            RefreshKind::Tar
         );
         assert_eq!(
             RefreshSpec::parse("zst:").unwrap().kind,

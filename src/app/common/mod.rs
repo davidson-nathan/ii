@@ -8,6 +8,7 @@ pub mod conflict;
 pub mod output_capture;
 pub mod refresher;
 pub mod resolver;
+pub mod sandbox_fix;
 pub mod slots;
 pub mod undo_handler;
 pub mod updater;

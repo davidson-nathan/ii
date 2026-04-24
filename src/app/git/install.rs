@@ -48,29 +48,6 @@ pub async fn install_git_release_package_direct(
         .to_string();
     let slot_name = slot.unwrap_or("default");
 
-    // Check for existing installation (allow reinstall / downgrade)
-    let existing_package = history.get_package(&package_name)?;
-    if let Some(ref existing) = existing_package {
-        if existing.slot == slot_name {
-            if existing.version == release.version {
-                out.warning(format!(
-                    "{}-{} is up to date -- reinstalling",
-                    package_name, existing.version
-                ));
-            } else {
-                out.warning(format!(
-                    "downgrading {} from {} to {}",
-                    package_name, existing.version, release.version
-                ));
-            }
-        } else {
-            out.print(format!(
-                "Installing {} in slot '@{}' (slot '@{}' already exists)",
-                package_name, slot_name, existing.slot
-            ));
-        }
-    }
-
     // Choose the best asset
     let recommended_format = crate::app::git::releases::detect_format(&release.assets[0].name);
     let recommended_name = release
@@ -114,6 +91,7 @@ pub async fn install_git_release_package_direct(
                 &target.original_url,
                 &selected_asset.name,
                 &format!("{:?}", selected_asset.format),
+                prompt_behavior,
             )
             .await?;
         }
@@ -185,6 +163,7 @@ async fn install_git_tarball(
     repo_url: &str,
     asset_name: &str,
     asset_format: &str,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
 ) -> Result<()> {
     use crate::security::Security;
 
@@ -219,8 +198,9 @@ async fn install_git_tarball(
         return Err(e);
     }
 
-    // Fix chrome-sandbox permissions if present
-    fix_chromium_sandbox(&install_dir);
+    // Detect and prompt to fix chrome-sandbox permissions (Electron / Chromium apps)
+    use crate::app::common::sandbox_fix;
+    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
 
     // Find the best executable
     let executable = find_executable(&install_dir, package_name, git_options.component.as_deref())
@@ -740,16 +720,8 @@ pub fn create_symlink(target: &Path, link_path: &Path) -> Result<()> {
     std::os::unix::fs::symlink(target, link_path).map_err(IiError::IoError)
 }
 
-/// Fix chrome-sandbox permissions if present (Electron apps).
-pub fn fix_chromium_sandbox(install_dir: &Path) {
-    let sandbox_path = install_dir.join("chrome-sandbox");
-    if sandbox_path.exists() {
-        if let Ok(mut perms) = std::fs::metadata(&sandbox_path).map(|m| m.permissions()) {
-            perms.set_mode(0o4755);
-            let _ = std::fs::set_permissions(&sandbox_path, perms);
-        }
-    }
-}
+// fix_chromium_sandbox() and find_sandbox_recursive() have been removed.
+// Use crate::app::common::sandbox_fix::detect_and_prompt_sandbox_fix() instead.
 
 /// Write a .desktop entry for a GUI application.
 pub fn write_desktop_entry(
@@ -802,8 +774,12 @@ pub async fn update_git_tarball(
     std::fs::create_dir_all(&install_dir)?;
     extract_archive(archive_path, &install_dir)?;
 
-    // Fix chrome-sandbox permissions if present
-    fix_chromium_sandbox(&install_dir);
+    // Detect and prompt to fix chrome-sandbox permissions
+    use crate::app::common::sandbox_fix;
+    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
+        &install_dir,
+        crate::cli::prompts::PromptBehavior::default(),
+    );
 
     // Find the best executable
     let executable = find_executable(&install_dir, package_name, None).ok_or_else(|| {

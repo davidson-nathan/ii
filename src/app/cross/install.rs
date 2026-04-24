@@ -5,15 +5,13 @@
 //! Git release packages.
 
 use crate::app::cross::types::DirectInstallOptions;
-use crate::backends::cross::manager::PackageInfo;
 use crate::backends::cross::RepoManager;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
-use crate::core::history::{
-    CrossDebDetails, CrossRpmDetails, CrossTarDetails, History, NativeDetails, OperationDetails,
-};
+use crate::core::history::{History, NativeDetails, OperationDetails};
+use crate::core::models::package_info::PackageInfo;
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use crate::infra::progress::{Spinner, SpinnerOptions, SpinnerType};
@@ -23,8 +21,8 @@ pub fn source_from_repo_type(repo_type: &RepoType) -> PackageSource {
     match repo_type {
         RepoType::Deb { .. } => PackageSource::CrossDeb,
         RepoType::Rpm { .. } => PackageSource::CrossRpm,
-        RepoType::Tarball { .. } => PackageSource::CrossTar,
-        RepoType::Zst { .. } => PackageSource::CrossTar,
+        RepoType::Tarball { .. } => PackageSource::Tar,
+        RepoType::Zst { .. } => PackageSource::CrossZst,
     }
 }
 
@@ -33,7 +31,8 @@ pub fn source_from_pkg_type(pkg_type: &str) -> Result<PackageSource> {
     match pkg_type {
         "deb" => Ok(PackageSource::CrossDeb),
         "rpm" => Ok(PackageSource::CrossRpm),
-        "tar" | "tarball" | "zst" => Ok(PackageSource::CrossTar),
+        "zst" => Ok(PackageSource::CrossZst),
+        "tar" | "tarball" => Ok(PackageSource::Tar),
         "git" => Ok(PackageSource::GitHub),
         _ => Err(IiError::UnsupportedOperation(format!(
             "Unknown package type: {}",
@@ -77,30 +76,30 @@ pub fn cross_spinner_options(config: &Config) -> SpinnerOptions {
 /// Create operation details for cross-install
 pub fn details_for_cross_install(
     source: &PackageSource,
-    pkg: &crate::backends::cross::manager::PackageInfo,
+    pkg: &crate::core::models::package_info::PackageInfo,
 ) -> OperationDetails {
     match source {
-        PackageSource::CrossDeb => OperationDetails::CrossDeb(CrossDebDetails {
-            url: pkg.url.clone(),
-            install_dir: pkg.install_dir.clone(),
-            launcher_path: pkg.launcher_path.clone(),
-            desktop_entry_path: pkg.desktop_entry_path.clone(),
-            file_manifest: Vec::new(),
-        }),
-        PackageSource::CrossRpm => OperationDetails::CrossRpm(CrossRpmDetails {
-            url: pkg.url.clone(),
-            install_dir: pkg.install_dir.clone(),
-            launcher_path: pkg.launcher_path.clone(),
-            desktop_entry_path: pkg.desktop_entry_path.clone(),
-            file_manifest: Vec::new(),
-        }),
-        PackageSource::CrossTar => OperationDetails::CrossTar(CrossTarDetails {
-            url: pkg.url.clone(),
-            install_dir: pkg.install_dir.clone(),
-            launcher_path: pkg.launcher_path.clone(),
-            desktop_entry_path: pkg.desktop_entry_path.clone(),
-            extracted_files: Vec::new(),
-        }),
+        PackageSource::CrossDeb => OperationDetails::cross_deb(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        PackageSource::CrossRpm => OperationDetails::cross_rpm(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
+        PackageSource::CrossZst => OperationDetails::cross_zst(
+            pkg.url.clone(),
+            pkg.install_dir.clone(),
+            pkg.launcher_path.clone(),
+            pkg.desktop_entry_path.clone(),
+            Vec::new(),
+        ),
         _ => OperationDetails::Native(NativeDetails {
             repository: pkg.repo_name.clone(),
         }),
@@ -231,20 +230,30 @@ pub async fn install_cross_package(
             crate::backends::cross::install_rpm_file(config_ref, &pkg_info.filename).await?;
         }
         RepoType::Tarball { .. } => {
-            return super::install_tarball_direct_with_desktop(
-                config_ref, history, pkg_info, false, false,
-            )
-            .await;
+            // Tarball packages are now handled independently via tar::install()
+            return Err(IiError::UnsupportedOperation(
+                "Tarball packages should be installed via 'tar:' prefix".to_string(),
+            ));
         }
         RepoType::Zst { .. } => {
-            return super::install_tarball_direct_with_desktop(
-                config_ref, history, pkg_info, false, false,
-            )
-            .await;
+            // Zst packages need their own handler
+            return install_zst_package(config_ref, history, pkg_info).await;
         }
     }
 
     Ok(())
+}
+
+/// Install a Zst package (Arch Linux format)
+async fn install_zst_package(
+    _config: &Config,
+    _history: &mut History,
+    _pkg_info: &PackageInfo,
+) -> Result<()> {
+    // TODO: Implement proper Zst package installation with pacman integration
+    Err(IiError::UnsupportedOperation(
+        "Zst package installation is not yet implemented. Please use 'tar:' prefix for tarball packages.".to_string()
+    ))
 }
 
 /// Install a native-compatible package using the system package manager
@@ -346,7 +355,7 @@ async fn install_git_package_direct(
 /// Internal function to install a cross package with desktop entry creation.
 pub async fn install_cross_package_direct_internal_with_desktop(
     config: &Config,
-    history: &mut History,
+    _history: &mut History,
     pkg_info: &PackageInfo,
     pkg_type: &str,
     _options: DirectInstallOptions<'_>,
@@ -357,7 +366,7 @@ pub async fn install_cross_package_direct_internal_with_desktop(
     let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
 
     // Prompt for desktop creation
-    let create_desktop = if is_likely_gui {
+    let _create_desktop = if is_likely_gui {
         Some(crate::app::cross::helpers::prompt_for_desktop_creation(
             &pkg_info.name,
             is_likely_gui,
@@ -375,14 +384,10 @@ pub async fn install_cross_package_direct_internal_with_desktop(
             crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
         }
         "tar" | "zst" => {
-            return super::install_tarball_direct_with_desktop(
-                config,
-                history,
-                pkg_info,
-                false,
-                create_desktop.unwrap_or(false),
-            )
-            .await;
+            // Tar and Zst packages should be installed via their respective prefixes
+            return Err(IiError::UnsupportedOperation(
+                "Tar/Zst packages should be installed via 'tar:' or 'zst:' prefix".to_string(),
+            ));
         }
         _ => {
             return Err(IiError::UnsupportedOperation(format!(
