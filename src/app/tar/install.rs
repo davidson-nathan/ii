@@ -64,6 +64,12 @@ pub async fn install(
         package_name,
         slot_name
     );
+    if slot_name != "default" {
+        out.info(format!(
+            "Installing '{}' into slot '{}'",
+            package_name, slot_name
+        ));
+    }
 
     // ── 2. Find package in repositories ─────────────────────────────────
     let repo_mgr = RepositoryManager::new(&history.db);

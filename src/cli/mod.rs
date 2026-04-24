@@ -184,6 +184,10 @@ pub enum Commands {
         /// Slot to run (alternative to @syntax)
         #[arg(long)]
         slot: Option<String>,
+
+        /// Run in background without waiting for the process to exit
+        #[arg(short = 'b', long)]
+        background: bool,
     },
 
     /// Update installed packages
@@ -817,6 +821,51 @@ mod tests {
                 assert_eq!(packages, vec!["ii"]);
             }
             _ => panic!("Expected Update command"),
+        }
+    }
+
+    #[test]
+    fn test_run_background_short_flag_parsing() {
+        let cli = Cli::parse_from(["ii", "run", "firefox@nightly", "-b"]);
+        match cli.command.unwrap() {
+            Commands::Run {
+                package,
+                slot,
+                background,
+            } => {
+                assert_eq!(package, "firefox@nightly");
+                assert_eq!(slot, None);
+                assert!(background);
+            }
+            _ => panic!("Expected Run command"),
+        }
+    }
+
+    #[test]
+    fn test_run_background_long_flag_parsing() {
+        let cli = Cli::parse_from(["ii", "run", "firefox", "--slot", "nightly", "--background"]);
+        match cli.command.unwrap() {
+            Commands::Run {
+                package,
+                slot,
+                background,
+            } => {
+                assert_eq!(package, "firefox");
+                assert_eq!(slot.as_deref(), Some("nightly"));
+                assert!(background);
+            }
+            _ => panic!("Expected Run command"),
+        }
+    }
+
+    #[test]
+    fn test_run_background_defaults_to_false() {
+        let cli = Cli::parse_from(["ii", "run", "firefox"]);
+        match cli.command.unwrap() {
+            Commands::Run { background, .. } => {
+                assert!(!background);
+            }
+            _ => panic!("Expected Run command"),
         }
     }
 

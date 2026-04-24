@@ -357,8 +357,12 @@ fn main() -> Result<()> {
                 prompt_behavior,
             ))?;
         }
-        Some(Commands::Run { package, slot }) => {
-            rt.block_on(cmd_run(&app_state, &package, slot.as_deref()))?;
+        Some(Commands::Run {
+            package,
+            slot,
+            background,
+        }) => {
+            rt.block_on(cmd_run(&app_state, &package, slot.as_deref(), background))?;
         }
         Some(Commands::Purge { packages }) => {
             rt.block_on(cmd_purge(config, &mut history, packages))?;

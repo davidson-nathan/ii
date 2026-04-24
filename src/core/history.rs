@@ -609,25 +609,98 @@ impl History {
         // Legacy databases may define git_packages.checksum as NOT NULL.
         // Use empty string when checksum is unavailable for compatibility.
         let checksum_value = checksum.unwrap_or("");
+        let mut attempted_schema_migration = false;
+        loop {
+            match self.upsert_git_package_metadata_once(
+                name,
+                source_type,
+                repository_url,
+                version,
+                commit_hash,
+                install_path,
+                binary_path,
+                desktop_entry_path,
+                checksum_value,
+                is_self,
+                asset_name,
+                asset_format,
+                normalized_slot,
+            ) {
+                Ok(()) => return Ok(()),
+                Err(e)
+                    if !attempted_schema_migration
+                        && Self::is_legacy_git_packages_slot_schema_error(&e) =>
+                {
+                    tracing::warn!(
+                        "Detected legacy git_packages schema (slot-incompatible), migrating table"
+                    );
+                    self.migrate_git_packages_schema_for_slots()?;
+                    attempted_schema_migration = true;
+                }
+                Err(e) => return Err(IiError::DatabaseError(e)),
+            }
+        }
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_git_package_metadata_once(
+        &self,
+        name: &str,
+        source_type: &str,
+        repository_url: &str,
+        version: &str,
+        commit_hash: Option<&str>,
+        install_path: &str,
+        binary_path: &str,
+        desktop_entry_path: Option<&str>,
+        checksum_value: &str,
+        is_self: bool,
+        asset_name: Option<&str>,
+        asset_format: Option<&str>,
+        slot: &str,
+    ) -> std::result::Result<(), rusqlite::Error> {
         // Compatibility upsert: UPDATE first, then INSERT if no rows were updated.
         // This avoids relying on ON CONFLICT targets that older databases may not have.
-        let updated = self
-            .db
-            .execute(
-                "UPDATE git_packages
-                 SET repository_url = ?,
-                     version = ?,
-                     commit_hash = ?,
-                     install_path = ?,
-                     binary_path = ?,
-                     desktop_entry_path = ?,
-                     checksum = ?,
-                     is_self = ?,
-                     asset_name = ?,
-                     asset_format = ?
-                 WHERE name = ? AND source_type = ? AND slot = ?",
+        let updated = self.db.execute(
+            "UPDATE git_packages
+             SET repository_url = ?,
+                 version = ?,
+                 commit_hash = ?,
+                 install_path = ?,
+                 binary_path = ?,
+                 desktop_entry_path = ?,
+                 checksum = ?,
+                 is_self = ?,
+                 asset_name = ?,
+                 asset_format = ?
+             WHERE name = ? AND source_type = ? AND slot = ?",
+            rusqlite::params![
+                repository_url,
+                version,
+                commit_hash,
+                install_path,
+                binary_path,
+                desktop_entry_path,
+                checksum_value,
+                if is_self { 1 } else { 0 },
+                asset_name,
+                asset_format,
+                name,
+                source_type,
+                slot
+            ],
+        )?;
+
+        if updated == 0 {
+            self.db.execute(
+                "INSERT INTO git_packages (
+                    name, source_type, repository_url, version, commit_hash,
+                    install_path, binary_path, desktop_entry_path, checksum,
+                    is_self, asset_name, asset_format, slot
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 rusqlite::params![
+                    name,
+                    source_type,
                     repository_url,
                     version,
                     commit_hash,
@@ -638,41 +711,163 @@ impl History {
                     if is_self { 1 } else { 0 },
                     asset_name,
                     asset_format,
-                    name,
-                    source_type,
-                    normalized_slot
+                    slot
                 ],
-            )
-            .to_db_result()?;
-
-        if updated == 0 {
-            self.db
-                .execute(
-                    "INSERT INTO git_packages (
-                        name, source_type, repository_url, version, commit_hash,
-                        install_path, binary_path, desktop_entry_path, checksum,
-                        is_self, asset_name, asset_format, slot
-                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    rusqlite::params![
-                        name,
-                        source_type,
-                        repository_url,
-                        version,
-                        commit_hash,
-                        install_path,
-                        binary_path,
-                        desktop_entry_path,
-                        checksum_value,
-                        if is_self { 1 } else { 0 },
-                        asset_name,
-                        asset_format,
-                        normalized_slot
-                    ],
-                )
-                .to_db_result()?;
+            )?;
         }
 
         Ok(())
+    }
+
+    fn is_legacy_git_packages_slot_schema_error(err: &rusqlite::Error) -> bool {
+        match err {
+            rusqlite::Error::SqliteFailure(_, Some(msg)) => {
+                msg.contains(
+                    "UNIQUE constraint failed: git_packages.name, git_packages.source_type",
+                ) || msg.contains("no such column: slot")
+            }
+            _ => false,
+        }
+    }
+
+    fn migrate_git_packages_schema_for_slots(&self) -> Result<(), IiError> {
+        let mut stmt = self
+            .db
+            .prepare("PRAGMA table_info(git_packages)")
+            .to_db_result()?;
+        let columns = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .to_db_result()?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .to_db_result()?;
+
+        if columns.is_empty() {
+            return Ok(());
+        }
+
+        let has_column = |name: &str| columns.iter().any(|col| col == name);
+        let column_expr = |name: &str, fallback: &str| -> String {
+            if has_column(name) {
+                name.to_string()
+            } else {
+                format!("{} AS {}", fallback, name)
+            }
+        };
+
+        let checksum_expr = if has_column("checksum") {
+            "COALESCE(checksum, '') AS checksum".to_string()
+        } else {
+            "'' AS checksum".to_string()
+        };
+        let installed_at_expr = if has_column("installed_at") {
+            "COALESCE(installed_at, CURRENT_TIMESTAMP) AS installed_at".to_string()
+        } else {
+            "CURRENT_TIMESTAMP AS installed_at".to_string()
+        };
+        let is_self_expr = if has_column("is_self") {
+            "COALESCE(is_self, 0) AS is_self".to_string()
+        } else {
+            "0 AS is_self".to_string()
+        };
+        let slot_expr = if has_column("slot") {
+            "COALESCE(NULLIF(slot, ''), 'default') AS slot".to_string()
+        } else {
+            "'default' AS slot".to_string()
+        };
+
+        let select_sql = vec![
+            column_expr("id", "NULL"),
+            column_expr("name", "''"),
+            column_expr("source_type", "''"),
+            column_expr("repository_url", "''"),
+            column_expr("version", "''"),
+            column_expr("commit_hash", "NULL"),
+            column_expr("install_path", "''"),
+            column_expr("binary_path", "''"),
+            column_expr("desktop_entry_path", "NULL"),
+            checksum_expr,
+            installed_at_expr,
+            is_self_expr,
+            column_expr("asset_name", "NULL"),
+            column_expr("asset_format", "NULL"),
+            slot_expr,
+        ]
+        .join(", ");
+
+        self.db
+            .execute_batch("BEGIN IMMEDIATE TRANSACTION;")
+            .to_db_result()?;
+
+        let migration_result: std::result::Result<(), rusqlite::Error> = (|| {
+            self.db
+                .execute("DROP TABLE IF EXISTS git_packages_migrated", [])?;
+            self.db.execute(
+                "CREATE TABLE git_packages_migrated (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    source_type TEXT NOT NULL,
+                    repository_url TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    commit_hash TEXT,
+                    install_path TEXT NOT NULL,
+                    binary_path TEXT NOT NULL,
+                    desktop_entry_path TEXT,
+                    checksum TEXT,
+                    installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    is_self INTEGER DEFAULT 0,
+                    asset_name TEXT,
+                    asset_format TEXT,
+                    slot TEXT NOT NULL DEFAULT 'default',
+                    UNIQUE(name, source_type, slot)
+                )",
+                [],
+            )?;
+
+            let copy_sql = format!(
+                "INSERT INTO git_packages_migrated (
+                    id, name, source_type, repository_url, version, commit_hash,
+                    install_path, binary_path, desktop_entry_path, checksum,
+                    installed_at, is_self, asset_name, asset_format, slot
+                 )
+                 SELECT {}
+                 FROM git_packages",
+                select_sql
+            );
+            self.db.execute(&copy_sql, [])?;
+            self.db.execute("DROP TABLE git_packages", [])?;
+            self.db.execute(
+                "ALTER TABLE git_packages_migrated RENAME TO git_packages",
+                [],
+            )?;
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_git_packages_name ON git_packages(name)",
+                [],
+            )?;
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_git_packages_source ON git_packages(source_type)",
+                [],
+            )?;
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_git_packages_self ON git_packages(is_self)",
+                [],
+            )?;
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_git_packages_slot ON git_packages(slot)",
+                [],
+            )?;
+            Ok(())
+        })();
+
+        match migration_result {
+            Ok(()) => {
+                self.db.execute_batch("COMMIT;").to_db_result()?;
+                Ok(())
+            }
+            Err(e) => {
+                let _ = self.db.execute_batch("ROLLBACK;");
+                Err(IiError::DatabaseError(e))
+            }
+        }
     }
 
     pub fn record_install_appimage(
@@ -1116,6 +1311,11 @@ impl History {
         slot: &str,
     ) -> Result<i64, IiError> {
         let install_date = Utc::now().to_rfc3339();
+        let repo_name = if repo_name.trim().is_empty() {
+            None
+        } else {
+            Some(repo_name)
+        };
 
         let mut stmt = self.db.prepare(
         "INSERT OR REPLACE INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot)
@@ -1181,7 +1381,7 @@ impl History {
     /// Get all installed packages.
     pub fn list_packages(&self) -> Result<Vec<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
+        "SELECT id, name, version, COALESCE(repo_name, ''), install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
         FROM installed_packages ORDER BY name"
     ).to_db_result()?;
 
@@ -1210,13 +1410,21 @@ impl History {
             packages.push(pkg.to_db_result()?);
         }
 
+        self.append_git_packages_missing_from_installed(&mut packages)?;
+        packages.sort_by(|a, b| {
+            a.name
+                .cmp(&b.name)
+                .then_with(|| a.source.cmp(&b.source))
+                .then_with(|| a.slot.cmp(&b.slot))
+        });
+
         Ok(packages)
     }
 
     /// Get a specific package by name.
     pub fn get_package(&self, name: &str) -> Result<Option<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
+        "SELECT id, name, version, COALESCE(repo_name, ''), install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
         FROM installed_packages WHERE name = ?"
     ).to_db_result()?;
 
@@ -1251,6 +1459,79 @@ impl History {
             .execute("DELETE FROM installed_packages WHERE name = ?", [name])
             .to_db_result()?;
         Ok(())
+    }
+
+    fn append_git_packages_missing_from_installed(
+        &self,
+        packages: &mut Vec<PackageInfo>,
+    ) -> Result<(), IiError> {
+        if !self.table_exists("git_packages")? {
+            return Ok(());
+        }
+
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT gp.id,
+                        gp.name,
+                        gp.version,
+                        gp.repository_url,
+                        COALESCE(gp.installed_at, ''),
+                        NULLIF(gp.install_path, ''),
+                        NULLIF(gp.binary_path, ''),
+                        gp.desktop_entry_path,
+                        gp.source_type,
+                        COALESCE(NULLIF(gp.slot, ''), 'default')
+                 FROM git_packages gp
+                 WHERE gp.source_type IN ('git-github', 'git-gitlab')
+                   AND NOT EXISTS (
+                       SELECT 1
+                       FROM installed_packages ip
+                       WHERE ip.name = gp.name
+                         AND ip.source = gp.source_type
+                         AND ip.slot = COALESCE(NULLIF(gp.slot, ''), 'default')
+                   )",
+            )
+            .to_db_result()?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let source: String = row.get(8)?;
+                Ok(PackageInfo {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    version: row.get(2)?,
+                    repo_name: row.get(3)?,
+                    install_mode: "git".to_string(),
+                    install_date: row.get(4)?,
+                    last_checked: None,
+                    latest_available: None,
+                    install_dir: row.get(5)?,
+                    launcher_path: row.get(6)?,
+                    desktop_entry_path: row.get(7)?,
+                    source,
+                    slot: row.get(9)?,
+                })
+            })
+            .to_db_result()?;
+
+        for pkg in rows {
+            packages.push(pkg.to_db_result()?);
+        }
+
+        Ok(())
+    }
+
+    fn table_exists(&self, table_name: &str) -> Result<bool, IiError> {
+        self.db
+            .query_row(
+                "SELECT COUNT(*) > 0
+                 FROM sqlite_master
+                 WHERE type = 'table' AND name = ?",
+                [table_name],
+                |row| row.get(0),
+            )
+            .map_err(IiError::DatabaseError)
     }
 }
 
@@ -1989,6 +2270,171 @@ mod tests {
             |row| row.get(0),
         )?;
         assert_eq!(checksum, "");
+
+        Ok(())
+    }
+
+    #[test]
+    fn upsert_git_package_metadata_migrates_legacy_unique_constraint_for_slots(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+        let history = History::new(&db_path)?;
+
+        history.db.execute(
+            "CREATE TABLE git_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                repository_url TEXT NOT NULL,
+                version TEXT NOT NULL,
+                commit_hash TEXT,
+                install_path TEXT NOT NULL,
+                binary_path TEXT NOT NULL,
+                desktop_entry_path TEXT,
+                checksum TEXT,
+                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                is_self INTEGER DEFAULT 0,
+                asset_name TEXT,
+                asset_format TEXT,
+                slot TEXT NOT NULL DEFAULT 'default',
+                UNIQUE(name, source_type)
+            )",
+            [],
+        )?;
+
+        history.upsert_git_package_metadata(
+            "opencode",
+            "git-github",
+            "https://github.com/anomalyco/opencode",
+            "v1.14.18",
+            None,
+            "/home/user/.local/share/ii/apps/opencode",
+            "/home/user/.local/bin/opencode",
+            None,
+            None,
+            false,
+            Some("opencode-linux-x64.tar.gz"),
+            Some("TarGz"),
+            "default",
+        )?;
+
+        history.upsert_git_package_metadata(
+            "opencode",
+            "git-github",
+            "https://github.com/anomalyco/opencode",
+            "v1.14.18",
+            None,
+            "/home/user/.local/share/ii/apps/opencode-musl",
+            "/home/user/.local/bin/opencode-musl",
+            None,
+            None,
+            false,
+            Some("opencode-linux-x64-musl.tar.gz"),
+            Some("TarGz"),
+            "musl",
+        )?;
+
+        let count: i64 = history.db.query_row(
+            "SELECT COUNT(*) FROM git_packages WHERE name = 'opencode' AND source_type = 'git-github'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 2);
+
+        let mut stmt = history
+            .db
+            .prepare("SELECT slot FROM git_packages WHERE name = 'opencode' ORDER BY slot")?;
+        let slots: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        assert_eq!(slots, vec!["default".to_string(), "musl".to_string()]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn list_packages_includes_git_slots_missing_from_installed_packages(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("test.db");
+        let history = History::new(&db_path)?;
+        history.init()?;
+        create_installed_packages_table(&history)?;
+        history.db.execute(
+            "CREATE TABLE git_packages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                source_type TEXT NOT NULL,
+                repository_url TEXT NOT NULL,
+                version TEXT NOT NULL,
+                commit_hash TEXT,
+                install_path TEXT NOT NULL,
+                binary_path TEXT NOT NULL,
+                desktop_entry_path TEXT,
+                checksum TEXT,
+                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                is_self INTEGER DEFAULT 0,
+                asset_name TEXT,
+                asset_format TEXT,
+                slot TEXT NOT NULL DEFAULT 'default',
+                UNIQUE(name, source_type, slot)
+            )",
+            [],
+        )?;
+
+        history.record_package(
+            "",
+            "opencode",
+            "v1.14.18",
+            "user",
+            Some("/home/user/.local/share/ii/apps/opencode"),
+            Some("/home/user/.local/bin/opencode"),
+            None,
+            "git-github",
+            "default",
+        )?;
+
+        history.upsert_git_package_metadata(
+            "opencode",
+            "git-github",
+            "https://github.com/anomalyco/opencode",
+            "v1.14.18",
+            None,
+            "/home/user/.local/share/ii/apps/opencode",
+            "/home/user/.local/bin/opencode",
+            None,
+            None,
+            false,
+            Some("opencode-linux-x64.tar.gz"),
+            Some("TarGz"),
+            "default",
+        )?;
+
+        history.upsert_git_package_metadata(
+            "opencode",
+            "git-github",
+            "https://github.com/anomalyco/opencode",
+            "v1.14.18",
+            None,
+            "/home/user/.local/share/ii/apps/opencode-musl",
+            "/home/user/.local/bin/opencode-musl",
+            None,
+            None,
+            false,
+            Some("opencode-linux-x64-musl.tar.gz"),
+            Some("TarGz"),
+            "musl",
+        )?;
+
+        let packages = history.list_packages()?;
+        let git_slots: Vec<String> = packages
+            .iter()
+            .filter(|pkg| pkg.name == "opencode" && pkg.source == "git-github")
+            .map(|pkg| pkg.slot.clone())
+            .collect();
+
+        assert_eq!(git_slots, vec!["default".to_string(), "musl".to_string()]);
 
         Ok(())
     }
