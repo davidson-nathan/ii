@@ -123,6 +123,7 @@ fn format_name(format: AssetFormat) -> &'static str {
         AssetFormat::TarXz => "tar.xz",
         AssetFormat::TarBz2 => "tar.bz2",
         AssetFormat::TarZst => "tar.zst",
+        AssetFormat::Zip => "zip",
         AssetFormat::Rpm => "rpm",
         AssetFormat::Deb => "deb",
         AssetFormat::AppImage => "appimage",

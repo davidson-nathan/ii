@@ -20,6 +20,7 @@ pub enum AssetFormat {
     TarXz,
     TarBz2,
     TarZst,
+    Zip,
     Rpm,
     Deb,
     AppImage,
@@ -27,25 +28,35 @@ pub enum AssetFormat {
 }
 
 impl AssetFormat {
+    pub fn is_supported_install_format(self) -> bool {
+        !matches!(self, Self::Unknown)
+    }
+
+    pub const fn supported_install_formats_display() -> &'static str {
+        "tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, appimage"
+    }
+
     pub fn from_cli(value: &str) -> Result<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "tar.gz" | "targz" | "tgz" => Ok(Self::TarGz),
             "tar.xz" | "tarxz" => Ok(Self::TarXz),
             "tar.bz2" | "tarbz2" => Ok(Self::TarBz2),
             "tar.zst" | "tarzst" | "zst" => Ok(Self::TarZst),
+            "zip" => Ok(Self::Zip),
             "rpm" => Ok(Self::Rpm),
             "deb" => Ok(Self::Deb),
             "appimage" => Ok(Self::AppImage),
             other => Err(IiError::ValidationError(format!(
-                "Unsupported git asset format '{}'. Supported values: tar.gz, tar.xz, tar.bz2, rpm, deb, appimage",
-                other
+                "Unsupported git asset format '{}'. Supported values: {}",
+                other,
+                Self::supported_install_formats_display()
             ))),
         }
     }
 
     pub fn to_repo_type(self) -> &'static str {
         match self {
-            Self::TarGz | Self::TarXz | Self::TarBz2 | Self::TarZst => "tar",
+            Self::TarGz | Self::TarXz | Self::TarBz2 | Self::TarZst | Self::Zip => "tar",
             Self::Rpm => "rpm",
             Self::Deb => "deb",
             Self::AppImage | Self::Unknown => "appimage",

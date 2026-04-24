@@ -20,35 +20,32 @@ pub fn choose_git_release_asset<'a>(
         return resolve_explicit_git_asset(assets, asset_option);
     }
 
-    if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
-        return assets
-            .iter()
-            .find(|asset| asset.name == recommended_asset_name)
-            .ok_or_else(|| {
-                IiError::PackageOperationFailed(
-                    "Recommended git release asset is unavailable".to_string(),
-                )
-            });
-    }
-
-    // Filter out non-installable assets (metadata, signatures, checksums, blockmaps, etc.)
+    // Filter out unsupported/non-installable assets first so selection never lands
+    // on an entry we can't install.
     let installable_assets: Vec<(usize, &GitAsset)> = assets
         .iter()
         .enumerate()
-        .filter(|(_, asset)| is_installable_asset(&asset.name))
+        .filter(|(_, asset)| is_installable_asset(asset))
         .collect();
 
     if installable_assets.is_empty() {
-        // Fallback: if filtering removed everything, show all assets
-        let choices: Vec<String> = assets
+        return Err(IiError::PackageOperationFailed(format!(
+            "No supported installable release assets found. Supported formats: {}",
+            AssetFormat::supported_install_formats_display()
+        )));
+    }
+
+    if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
+        return installable_assets
             .iter()
-            .map(|asset| format!("{} ({:?})", asset.name, asset.format))
-            .collect();
-        let selected_index =
-            Prompt::new("Select release asset to install:").select(&choices, false, false)?;
-        return assets.get(selected_index).ok_or_else(|| {
-            IiError::PackageOperationFailed("Invalid asset selection index".to_string())
-        });
+            .find(|(_, asset)| asset.name == recommended_asset_name)
+            .map(|(_, asset)| *asset)
+            .or_else(|| installable_assets.first().map(|(_, asset)| *asset))
+            .ok_or_else(|| {
+                IiError::PackageOperationFailed(
+                    "No supported installable release assets found".to_string(),
+                )
+            });
     }
 
     let choices: Vec<String> = installable_assets
@@ -82,7 +79,15 @@ pub fn choose_git_release_asset<'a>(
 }
 
 /// Check if an asset filename looks like an installable binary/package.
-fn is_installable_asset(name: &str) -> bool {
+fn is_installable_asset(asset: &GitAsset) -> bool {
+    if !asset.format.is_supported_install_format() {
+        return false;
+    }
+
+    is_installable_asset_name(&asset.name)
+}
+
+fn is_installable_asset_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
 
     // Non-installable extensions (metadata, signatures, checksums, blockmaps, text configs)
@@ -164,6 +169,7 @@ fn render_installable_asset_row(asset: &GitAsset) -> String {
         AssetFormat::TarXz => "tar.xz",
         AssetFormat::TarBz2 => "tar.bz2",
         AssetFormat::TarZst => "tar.zst",
+        AssetFormat::Zip => "zip",
         AssetFormat::Rpm => "rpm",
         AssetFormat::Deb => "deb",
         AssetFormat::AppImage => "AppImage",
@@ -220,7 +226,7 @@ fn resolve_explicit_git_asset<'a>(
     assets: &'a [GitAsset],
     asset_option: &str,
 ) -> Result<&'a GitAsset> {
-    if let Ok(index) = asset_option.trim().parse::<usize>() {
+    let selected = if let Ok(index) = asset_option.trim().parse::<usize>() {
         if index == 0 || index > assets.len() {
             return Err(IiError::PackageOperationFailed(format!(
                 "Asset index {} is out of range (1-{})",
@@ -228,20 +234,37 @@ fn resolve_explicit_git_asset<'a>(
                 assets.len()
             )));
         }
-        return assets
+        assets
             .get(index - 1)
-            .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset index".to_string()));
+            .ok_or_else(|| IiError::PackageOperationFailed("Invalid asset index".to_string()))?
+    } else {
+        assets
+            .iter()
+            .find(|asset| asset.name == asset_option)
+            .ok_or_else(|| {
+                IiError::PackageOperationFailed(format!(
+                    "Requested asset '{}' not found in release assets",
+                    asset_option
+                ))
+            })?
+    };
+
+    if !selected.format.is_supported_install_format() {
+        return Err(IiError::UnsupportedOperation(format!(
+            "Unsupported asset format for '{}'. Supported formats: {}",
+            selected.name,
+            AssetFormat::supported_install_formats_display()
+        )));
     }
 
-    assets
-        .iter()
-        .find(|asset| asset.name == asset_option)
-        .ok_or_else(|| {
-            IiError::PackageOperationFailed(format!(
-                "Requested asset '{}' not found in release assets",
-                asset_option
-            ))
-        })
+    if !is_installable_asset_name(&selected.name) {
+        return Err(IiError::PackageOperationFailed(format!(
+            "Asset '{}' is not an installable payload",
+            selected.name
+        )));
+    }
+
+    Ok(selected)
 }
 
 /// Create a synthetic repository configuration for git releases.
@@ -259,11 +282,12 @@ pub fn synthetic_git_repo_config(
             key_url: None,
         },
         AssetFormat::Rpm => RepoType::Rpm { key_url: None },
-        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 => {
+        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::Zip => {
             let archive_type = match asset_format {
                 AssetFormat::TarGz => "tar.gz",
                 AssetFormat::TarXz => "tar.xz",
                 AssetFormat::TarBz2 => "tar.bz2",
+                AssetFormat::Zip => "zip",
                 _ => "tar.gz",
             };
             RepoType::Tarball {
@@ -785,4 +809,54 @@ pub fn generate_pkgbuild_for_cross(
     // This is a placeholder implementation
     // The real implementation would generate a PKGBUILD file
     Ok("# Placeholder PKGBUILD\n".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choose_git_release_asset;
+    use crate::app::git::{GitAsset, GitInstallOptions};
+    use crate::cli::prompts::PromptBehavior;
+
+    fn asset(name: &str) -> GitAsset {
+        GitAsset::from_name_and_url(
+            name.to_string(),
+            format!("https://example.com/{}", name),
+            1024,
+        )
+    }
+
+    #[test]
+    fn choose_git_release_asset_auto_yes_skips_unsupported_assets() {
+        let assets = vec![asset("tool-x64.dmg"), asset("tool-x86_64.AppImage")];
+
+        let selected = choose_git_release_asset(
+            &assets,
+            "tool-x64.dmg",
+            &GitInstallOptions::default(),
+            PromptBehavior::new(true, false),
+        )
+        .expect("select supported asset");
+
+        assert_eq!(selected.name, "tool-x86_64.AppImage");
+    }
+
+    #[test]
+    fn choose_git_release_asset_explicit_unsupported_asset_fails_fast() {
+        let assets = vec![asset("tool-x64.dmg"), asset("tool-x86_64.AppImage")];
+
+        let options = GitInstallOptions {
+            asset: Some("1".to_string()),
+            ..GitInstallOptions::default()
+        };
+
+        let err = choose_git_release_asset(
+            &assets,
+            "tool-x86_64.AppImage",
+            &options,
+            PromptBehavior::default(),
+        )
+        .expect_err("unsupported format should fail");
+
+        assert!(format!("{err}").contains("Unsupported asset format"));
+    }
 }

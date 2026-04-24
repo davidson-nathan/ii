@@ -15,7 +15,7 @@ use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 
 use super::releases::parse_git_target;
-use super::types::{AssetFormat, GitInstallOptions, GitPlatform, GitReleaseClient};
+use super::types::{AssetFormat, FormatSelector, GitInstallOptions, GitPlatform, GitReleaseClient};
 
 /// Install a git release package directly from URL.
 pub async fn install_git_release_package_direct(
@@ -58,14 +58,24 @@ pub async fn install_git_release_package_direct(
         ));
     }
 
-    // Choose the best asset
-    let recommended_format = crate::app::git::releases::detect_format(&release.assets[0].name);
-    let recommended_name = release
-        .assets
-        .iter()
-        .find(|a| a.format == recommended_format)
-        .map(|a| a.name.as_str())
-        .unwrap_or(&release.assets[0].name);
+    // Choose the best asset for the current host/options.
+    let selector = FormatSelector::from_options(git_options)?;
+    let recommended = selector.select_best_format(&release.assets)?;
+    let recommended_name = if recommended.format.is_supported_install_format() {
+        &recommended.name
+    } else {
+        release
+            .assets
+            .iter()
+            .find(|asset| asset.format.is_supported_install_format())
+            .map(|asset| &asset.name)
+            .ok_or_else(|| {
+                IiError::PackageOperationFailed(format!(
+                    "No supported installable release assets found. Supported formats: {}",
+                    AssetFormat::supported_install_formats_display()
+                ))
+            })?
+    };
 
     let selected_asset = crate::app::cross::choose_git_release_asset(
         &release.assets,
@@ -73,6 +83,14 @@ pub async fn install_git_release_package_direct(
         git_options,
         prompt_behavior,
     )?;
+
+    if !selected_asset.format.is_supported_install_format() {
+        return Err(IiError::UnsupportedOperation(format!(
+            "Unsupported asset format for '{}'. Supported formats: {}",
+            selected_asset.name,
+            AssetFormat::supported_install_formats_display()
+        )));
+    }
 
     out.info(format!("Downloading {}...", selected_asset.name));
 
@@ -89,7 +107,11 @@ pub async fn install_git_release_package_direct(
 
     // Install based on asset format (each is its own independent path)
     match selected_asset.format {
-        AssetFormat::TarGz | AssetFormat::TarXz | AssetFormat::TarBz2 | AssetFormat::TarZst => {
+        AssetFormat::TarGz
+        | AssetFormat::TarXz
+        | AssetFormat::TarBz2
+        | AssetFormat::TarZst
+        | AssetFormat::Zip => {
             install_git_tarball(
                 config,
                 history,
@@ -324,8 +346,8 @@ async fn install_git_deb(
     source_type: &str,
     asset_name: &str,
 ) -> Result<()> {
-    // Install DEB through native package manager
-    crate::backends::cross::deb::install_deb_file(config, &deb_path.to_string_lossy()).await?;
+    // Install DEB through cross backend (native/cross conversion handled per distro)
+    install_git_deb_via_cross(config, deb_path).await?;
 
     let details = crate::core::history::OperationDetails::git(
         repo_url,
@@ -386,8 +408,8 @@ async fn install_git_rpm(
     source_type: &str,
     asset_name: &str,
 ) -> Result<()> {
-    // Install RPM through native package manager
-    crate::backends::cross::install_rpm_file(config, &rpm_path.to_string_lossy()).await?;
+    // Install RPM through cross backend (native/cross conversion handled per distro)
+    install_git_rpm_via_cross(config, rpm_path).await?;
 
     let details = crate::core::history::OperationDetails::git(
         repo_url,
@@ -595,8 +617,16 @@ fn git_desktop_dir(is_root: bool) -> Result<PathBuf> {
     }
 }
 
-/// Extract a tarball archive to a destination directory.
+/// Extract a supported archive format to a destination directory.
 pub fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
+    if archive_path
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .ends_with(".zip")
+    {
+        return extract_zip_archive(archive_path, destination);
+    }
+
     let file = std::fs::File::open(archive_path)?;
     let file_name = archive_path.to_string_lossy().to_ascii_lowercase();
 
@@ -642,6 +672,64 @@ pub fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
             let mode = perms.mode();
             // If any execute bit was set in the archive, keep it
             if mode & 0o111 != 0 {
+                perms.set_mode(mode);
+                std::fs::set_permissions(&target, perms)?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Install a DEB git release asset via the cross backend.
+pub(crate) async fn install_git_deb_via_cross(config: &Config, deb_path: &Path) -> Result<()> {
+    crate::backends::cross::deb::install_deb_file(config, &deb_path.to_string_lossy()).await
+}
+
+/// Install an RPM git release asset via the cross backend.
+pub(crate) async fn install_git_rpm_via_cross(config: &Config, rpm_path: &Path) -> Result<()> {
+    crate::backends::cross::install_rpm_file(config, &rpm_path.to_string_lossy()).await
+}
+
+fn extract_zip_archive(archive_path: &Path, destination: &Path) -> Result<()> {
+    let file = std::fs::File::open(archive_path)?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+        IiError::PackageOperationFailed(format!(
+            "Failed to open zip archive '{}': {}",
+            archive_path.display(),
+            e
+        ))
+    })?;
+
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| {
+            IiError::PackageOperationFailed(format!(
+                "Failed to read zip entry at index {}: {}",
+                index, e
+            ))
+        })?;
+        let relative = sanitize_archive_path(Path::new(entry.name()))?;
+        if relative.as_os_str().is_empty() {
+            continue;
+        }
+
+        let target = destination.join(&relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target)?;
+            continue;
+        }
+
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+
+        let mut output = std::fs::File::create(&target)?;
+        std::io::copy(&mut entry, &mut output)?;
+
+        #[cfg(unix)]
+        {
+            if let Some(mode) = entry.unix_mode() {
+                let mut perms = std::fs::metadata(&target)?.permissions();
                 perms.set_mode(mode);
                 std::fs::set_permissions(&target, perms)?;
             }
@@ -977,4 +1065,48 @@ pub async fn update_git_appimage(
     )?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_archive;
+    use std::io::Write;
+
+    #[test]
+    fn extract_archive_extracts_zip_archive() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let archive_path = temp.path().join("pkg.zip");
+        let file = std::fs::File::create(&archive_path).expect("create zip");
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::FileOptions::default().unix_permissions(0o755);
+        zip.start_file("bin/tool", options).expect("start file");
+        zip.write_all(b"#!/bin/sh\necho hello\n")
+            .expect("write file");
+        zip.finish().expect("finish zip");
+
+        let dest = temp.path().join("out");
+        std::fs::create_dir_all(&dest).expect("create output dir");
+
+        extract_archive(&archive_path, &dest).expect("extract zip");
+        assert!(dest.join("bin/tool").exists());
+    }
+
+    #[test]
+    fn extract_archive_rejects_unsafe_zip_paths() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let archive_path = temp.path().join("pkg.zip");
+        let file = std::fs::File::create(&archive_path).expect("create zip");
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::FileOptions::default();
+        zip.start_file("../escape", options).expect("start file");
+        zip.write_all(b"nope").expect("write file");
+        zip.finish().expect("finish zip");
+
+        let dest = temp.path().join("out");
+        std::fs::create_dir_all(&dest).expect("create output dir");
+
+        let result = extract_archive(&archive_path, &dest);
+        assert!(result.is_err());
+        assert!(!temp.path().join("escape").exists());
+    }
 }

@@ -121,7 +121,7 @@ pub enum Commands {
 
         /// Preferred release asset format for git installs
         ///
-        /// Supported: tar.gz, tar.xz, tar.bz2, rpm, deb, appimage
+        /// Supported: tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, appimage
         #[arg(long)]
         format: Option<String>,
 
