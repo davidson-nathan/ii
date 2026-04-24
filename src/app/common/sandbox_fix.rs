@@ -365,23 +365,27 @@ mod tests {
         fs::set_permissions(&sandbox_path, perms).unwrap();
 
         // Check what the actual mode is (setuid may not work as non-root)
-        let actual_mode = fs::metadata(&sandbox_path).unwrap().permissions().mode();
+        let metadata = fs::metadata(&sandbox_path).unwrap();
+        let actual_mode = metadata.permissions().mode();
         let mode_without_file_type = actual_mode & 0o7777;
         println!("Actual mode after setting 0o4755: {:o}", actual_mode);
 
         let needs_fix = check_sandbox_permissions(&sandbox_path).unwrap();
-        // Only assert if we could actually set the setuid bit
-        if mode_without_file_type == SANDBOX_PERMISSIONS_MODE {
-            assert!(
-                !needs_fix,
-                "Should not need fix when mode is {:o}",
-                SANDBOX_PERMISSIONS_MODE
-            );
-        } else {
-            println!("Could not set setuid bit (running as non-root?), skipping assertion");
-            // When we can't set setuid, the function should report needs_fix = true
-            assert!(needs_fix, "Should need fix when setuid bit is not set");
-        }
+        #[cfg(unix)]
+        let owner_is_root = {
+            use std::os::unix::fs::MetadataExt;
+            metadata.uid() == 0
+        };
+        #[cfg(not(unix))]
+        let owner_is_root = true;
+
+        let expected_needs_fix =
+            mode_without_file_type != SANDBOX_PERMISSIONS_MODE || !owner_is_root;
+        assert_eq!(
+            needs_fix, expected_needs_fix,
+            "Mismatch for mode={:o}, owner_is_root={}",
+            mode_without_file_type, owner_is_root
+        );
     }
 
     #[test]
