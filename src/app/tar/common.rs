@@ -1,5 +1,5 @@
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -21,6 +21,21 @@ pub(crate) fn tar_spinner_options() -> SpinnerOptions {
         show_message: true,
         tick_interval: std::time::Duration::from_millis(150),
         min_message_interval: std::time::Duration::from_millis(500),
+    }
+}
+
+pub(crate) fn tar_launcher_bin_dir(is_root: bool) -> Result<PathBuf> {
+    if is_root {
+        Ok(PathBuf::from("/usr/local/bin"))
+    } else {
+        dirs::home_dir()
+            .map(|home| home.join(".local/bin"))
+            .ok_or_else(|| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Cannot determine home directory for ~/.local/bin",
+                ))
+            })
     }
 }
 
@@ -202,7 +217,7 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use super::extract_with_progress;
+    use super::{extract_with_progress, tar_launcher_bin_dir};
 
     fn create_test_tar(archive_path: &Path, file_name: &str, contents: &[u8]) {
         let file = std::fs::File::create(archive_path).expect("create archive");
@@ -242,5 +257,16 @@ mod tests {
 
         let result = extract_with_progress(&archive_path, &dest_dir, 1);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn tar_launcher_bin_dir_uses_home_local_bin_for_user_installs() {
+        let Some(home) = dirs::home_dir() else {
+            return;
+        };
+
+        let bin_dir = tar_launcher_bin_dir(false).expect("resolve user bin dir");
+        assert_eq!(bin_dir, home.join(".local/bin"));
+        assert!(!bin_dir.starts_with("~"));
     }
 }
