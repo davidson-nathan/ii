@@ -524,16 +524,15 @@ impl PackageManagerExecutor {
         animator.show_silent(&mut stdout, message, duration);
     }
 
-    /// Install packages with output capture
+    /// Install packages via the native package manager.
+    /// The package manager runs directly so its own output and prompts are visible.
     pub async fn install(&self, packages: &[String]) -> Result<()> {
-        // Validate all package names before execution
         for pkg in packages {
             validate_package_name(pkg)?;
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
         let args = self.pm.install_command(&args);
-        self.show_loading(&format!("Installing {} package(s)...", packages.len()), 2);
         self.execute_command(&args).await
     }
 
@@ -618,20 +617,20 @@ impl PackageManagerExecutor {
         }
     }
 
-    /// Remove packages
+    /// Remove packages via the native package manager.
+    /// The package manager runs directly so its own output and prompts are visible.
     pub async fn remove(&self, packages: &[String]) -> Result<()> {
-        // Validate all package names before execution
         for pkg in packages {
             validate_package_name(pkg)?;
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
         let args = self.pm.remove_command(&args);
-        self.show_loading_silent(&format!("Removing {} package(s)...", packages.len()), 2);
         self.execute_command(&args).await
     }
 
-    /// Purge packages (remove including configuration files)
+    /// Purge packages (remove including configuration files).
+    /// The package manager runs directly so its own output and prompts are visible.
     pub async fn purge(&self, packages: &[String]) -> Result<()> {
         // Validate all package names before execution
         for pkg in packages {
@@ -640,7 +639,6 @@ impl PackageManagerExecutor {
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
         let args = self.pm.purge_command(&args);
-        self.show_loading(&format!("Purging {} package(s)...", packages.len()), 2);
         self.execute_command(&args).await
     }
 
@@ -652,17 +650,15 @@ impl PackageManagerExecutor {
         self.execute_command(&args).await
     }
 
-    /// Update all packages
+    /// Update all packages via the native package manager.
     pub async fn update(&self) -> Result<()> {
         let args = self.pm.update_command();
-        self.show_loading("Updating package lists...", 3);
         self.execute_command(&args).await
     }
 
-    /// Upgrade all packages
+    /// Upgrade all packages via the native package manager.
     pub async fn upgrade(&self) -> Result<()> {
         let args = self.pm.upgrade_command();
-        self.show_loading("Upgrading packages...", 5);
         self.execute_command(&args).await
     }
 
