@@ -224,11 +224,31 @@ pub async fn install(
 
     let out = Output::new();
 
-    // Print initial message
-    tracing::info!("Installing {} package(s)", packages.len());
-    out.section_header(&format!("Installing {} package(s)", packages.len()));
+    // Partition packages: native packages are batched into a single native PM
+    // invocation; everything else is processed individually by ii.
+    let mut native_packages: Vec<String> = Vec::new();
+    let mut non_native_packages: Vec<&String> = Vec::new();
 
-    // Show reinstall warnings before the confirmation prompt.
+    for package in &packages {
+        let (prefix, _) = parse_cross_package_prefix(package);
+        if prefix.is_some() {
+            non_native_packages.push(package);
+            continue;
+        }
+        match PackageType::detect(package) {
+            Ok(PackageType::Native) => native_packages.push(package.clone()),
+            _ => non_native_packages.push(package),
+        }
+    }
+
+    let has_non_native = !non_native_packages.is_empty();
+
+    tracing::info!("Installing {} package(s)", packages.len());
+    if has_non_native {
+        out.section_header(&format!("Installing {} package(s)", packages.len()));
+    }
+
+    // Pre-confirmation reinstall warnings (only relevant for cross/git packages).
     for package in &packages {
         let (prefix, package_spec) = parse_cross_package_prefix(package);
         match prefix {
@@ -322,19 +342,55 @@ pub async fn install(
         }
     }
 
-    if !prompts::confirm_install(
-        &packages,
-        prompt_behavior.auto_yes,
-        prompt_behavior.no_confirm,
-    )? {
-        tracing::warn!("Installation cancelled by user.");
-        out.warning("Installation cancelled by user.");
-        return Ok(());
+    // ii confirmation is only needed for non-native packages.
+    // For native-only installs the native PM handles its own prompts.
+    if has_non_native {
+        if !prompts::confirm_install(
+            &packages,
+            prompt_behavior.auto_yes,
+            prompt_behavior.no_confirm,
+        )? {
+            tracing::warn!("Installation cancelled by user.");
+            out.warning("Installation cancelled by user.");
+            return Ok(());
+        }
     }
 
     let mut failed_packages: Vec<(String, String)> = Vec::new();
 
-    for package in &packages {
+    // Batch-install all native packages in a single native PM command.
+    if !native_packages.is_empty() {
+        if !is_root {
+            out.error(format!(
+                "Cannot install {} — native packages require root privileges.",
+                native_packages.join(", ")
+            ));
+            out.info("Run with sudo:  sudo ii <packages...>");
+            return Ok(());
+        }
+
+        match pm.install(&native_packages).await {
+            Ok(_) => {
+                for pkg in &native_packages {
+                    if let Err(e) = history.record_install_native(pkg, None, None) {
+                        tracing::error!("Failed to record installation of {}: {}", pkg, e);
+                    }
+                }
+                tracing::info!(
+                    "Installed {} native package(s)",
+                    native_packages.len()
+                );
+            }
+            Err(_) => {
+                // The native PM already displayed its error output.
+                // Nothing more to add — return immediately.
+                return Ok(());
+            }
+        }
+    }
+
+    // Process non-native packages individually through ii's type-dispatch.
+    for package in non_native_packages {
         // Check for cross package prefixes (tar:, deb:, rpm:)
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
@@ -589,26 +645,13 @@ pub async fn install(
         // Perform installation based on package type
         match package_type {
             PackageType::Native => {
-                spinner.set_message("Installing via native package manager...");
-                match ctx_pm.install(std::slice::from_ref(package)).await {
-                    Ok(_) => {
-                        history.record_install_native(package, None, None)?;
-                        tracing::info!(
-                            "Successfully installed {} via native package manager",
-                            package
-                        );
-                        spinner.success(format!("Installed '{}'", package));
-                    }
-                    Err(e) => {
-                        // Don't log error for user interrupts (Ctrl+C)
-                        if !matches!(e, IiError::AbortedByUser) {
-                            tracing::error!("Failed to install {}: {}", package, e);
-                        }
-                        failed_packages
-                            .push((package.clone(), "native package manager".to_string()));
-                        spinner.fail(format!("Failed to install '{}'", package));
-                    }
-                }
+                // Native packages are batch-installed above; reaching here
+                // indicates a partitioning invariant violation.
+                tracing::error!(
+                    "Native package '{}' bypassed batch handler",
+                    package
+                );
+                failed_packages.push((package.clone(), "internal: bypassed batch".to_string()));
             }
             PackageType::Flatpak => {
                 let user_mode = context.mode == InstallMode::User;
@@ -851,7 +894,7 @@ pub async fn install(
     if !failed_packages.is_empty() {
         let error_msg = failed_packages
             .iter()
-            .map(|(pkg, msg)| format!("{} (failed to install via {})", pkg, msg))
+            .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
         tracing::error!("{}", error_msg);
@@ -862,12 +905,15 @@ pub async fn install(
         ));
     }
 
-    // Show success message
-    tracing::info!("Successfully installed {} package(s)", packages.len());
-    out.success(format!(
-        "Successfully installed {} package(s)",
-        packages.len()
-    ));
+    // Success summary — only shown for non-native installs where ii managed the UX.
+    // For native-only installs the PM already presented its own output.
+    if has_non_native {
+        tracing::info!("Successfully installed {} package(s)", packages.len());
+        out.success(format!(
+            "Successfully installed {} package(s)",
+            packages.len()
+        ));
+    }
 
     Ok(())
 }

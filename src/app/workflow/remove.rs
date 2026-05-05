@@ -12,7 +12,7 @@ use crate::infra::progress::formatter::format_size;
 use std::fs;
 use std::path::PathBuf;
 
-use super::parse_cross_package_prefix;
+use super::{is_running_as_root, parse_cross_package_prefix};
 
 // ---- Output formatting types ----
 
@@ -200,25 +200,88 @@ pub async fn remove(
     tracing::info!("Removing packages: {:?}", packages);
 
     let out = Output::new();
+    let is_root = is_running_as_root();
 
-    // Print initial message
+    // Partition: native packages are batched into a single PM command;
+    // everything else is processed individually by ii.
+    let mut native_packages: Vec<String> = Vec::new();
+    let mut non_native_packages: Vec<&String> = Vec::new();
+
+    for package in &packages {
+        let (prefix, _) = parse_cross_package_prefix(package);
+        if prefix.is_some() {
+            non_native_packages.push(package);
+            continue;
+        }
+        match crate::core::models::package::PackageType::detect(package) {
+            Ok(crate::core::models::package::PackageType::Native) => {
+                native_packages.push(package.clone());
+            }
+            _ => non_native_packages.push(package),
+        }
+    }
+
+    let has_non_native = !non_native_packages.is_empty();
+
     tracing::info!("Removing {} package(s)", packages.len());
-    out.section_header(&format!("Removing {} package(s)", packages.len()));
+    if has_non_native {
+        out.section_header(&format!("Removing {} package(s)", packages.len()));
+    }
 
-    if !prompts::confirm_remove(
-        &packages,
-        prompt_behavior.auto_yes,
-        prompt_behavior.no_confirm,
-    )? {
-        tracing::warn!("Removal cancelled by user.");
-        out.warning("Removal cancelled by user.");
-        return Ok(());
+    // ii confirmation is only needed for non-native packages.
+    // For native-only removals the native PM handles its own prompts.
+    if has_non_native {
+        if !prompts::confirm_remove(
+            &packages,
+            prompt_behavior.auto_yes,
+            prompt_behavior.no_confirm,
+        )? {
+            tracing::warn!("Removal cancelled by user.");
+            out.warning("Removal cancelled by user.");
+            return Ok(());
+        }
     }
 
     let mut successfully_removed = 0;
     let mut failed_packages: Vec<(String, String)> = Vec::new();
 
-    for package in &packages {
+    // Batch-remove all native packages in a single PM command.
+    if !native_packages.is_empty() {
+        if !is_root {
+            out.error(format!(
+                "Cannot remove {} — native packages require root privileges.",
+                native_packages.join(", ")
+            ));
+            out.info("Run with sudo:  sudo ii --remove <packages...>");
+            return Ok(());
+        }
+
+        let mut pm = PackageManagerExecutor::new(config)?
+            .with_animation(config.loading_animation());
+        if config.dry_run() {
+            pm = pm.with_dry_run();
+        }
+
+        match pm.remove(&native_packages).await {
+            Ok(_) => {
+                for pkg in &native_packages {
+                    if let Err(e) = history.record_remove_for_installed(pkg, None) {
+                        tracing::error!("Failed to record removal of {}: {}", pkg, e);
+                    }
+                }
+                tracing::info!("Removed {} native package(s)", native_packages.len());
+                successfully_removed += native_packages.len();
+            }
+            Err(_) => {
+                // The native PM already displayed its error output.
+                // Nothing more to add — return immediately.
+                return Ok(());
+            }
+        }
+    }
+
+    // Process non-native packages individually through ii's slot-aware dispatch.
+    for package in &non_native_packages {
         // Check for cross package prefixes (tar:, deb:, rpm:)
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
@@ -238,7 +301,7 @@ pub async fn remove(
                         tracing::error!("Failed to remove cross package {}: {}", package, e);
                     }
                     failed_packages
-                        .push((package.clone(), format!("cross package ({})", pkg_type)));
+                        .push(((*package).clone(), format!("cross package ({})", pkg_type)));
                     continue;
                 }
             }
@@ -340,9 +403,19 @@ pub async fn remove(
                 }
 
                 // Use the package manager to remove each slot
+                if !is_root {
+                    out.error(format!(
+                        "Cannot remove '{}' - native packages require root privileges.",
+                        package_name
+                    ));
+                    out.info("Run with sudo:  sudo ii --remove <package>");
+                    failed_packages
+                        .push((package_name.clone(), "requires root (run with sudo)".to_string()));
+                    continue;
+                }
+
                 let mut pm = PackageManagerExecutor::new(config)?
-                    .with_animation(config.loading_animation())
-                    .with_silent();
+                    .with_animation(config.loading_animation());
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -359,12 +432,14 @@ pub async fn remove(
                         successfully_removed += 1;
                     }
                     Err(e) => {
-                        tracing::error!(
-                            "Failed to remove {} (slot: {}): {}",
-                            package_name,
-                            slot_info.slot,
-                            e
-                        );
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                        }
                         failed_packages
                             .push((package_name.clone(), "slot removal failed".to_string()));
                     }
@@ -431,9 +506,19 @@ pub async fn remove(
                     continue;
                 }
 
+                if !is_root {
+                    out.error(format!(
+                        "Cannot remove '{}' - native packages require root privileges.",
+                        package_name
+                    ));
+                    out.info("Run with sudo:  sudo ii --remove <package>");
+                    failed_packages
+                        .push((package_name.clone(), "requires root (run with sudo)".to_string()));
+                    continue;
+                }
+
                 let mut pm = PackageManagerExecutor::new(config)?
-                    .with_animation(config.loading_animation())
-                    .with_silent();
+                    .with_animation(config.loading_animation());
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -449,12 +534,14 @@ pub async fn remove(
                         successfully_removed += 1;
                     }
                     Err(e) => {
-                        tracing::error!(
-                            "Failed to remove {} (slot: {}): {}",
-                            package_name,
-                            slot_name,
-                            e
-                        );
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                        }
                         failed_packages
                             .push((package_name.clone(), "slot removal failed".to_string()));
                     }
@@ -517,39 +604,51 @@ pub async fn remove(
                 }
             }
 
-            let mut pm = PackageManagerExecutor::new(config)?
-                .with_animation(config.loading_animation())
-                .with_silent();
-            if config.dry_run() {
-                pm = pm.with_dry_run();
-            }
-
-            match pm.remove(&[package_name.to_string()]).await {
-                Ok(_) => {
-                    history.record_remove_for_installed(&package_name, Some("default"))?;
-                    tracing::info!("Successfully removed {}", package_name);
-                    successfully_removed += 1;
+            if !is_root {
+                out.error(format!(
+                    "Cannot remove '{}' - native packages require root privileges.",
+                    package_name
+                ));
+                out.info("Run with sudo:  sudo ii --remove <package>");
+                failed_packages
+                    .push((package_name.to_string(), "requires root (run with sudo)".to_string()));
+            } else {
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation());
+                if config.dry_run() {
+                    pm = pm.with_dry_run();
                 }
-                Err(e) => {
-                    // Don't log error for user interrupts (Ctrl+C)
-                    if !matches!(e, IiError::AbortedByUser) {
-                        tracing::error!("Failed to remove {}: {}", package_name, e);
+
+                match pm.remove(&[package_name.to_string()]).await {
+                    Ok(_) => {
+                        history.record_remove_for_installed(&package_name, Some("default"))?;
+                        tracing::info!("Successfully removed {}", package_name);
+                        successfully_removed += 1;
                     }
-                    failed_packages.push((
-                        package_name.to_string(),
-                        "native package manager".to_string(),
-                    ));
+                    Err(e) => {
+                        // Don't log error for user interrupts (Ctrl+C)
+                        if !matches!(e, IiError::AbortedByUser) {
+                            tracing::error!("Failed to remove {}: {}", package_name, e);
+                        }
+                        failed_packages.push((
+                            package_name.to_string(),
+                            "native package manager".to_string(),
+                        ));
+                    }
                 }
             }
         }
     }
 
-    // Show summary
-    tracing::info!("Successfully removed {} package(s)", successfully_removed);
-    out.success(format!(
-        "Successfully removed {} package(s)",
-        successfully_removed
-    ));
+    // Success summary — only shown when ii managed non-native removals.
+    // For native-only removals the PM already presented its own output.
+    if has_non_native {
+        tracing::info!("Successfully removed {} package(s)", successfully_removed);
+        out.success(format!(
+            "Successfully removed {} package(s)",
+            successfully_removed
+        ));
+    }
 
     if !failed_packages.is_empty() {
         let error_msg = failed_packages

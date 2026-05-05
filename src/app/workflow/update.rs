@@ -172,14 +172,20 @@ async fn update_native_system(
     history: &mut History,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    let is_root = crate::app::workflow::is_running_as_root();
+    let out = Output::new();
+
+    if !is_root {
+        out.error("Cannot update native packages — root privileges required.");
+        out.info("Run with sudo:  sudo ii refresh");
+        return Ok(());
+    }
+
     let mut pm = PackageManagerExecutor::new(config)?
-        .with_sudo()
         .with_animation(config.loading_animation());
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
-
-    let out = Output::new();
 
     tracing::info!("Updating all packages");
     out.section_header("Updating all packages");
@@ -202,7 +208,6 @@ async fn update_native_system(
             out.info("Package lists updated successfully");
         }
         Err(e) => {
-            // Don't log error for user interrupts (Ctrl+C)
             if !matches!(e, IiError::AbortedByUser) {
                 tracing::error!("Failed to update: {}", e);
             }
@@ -220,7 +225,6 @@ async fn update_native_system(
                 out.success("Successfully upgraded all packages");
             }
             Err(e) => {
-                // Don't log error for user interrupts (Ctrl+C)
                 if !matches!(e, IiError::AbortedByUser) {
                     tracing::error!("Failed to upgrade: {}", e);
                 }

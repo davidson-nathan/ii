@@ -227,38 +227,28 @@ impl Distro {
 }
 
 impl PackageManager {
-    /// Generate the command to install packages
+    /// Generate the command to install packages.
+    /// Confirmation flags (-y/--noconfirm) are intentionally omitted so the
+    /// native package manager presents its own interactive prompts.
     pub fn install_command(&self, packages: &[&str]) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec![
-                    "apt-get".to_string(),
-                    "install".to_string(),
-                    "-y".to_string(),
-                ];
+                let mut cmd = vec!["apt-get".to_string(), "install".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Dnf => {
-                let mut cmd = vec!["dnf".to_string(), "install".to_string(), "-y".to_string()];
+                let mut cmd = vec!["dnf".to_string(), "install".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Pacman => {
-                let mut cmd = vec![
-                    "pacman".to_string(),
-                    "-S".to_string(),
-                    "--noconfirm".to_string(),
-                ];
+                let mut cmd = vec!["pacman".to_string(), "-S".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec![
-                    "zypper".to_string(),
-                    "install".to_string(),
-                    "-y".to_string(),
-                ];
+                let mut cmd = vec!["zypper".to_string(), "install".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -270,34 +260,28 @@ impl PackageManager {
         }
     }
 
-    /// Generate the command to remove packages
+    /// Generate the command to remove packages.
+    /// Confirmation flags (-y/--noconfirm) are intentionally omitted so the
+    /// native package manager presents its own interactive prompts.
     pub fn remove_command(&self, packages: &[&str]) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec![
-                    "apt-get".to_string(),
-                    "remove".to_string(),
-                    "-y".to_string(),
-                ];
+                let mut cmd = vec!["apt-get".to_string(), "remove".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Dnf => {
-                let mut cmd = vec!["dnf".to_string(), "remove".to_string(), "-y".to_string()];
+                let mut cmd = vec!["dnf".to_string(), "remove".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Pacman => {
-                let mut cmd = vec![
-                    "pacman".to_string(),
-                    "-R".to_string(),
-                    "--noconfirm".to_string(),
-                ];
+                let mut cmd = vec!["pacman".to_string(), "-R".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec!["zypper".to_string(), "remove".to_string(), "-y".to_string()];
+                let mut cmd = vec!["zypper".to_string(), "remove".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -314,11 +298,12 @@ impl PackageManager {
         matches!(self, PackageManager::Pacman | PackageManager::Dnf)
     }
 
-    /// Generate the command to update all packages
+    /// Generate the command to update all packages.
+    /// Confirmation flags are omitted so the package manager prompts interactively.
     pub fn update_command(&self) -> Vec<String> {
         match self {
             PackageManager::Apt => vec!["apt-get".to_string(), "update".to_string()],
-            PackageManager::Dnf => vec!["dnf".to_string(), "update".to_string(), "-y".to_string()],
+            PackageManager::Dnf => vec!["dnf".to_string(), "update".to_string()],
             PackageManager::Pacman => vec!["pacman".to_string(), "-Syu".to_string()],
             PackageManager::Zypper => vec!["zypper".to_string(), "update".to_string()],
             PackageManager::Apk => vec!["apk".to_string(), "update".to_string()],
@@ -336,32 +321,15 @@ impl PackageManager {
         }
     }
 
-    /// Generate the command to upgrade all packages
+    /// Generate the command to upgrade all packages.
+    /// Confirmation flags are omitted so the package manager prompts interactively.
     pub fn upgrade_command(&self) -> Vec<String> {
         match self {
-            PackageManager::Apt => {
-                vec![
-                    "apt-get".to_string(),
-                    "upgrade".to_string(),
-                    "-y".to_string(),
-                ]
-            }
-            PackageManager::Dnf => {
-                vec!["dnf".to_string(), "upgrade".to_string(), "-y".to_string()]
-            }
-            PackageManager::Pacman => {
-                vec![
-                    "pacman".to_string(),
-                    "-Su".to_string(),
-                    "--noconfirm".to_string(),
-                ]
-            }
-            PackageManager::Zypper => {
-                vec!["zypper".to_string(), "update".to_string()]
-            }
-            PackageManager::Apk => {
-                vec!["apk".to_string(), "upgrade".to_string()]
-            }
+            PackageManager::Apt => vec!["apt-get".to_string(), "upgrade".to_string()],
+            PackageManager::Dnf => vec!["dnf".to_string(), "upgrade".to_string()],
+            PackageManager::Pacman => vec!["pacman".to_string(), "-Su".to_string()],
+            PackageManager::Zypper => vec!["zypper".to_string(), "update".to_string()],
+            PackageManager::Apk => vec!["apk".to_string(), "upgrade".to_string()],
         }
     }
 
@@ -391,25 +359,22 @@ impl PackageManager {
         }
     }
 
-    /// Generate the command to purge packages (remove including configuration files)
+    /// Generate the command to purge packages (remove including configuration files).
+    /// Confirmation flags are omitted so the package manager prompts interactively.
     pub fn purge_command(&self, packages: &[&str]) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec!["apt-get".to_string(), "purge".to_string(), "-y".to_string()];
+                let mut cmd = vec!["apt-get".to_string(), "purge".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Dnf => {
-                let mut cmd = vec!["dnf".to_string(), "remove".to_string(), "-y".to_string()];
+                let mut cmd = vec!["dnf".to_string(), "remove".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Pacman => {
-                let mut cmd = vec![
-                    "pacman".to_string(),
-                    "-Rns".to_string(),
-                    "--noconfirm".to_string(),
-                ];
+                let mut cmd = vec!["pacman".to_string(), "-Rns".to_string()];
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -485,19 +450,19 @@ mod tests {
         let apt = PackageManager::Apt;
         assert_eq!(
             apt.install_command(&["vim", "curl"]),
-            vec!["apt-get", "install", "-y", "vim", "curl"]
+            vec!["apt-get", "install", "vim", "curl"]
         );
         assert_eq!(
             apt.remove_command(&["vim"]),
-            vec!["apt-get", "remove", "-y", "vim"]
+            vec!["apt-get", "remove", "vim"]
         );
         assert_eq!(
             apt.purge_command(&["vim"]),
-            vec!["apt-get", "purge", "-y", "vim"]
+            vec!["apt-get", "purge", "vim"]
         );
         assert_eq!(apt.refresh_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.update_command(), vec!["apt-get", "update"]);
-        assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade", "-y"]);
+        assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade"]);
         assert_eq!(
             apt.check_installed_command("vim"),
             vec!["dpkg", "-s", "vim"]
@@ -508,19 +473,19 @@ mod tests {
         let dnf = PackageManager::Dnf;
         assert_eq!(
             dnf.install_command(&["vim", "curl"]),
-            vec!["dnf", "install", "-y", "vim", "curl"]
+            vec!["dnf", "install", "vim", "curl"]
         );
         assert_eq!(
             dnf.remove_command(&["vim"]),
-            vec!["dnf", "remove", "-y", "vim"]
+            vec!["dnf", "remove", "vim"]
         );
         assert_eq!(
             dnf.purge_command(&["vim"]),
-            vec!["dnf", "remove", "-y", "vim"]
+            vec!["dnf", "remove", "vim"]
         );
         assert_eq!(dnf.refresh_command(), vec!["dnf", "makecache"]);
-        assert_eq!(dnf.update_command(), vec!["dnf", "update", "-y"]);
-        assert_eq!(dnf.upgrade_command(), vec!["dnf", "upgrade", "-y"]);
+        assert_eq!(dnf.update_command(), vec!["dnf", "update"]);
+        assert_eq!(dnf.upgrade_command(), vec!["dnf", "upgrade"]);
         assert_eq!(dnf.check_installed_command("vim"), vec!["rpm", "-q", "vim"]);
         assert!(dnf.update_includes_upgrade());
 
@@ -528,11 +493,11 @@ mod tests {
         let zypper = PackageManager::Zypper;
         assert_eq!(
             zypper.install_command(&["vim", "curl"]),
-            vec!["zypper", "install", "-y", "vim", "curl"]
+            vec!["zypper", "install", "vim", "curl"]
         );
         assert_eq!(
             zypper.remove_command(&["vim"]),
-            vec!["zypper", "remove", "-y", "vim"]
+            vec!["zypper", "remove", "vim"]
         );
         assert_eq!(
             zypper.purge_command(&["vim"]),
@@ -547,11 +512,11 @@ mod tests {
         );
         assert!(!zypper.update_includes_upgrade());
 
-        // Test Pacman commands (for completeness)
+        // Test Pacman commands
         let pacman = PackageManager::Pacman;
         assert_eq!(
             pacman.remove_command(&["vim"]),
-            vec!["pacman", "-R", "--noconfirm", "vim"]
+            vec!["pacman", "-R", "vim"]
         );
         assert!(pacman.update_includes_upgrade());
 
