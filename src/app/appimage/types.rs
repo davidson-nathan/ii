@@ -54,6 +54,8 @@ pub struct AppImageHandler {
     pub system_mode: bool,
     pub dry_run: bool,
     pub output: AppImageOutput,
+    /// Desktop file creation preference: None=ask, Some(true)=always, Some(false)=never
+    pub create_desktop: Option<bool>,
 }
 
 impl AppImageHandler {
@@ -63,7 +65,13 @@ impl AppImageHandler {
             system_mode,
             dry_run,
             output: AppImageOutput::new(),
+            create_desktop: None, // Ask by default
         }
+    }
+
+    pub fn with_create_desktop(mut self, create_desktop: Option<bool>) -> Self {
+        self.create_desktop = create_desktop;
+        self
     }
 
     pub fn downloads_cache_dir(&self) -> PathBuf {

@@ -403,7 +403,18 @@ async fn update_kind(
         return Ok(());
     }
 
+    // Track updated packages to prevent duplicates
+    let mut updated_packages = std::collections::HashSet::new();
+
     for pkg in installed {
+        // Create a unique key for this package (name + slot to prevent duplicates)
+        let package_key = format!("{}#{}", pkg.name, pkg.slot);
+
+        // Skip if we've already updated this package
+        if !updated_packages.insert(package_key) {
+            continue;
+        }
+
         match kind {
             UpdateKind::Git => {
                 crate::app::git::update_git_package(config, history, &pkg, false, false).await?;

@@ -132,8 +132,30 @@ impl AppImageHandler {
         let launcher = self.create_symlink(&install_path, &app_info.binary_name)?;
         self.output.show_install("Creating launcher...", 100);
 
-        let desktop_entry = self.create_desktop_entry(&app_info, &launcher)?;
-        self.output.show_install("Creating desktop entry...", 100);
+        // Conditionally create desktop entry based on create_desktop setting
+        let desktop_entry = match self.create_desktop {
+            Some(true) => {
+                // User explicitly requested desktop file creation
+                let entry = self.create_desktop_entry(&app_info, &launcher)?;
+                self.output.show_install("Creating desktop entry...", 100);
+                Some(entry)
+            }
+            Some(false) => {
+                // User explicitly requested no desktop file
+                None
+            }
+            None => {
+                // Ask user interactively
+                let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+                if should_create {
+                    let entry = self.create_desktop_entry(&app_info, &launcher)?;
+                    self.output.show_install("Creating desktop entry...", 100);
+                    Some(entry)
+                } else {
+                    None
+                }
+            }
+        };
 
         // Clean up backup on success
         if had_backup && backup_path.exists() {
@@ -146,7 +168,7 @@ impl AppImageHandler {
             source: "appimage".to_string(),
             installed_path: Some(install_path.to_string_lossy().to_string()),
             binary_path: Some(launcher.to_string_lossy().to_string()),
-            desktop_path: Some(desktop_entry.to_string_lossy().to_string()),
+            desktop_path: desktop_entry.as_ref().map(|p| p.to_string_lossy().to_string()),
         };
         self.output.show_summary(&summary);
 
@@ -161,7 +183,10 @@ impl AppImageHandler {
             },
             install_path: install_path.to_string_lossy().to_string(),
             launcher_path: launcher.to_string_lossy().to_string(),
-            desktop_entry_path: desktop_entry.to_string_lossy().to_string(),
+            desktop_entry_path: match desktop_entry {
+                Some(path) => path.to_string_lossy().to_string(),
+                None => String::new(),
+            },
         })
     }
 

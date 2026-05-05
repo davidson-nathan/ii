@@ -113,6 +113,7 @@ pub(crate) fn extract_with_progress(
             .progress_chars(PROGRESS_CHARS),
     );
     pb.set_message("Extracting...");
+    pb.set_position(0); // Ensure starting at 0
 
     let archive = archive_path.to_path_buf();
     let dest = dest_dir.to_path_buf();
@@ -125,6 +126,9 @@ pub(crate) fn extract_with_progress(
         done_clone.store(true, Ordering::Relaxed);
         result
     });
+
+    // Small delay to ensure progress bar renders before extraction starts
+    std::thread::sleep(std::time::Duration::from_millis(50));
 
     while !done.load(Ordering::Relaxed) {
         let current = dir_size(&dest_clone);

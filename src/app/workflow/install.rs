@@ -355,6 +355,7 @@ pub async fn install(
                         package,
                         slot.as_deref(),
                         prompt_behavior,
+                        git_options.create_desktop,
                     )
                     .await;
 
@@ -659,7 +660,8 @@ pub async fn install(
                     config,
                     system_mode,
                     config.dry_run(),
-                );
+                )
+                .with_create_desktop(git_options.create_desktop);
 
                 match appimage_handler
                     .install(appimage_source, &package_name, Some(&slot_name))

@@ -453,7 +453,17 @@ impl GitHubClient {
                 "{}/repos/{}/{}/releases?per_page={}&page={}",
                 target.api_base_url, target.owner, target.repo, GITHUB_PER_PAGE, page
             );
-            let response = self.send_with_rate_limit(target, &url).await?;
+
+            // Try to fetch the page
+            let response = match self.send_with_rate_limit(target, &url).await {
+                Ok(resp) => resp,
+                Err(IiError::HttpError(e)) if e.status() == Some(reqwest::StatusCode::UNPROCESSABLE_ENTITY) => {
+                    // 422 means we've gone past the last page
+                    break;
+                }
+                Err(e) => return Err(e),
+            };
+
             let payload: Vec<GitHubReleaseResponse> = response.json().await?;
             if payload.is_empty() {
                 break;
@@ -487,6 +497,7 @@ impl GitHubClient {
             return Ok(response);
         }
 
+        // Handle rate limiting and forbidden errors
         if response.status() == reqwest::StatusCode::FORBIDDEN
             || response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
         {
@@ -504,6 +515,7 @@ impl GitHubClient {
             ));
         }
 
+        // For 422 and other errors, return the actual error so caller can handle it
         Err(IiError::HttpError(response.error_for_status().unwrap_err()))
     }
 
@@ -569,8 +581,30 @@ impl GitLabClient {
                 "{}/projects/{}/releases?per_page={}&page={}",
                 target.api_base_url, encoded_project, GITLAB_PER_PAGE, page
             );
-            let response = self.http.get(url).send().await?;
-            let payload: Vec<GitLabReleaseResponse> = response.error_for_status()?.json().await?;
+
+            // Try to fetch the page, handling 422 as "no more pages"
+            let response = match self.http.get(url).send().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    // If we get an HTTP error with 422 status, treat it as end of pagination
+                    if e.status() == Some(reqwest::StatusCode::UNPROCESSABLE_ENTITY) {
+                        break;
+                    }
+                    return Err(IiError::HttpError(e));
+                }
+            };
+
+            let payload: Vec<GitLabReleaseResponse> = match response.error_for_status() {
+                Ok(resp) => resp.json().await?,
+                Err(e) => {
+                    // Check for 422 status
+                    if e.status() == Some(reqwest::StatusCode::UNPROCESSABLE_ENTITY) {
+                        break;
+                    }
+                    return Err(IiError::HttpError(e));
+                }
+            };
+
             if payload.is_empty() {
                 break;
             }
