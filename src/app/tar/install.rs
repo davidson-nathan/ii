@@ -31,6 +31,7 @@ use crate::security::Security;
 /// * `package_spec` - Package specification (e.g., "tar:my-app" or "tar:my-app@1.22")
 /// * `slot` - Optional slot name for slot-based installation
 /// * `prompt_behavior` - Prompt behavior for user interaction
+/// * `create_desktop` - Desktop file creation preference: None=ask, Some(true)=always, Some(false)=never
 ///
 /// # Returns
 /// * `Result<()>` - Success or error
@@ -40,6 +41,7 @@ pub async fn install(
     package_spec: &str,
     slot: Option<&str>,
     prompt_behavior: PromptBehavior,
+    create_desktop: Option<bool>,
 ) -> Result<()> {
     let out = Output::new();
 
@@ -263,17 +265,45 @@ pub async fn install(
     git_install::create_symlink(&executable, &launcher_path)?;
 
     // ── 10. Create desktop entry (optional, for GUI apps) ──────────────────
-    let desktop_dir = if is_root {
-        PathBuf::from("/usr/share/applications")
-    } else {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-            .join("applications")
+    let desktop_entry_path = match create_desktop {
+        Some(true) => {
+            // User explicitly requested desktop file creation
+            let desktop_dir = if is_root {
+                PathBuf::from("/usr/share/applications")
+            } else {
+                dirs::data_dir()
+                    .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+                    .join("applications")
+            };
+            std::fs::create_dir_all(&desktop_dir)?;
+            let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
+            let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path);
+            Some(desktop_path)
+        }
+        Some(false) => {
+            // User explicitly requested no desktop file
+            None
+        }
+        None => {
+            // Ask user interactively
+            let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            if should_create {
+                let desktop_dir = if is_root {
+                    PathBuf::from("/usr/share/applications")
+                } else {
+                    dirs::data_dir()
+                        .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+                        .join("applications")
+                };
+                std::fs::create_dir_all(&desktop_dir)?;
+                let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
+                let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path);
+                Some(desktop_path)
+            } else {
+                None
+            }
+        }
     };
-    std::fs::create_dir_all(&desktop_dir)?;
-
-    let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-    let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path);
 
     // ── 11. Clean up backup (on success) ─────────────────────────────────
     if had_existing && backup_dir.exists() {
@@ -285,7 +315,7 @@ pub async fn install(
         &pkg_info.url,
         Some(install_dir.to_string_lossy().to_string()),
         Some(launcher_path.to_string_lossy().to_string()),
-        Some(desktop_path.to_string_lossy().to_string()),
+        desktop_entry_path.as_ref().map(|p| p.to_string_lossy().to_string()),
         Vec::new(), // extracted_files - could be populated if needed
     );
 
@@ -305,7 +335,7 @@ pub async fn install(
         "tar",
         Some(install_dir.to_string_lossy().as_ref()),
         Some(launcher_path.to_string_lossy().as_ref()),
-        Some(desktop_path.to_string_lossy().as_ref()),
+        desktop_entry_path.as_ref().map(|p| p.to_string_lossy().to_string()).as_deref(),
         "tar",
         slot_name,
     )?;

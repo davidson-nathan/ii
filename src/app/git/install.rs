@@ -262,14 +262,32 @@ async fn install_git_tarball(
     create_symlink(&executable, &launcher_path)?;
 
     // Optionally create desktop entry
-    let desktop_entry_path = if git_options.create_desktop.unwrap_or(false) {
-        let desktop_dir = git_desktop_dir(is_root)?;
-        std::fs::create_dir_all(&desktop_dir)?;
-        let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-        let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
-        Some(desktop_path)
-    } else {
-        None
+    let desktop_entry_path = match git_options.create_desktop {
+        Some(true) => {
+            // User explicitly requested desktop file creation
+            let desktop_dir = git_desktop_dir(is_root)?;
+            std::fs::create_dir_all(&desktop_dir)?;
+            let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
+            let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
+            Some(desktop_path)
+        }
+        Some(false) => {
+            // User explicitly requested no desktop file
+            None
+        }
+        None => {
+            // Ask user interactively
+            let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            if should_create {
+                let desktop_dir = git_desktop_dir(is_root)?;
+                std::fs::create_dir_all(&desktop_dir)?;
+                let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
+                let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
+                Some(desktop_path)
+            } else {
+                None
+            }
+        }
     };
 
     // Clean up backup on success
