@@ -7,7 +7,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 
 use crate::config::{Config, RepoConfig};
-use crate::core::dal::models::Repository;
+use crate::core::models::Repository;
 use crate::core::dal::repository::RepositoryManager;
 
 use crate::core::errors::IiError;
@@ -456,7 +456,7 @@ impl ConfigSync {
     fn repository_has_packages(db: &Connection, repo_name: &str) -> Result<bool, IiError> {
         let count: i64 = db
             .query_row(
-                "SELECT COUNT(*) FROM installed_packages WHERE repo_name = ?",
+                "SELECT COUNT(*) FROM packages WHERE source_name = ? AND status = 'installed'",
                 [repo_name],
                 |row| row.get(0),
             )
@@ -836,7 +836,7 @@ component = "main"
 
         // Add repo directly to DB (no config file)
         let repo_mgr = RepositoryManager::new(&db);
-        let _repo_id = repo_mgr
+        let repo = repo_mgr
             .add_repository(
                 "orphan-candidate",
                 "https://example.com/candidate",
@@ -848,9 +848,9 @@ component = "main"
 
         // Add a package to the repo
         db.execute(
-        "INSERT INTO installed_packages (name, version, repo_name, install_mode, install_date) VALUES (?, ?, ?, ?, ?)",
-        params!["test-package", "1.0.0", "orphan-candidate", "user", Utc::now().to_rfc3339()],
-    ).unwrap();
+            "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, slot, repository_id, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
+            params!["test-package", "1.0.0", "orphan-candidate", "native", "user", "/opt/test", "default", repo],
+        ).unwrap();
 
         // Sync should mark as orphaned (not remove)
         let action = ConfigSync::sync_repository(&config, &db, "orphan-candidate").unwrap();

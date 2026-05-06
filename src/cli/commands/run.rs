@@ -3,6 +3,7 @@
 use crate::app::AppState;
 use crate::cli::output::Output;
 use crate::core::errors::{IiError, Result};
+use crate::core::dal::{PackageRepository, PackageBinaryRepository};
 use std::process::Command;
 
 /// Parse package name and optional slot from input
@@ -28,30 +29,27 @@ pub async fn run(
     // Use parsed slot if no explicit slot provided
     let slot_name = slot.or(parsed_slot.as_deref()).unwrap_or("default");
 
-    // Find the binary
+    // Find the binary using the new schema
     let db = app.db();
-    let binary_path: Option<String> = db
-        .query_row(
-            "SELECT launcher_path FROM installed_packages WHERE name = ? AND slot = ?",
-            [&package_name, slot_name],
-            |row| row.get(0),
-        )
+    let pkg_repo = PackageRepository::new(&db);
+    let binary_repo = PackageBinaryRepository::new(&db);
+
+    // Try to find the package
+    let package = pkg_repo.get_by_identity(&package_name, "git", "github", slot_name)
+        .or(pkg_repo.get_by_identity(&package_name, "git", "gitlab", slot_name))
+        .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
+        .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
         .ok()
-        .filter(|path: &String| !path.trim().is_empty())
-        .or_else(|| {
-            // Compatibility fallback for legacy git installs that only populated git_packages.
-            db.query_row(
-                "SELECT binary_path
-                 FROM git_packages
-                 WHERE name = ? AND slot = ? AND source_type IN ('git-github', 'git-gitlab')
-                 ORDER BY id DESC
-                 LIMIT 1",
-                [&package_name, slot_name],
-                |row| row.get::<_, String>(0),
-            )
-            .ok()
-            .filter(|path: &String| !path.trim().is_empty())
-        });
+        .flatten();
+
+    let binary_path = match package {
+        Some(pkg) => {
+            // Get binaries for this package
+            let binaries = binary_repo.list_by_package_id(pkg.id).ok();
+            binaries.and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path))
+        }
+        None => None,
+    };
 
     match binary_path {
         Some(path) => {
@@ -79,31 +77,21 @@ pub async fn run(
         }
         None => {
             // Check if package exists at all
-            let exists_in_installed: bool = db
-                .query_row(
-                    "SELECT COUNT(*) > 0 FROM installed_packages WHERE name = ?",
-                    [&package_name],
-                    |row| row.get(0),
-                )
-                .unwrap_or(false);
-            let exists_in_git: bool = db
-                .query_row(
-                    "SELECT COUNT(*) > 0
-                     FROM git_packages
-                     WHERE name = ? AND source_type IN ('git-github', 'git-gitlab')",
-                    [&package_name],
-                    |row| row.get(0),
-                )
-                .unwrap_or(false);
-            let exists = exists_in_installed || exists_in_git;
+            let exists = pkg_repo.get_by_identity(&package_name, "git", "github", slot_name)
+                .or(pkg_repo.get_by_identity(&package_name, "git", "gitlab", slot_name))
+                .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
+                .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
+                .ok()
+                .flatten()
+                .is_some();
 
             if exists {
                 Err(IiError::PackageOperationFailed(format!(
-                    "No launcher for {}",
-                    package_name
+                    "No launcher for {}@{}",
+                    package_name, slot_name
                 )))
             } else {
-                Err(IiError::PackageNotInstalled(package_name))
+                Err(IiError::PackageNotInstalled(format!("{}@{}", package_name, slot_name)))
             }
         }
     }

@@ -118,21 +118,11 @@ fn test_git_install() {
 #[test]
 fn test_slot_install() {
     let db = rusqlite::Connection::open_in_memory().unwrap();
+    ii::core::schema::SchemaManager::initialize(&db).unwrap();
     db.execute(
-        "CREATE TABLE installed_packages (
-            name TEXT NOT NULL,
-            slot TEXT NOT NULL,
-            source TEXT NOT NULL,
-            launcher_path TEXT,
-            version TEXT
-        )",
-        [],
-    )
-    .unwrap();
-    db.execute(
-        "INSERT INTO installed_packages (name, slot, source, launcher_path, version)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        rusqlite::params!["firefox", "default", "native", "/usr/bin/firefox", "1.0.0"],
+        "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path, launcher_path, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'installed')",
+        rusqlite::params!["firefox", "1.0.0", "native", "native", "native", "default", "/opt/firefox", "/usr/bin/firefox"],
     )
     .unwrap();
 

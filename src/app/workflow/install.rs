@@ -8,7 +8,7 @@ use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::{Config, RepoConfig, RepoType};
-use crate::core::dal::models::Repository;
+use crate::core::models::Repository;
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, Action, History, OperationDetails, VersionCompare};
@@ -45,28 +45,21 @@ fn find_installed_package_for_slot(
     slot_name: &str,
     source_candidates: &[&str],
 ) -> Result<Option<(String, String)>> {
-    let mut stmt = history
-        .db
-        .prepare(
-            "SELECT version, source
-             FROM installed_packages
-             WHERE name = ? AND slot = ?
-             ORDER BY id DESC",
-        )
-        .map_err(IiError::DatabaseError)?;
+    use crate::core::dal::PackageRepository;
 
-    let mut rows = stmt
-        .query(rusqlite::params![package_name, slot_name])
-        .map_err(IiError::DatabaseError)?;
+    let pkg_repo = PackageRepository::new(&history.db);
+    let packages = pkg_repo.list_packages(None, None, Some(package_name), None)?;
 
-    while let Some(row) = rows.next().map_err(IiError::DatabaseError)? {
-        let version: String = row.get(0).map_err(IiError::DatabaseError)?;
-        let source: String = row.get(1).map_err(IiError::DatabaseError)?;
-        if source_candidates
-            .iter()
-            .any(|candidate| source.eq_ignore_ascii_case(candidate))
-        {
-            return Ok(Some((version, source)));
+    for pkg in packages {
+        if pkg.slot == slot_name {
+            // Compare source_type strings
+            let st = pkg.source_type.to_string();
+            if source_candidates
+                .iter()
+                .any(|candidate| st.eq_ignore_ascii_case(candidate))
+            {
+                return Ok(Some((pkg.version, st)));
+            }
         }
     }
 
@@ -94,26 +87,8 @@ fn tar_repo_to_config(repo: &Repository) -> Result<RepoConfig> {
         )));
     }
 
-    let (archive_type, install_path) = if let Some(metadata) = &repo.metadata {
-        use serde_json::Value;
-        if let Ok(Value::Object(map)) = serde_json::from_str(metadata) {
-            let archive_type = map
-                .get("archive_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("tar.gz")
-                .to_string();
-            let install_path = map
-                .get("install_path")
-                .and_then(|v| v.as_str())
-                .unwrap_or("/opt")
-                .to_string();
-            (archive_type, install_path)
-        } else {
-            ("tar.gz".to_string(), "/opt".to_string())
-        }
-    } else {
-        ("tar.gz".to_string(), "/opt".to_string())
-    };
+    let archive_type = "tar.gz".to_string();
+    let install_path = "/opt".to_string();
 
     Ok(RepoConfig {
         name: repo.name.clone(),

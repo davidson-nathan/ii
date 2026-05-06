@@ -5,7 +5,7 @@
 use chrono::Utc;
 use rusqlite::{params, Connection};
 
-use crate::core::dal::models::{Key, Repository};
+use crate::core::models::{Key, Repository};
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
 use crate::core::errors::IiError;
 use crate::core::DbResultExt;
@@ -57,7 +57,7 @@ impl<'a> RepositoryManager<'a> {
             .db
             .prepare(
                 "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status, metadata,
+                added_at, last_refreshed_at, last_refresh_status,
                 config_path, last_synced_at, sync_status
                 FROM repositories WHERE name = ?",
             )
@@ -75,10 +75,9 @@ impl<'a> RepositoryManager<'a> {
                 added_at: parse_datetime(row.get(7)?)?,
                 last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
                 last_refresh_status: row.get(9)?,
-                metadata: row.get(10)?,
-                config_path: row.get(11)?,
-                last_synced_at: parse_optional_datetime(row.get(12)?)?,
-                sync_status: row.get(13)?,
+                config_path: row.get(10)?,
+                last_synced_at: parse_optional_datetime(row.get(11)?)?,
+                sync_status: row.get(12)?,
             })
         });
 
@@ -100,7 +99,7 @@ impl<'a> RepositoryManager<'a> {
             .db
             .prepare(
                 "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status, metadata,
+                added_at, last_refreshed_at, last_refresh_status,
                 config_path, last_synced_at, sync_status
                 FROM repositories WHERE id = ?",
             )
@@ -118,10 +117,9 @@ impl<'a> RepositoryManager<'a> {
                 added_at: parse_datetime(row.get(7)?)?,
                 last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
                 last_refresh_status: row.get(9)?,
-                metadata: row.get(10)?,
-                config_path: row.get(11)?,
-                last_synced_at: parse_optional_datetime(row.get(12)?)?,
-                sync_status: row.get(13)?,
+                config_path: row.get(10)?,
+                last_synced_at: parse_optional_datetime(row.get(11)?)?,
+                sync_status: row.get(12)?,
             })
         });
 
@@ -138,7 +136,7 @@ impl<'a> RepositoryManager<'a> {
             .db
             .prepare(
                 "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status, metadata,
+                added_at, last_refreshed_at, last_refresh_status,
                 config_path, last_synced_at, sync_status
                 FROM repositories ORDER BY priority DESC, name",
             )
@@ -157,10 +155,9 @@ impl<'a> RepositoryManager<'a> {
                     added_at: parse_datetime(row.get(7)?)?,
                     last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
                     last_refresh_status: row.get(9)?,
-                    metadata: row.get(10)?,
-                    config_path: row.get(11)?,
-                    last_synced_at: parse_optional_datetime(row.get(12)?)?,
-                    sync_status: row.get(13)?,
+                    config_path: row.get(10)?,
+                    last_synced_at: parse_optional_datetime(row.get(11)?)?,
+                    sync_status: row.get(12)?,
                 })
             })
             .to_db_result()?;
@@ -178,7 +175,7 @@ impl<'a> RepositoryManager<'a> {
             .db
             .prepare(
                 "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status, metadata,
+                added_at, last_refreshed_at, last_refresh_status,
                 config_path, last_synced_at, sync_status
                 FROM repositories WHERE enabled = 1 ORDER BY priority DESC, name",
             )
@@ -197,10 +194,9 @@ impl<'a> RepositoryManager<'a> {
                     added_at: parse_datetime(row.get(7)?)?,
                     last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
                     last_refresh_status: row.get(9)?,
-                    metadata: row.get(10)?,
-                    config_path: row.get(11)?,
-                    last_synced_at: parse_optional_datetime(row.get(12)?)?,
-                    sync_status: row.get(13)?,
+                    config_path: row.get(10)?,
+                    last_synced_at: parse_optional_datetime(row.get(11)?)?,
+                    sync_status: row.get(12)?,
                 })
             })
             .to_db_result()?;
@@ -306,7 +302,7 @@ impl<'a> RepositoryManager<'a> {
             .execute(
                 "DELETE FROM repositories
                 WHERE config_path IS NULL
-                AND name NOT IN (SELECT DISTINCT repo_name FROM installed_packages WHERE repo_name IS NOT NULL)",
+                AND id NOT IN (SELECT DISTINCT repository_id FROM packages WHERE repository_id IS NOT NULL AND status = 'installed')",
                 [],
             )
             .to_db_result()?;
@@ -325,7 +321,7 @@ impl<'a> RepositoryManager<'a> {
         SET sync_status = 'orphaned'
         WHERE config_path IS NULL
         AND sync_status != 'orphaned'
-        AND name IN (SELECT DISTINCT repo_name FROM installed_packages WHERE repo_name IS NOT NULL)",
+        AND id IN (SELECT DISTINCT repository_id FROM packages WHERE repository_id IS NOT NULL AND status = 'installed')",
                 [],
             )
             .to_db_result()?;
@@ -642,16 +638,22 @@ mod tests {
             .upsert_repository("orphan-repo", "https://example.com", "deb", 100, None, None)
             .unwrap();
 
+        // Get the repo ID first
+        let repo = repo_mgr.get_repository("orphan-repo").unwrap().unwrap();
+
         // Insert a package from this repository to simulate installed packages
         db.execute(
-            "INSERT INTO installed_packages (name, version, repo_name, install_mode, install_date)
-VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, slot, repository_id, status)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
             params![
                 "test-package",
                 "1.0.0",
                 "orphan-repo",
+                "native",
                 "user",
-                Utc::now().to_rfc3339()
+                "/opt/test",
+                "default",
+                repo.id
             ],
         )
         .unwrap();
@@ -714,16 +716,22 @@ VALUES (?, ?, ?, ?, ?)",
             )
             .unwrap();
 
+        // Get the repo ID first
+        let repo = repo_mgr.get_repository("repo-with-packages").unwrap().unwrap();
+
         // Insert a package from this repository
         db.execute(
-            "INSERT INTO installed_packages (name, version, repo_name, install_mode, install_date)
-VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, slot, repository_id, status)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
             params![
                 "test-package",
                 "1.0.0",
                 "repo-with-packages",
+                "native",
                 "user",
-                Utc::now().to_rfc3339()
+                "/opt/test",
+                "default",
+                repo.id
             ],
         )
         .unwrap();

@@ -1,9 +1,10 @@
 use std::fs;
 use std::path::PathBuf;
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 use crate::app::tar::{TarInstallError, TarInstallResult};
+use crate::core::dal::{PackageRepository, PackageBinaryRepository};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupReport {
@@ -24,9 +25,10 @@ impl SlotCleanup {
     pub fn cleanup_orphans(&self) -> TarInstallResult<CleanupReport> {
         let mut report = CleanupReport::default();
         let mut stmt = self.db.prepare(
-            "SELECT b.id, b.symlink_path, s.id
-             FROM tar_binaries b
-             LEFT JOIN tar_slots s ON s.id = b.slot_id",
+            "SELECT pb.id, pb.symlink_path, p.id
+             FROM package_binaries pb
+             LEFT JOIN packages p ON p.id = pb.package_id
+             WHERE p.source_type = 'tar'",
         )?;
 
         let rows = stmt.query_map([], |row| {
@@ -38,15 +40,15 @@ impl SlotCleanup {
         })?;
 
         for row in rows {
-            let (binary_id, symlink_path, slot_id) = row?;
+            let (binary_id, symlink_path, package_id) = row?;
             let path = PathBuf::from(&symlink_path);
-            let orphaned = slot_id.is_none() || !path.exists();
+            let orphaned = package_id.is_none() || !path.exists();
             if orphaned {
                 if path.exists() {
                     let _ = fs::remove_file(&path);
                 }
                 self.db
-                    .execute("DELETE FROM tar_binaries WHERE id = ?", [binary_id])?;
+                    .execute("DELETE FROM package_binaries WHERE id = ?", [binary_id])?;
                 report.removed_symlinks += 1;
             }
         }
@@ -54,24 +56,24 @@ impl SlotCleanup {
     }
 
     pub fn cleanup_slot(&self, package_name: &str, slot_name: &str) -> TarInstallResult<()> {
-        let slot_row = self.db.query_row(
-            "SELECT id, install_path FROM tar_slots WHERE package_name = ? AND slot_name = ?",
-            params![package_name, slot_name],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        );
+        let pkg_repo = PackageRepository::new(&self.db);
+        let package = pkg_repo.get_by_identity(
+            package_name,
+            "tar",
+            "local-tar",
+            slot_name,
+        )?;
 
-        let (slot_id, install_path) = match slot_row {
-            Ok(data) => data,
-            Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(()),
-            Err(error) => return Err(TarInstallError::Database(error)),
+        let (package_id, install_path) = match package {
+            Some(pkg) => (pkg.id, pkg.install_path),
+            None => return Ok(()),
         };
 
-        let mut stmt = self
-            .db
-            .prepare("SELECT symlink_path FROM tar_binaries WHERE slot_id = ?")?;
-        let rows = stmt.query_map([slot_id], |row| row.get::<_, String>(0))?;
-        for row in rows {
-            let symlink = PathBuf::from(row?);
+        let binary_repo = PackageBinaryRepository::new(&self.db);
+        let binaries = binary_repo.list_by_package_id(package_id)?;
+
+        for binary in binaries {
+            let symlink = PathBuf::from(&binary.symlink_path);
             if symlink.exists() {
                 fs::remove_file(symlink)?;
             }
@@ -88,16 +90,10 @@ impl SlotCleanup {
             fs::remove_dir_all(install_dir)?;
         }
 
-        self.db
-            .execute("DELETE FROM tar_binaries WHERE slot_id = ?", [slot_id])?;
-        self.db.execute(
-            "DELETE FROM tar_packages WHERE name = ? AND slot = ?",
-            params![package_name, slot_name],
-        )?;
-        self.db.execute(
-            "DELETE FROM tar_slots WHERE package_name = ? AND slot_name = ?",
-            params![package_name, slot_name],
-        )?;
+        // Delete binaries and package
+        binary_repo.delete_by_package_id(package_id)?;
+        pkg_repo.delete(package_id)?;
+
         Ok(())
     }
 }

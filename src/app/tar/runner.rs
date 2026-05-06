@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 use crate::app::tar::{TarInstallError, TarInstallResult};
+use crate::core::dal::PackageRepository;
 
 #[derive(Debug)]
 pub struct SlotRunner {
@@ -37,29 +38,22 @@ impl SlotRunner {
         package_name: &str,
         slot_name: &str,
     ) -> TarInstallResult<PathBuf> {
-        let row = if slot_name == "default" {
-            self.db.query_row(
-                "SELECT install_path FROM tar_slots WHERE package_name = ? AND is_default = 1 LIMIT 1",
-                [package_name],
-                |row| row.get::<_, String>(0),
-            )
+        let pkg_repo = PackageRepository::new(&self.db);
+
+        let package = if slot_name == "default" {
+            pkg_repo.get_by_identity(package_name, "tar", "local-tar", "default")?
         } else {
-            self.db.query_row(
-                "SELECT install_path FROM tar_slots WHERE package_name = ? AND slot_name = ? LIMIT 1",
-                params![package_name, slot_name],
-                |row| row.get::<_, String>(0),
-            )
+            pkg_repo.get_by_identity(package_name, "tar", "local-tar", slot_name)?
         };
 
-        let install_path = match row {
-            Ok(value) => value,
-            Err(rusqlite::Error::QueryReturnedNoRows) => {
+        let install_path = match package {
+            Some(pkg) => pkg.install_path,
+            None => {
                 return Err(TarInstallError::Install(format!(
                     "slot '{}' for package '{}' is not installed",
                     slot_name, package_name
                 )))
             }
-            Err(error) => return Err(TarInstallError::Database(error)),
         };
 
         let primary = PathBuf::from(&install_path).join("bin").join(package_name);

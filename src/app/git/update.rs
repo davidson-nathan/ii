@@ -50,9 +50,10 @@ pub async fn update_git_package(
     let saved: Option<GitPackageMetadata> = history
         .db
         .query_row(
-            "SELECT repository_url, version, source_type, asset_name, asset_format
-             FROM git_packages
-             WHERE name = ? AND slot = ?
+            "SELECT gpd.repository_url, p.version, p.source_type, gpd.asset_name, gpd.asset_format
+             FROM git_package_details gpd
+             JOIN packages p ON gpd.package_id = p.id
+             WHERE p.name = ? AND p.slot = ? AND p.status = 'installed'
              LIMIT 1",
             rusqlite::params![installed_pkg.name, installed_pkg.slot],
             |row| {

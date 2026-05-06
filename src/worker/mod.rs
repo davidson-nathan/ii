@@ -238,36 +238,30 @@ impl Worker {
         }
 
         let existed: i64 = history.db.query_row(
-            "SELECT COUNT(*) FROM installed_packages WHERE name = 'ii' AND source = ? AND slot = 'default'",
+            "SELECT COUNT(*) FROM packages WHERE name = 'ii' AND source_type = ? AND slot = 'default'",
             [source_type],
             |row: &rusqlite::Row<'_>| row.get(0),
         )?;
 
         history.db.execute(
-            "INSERT INTO installed_packages (
-                name, version, repo_name, install_mode, install_date, last_checked, latest_available,
-                install_dir, launcher_path, desktop_entry_path, source, slot
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(name, source, slot)
+            "INSERT INTO packages (name, version, source_name, install_mode, install_path, launcher_path, source_type, slot, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'default', 'installed')
+             ON CONFLICT(name, source_type, source_name, slot)
              DO UPDATE SET
                 version = excluded.version,
-                repo_name = excluded.repo_name,
+                source_name = excluded.source_name,
                 install_mode = excluded.install_mode,
-                install_dir = excluded.install_dir,
-                launcher_path = excluded.launcher_path",
+                install_path = excluded.install_path,
+                launcher_path = excluded.launcher_path,
+                updated_at = CURRENT_TIMESTAMP",
             rusqlite::params![
                 "ii",
                 version,
                 repo_name,
                 install_mode,
-                chrono::Utc::now().to_rfc3339(),
-                chrono::Utc::now().to_rfc3339(),
-                Option::<String>::None,
                 install_dir,
                 binary_path.to_string_lossy().to_string(),
-                Option::<String>::None,
-                source_type,
-                "default"
+                source_type
             ],
         )?;
 
