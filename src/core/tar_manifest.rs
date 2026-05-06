@@ -52,14 +52,21 @@ impl TarManifest {
                 source_url = excluded.source_url,
                 checksum = excluded.checksum,
                 checksum_type = excluded.checksum_type",
-            params![package_id, self.source_url, self.checksum, self.checksum_type],
-        ).to_db_result()?;
+            params![
+                package_id,
+                self.source_url,
+                self.checksum,
+                self.checksum_type
+            ],
+        )
+        .to_db_result()?;
 
         // Save binary symlinks as package_binaries
         db.execute(
             "DELETE FROM package_binaries WHERE package_id = ?",
             params![package_id],
-        ).to_db_result()?;
+        )
+        .to_db_result()?;
 
         for symlink in &self.binary_symlinks {
             let binary_name = symlink.rsplit('/').next().unwrap_or("binary");
@@ -108,9 +115,13 @@ impl TarManifest {
                 ).unwrap_or(0);
 
                 if package_id > 0 {
-                    let mut stmt = db.prepare("SELECT symlink_path FROM package_binaries WHERE package_id = ?")?;
-                    let symlinks: Vec<String> = stmt.query_map(params![package_id], |row| row.get(0))?
-                        .filter_map(|r| r.ok()).collect();
+                    let mut stmt = db.prepare(
+                        "SELECT symlink_path FROM package_binaries WHERE package_id = ?",
+                    )?;
+                    let symlinks: Vec<String> = stmt
+                        .query_map(params![package_id], |row| row.get(0))?
+                        .filter_map(|r| r.ok())
+                        .collect();
                     manifest.binary_symlinks = symlinks;
                 }
                 Ok(Some(manifest))
@@ -121,14 +132,18 @@ impl TarManifest {
     }
 
     pub fn list_installed(db: &Connection, package: Option<&str>) -> Result<Vec<Self>> {
-        let base_query = "SELECT p.name, p.version, tpd.source_url, tpd.checksum, tpd.checksum_type,
+        let base_query =
+            "SELECT p.name, p.version, tpd.source_url, tpd.checksum, tpd.checksum_type,
                       p.install_path, p.slot, p.is_default
                       FROM packages p
                       JOIN tar_package_details tpd ON tpd.package_id = p.id
                       WHERE p.source_type = 'tar' AND p.status = 'installed'";
 
         let query = if package.is_some() {
-            format!("{} AND p.name = ? ORDER BY p.name, p.slot, p.version", base_query)
+            format!(
+                "{} AND p.name = ? ORDER BY p.name, p.slot, p.version",
+                base_query
+            )
         } else {
             format!("{} ORDER BY p.name, p.slot, p.version", base_query)
         };
@@ -136,36 +151,40 @@ impl TarManifest {
         let mut stmt = db.prepare(&query).to_db_result()?;
         let mut manifests = Vec::new();
         if let Some(name) = package {
-            let rows = stmt.query_map(params![name], |row| {
-                Ok(TarManifest {
-                    name: row.get(0)?,
-                    version: row.get(1)?,
-                    source_url: row.get(2)?,
-                    checksum: row.get(3)?,
-                    checksum_type: row.get(4)?,
-                    install_path: row.get(5)?,
-                    slot: row.get(6)?,
-                    is_default: row.get::<_, i32>(7)? != 0,
-                    binary_symlinks: Vec::new(),
+            let rows = stmt
+                .query_map(params![name], |row| {
+                    Ok(TarManifest {
+                        name: row.get(0)?,
+                        version: row.get(1)?,
+                        source_url: row.get(2)?,
+                        checksum: row.get(3)?,
+                        checksum_type: row.get(4)?,
+                        install_path: row.get(5)?,
+                        slot: row.get(6)?,
+                        is_default: row.get::<_, i32>(7)? != 0,
+                        binary_symlinks: Vec::new(),
+                    })
                 })
-            }).to_db_result()?;
+                .to_db_result()?;
             for row in rows {
                 manifests.push(row.to_db_result()?);
             }
         } else {
-            let rows = stmt.query_map([], |row| {
-                Ok(TarManifest {
-                    name: row.get(0)?,
-                    version: row.get(1)?,
-                    source_url: row.get(2)?,
-                    checksum: row.get(3)?,
-                    checksum_type: row.get(4)?,
-                    install_path: row.get(5)?,
-                    slot: row.get(6)?,
-                    is_default: row.get::<_, i32>(7)? != 0,
-                    binary_symlinks: Vec::new(),
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok(TarManifest {
+                        name: row.get(0)?,
+                        version: row.get(1)?,
+                        source_url: row.get(2)?,
+                        checksum: row.get(3)?,
+                        checksum_type: row.get(4)?,
+                        install_path: row.get(5)?,
+                        slot: row.get(6)?,
+                        is_default: row.get::<_, i32>(7)? != 0,
+                        binary_symlinks: Vec::new(),
+                    })
                 })
-            }).to_db_result()?;
+                .to_db_result()?;
             for row in rows {
                 manifests.push(row.to_db_result()?);
             }

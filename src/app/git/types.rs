@@ -457,7 +457,9 @@ impl GitHubClient {
             // Try to fetch the page
             let response = match self.send_with_rate_limit(target, &url).await {
                 Ok(resp) => resp,
-                Err(IiError::HttpError(e)) if e.status() == Some(reqwest::StatusCode::UNPROCESSABLE_ENTITY) => {
+                Err(IiError::HttpError(e))
+                    if e.status() == Some(reqwest::StatusCode::UNPROCESSABLE_ENTITY) =>
+                {
                     // 422 means we've gone past the last page
                     break;
                 }

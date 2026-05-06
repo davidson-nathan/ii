@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::config::{RepoConfig, RepoType};
-use crate::core::models::Repository;
 use crate::core::errors::{IiError, Result};
+use crate::core::models::Repository;
 use crate::infra::progress::{SpinnerOptions, SpinnerTheme, SpinnerType};
 use indicatif::ProgressBar;
 

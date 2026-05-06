@@ -4,8 +4,8 @@
 
 use rusqlite::{params, Connection};
 
-use crate::core::models::PackageBinary;
 use crate::core::errors::IiError;
+use crate::core::models::PackageBinary;
 use crate::core::DbResultExt;
 
 /// Repository for package binaries
@@ -21,19 +21,20 @@ impl<'a> PackageBinaryRepository<'a> {
 
     /// Insert a package binary
     pub fn insert(&self, binary: &PackageBinary) -> Result<i64, IiError> {
-        self.db.execute(
-            "INSERT INTO package_binaries (
+        self.db
+            .execute(
+                "INSERT INTO package_binaries (
                 package_id, binary_name, target_path, symlink_path, is_primary
             ) VALUES (?, ?, ?, ?, ?)",
-            params![
-                binary.package_id,
-                binary.binary_name,
-                binary.target_path,
-                binary.symlink_path,
-                binary.is_primary as i32,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    binary.package_id,
+                    binary.binary_name,
+                    binary.target_path,
+                    binary.symlink_path,
+                    binary.is_primary as i32,
+                ],
+            )
+            .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }

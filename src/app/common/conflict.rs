@@ -115,7 +115,7 @@ impl ConflictDetector {
 
     /// Get all existing installations of a package
     pub fn get_existing(&self, package_name: &str) -> Result<Vec<SlotInfo>> {
-        use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+        use crate::core::dal::{PackageBinaryRepository, PackageRepository};
 
         let pkg_repo = PackageRepository::new(&self.db);
         let binary_repo = PackageBinaryRepository::new(&self.db);
@@ -126,8 +126,11 @@ impl ConflictDetector {
         for pkg in packages {
             if pkg.name == package_name {
                 let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-                let binary_path = binaries
-                    .and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+                let binary_path = binaries.and_then(|bins| {
+                    bins.into_iter()
+                        .find(|b| b.is_primary)
+                        .map(|b| b.symlink_path)
+                });
 
                 slots.push(SlotInfo {
                     name: pkg.name,

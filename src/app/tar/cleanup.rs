@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use rusqlite::Connection;
 
 use crate::app::tar::{TarInstallError, TarInstallResult};
-use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+use crate::core::dal::{PackageBinaryRepository, PackageRepository};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CleanupReport {
@@ -57,12 +57,7 @@ impl SlotCleanup {
 
     pub fn cleanup_slot(&self, package_name: &str, slot_name: &str) -> TarInstallResult<()> {
         let pkg_repo = PackageRepository::new(&self.db);
-        let package = pkg_repo.get_by_identity(
-            package_name,
-            "tar",
-            "local-tar",
-            slot_name,
-        )?;
+        let package = pkg_repo.get_by_identity(package_name, "tar", "local-tar", slot_name)?;
 
         let (package_id, install_path) = match package {
             Some(pkg) => (pkg.id, pkg.install_path),

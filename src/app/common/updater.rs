@@ -344,8 +344,12 @@ impl CrossUpdater {
 
             if desktop_path.exists() {
                 // Desktop entry already existed — refresh it in-place (user opted in)
-                let _ =
-                    git_install::write_desktop_entry(&update_info.name, &desktop_path, &launcher_path, None);
+                let _ = git_install::write_desktop_entry(
+                    &update_info.name,
+                    &desktop_path,
+                    &launcher_path,
+                    None,
+                );
             } else {
                 // No previous desktop entry — ask the user
                 let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(
@@ -353,8 +357,12 @@ impl CrossUpdater {
                     true,
                 )?;
                 if should_create {
-                    let _ =
-                        git_install::write_desktop_entry(&update_info.name, &desktop_path, &launcher_path, None);
+                    let _ = git_install::write_desktop_entry(
+                        &update_info.name,
+                        &desktop_path,
+                        &launcher_path,
+                        None,
+                    );
                 }
             }
 

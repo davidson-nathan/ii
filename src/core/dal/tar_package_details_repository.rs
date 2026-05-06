@@ -4,8 +4,8 @@
 
 use rusqlite::{params, Connection};
 
-use crate::core::models::TarPackageDetails;
 use crate::core::errors::IiError;
+use crate::core::models::TarPackageDetails;
 use crate::core::DbResultExt;
 
 /// Repository for tar package details
@@ -21,29 +21,31 @@ impl<'a> TarPackageDetailsRepository<'a> {
 
     /// Insert tar package details
     pub fn insert(&self, details: &TarPackageDetails) -> Result<(), IiError> {
-        self.db.execute(
-            "INSERT INTO tar_package_details (
+        self.db
+            .execute(
+                "INSERT INTO tar_package_details (
                 package_id, source_url, archive_path, archive_format,
                 checksum, checksum_type, extracted_root
             ) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            params![
-                details.package_id,
-                details.source_url,
-                details.archive_path,
-                details.archive_format,
-                details.checksum,
-                details.checksum_type,
-                details.extracted_root,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    details.package_id,
+                    details.source_url,
+                    details.archive_path,
+                    details.archive_format,
+                    details.checksum,
+                    details.checksum_type,
+                    details.extracted_root,
+                ],
+            )
+            .to_db_result()?;
         Ok(())
     }
 
     /// Upsert tar package details
     pub fn upsert(&self, details: &TarPackageDetails) -> Result<(), IiError> {
-        self.db.execute(
-            "INSERT INTO tar_package_details (
+        self.db
+            .execute(
+                "INSERT INTO tar_package_details (
                 package_id, source_url, archive_path, archive_format,
                 checksum, checksum_type, extracted_root
             )
@@ -56,17 +58,17 @@ impl<'a> TarPackageDetailsRepository<'a> {
                 checksum = excluded.checksum,
                 checksum_type = excluded.checksum_type,
                 extracted_root = excluded.extracted_root",
-            params![
-                details.package_id,
-                details.source_url,
-                details.archive_path,
-                details.archive_format,
-                details.checksum,
-                details.checksum_type,
-                details.extracted_root,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    details.package_id,
+                    details.source_url,
+                    details.archive_path,
+                    details.archive_format,
+                    details.checksum,
+                    details.checksum_type,
+                    details.extracted_root,
+                ],
+            )
+            .to_db_result()?;
         Ok(())
     }
 
@@ -200,7 +202,11 @@ mod tests {
 
         // Now create tar details
         let repo = TarPackageDetailsRepository::new(&db);
-        let details = TarPackageDetails::new(pkg_id, "https://example.com/mytool.tar.gz".to_string(), "abc123".to_string());
+        let details = TarPackageDetails::new(
+            pkg_id,
+            "https://example.com/mytool.tar.gz".to_string(),
+            "abc123".to_string(),
+        );
         repo.insert(&details).unwrap();
 
         // Retrieve

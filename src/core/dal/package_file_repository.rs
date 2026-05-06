@@ -5,8 +5,8 @@
 use rusqlite::{params, Connection};
 use std::str::FromStr;
 
-use crate::core::models::{PackageFile, FileType};
 use crate::core::errors::IiError;
+use crate::core::models::{FileType, PackageFile};
 use crate::core::DbResultExt;
 
 /// Repository for package files
@@ -22,23 +22,24 @@ impl<'a> PackageFileRepository<'a> {
 
     /// Insert a package file
     pub fn insert(&self, file: &PackageFile) -> Result<i64, IiError> {
-        self.db.execute(
-            "INSERT INTO package_files (
+        self.db
+            .execute(
+                "INSERT INTO package_files (
                 package_id, file_path, file_type,
                 checksum, checksum_type, permissions, size, created_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                file.package_id,
-                file.file_path,
-                file.file_type.as_str(),
-                file.checksum,
-                file.checksum_type,
-                file.permissions,
-                file.size,
-                file.created_at.to_rfc3339(),
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    file.package_id,
+                    file.file_path,
+                    file.file_type.as_str(),
+                    file.checksum,
+                    file.checksum_type,
+                    file.permissions,
+                    file.size,
+                    file.created_at.to_rfc3339(),
+                ],
+            )
+            .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }

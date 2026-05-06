@@ -4,8 +4,8 @@
 
 use rusqlite::{params, Connection};
 
-use crate::core::models::GitPackageDetails;
 use crate::core::errors::IiError;
+use crate::core::models::GitPackageDetails;
 use crate::core::DbResultExt;
 
 /// Repository for git package details
@@ -21,34 +21,36 @@ impl<'a> GitPackageDetailsRepository<'a> {
 
     /// Insert git package details
     pub fn insert(&self, details: &GitPackageDetails) -> Result<(), IiError> {
-        self.db.execute(
-            "INSERT INTO git_package_details (
+        self.db
+            .execute(
+                "INSERT INTO git_package_details (
                 package_id, repository_url, repository_owner, repository_name,
                 branch, tag, commit_hash, asset_name, asset_format,
                 checksum, checksum_type
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                details.package_id,
-                details.repository_url,
-                details.repository_owner,
-                details.repository_name,
-                details.branch,
-                details.tag,
-                details.commit_hash,
-                details.asset_name,
-                details.asset_format,
-                details.checksum,
-                details.checksum_type,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    details.package_id,
+                    details.repository_url,
+                    details.repository_owner,
+                    details.repository_name,
+                    details.branch,
+                    details.tag,
+                    details.commit_hash,
+                    details.asset_name,
+                    details.asset_format,
+                    details.checksum,
+                    details.checksum_type,
+                ],
+            )
+            .to_db_result()?;
         Ok(())
     }
 
     /// Upsert git package details
     pub fn upsert(&self, details: &GitPackageDetails) -> Result<(), IiError> {
-        self.db.execute(
-            "INSERT INTO git_package_details (
+        self.db
+            .execute(
+                "INSERT INTO git_package_details (
                 package_id, repository_url, repository_owner, repository_name,
                 branch, tag, commit_hash, asset_name, asset_format,
                 checksum, checksum_type
@@ -66,21 +68,21 @@ impl<'a> GitPackageDetailsRepository<'a> {
                 asset_format = excluded.asset_format,
                 checksum = excluded.checksum,
                 checksum_type = excluded.checksum_type",
-            params![
-                details.package_id,
-                details.repository_url,
-                details.repository_owner,
-                details.repository_name,
-                details.branch,
-                details.tag,
-                details.commit_hash,
-                details.asset_name,
-                details.asset_format,
-                details.checksum,
-                details.checksum_type,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    details.package_id,
+                    details.repository_url,
+                    details.repository_owner,
+                    details.repository_name,
+                    details.branch,
+                    details.tag,
+                    details.commit_hash,
+                    details.asset_name,
+                    details.asset_format,
+                    details.checksum,
+                    details.checksum_type,
+                ],
+            )
+            .to_db_result()?;
         Ok(())
     }
 
@@ -238,7 +240,10 @@ mod tests {
         // Retrieve
         let retrieved = repo.get_by_package_id(pkg_id).unwrap();
         assert!(retrieved.is_some());
-        assert_eq!(retrieved.unwrap().repository_url, "https://github.com/xyz/opencode");
+        assert_eq!(
+            retrieved.unwrap().repository_url,
+            "https://github.com/xyz/opencode"
+        );
     }
 
     #[test]

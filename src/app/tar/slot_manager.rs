@@ -44,12 +44,7 @@ impl SlotManager {
 
         // Check if package already exists
         let pkg_repo = PackageRepository::new(&self.db);
-        let existing = pkg_repo.get_by_identity(
-            package_name,
-            "tar",
-            "local-tar",
-            slot_name,
-        )?;
+        let existing = pkg_repo.get_by_identity(package_name, "tar", "local-tar", slot_name)?;
 
         if let Some(mut pkg) = existing {
             // Update existing package
@@ -77,12 +72,9 @@ impl SlotManager {
 
     pub fn list_slots(&self, package_name: &str) -> TarInstallResult<Vec<TarSlotInfo>> {
         let pkg_repo = PackageRepository::new(&self.db);
-        let packages = pkg_repo.list_packages(
-            Some("installed"),
-            Some("tar"),
-            Some(package_name),
-            None,
-        ).map_err(TarInstallError::Ii)?;
+        let packages = pkg_repo
+            .list_packages(Some("installed"), Some("tar"), Some(package_name), None)
+            .map_err(TarInstallError::Ii)?;
 
         let mut slots = Vec::new();
         for pkg in packages {
@@ -106,12 +98,9 @@ impl SlotManager {
         slot_name: &str,
     ) -> TarInstallResult<Option<TarSlotInfo>> {
         let pkg_repo = PackageRepository::new(&self.db);
-        let package = pkg_repo.get_by_identity(
-            package_name,
-            "tar",
-            "local-tar",
-            slot_name,
-        ).map_err(TarInstallError::Ii)?;
+        let package = pkg_repo
+            .get_by_identity(package_name, "tar", "local-tar", slot_name)
+            .map_err(TarInstallError::Ii)?;
 
         match package {
             Some(pkg) => Ok(Some(TarSlotInfo {
@@ -129,18 +118,17 @@ impl SlotManager {
     pub fn set_default(&self, package_name: &str, slot_name: &str) -> TarInstallResult<()> {
         Self::validate_slot(slot_name)?;
         let pkg_repo = PackageRepository::new(&self.db);
-        pkg_repo.set_default(package_name, slot_name).map_err(TarInstallError::Ii)?;
+        pkg_repo
+            .set_default(package_name, slot_name)
+            .map_err(TarInstallError::Ii)?;
         Ok(())
     }
 
     pub fn remove_slot(&self, package_name: &str, slot_name: &str) -> TarInstallResult<()> {
         let pkg_repo = PackageRepository::new(&self.db);
-        let package = pkg_repo.get_by_identity(
-            package_name,
-            "tar",
-            "local-tar",
-            slot_name,
-        ).map_err(TarInstallError::Ii)?;
+        let package = pkg_repo
+            .get_by_identity(package_name, "tar", "local-tar", slot_name)
+            .map_err(TarInstallError::Ii)?;
 
         match package {
             Some(pkg) => {
@@ -174,7 +162,9 @@ mod tests {
         let manager = SlotManager::new(db);
 
         // Create a package with default slot
-        manager.create_slot("go", "default", "1.22", "/tmp/go", true).unwrap();
+        manager
+            .create_slot("go", "default", "1.22", "/tmp/go", true)
+            .unwrap();
 
         // List slots - should return the package as a "slot"
         let slots = manager.list_slots("go").unwrap();
@@ -183,7 +173,9 @@ mod tests {
         assert!(slots[0].is_default);
 
         // Create another slot
-        manager.create_slot("go", "1.21", "1.21", "/tmp/go-1.21", false).unwrap();
+        manager
+            .create_slot("go", "1.21", "1.21", "/tmp/go-1.21", false)
+            .unwrap();
 
         let slots = manager.list_slots("go").unwrap();
         assert_eq!(slots.len(), 2);

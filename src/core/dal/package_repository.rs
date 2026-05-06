@@ -9,9 +9,9 @@ use rusqlite::{params, Connection};
 use std::str::FromStr;
 
 // SourceType and InstallMode are used in test functions and row_to_package
-#[allow(unused_imports)]
-use crate::core::models::{Package, PackageStatus, SourceType, InstallMode};
 use crate::core::errors::IiError;
+#[allow(unused_imports)]
+use crate::core::models::{InstallMode, Package, PackageStatus, SourceType};
 use crate::core::DbResultExt;
 
 /// Repository for package operations
@@ -27,41 +27,43 @@ impl<'a> PackageRepository<'a> {
 
     /// Insert a new package
     pub fn insert(&self, package: &Package) -> Result<i64, IiError> {
-        self.db.execute(
-            "INSERT INTO packages (
+        self.db
+            .execute(
+                "INSERT INTO packages (
                 name, version, source_type, source_name, repository_id,
                 install_mode, slot, install_path, launcher_path,
                 installed_at, updated_at, last_checked_at, latest_available,
                 is_default, is_self, status
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                package.name,
-                package.version,
-                package.source_type.as_str(),
-                package.source_name,
-                package.repository_id,
-                package.install_mode.as_str(),
-                package.slot,
-                package.install_path,
-                package.launcher_path,
-                package.installed_at.to_rfc3339(),
-                package.updated_at.to_rfc3339(),
-                package.last_checked_at.map(|dt| dt.to_rfc3339()),
-                package.latest_available,
-                package.is_default as i32,
-                package.is_self as i32,
-                package.status.as_str(),
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    package.name,
+                    package.version,
+                    package.source_type.as_str(),
+                    package.source_name,
+                    package.repository_id,
+                    package.install_mode.as_str(),
+                    package.slot,
+                    package.install_path,
+                    package.launcher_path,
+                    package.installed_at.to_rfc3339(),
+                    package.updated_at.to_rfc3339(),
+                    package.last_checked_at.map(|dt| dt.to_rfc3339()),
+                    package.latest_available,
+                    package.is_default as i32,
+                    package.is_self as i32,
+                    package.status.as_str(),
+                ],
+            )
+            .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }
 
     /// Upsert a package (insert or update on conflict)
     pub fn upsert(&self, package: &Package) -> Result<i64, IiError> {
-        self.db.execute(
-            "INSERT INTO packages (
+        self.db
+            .execute(
+                "INSERT INTO packages (
                 name, version, source_type, source_name, repository_id,
                 install_mode, slot, install_path, launcher_path,
                 latest_available, is_default, is_self, status, updated_at
@@ -79,22 +81,22 @@ impl<'a> PackageRepository<'a> {
                 is_self = excluded.is_self,
                 status = 'installed',
                 updated_at = CURRENT_TIMESTAMP",
-            params![
-                package.name,
-                package.version,
-                package.source_type.as_str(),
-                package.source_name,
-                package.repository_id,
-                package.install_mode.as_str(),
-                package.slot,
-                package.install_path,
-                package.launcher_path,
-                package.latest_available,
-                package.is_default as i32,
-                package.is_self as i32,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    package.name,
+                    package.version,
+                    package.source_type.as_str(),
+                    package.source_name,
+                    package.repository_id,
+                    package.install_mode.as_str(),
+                    package.slot,
+                    package.install_path,
+                    package.launcher_path,
+                    package.latest_available,
+                    package.is_default as i32,
+                    package.is_self as i32,
+                ],
+            )
+            .to_db_result()?;
 
         // Get the ID explicitly after upsert
         self.get_by_identity(
@@ -149,10 +151,9 @@ impl<'a> PackageRepository<'a> {
             )
             .to_db_result()?;
 
-        let result = stmt.query_row(
-            params![name, source_type, source_name, slot],
-            |row| Self::row_to_package(row),
-        );
+        let result = stmt.query_row(params![name, source_type, source_name, slot], |row| {
+            Self::row_to_package(row)
+        });
 
         match result {
             Ok(pkg) => Ok(Some(pkg)),
@@ -289,10 +290,7 @@ impl<'a> PackageRepository<'a> {
     pub fn set_default(&self, name: &str, slot: &str) -> Result<(), IiError> {
         // First, unset all defaults for this name
         self.db
-            .execute(
-                "UPDATE packages SET is_default = 0 WHERE name = ?",
-                [name],
-            )
+            .execute("UPDATE packages SET is_default = 0 WHERE name = ?", [name])
             .to_db_result()?;
 
         // Then set the specified slot as default
@@ -371,22 +369,28 @@ impl<'a> PackageRepository<'a> {
 
     /// Convert a row to a Package struct
     fn row_to_package(row: &rusqlite::Row) -> Result<Package, rusqlite::Error> {
-        use crate::core::models::{PackageStatus, SourceType, InstallMode};
+        use crate::core::models::{InstallMode, PackageStatus, SourceType};
         use chrono::Utc;
-        
-        let source_type = SourceType::from_str(&row.get::<_, String>(3)?).unwrap_or(SourceType::Manual);
-        let install_mode = InstallMode::from_str(&row.get::<_, String>(6)?).unwrap_or(InstallMode::Manual);
-        let status = PackageStatus::from_str(&row.get::<_, String>(16)?).unwrap_or(PackageStatus::Installed);
-        
+
+        let source_type =
+            SourceType::from_str(&row.get::<_, String>(3)?).unwrap_or(SourceType::Manual);
+        let install_mode =
+            InstallMode::from_str(&row.get::<_, String>(6)?).unwrap_or(InstallMode::Manual);
+        let status =
+            PackageStatus::from_str(&row.get::<_, String>(16)?).unwrap_or(PackageStatus::Installed);
+
         let installed_at = row.get::<_, String>(10)?;
-        let installed_at = crate::core::dal::utils::parse_datetime(installed_at).unwrap_or(Utc::now());
-        
+        let installed_at =
+            crate::core::dal::utils::parse_datetime(installed_at).unwrap_or(Utc::now());
+
         let updated_at = row.get::<_, String>(11)?;
         let updated_at = crate::core::dal::utils::parse_datetime(updated_at).unwrap_or(Utc::now());
-        
+
         let last_checked_at: Option<String> = row.get(12)?;
-        let last_checked_at = last_checked_at.and_then(|s| crate::core::dal::utils::parse_optional_datetime(Some(s)).ok()).flatten();
-        
+        let last_checked_at = last_checked_at
+            .and_then(|s| crate::core::dal::utils::parse_optional_datetime(Some(s)).ok())
+            .flatten();
+
         Ok(Package {
             id: row.get(0)?,
             name: row.get(1)?,

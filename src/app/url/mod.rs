@@ -95,8 +95,12 @@ impl UrlFormat {
         }
 
         // xz: 0xfd 0x37 0x7a 0x58 0x5a 0x00
-        if buffer[0] == 0xfd && buffer[1] == 0x37 && buffer[2] == 0x7a
-            && buffer[3] == 0x58 && buffer[4] == 0x5a && buffer[5] == 0x00
+        if buffer[0] == 0xfd
+            && buffer[1] == 0x37
+            && buffer[2] == 0x7a
+            && buffer[3] == 0x58
+            && buffer[4] == 0x5a
+            && buffer[5] == 0x00
         {
             return UrlFormat::TarXz;
         }
@@ -180,10 +184,17 @@ pub fn parse_url_target(spec: &str) -> Result<(String, String)> {
 /// 3. Using the domain name as a last resort
 fn extract_package_name(url: &str) -> String {
     // Strip query string and fragment
-    let path_url = url.split('?').next().unwrap_or(url).split('#').next().unwrap_or(url);
+    let path_url = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .split('#')
+        .next()
+        .unwrap_or(url);
 
     // Parse URL to get path segments
-    let path_part = if let Some(after_scheme) = path_url.strip_prefix("https://")
+    let path_part = if let Some(after_scheme) = path_url
+        .strip_prefix("https://")
         .or_else(|| path_url.strip_prefix("http://"))
     {
         // Skip domain, get path
@@ -192,13 +203,21 @@ fn extract_package_name(url: &str) -> String {
         ""
     };
 
-    let segments: Vec<&str> = path_part
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .collect();
+    let segments: Vec<&str> = path_part.split('/').filter(|s| !s.is_empty()).collect();
 
     // Try each segment from the end, skipping generic ones and stripping extensions
-    let extensions = [".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tbz2", ".tar.zst", ".tzst", ".AppImage", ".deb", ".rpm"];
+    let extensions = [
+        ".tar.gz",
+        ".tgz",
+        ".tar.xz",
+        ".tar.bz2",
+        ".tbz2",
+        ".tar.zst",
+        ".tzst",
+        ".AppImage",
+        ".deb",
+        ".rpm",
+    ];
 
     for seg in segments.iter().rev() {
         let lower = seg.to_lowercase();
@@ -296,7 +315,8 @@ pub async fn install(
     let out = Output::new();
 
     // Show immediate feedback
-    let mut spinner = Spinner::start_with_options("Preparing installation...", config.spinner_options());
+    let mut spinner =
+        Spinner::start_with_options("Preparing installation...", config.spinner_options());
 
     // ── 1. Parse the package spec ──────────────────────────────────────
     spinner.set_message("Parsing package specification...");
@@ -430,11 +450,10 @@ pub async fn install(
         UrlFormat::TarGz | UrlFormat::TarXz | UrlFormat::TarBz2 | UrlFormat::TarZst => {
             install_tar(&download_path, &install_dir, format)
         }
-        UrlFormat::AppImage => {
-            install_appimage(&download_path, &install_dir)
-        }
+        UrlFormat::AppImage => install_appimage(&download_path, &install_dir),
         UrlFormat::Deb => {
-            crate::backends::cross::install_deb_file(config, &download_path.to_string_lossy()).await?;
+            crate::backends::cross::install_deb_file(config, &download_path.to_string_lossy())
+                .await?;
             // For deb/rpm, the system package manager handles installation
             // Record and return early
             history.record_install_cross(
@@ -446,7 +465,10 @@ pub async fn install(
                 None,
             )?;
 
-            spinner.success(format!("Installed '{}' in slot '{}'", package_name, slot_name));
+            spinner.success(format!(
+                "Installed '{}' in slot '{}'",
+                package_name, slot_name
+            ));
             out.success(format!(
                 "Installed {} in slot '{}'",
                 package_name, slot_name
@@ -454,7 +476,8 @@ pub async fn install(
             return Ok(());
         }
         UrlFormat::Rpm => {
-            crate::backends::cross::install_rpm_file(config, &download_path.to_string_lossy()).await?;
+            crate::backends::cross::install_rpm_file(config, &download_path.to_string_lossy())
+                .await?;
             history.record_install_cross(
                 Action::Install,
                 &package_name,
@@ -464,16 +487,19 @@ pub async fn install(
                 None,
             )?;
 
-            spinner.success(format!("Installed '{}' in slot '{}'", package_name, slot_name));
+            spinner.success(format!(
+                "Installed '{}' in slot '{}'",
+                package_name, slot_name
+            ));
             out.success(format!(
                 "Installed {} in slot '{}'",
                 package_name, slot_name
             ));
             return Ok(());
         }
-        UrlFormat::Unknown => {
-            Err(IiError::PackageOperationFailed("Unsupported format".to_string()))
-        }
+        UrlFormat::Unknown => Err(IiError::PackageOperationFailed(
+            "Unsupported format".to_string(),
+        )),
     };
 
     // Handle extraction failure — restore backup
@@ -494,17 +520,13 @@ pub async fn install(
     // Start a new spinner now that extraction progress bar has finished.
     spinner = Spinner::start_with_options("Finalizing installation...", config.spinner_options());
     spinner.set_message("Finding executable...");
-    let main_binary = crate::app::git::install::find_executable(
-        &install_dir,
-        &package_name,
-        None,
-    )
-    .ok_or_else(|| {
-        IiError::PackageOperationFailed(format!(
-            "No executable found in {}",
-            install_dir.display()
-        ))
-    })?;
+    let main_binary = crate::app::git::install::find_executable(&install_dir, &package_name, None)
+        .ok_or_else(|| {
+            IiError::PackageOperationFailed(format!(
+                "No executable found in {}",
+                install_dir.display()
+            ))
+        })?;
 
     tracing::info!("Found executable: {}", main_binary.display());
 
@@ -560,9 +582,8 @@ pub async fn install(
         }
         Some(false) => None,
         None => {
-            let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(
-                &package_name, true,
-            )?;
+            let should_create =
+                crate::app::cross::helpers::prompt_for_desktop_creation(&package_name, true)?;
             if should_create {
                 let desktop_dir = get_desktop_dir(is_root)?;
                 std::fs::create_dir_all(&desktop_dir)?;
@@ -607,7 +628,10 @@ pub async fn install(
         &slot_name,
     )?;
 
-    spinner.success(format!("Installed '{}' in slot '{}'", package_name, slot_name));
+    spinner.success(format!(
+        "Installed '{}' in slot '{}'",
+        package_name, slot_name
+    ));
 
     out.success(format!(
         "Installed {} in slot '{}' at {}",
@@ -637,13 +661,13 @@ fn get_desktop_dir(is_root: bool) -> Result<PathBuf> {
 
 /// Install a tarball with progress bar and path sanitization
 fn install_tar(archive: &Path, dest: &Path, format: UrlFormat) -> Result<()> {
-    use std::fs;
-    use flate2::read::GzDecoder;
-    use xz2::read::XzDecoder;
     use bzip2::read::BzDecoder;
-    use zstd::Decoder as ZstdDecoder;
-    use tar::Archive;
+    use flate2::read::GzDecoder;
     use indicatif::{ProgressBar, ProgressStyle};
+    use std::fs;
+    use tar::Archive;
+    use xz2::read::XzDecoder;
+    use zstd::Decoder as ZstdDecoder;
 
     let file = fs::File::open(archive).map_err(IiError::IoError)?;
     let file_size = file.metadata().map_err(IiError::IoError)?.len();
@@ -683,9 +707,8 @@ fn install_tar(archive: &Path, dest: &Path, format: UrlFormat) -> Result<()> {
         .entries()
         .map_err(|e| IiError::PackageOperationFailed(format!("Failed to read archive: {}", e)))?
     {
-        let mut entry = entry.map_err(|e| {
-            IiError::PackageOperationFailed(format!("Failed to read entry: {}", e))
-        })?;
+        let mut entry = entry
+            .map_err(|e| IiError::PackageOperationFailed(format!("Failed to read entry: {}", e)))?;
 
         let entry_path = entry.path().map_err(|e| {
             IiError::PackageOperationFailed(format!("Failed to get entry path: {}", e))
@@ -702,9 +725,9 @@ fn install_tar(archive: &Path, dest: &Path, format: UrlFormat) -> Result<()> {
             std::fs::create_dir_all(parent).map_err(IiError::IoError)?;
         }
 
-        entry.unpack(&target).map_err(|e| {
-            IiError::PackageOperationFailed(format!("Failed to extract: {}", e))
-        })?;
+        entry
+            .unpack(&target)
+            .map_err(|e| IiError::PackageOperationFailed(format!("Failed to extract: {}", e)))?;
 
         // Ensure executable bit is preserved
         if target.is_file() {

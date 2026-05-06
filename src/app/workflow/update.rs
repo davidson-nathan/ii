@@ -181,8 +181,7 @@ async fn update_native_system(
         return Ok(());
     }
 
-    let mut pm = PackageManagerExecutor::new(config)?
-        .with_animation(config.loading_animation());
+    let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
@@ -658,7 +657,7 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     let out = Output::new();
     const OFFICIAL_REPO: &str = "https://github.com/nathansandev/ii";
 
-    use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+    use crate::core::dal::{PackageBinaryRepository, PackageRepository};
     let pkg_repo = PackageRepository::new(&history.db);
     let binary_repo = PackageBinaryRepository::new(&history.db);
 
@@ -668,12 +667,19 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
         Some(pkg) => {
             // Get the binary path
             let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-            let launcher = binaries.and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
-            (pkg.version, "git".to_string(), launcher, Some(pkg.source_name))
+            let launcher = binaries.and_then(|bins| {
+                bins.into_iter()
+                    .find(|b| b.is_primary)
+                    .map(|b| b.symlink_path)
+            });
+            (
+                pkg.version,
+                "git".to_string(),
+                launcher,
+                Some(pkg.source_name),
+            )
         }
-        None => {
-            return Err(IiError::PackageNotInstalled("ii".to_string()))
-        }
+        None => return Err(IiError::PackageNotInstalled("ii".to_string())),
     };
 
     if source != "git-github" {

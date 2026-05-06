@@ -146,7 +146,8 @@ impl AppImageHandler {
             }
             None => {
                 // Ask user interactively
-                let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+                let should_create =
+                    crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
                 if should_create {
                     let entry = self.create_desktop_entry(&app_info, &launcher)?;
                     self.output.show_install("Creating desktop entry...", 100);
@@ -168,7 +169,9 @@ impl AppImageHandler {
             source: "appimage".to_string(),
             installed_path: Some(install_path.to_string_lossy().to_string()),
             binary_path: Some(launcher.to_string_lossy().to_string()),
-            desktop_path: desktop_entry.as_ref().map(|p| p.to_string_lossy().to_string()),
+            desktop_path: desktop_entry
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
         };
         self.output.show_summary(&summary);
 

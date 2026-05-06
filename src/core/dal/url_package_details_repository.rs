@@ -4,8 +4,8 @@
 
 use rusqlite::{params, Connection};
 
-use crate::core::models::UrlPackageDetails;
 use crate::core::errors::IiError;
+use crate::core::models::UrlPackageDetails;
 use crate::core::DbResultExt;
 
 /// Repository for URL package details
@@ -21,32 +21,34 @@ impl<'a> UrlPackageDetailsRepository<'a> {
 
     /// Insert URL package details
     pub fn insert(&self, details: &UrlPackageDetails) -> Result<(), IiError> {
-        self.db.execute(
-            "INSERT INTO url_package_details (
+        self.db
+            .execute(
+                "INSERT INTO url_package_details (
                 package_id, original_url, final_url, cached_file_path,
                 content_type, checksum, checksum_type,
                 download_etag, download_last_modified
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            params![
-                details.package_id,
-                details.original_url,
-                details.final_url,
-                details.cached_file_path,
-                details.content_type,
-                details.checksum,
-                details.checksum_type,
-                details.download_etag,
-                details.download_last_modified,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    details.package_id,
+                    details.original_url,
+                    details.final_url,
+                    details.cached_file_path,
+                    details.content_type,
+                    details.checksum,
+                    details.checksum_type,
+                    details.download_etag,
+                    details.download_last_modified,
+                ],
+            )
+            .to_db_result()?;
         Ok(())
     }
 
     /// Upsert URL package details
     pub fn upsert(&self, details: &UrlPackageDetails) -> Result<(), IiError> {
-        self.db.execute(
-            "INSERT INTO url_package_details (
+        self.db
+            .execute(
+                "INSERT INTO url_package_details (
                 package_id, original_url, final_url, cached_file_path,
                 content_type, checksum, checksum_type,
                 download_etag, download_last_modified
@@ -62,19 +64,19 @@ impl<'a> UrlPackageDetailsRepository<'a> {
                 checksum_type = excluded.checksum_type,
                 download_etag = excluded.download_etag,
                 download_last_modified = excluded.download_last_modified",
-            params![
-                details.package_id,
-                details.original_url,
-                details.final_url,
-                details.cached_file_path,
-                details.content_type,
-                details.checksum,
-                details.checksum_type,
-                details.download_etag,
-                details.download_last_modified,
-            ],
-        )
-        .to_db_result()?;
+                params![
+                    details.package_id,
+                    details.original_url,
+                    details.final_url,
+                    details.cached_file_path,
+                    details.content_type,
+                    details.checksum,
+                    details.checksum_type,
+                    details.download_etag,
+                    details.download_last_modified,
+                ],
+            )
+            .to_db_result()?;
         Ok(())
     }
 

@@ -370,12 +370,11 @@ fn install_new_version(
         let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
     } else {
         // No previous desktop entry — ask the user
-        let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(
-            package_name,
-            true,
-        )?;
+        let should_create =
+            crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
         if should_create {
-            let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
+            let _ =
+                git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
         }
     }
 
