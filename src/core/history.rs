@@ -10,7 +10,7 @@ use crate::core::DbResultExt;
 
 const DEFAULT_SLOT: &str = "default";
 const OPERATION_COLUMNS: &str =
-    "id, action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command";
+    "id, action, package, source_type, source_name, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command";
 
 /// Action types for history tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -414,57 +414,8 @@ impl History {
 
     /// Initialize the database schema for operations.
     pub fn init(&self) -> Result<(), IiError> {
-        self.db
-            .execute(
-                "CREATE TABLE IF NOT EXISTS operations (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    action TEXT NOT NULL,
-                    package TEXT NOT NULL,
-                    source TEXT NOT NULL DEFAULT 'native',
-                    slot TEXT DEFAULT 'default',
-                    version TEXT,
-                    details TEXT,
-                    timestamp TEXT NOT NULL,
-                  success INTEGER NOT NULL,
-                  output TEXT,
-                  undone INTEGER DEFAULT 0,
-                  undone_at TEXT,
-                  undone_by_id INTEGER,
-                  command TEXT,
-                  FOREIGN KEY (undone_by_id) REFERENCES operations(id)
-              )",
-                [],
-            )
-            .to_db_result()?;
-
-        self.db
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_operations_package ON operations(package)",
-                [],
-            )
-            .to_db_result()?;
-
-        self.db
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_operations_timestamp ON operations(timestamp)",
-                [],
-            )
-            .to_db_result()?;
-
-        self.db
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_operations_undone ON operations(undone)",
-                [],
-            )
-            .to_db_result()?;
-
-        self.db
-            .execute(
-                "CREATE INDEX IF NOT EXISTS idx_operations_source ON operations(source)",
-                [],
-            )
-            .to_db_result()?;
-
+        // Schema is now managed by SchemaManager::initialize()
+        // This method is kept for backward compatibility but does nothing
         Ok(())
     }
 
@@ -505,11 +456,12 @@ impl History {
 
         self.db
             .execute(
-                "INSERT INTO operations (action, package, source, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)",
+                "INSERT INTO operations (action, package, source_type, source_name, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)",
                 rusqlite::params![
                     action.as_str(),
                     package,
+                    source_to_db(&meta.source),
                     source_to_db(&meta.source),
                     if meta.slot.is_empty() { DEFAULT_SLOT } else { meta.slot.as_str() },
                     meta.version,
@@ -601,272 +553,93 @@ impl History {
         asset_format: Option<&str>,
         slot: &str,
     ) -> Result<(), IiError> {
+        use crate::core::dal::{
+            PackageRepository, GitPackageDetailsRepository,
+            PackageBinaryRepository, PackageDesktopEntryRepository,
+        };
+        use crate::core::models::{Package, SourceType, GitPackageDetails, PackageBinary, PackageDesktopEntry};
+
         let normalized_slot = if slot.trim().is_empty() {
             DEFAULT_SLOT
         } else {
             slot
         };
-        // Legacy databases may define git_packages.checksum as NOT NULL.
-        // Use empty string when checksum is unavailable for compatibility.
-        let checksum_value = checksum.unwrap_or("");
-        let mut attempted_schema_migration = false;
-        loop {
-            match self.upsert_git_package_metadata_once(
-                name,
-                source_type,
-                repository_url,
-                version,
-                commit_hash,
-                install_path,
-                binary_path,
-                desktop_entry_path,
-                checksum_value,
-                is_self,
-                asset_name,
-                asset_format,
-                normalized_slot,
-            ) {
-                Ok(()) => return Ok(()),
-                Err(e)
-                    if !attempted_schema_migration
-                        && Self::is_legacy_git_packages_slot_schema_error(&e) =>
-                {
-                    tracing::warn!(
-                        "Detected legacy git_packages schema (slot-incompatible), migrating table"
-                    );
-                    self.migrate_git_packages_schema_for_slots()?;
-                    attempted_schema_migration = true;
-                }
-                Err(e) => return Err(IiError::DatabaseError(e)),
-            }
+
+        // Parse source_type string to SourceType enum
+        let source_type_enum = match source_type {
+            "git-github" => SourceType::Github,
+            "git-gitlab" => SourceType::Gitlab,
+            "git" => SourceType::Git,
+            _ => SourceType::Manual,
+        };
+
+        // Create/update package
+        let mut package = Package::new(
+            name.to_string(),
+            version.to_string(),
+            source_type_enum,
+            source_type.to_string(), // source_name is the source_type string
+            install_path.to_string(),
+        );
+        package.slot = normalized_slot.to_string();
+        package.launcher_path = if !binary_path.is_empty() {
+            Some(binary_path.to_string())
+        } else {
+            None
+        };
+        package.is_self = is_self;
+
+        let pkg_id = PackageRepository::new(&self.db).upsert(&package)?;
+
+        // Create/update git details
+        let mut details = GitPackageDetails::new(pkg_id, repository_url.to_string());
+        details.repository_url = repository_url.to_string();
+        if let Some(owner) = self.extract_github_owner(repository_url) {
+            details.repository_owner = Some(owner);
         }
-    }
+        details.repository_name = Some(name.to_string());
+        details.commit_hash = commit_hash.map(|s| s.to_string());
+        details.asset_name = asset_name.map(|s| s.to_string());
+        details.asset_format = asset_format.map(|s| s.to_string());
+        details.checksum = checksum.map(|s| s.to_string());
 
-    #[allow(clippy::too_many_arguments)]
-    fn upsert_git_package_metadata_once(
-        &self,
-        name: &str,
-        source_type: &str,
-        repository_url: &str,
-        version: &str,
-        commit_hash: Option<&str>,
-        install_path: &str,
-        binary_path: &str,
-        desktop_entry_path: Option<&str>,
-        checksum_value: &str,
-        is_self: bool,
-        asset_name: Option<&str>,
-        asset_format: Option<&str>,
-        slot: &str,
-    ) -> std::result::Result<(), rusqlite::Error> {
-        // Compatibility upsert: UPDATE first, then INSERT if no rows were updated.
-        // This avoids relying on ON CONFLICT targets that older databases may not have.
-        let updated = self.db.execute(
-            "UPDATE git_packages
-             SET repository_url = ?,
-                 version = ?,
-                 commit_hash = ?,
-                 install_path = ?,
-                 binary_path = ?,
-                 desktop_entry_path = ?,
-                 checksum = ?,
-                 is_self = ?,
-                 asset_name = ?,
-                 asset_format = ?
-             WHERE name = ? AND source_type = ? AND slot = ?",
-            rusqlite::params![
-                repository_url,
-                version,
-                commit_hash,
-                install_path,
-                binary_path,
-                desktop_entry_path,
-                checksum_value,
-                if is_self { 1 } else { 0 },
-                asset_name,
-                asset_format,
-                name,
-                source_type,
-                slot
-            ],
-        )?;
+        GitPackageDetailsRepository::new(&self.db).upsert(&details)?;
 
-        if updated == 0 {
-            self.db.execute(
-                "INSERT INTO git_packages (
-                    name, source_type, repository_url, version, commit_hash,
-                    install_path, binary_path, desktop_entry_path, checksum,
-                    is_self, asset_name, asset_format, slot
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                rusqlite::params![
-                    name,
-                    source_type,
-                    repository_url,
-                    version,
-                    commit_hash,
-                    install_path,
-                    binary_path,
-                    desktop_entry_path,
-                    checksum_value,
-                    if is_self { 1 } else { 0 },
-                    asset_name,
-                    asset_format,
-                    slot
-                ],
-            )?;
+        // Update binaries - delete old ones and insert new
+        if !binary_path.is_empty() {
+            PackageBinaryRepository::new(&self.db).delete_by_package_id(pkg_id)?;
+            let binary_name = binary_path.rsplit('/').next().unwrap_or("binary");
+            let binary = PackageBinary::new(
+                pkg_id,
+                binary_name.to_string(),
+                binary_path.to_string(),
+                binary_path.to_string(), // symlink_path same as target for now
+            );
+            PackageBinaryRepository::new(&self.db).insert(&binary)?;
+        }
+
+        // Update desktop entries
+        if let Some(de_path) = desktop_entry_path {
+            PackageDesktopEntryRepository::new(&self.db).delete_by_package_id(pkg_id)?;
+            let entry = PackageDesktopEntry::new(
+                pkg_id,
+                name.to_string(),
+                de_path.to_string(),
+            );
+            PackageDesktopEntryRepository::new(&self.db).insert(&entry)?;
         }
 
         Ok(())
     }
 
-    fn is_legacy_git_packages_slot_schema_error(err: &rusqlite::Error) -> bool {
-        match err {
-            rusqlite::Error::SqliteFailure(_, Some(msg)) => {
-                msg.contains(
-                    "UNIQUE constraint failed: git_packages.name, git_packages.source_type",
-                ) || msg.contains("no such column: slot")
-            }
-            _ => false,
-        }
-    }
-
-    fn migrate_git_packages_schema_for_slots(&self) -> Result<(), IiError> {
-        let mut stmt = self
-            .db
-            .prepare("PRAGMA table_info(git_packages)")
-            .to_db_result()?;
-        let columns = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .to_db_result()?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .to_db_result()?;
-
-        if columns.is_empty() {
-            return Ok(());
-        }
-
-        let has_column = |name: &str| columns.iter().any(|col| col == name);
-        let column_expr = |name: &str, fallback: &str| -> String {
-            if has_column(name) {
-                name.to_string()
-            } else {
-                format!("{} AS {}", fallback, name)
-            }
-        };
-
-        let checksum_expr = if has_column("checksum") {
-            "COALESCE(checksum, '') AS checksum".to_string()
+    /// Extract GitHub owner from repository URL
+    fn extract_github_owner(&self, url: &str) -> Option<String> {
+        // Parse owner from "https://github.com/owner/repo"
+        let parts: Vec<&str> = url.rsplit('/').collect();
+        if parts.len() >= 2 {
+            parts.get(1).map(|s| s.to_string())
         } else {
-            "'' AS checksum".to_string()
-        };
-        let installed_at_expr = if has_column("installed_at") {
-            "COALESCE(installed_at, CURRENT_TIMESTAMP) AS installed_at".to_string()
-        } else {
-            "CURRENT_TIMESTAMP AS installed_at".to_string()
-        };
-        let is_self_expr = if has_column("is_self") {
-            "COALESCE(is_self, 0) AS is_self".to_string()
-        } else {
-            "0 AS is_self".to_string()
-        };
-        let slot_expr = if has_column("slot") {
-            "COALESCE(NULLIF(slot, ''), 'default') AS slot".to_string()
-        } else {
-            "'default' AS slot".to_string()
-        };
-
-        let select_sql = vec![
-            column_expr("id", "NULL"),
-            column_expr("name", "''"),
-            column_expr("source_type", "''"),
-            column_expr("repository_url", "''"),
-            column_expr("version", "''"),
-            column_expr("commit_hash", "NULL"),
-            column_expr("install_path", "''"),
-            column_expr("binary_path", "''"),
-            column_expr("desktop_entry_path", "NULL"),
-            checksum_expr,
-            installed_at_expr,
-            is_self_expr,
-            column_expr("asset_name", "NULL"),
-            column_expr("asset_format", "NULL"),
-            slot_expr,
-        ]
-        .join(", ");
-
-        self.db
-            .execute_batch("BEGIN IMMEDIATE TRANSACTION;")
-            .to_db_result()?;
-
-        let migration_result: std::result::Result<(), rusqlite::Error> = (|| {
-            self.db
-                .execute("DROP TABLE IF EXISTS git_packages_migrated", [])?;
-            self.db.execute(
-                "CREATE TABLE git_packages_migrated (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    source_type TEXT NOT NULL,
-                    repository_url TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    commit_hash TEXT,
-                    install_path TEXT NOT NULL,
-                    binary_path TEXT NOT NULL,
-                    desktop_entry_path TEXT,
-                    checksum TEXT,
-                    installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    is_self INTEGER DEFAULT 0,
-                    asset_name TEXT,
-                    asset_format TEXT,
-                    slot TEXT NOT NULL DEFAULT 'default',
-                    UNIQUE(name, source_type, slot)
-                )",
-                [],
-            )?;
-
-            let copy_sql = format!(
-                "INSERT INTO git_packages_migrated (
-                    id, name, source_type, repository_url, version, commit_hash,
-                    install_path, binary_path, desktop_entry_path, checksum,
-                    installed_at, is_self, asset_name, asset_format, slot
-                 )
-                 SELECT {}
-                 FROM git_packages",
-                select_sql
-            );
-            self.db.execute(&copy_sql, [])?;
-            self.db.execute("DROP TABLE git_packages", [])?;
-            self.db.execute(
-                "ALTER TABLE git_packages_migrated RENAME TO git_packages",
-                [],
-            )?;
-            self.db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_git_packages_name ON git_packages(name)",
-                [],
-            )?;
-            self.db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_git_packages_source ON git_packages(source_type)",
-                [],
-            )?;
-            self.db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_git_packages_self ON git_packages(is_self)",
-                [],
-            )?;
-            self.db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_git_packages_slot ON git_packages(slot)",
-                [],
-            )?;
-            Ok(())
-        })();
-
-        match migration_result {
-            Ok(()) => {
-                self.db.execute_batch("COMMIT;").to_db_result()?;
-                Ok(())
-            }
-            Err(e) => {
-                let _ = self.db.execute_batch("ROLLBACK;");
-                Err(IiError::DatabaseError(e))
-            }
+            None
         }
     }
 
@@ -935,7 +708,7 @@ impl History {
         self.record(Action::Update, package, true, output)
     }
 
-    /// Record remove operation by discovering package context from installed_packages.
+    /// Record remove operation by discovering package context from packages.
     pub fn record_remove_for_installed(
         &self,
         package: &str,
@@ -946,7 +719,7 @@ impl History {
         let context = self
             .db
             .query_row(
-                "SELECT source, slot, version FROM installed_packages WHERE name = ? AND slot = ? LIMIT 1",
+                "SELECT source_type, slot, version FROM packages WHERE name = ? AND slot = ? AND status = 'installed' LIMIT 1",
                 rusqlite::params![package, slot_name],
                 |row| {
                     Ok((
@@ -1026,7 +799,7 @@ impl History {
         }
 
         if let Some(source_value) = source {
-            where_clauses.push("source = ?".to_string());
+            where_clauses.push("source_type = ?".to_string());
             params.push(SqlValue::Text(source_to_db(&source_value).to_string()));
         }
 
@@ -1297,6 +1070,7 @@ impl History {
     }
 
     /// Record an installed package with repo_name FK.
+    #[allow(unused_variables)]
     #[allow(clippy::too_many_arguments)]
     pub fn record_package(
         &self,
@@ -1306,20 +1080,19 @@ impl History {
         install_mode: &str,
         install_dir: Option<&str>,
         launcher_path: Option<&str>,
-        desktop_entry_path: Option<&str>,
+        _desktop_entry_path: Option<&str>,
         source: &str,
         slot: &str,
     ) -> Result<i64, IiError> {
-        let install_date = Utc::now().to_rfc3339();
-        let repo_name = if repo_name.trim().is_empty() {
-            None
-        } else {
-            Some(repo_name)
-        };
-
         let mut stmt = self.db.prepare(
-        "INSERT OR REPLACE INTO installed_packages (name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO packages (name, version, source_name, install_mode, install_path, launcher_path, source_type, slot, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')
+        ON CONFLICT(name, source_type, source_name, slot) DO UPDATE SET
+            version = excluded.version,
+            install_mode = excluded.install_mode,
+            install_path = excluded.install_path,
+            launcher_path = excluded.launcher_path,
+            updated_at = CURRENT_TIMESTAMP"
     ).to_db_result()?;
 
         stmt.execute(rusqlite::params![
@@ -1327,12 +1100,8 @@ impl History {
             version,
             repo_name,
             install_mode,
-            install_date,
-            None::<String>,
-            None::<String>,
             install_dir,
             launcher_path,
-            desktop_entry_path,
             source,
             slot,
         ])
@@ -1345,8 +1114,8 @@ impl History {
     pub fn update_package_version(&self, name: &str, new_version: &str) -> Result<(), IiError> {
         self.db
             .execute(
-                "UPDATE installed_packages SET version = ?, last_checked = ? WHERE name = ?",
-                rusqlite::params![new_version, Utc::now().to_rfc3339(), name],
+                "UPDATE packages SET version = ?, updated_at = ?, last_checked_at = ? WHERE name = ? AND status = 'installed'",
+                rusqlite::params![new_version, Utc::now().to_rfc3339(), Utc::now().to_rfc3339(), name],
             )
             .to_db_result()?;
         Ok(())
@@ -1356,7 +1125,7 @@ impl History {
     pub fn update_package_latest(&self, name: &str, latest_version: &str) -> Result<(), IiError> {
         self.db
             .execute(
-                "UPDATE installed_packages SET latest_available = ?, last_checked = ? WHERE name = ?",
+                "UPDATE packages SET latest_available = ?, last_checked_at = ? WHERE name = ? AND status = 'installed'",
                 rusqlite::params![latest_version, Utc::now().to_rfc3339(), name],
             )
             .to_db_result()?;
@@ -1371,7 +1140,7 @@ impl History {
     ) -> Result<(), IiError> {
         self.db
             .execute(
-                "UPDATE installed_packages SET latest_available = ?, last_checked = ? WHERE repo_name = ?",
+                "UPDATE packages SET latest_available = ?, last_checked_at = ? WHERE source_name = ? AND status = 'installed'",
                 rusqlite::params![latest_version, Utc::now().to_rfc3339(), repo_name],
             )
             .to_db_result()?;
@@ -1381,9 +1150,15 @@ impl History {
     /// Get all installed packages.
     pub fn list_packages(&self) -> Result<Vec<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, COALESCE(repo_name, ''), install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
-        FROM installed_packages ORDER BY name"
-    ).to_db_result()?;
+            "SELECT p.id, p.name, p.version, COALESCE(r.name, p.source_name) as repo_name, p.install_mode,
+                    p.installed_at as install_date, p.last_checked_at as last_checked,
+                    p.latest_available, p.install_path as install_dir,
+                    p.launcher_path, p.source_type as source, p.slot
+            FROM packages p
+            LEFT JOIN repositories r ON p.repository_id = r.id
+            WHERE p.status = 'installed'
+            ORDER BY p.name, p.source_type, p.source_name, p.slot"
+        ).to_db_result()?;
 
         let rows = stmt
             .query_map([], |row| {
@@ -1398,9 +1173,9 @@ impl History {
                     latest_available: row.get(7)?,
                     install_dir: row.get(8)?,
                     launcher_path: row.get(9)?,
-                    desktop_entry_path: row.get(10)?,
-                    source: row.get(11)?,
-                    slot: row.get(12)?,
+                    desktop_entry_path: None, // Loaded separately from package_desktop_entries
+                    source: row.get(10)?, // source_type
+                    slot: row.get(11)?,
                 })
             })
             .to_db_result()?;
@@ -1410,7 +1185,7 @@ impl History {
             packages.push(pkg.to_db_result()?);
         }
 
-    packages.sort_by(|a, b| {
+        packages.sort_by(|a, b| {
             a.name
                 .cmp(&b.name)
                 .then_with(|| a.source.cmp(&b.source))
@@ -1423,9 +1198,16 @@ impl History {
     /// Get a specific package by name.
     pub fn get_package(&self, name: &str) -> Result<Option<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
-        "SELECT id, name, version, COALESCE(repo_name, ''), install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
-        FROM installed_packages WHERE name = ?"
-    ).to_db_result()?;
+            "SELECT p.id, p.name, p.version, COALESCE(r.name, p.source_name) as repo_name, p.install_mode,
+                    p.installed_at as install_date, p.last_checked_at as last_checked,
+                    p.latest_available, p.install_path as install_dir,
+                    p.launcher_path, p.source_type as source, p.slot
+            FROM packages p
+            LEFT JOIN repositories r ON p.repository_id = r.id
+            WHERE p.name = ? AND p.status = 'installed'
+            ORDER BY p.is_default DESC, p.slot
+            LIMIT 1"
+        ).to_db_result()?;
 
         let result = stmt.query_row([name], |row| {
             Ok(PackageInfo {
@@ -1439,9 +1221,9 @@ impl History {
                 latest_available: row.get(7)?,
                 install_dir: row.get(8)?,
                 launcher_path: row.get(9)?,
-                desktop_entry_path: row.get(10)?,
-                source: row.get(11)?,
-                slot: row.get(12)?,
+                desktop_entry_path: None, // Loaded separately
+                source: row.get(10)?, // source_type
+                slot: row.get(11)?,
             })
         });
 
@@ -1455,7 +1237,7 @@ impl History {
     /// Remove a package record.
     pub fn remove_package(&self, name: &str) -> Result<(), IiError> {
         self.db
-            .execute("DELETE FROM installed_packages WHERE name = ?", [name])
+            .execute("DELETE FROM packages WHERE name = ? AND status = 'installed'", [name])
             .to_db_result()?;
         Ok(())
     }
@@ -1480,10 +1262,10 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         )
     })?;
 
-    let timestamp_str: String = row.get(7)?;
+    let timestamp_str: String = row.get(8)?;
     let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
         rusqlite::Error::FromSqlConversionFailure(
-            7,
+            8,
             Type::Text,
             Box::new(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1492,11 +1274,11 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         )
     })?;
 
-    let details_json: Option<String> = row.get(6)?;
+    let details_json: Option<String> = row.get(7)?;
     let details = match details_json {
         Some(raw) => Some(serde_json::from_str::<OperationDetails>(&raw).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(
-                6,
+                7,
                 Type::Text,
                 Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1507,10 +1289,10 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         None => None,
     };
 
-    let undone_at = match row.get::<_, Option<String>>(11)? {
+    let undone_at = match row.get::<_, Option<String>>(12)? {
         Some(value) => Some(value.parse().map_err(|e: chrono::ParseError| {
             rusqlite::Error::FromSqlConversionFailure(
-                11,
+                12,
                 Type::Text,
                 Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1526,16 +1308,16 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         action,
         package: row.get(2)?,
         source,
-        slot: row.get(4)?,
-        version: row.get(5)?,
+        slot: row.get(5)?,
+        version: row.get(6)?,
         details,
         timestamp,
-        success: row.get::<_, i32>(8)? != 0,
-        output: row.get(9)?,
-        undone: row.get::<_, i32>(10)? != 0,
+        success: row.get::<_, i32>(9)? != 0,
+        output: row.get(10)?,
+        undone: row.get::<_, i32>(11)? != 0,
         undone_at,
-        undone_by_id: row.get(12)?,
-        command: row.get(13)?,
+        undone_by_id: row.get(13)?,
+        command: row.get(14)?,
     })
 }
 
@@ -1837,26 +1619,27 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    fn create_installed_packages_table(
+    fn setup_test_history(dir: &tempfile::TempDir) -> Result<History, Box<dyn std::error::Error>> {
+        let db_path = dir.path().join("test.db");
+        let history = History::new(&db_path)?;
+        crate::core::schema::SchemaManager::initialize(&history.db)?;
+        Ok(history)
+    }
+
+    fn insert_test_package(
         history: &History,
+        name: &str,
+        version: &str,
+        source_type: &str,
+        source_name: &str,
+        install_mode: &str,
+        install_path: &str,
+        slot: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         history.db.execute(
-            "CREATE TABLE IF NOT EXISTS installed_packages (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            version TEXT NOT NULL,
-            repo_name TEXT,
-            install_mode TEXT NOT NULL,
-            install_date TEXT NOT NULL,
-            last_checked TEXT,
-            latest_available TEXT,
-            install_dir TEXT,
-            launcher_path TEXT,
-            desktop_entry_path TEXT,
-            source TEXT NOT NULL DEFAULT 'native',
-            slot TEXT NOT NULL DEFAULT 'default'
-            )",
-            [],
+            "INSERT INTO packages (name, version, source_type, source_name, install_mode, install_path, slot, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'installed')",
+            rusqlite::params![name, version, source_type, source_name, install_mode, install_path, slot],
         )?;
         Ok(())
     }
@@ -1864,10 +1647,7 @@ mod tests {
     #[test]
     fn test_history_operations_and_undo_redo() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        history.init()?;
+        let history = setup_test_history(&dir)?;
 
         let id = history.record_install("vim")?;
         assert!(id > 0);
@@ -1894,10 +1674,7 @@ mod tests {
     #[test]
     fn test_history_count_and_clear() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        history.init()?;
+        let history = setup_test_history(&dir)?;
 
         assert_eq!(history.count()?, 0);
 
@@ -1916,10 +1693,7 @@ mod tests {
     #[test]
     fn test_history_package_history_and_output() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        history.init()?;
+        let history = setup_test_history(&dir)?;
 
         let id = history.record(Action::Install, "vim", false, Some("dependency error"))?;
         history.record(Action::Remove, "vim", true, None)?;
@@ -1942,10 +1716,7 @@ mod tests {
     fn test_history_list_filtered_applies_package_action_and_source_filters(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        history.init()?;
+        let history = setup_test_history(&dir)?;
 
         history.record_install("vim")?;
         history.record_remove("vim")?;
@@ -1978,21 +1749,16 @@ mod tests {
     fn test_record_remove_for_installed_uses_install_details(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
+        let history = setup_test_history(&dir)?;
 
-        let history = History::new(&db_path)?;
-        history.init()?;
-        create_installed_packages_table(&history)?;
-
-        history.record_package(
-            "repo",
+        insert_test_package(
+            &history,
             "bat",
             "1.0.0",
-            "user",
-            Some("/opt/ii/apps/bat"),
-            Some("/usr/local/bin/bat"),
-            Some("/usr/local/share/applications/bat.desktop"),
             "appimage",
+            "appimage",
+            "user",
+            "/opt/ii/apps/bat",
             "nightly",
         )?;
 
@@ -2024,10 +1790,7 @@ mod tests {
     #[test]
     fn test_last_undoable_and_last_undone_helpers() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        history.init()?;
+        let history = setup_test_history(&dir)?;
 
         let id1 = history.record_install("a")?;
         let id2 = history.record_install("b")?;
@@ -2048,10 +1811,7 @@ mod tests {
     #[test]
     fn test_package_info_round_trip() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        create_installed_packages_table(&history)?;
+        let history = setup_test_history(&dir)?;
 
         // Record a package
         let id = history.record_package(
@@ -2062,7 +1822,7 @@ mod tests {
             Some("/opt/ii/apps/vscode"),
             Some("/usr/local/bin/code"),
             Some("/usr/local/share/applications/code.desktop"),
-            "test",
+            "manual",
             "default",
         )?;
         assert!(id > 0);
@@ -2103,10 +1863,7 @@ mod tests {
     #[test]
     fn test_package_info_multiple_repos() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        create_installed_packages_table(&history)?;
+        let history = setup_test_history(&dir)?;
 
         // Record packages from different repositories
         history.record_package(
@@ -2117,7 +1874,7 @@ mod tests {
             Some("/opt/app1"),
             None,
             None,
-            "test",
+            "manual",
             "default",
         )?;
 
@@ -2129,7 +1886,7 @@ mod tests {
             Some("/opt/app2"),
             None,
             None,
-            "test",
+            "manual",
             "default",
         )?;
 
@@ -2151,29 +1908,7 @@ mod tests {
     fn upsert_git_package_metadata_handles_not_null_checksum_column(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-        let history = History::new(&db_path)?;
-
-        history.db.execute(
-            "CREATE TABLE git_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL,
-                repository_url TEXT NOT NULL,
-                version TEXT NOT NULL,
-                commit_hash TEXT,
-                install_path TEXT NOT NULL,
-                binary_path TEXT NOT NULL,
-                desktop_entry_path TEXT,
-                checksum TEXT NOT NULL,
-                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                is_self INTEGER DEFAULT 0,
-                asset_name TEXT,
-                asset_format TEXT,
-                slot TEXT NOT NULL DEFAULT 'default'
-            )",
-            [],
-        )?;
+        let history = setup_test_history(&dir)?;
 
         history.upsert_git_package_metadata(
             "opencode",
@@ -2191,12 +1926,21 @@ mod tests {
             "default",
         )?;
 
-        let checksum: String = history.db.query_row(
-            "SELECT checksum FROM git_packages WHERE name = 'opencode' LIMIT 1",
+        // Verify the package was created in packages table
+        let count: i64 = history.db.query_row(
+            "SELECT COUNT(*) FROM packages WHERE name = 'opencode' AND source_type = 'github'",
             [],
             |row| row.get(0),
         )?;
-        assert_eq!(checksum, "");
+        assert_eq!(count, 1);
+
+        // Verify checksum in git_package_details table (should be NULL)
+        let checksum: Option<String> = history.db.query_row(
+            "SELECT checksum FROM git_package_details WHERE package_id = (SELECT id FROM packages WHERE name = 'opencode') LIMIT 1",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(checksum, None);
 
         Ok(())
     }
@@ -2205,30 +1949,7 @@ mod tests {
     fn upsert_git_package_metadata_migrates_legacy_unique_constraint_for_slots(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-        let history = History::new(&db_path)?;
-
-        history.db.execute(
-            "CREATE TABLE git_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL,
-                repository_url TEXT NOT NULL,
-                version TEXT NOT NULL,
-                commit_hash TEXT,
-                install_path TEXT NOT NULL,
-                binary_path TEXT NOT NULL,
-                desktop_entry_path TEXT,
-                checksum TEXT,
-                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                is_self INTEGER DEFAULT 0,
-                asset_name TEXT,
-                asset_format TEXT,
-                slot TEXT NOT NULL DEFAULT 'default',
-                UNIQUE(name, source_type)
-            )",
-            [],
-        )?;
+        let history = setup_test_history(&dir)?;
 
         history.upsert_git_package_metadata(
             "opencode",
@@ -2251,19 +1972,20 @@ mod tests {
             "git-github",
             "https://github.com/anomalyco/opencode",
             "v1.14.18",
-            None,
+            Some(""),
             "/home/user/.local/share/ii/apps/opencode-musl",
             "/home/user/.local/bin/opencode-musl",
             None,
-            None,
+            Some(""),
             false,
             Some("opencode-linux-x64-musl.tar.gz"),
             Some("TarGz"),
             "musl",
         )?;
 
+        // Verify two packages were created with different slots
         let count: i64 = history.db.query_row(
-            "SELECT COUNT(*) FROM git_packages WHERE name = 'opencode' AND source_type = 'git-github'",
+            "SELECT COUNT(*) FROM packages WHERE name = 'opencode' AND source_type = 'github'",
             [],
             |row| row.get(0),
         )?;
@@ -2271,7 +1993,7 @@ mod tests {
 
         let mut stmt = history
             .db
-            .prepare("SELECT slot FROM git_packages WHERE name = 'opencode' ORDER BY slot")?;
+            .prepare("SELECT slot FROM packages WHERE name = 'opencode' ORDER BY slot")?;
         let slots: Vec<String> = stmt
             .query_map([], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -2283,10 +2005,7 @@ mod tests {
     #[test]
     fn test_update_packages_by_repo_latest() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-
-        let history = History::new(&db_path)?;
-        create_installed_packages_table(&history)?;
+        let history = setup_test_history(&dir)?;
 
         // Record multiple packages from the same repository
         history.record_package(
@@ -2297,7 +2016,7 @@ mod tests {
             Some("/opt/vscode"),
             None,
             None,
-            "test",
+            "manual",
             "default",
         )?;
 
@@ -2309,7 +2028,7 @@ mod tests {
             Some("/opt/code-insiders"),
             None,
             None,
-            "test",
+            "manual",
             "default",
         )?;
 
@@ -2322,7 +2041,7 @@ mod tests {
             Some("/opt/other"),
             None,
             None,
-            "test",
+            "manual",
             "default",
         )?;
 

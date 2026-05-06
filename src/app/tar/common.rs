@@ -4,13 +4,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::config::{RepoConfig, RepoType};
-use crate::core::dal::models::Repository;
+use crate::core::models::Repository;
 use crate::core::errors::{IiError, Result};
 use crate::infra::progress::{SpinnerOptions, SpinnerTheme, SpinnerType};
 use indicatif::ProgressBar;
 
 /// Progress bar style template for tar operations.
-const PROGRESS_STYLE: &str = "    {spinner:.green} [{bar:40}] {percent}% {msg}";
+const PROGRESS_STYLE: &str = "{spinner:.green} [{bar:40}] {percent}% {msg}";
 /// Progress bar characters: filled, edge, empty — edge animates by cycling.
 const PROGRESS_CHARS: &str = "█▓▒░";
 
@@ -48,26 +48,8 @@ pub(crate) fn repo_to_config(repo: &Repository) -> Result<RepoConfig> {
         )));
     }
 
-    let (archive_type, install_path) = if let Some(metadata) = &repo.metadata {
-        use serde_json::Value;
-        if let Ok(Value::Object(map)) = serde_json::from_str(metadata) {
-            let archive_type = map
-                .get("archive_type")
-                .and_then(|v| v.as_str())
-                .unwrap_or("tar.gz")
-                .to_string();
-            let install_path = map
-                .get("install_path")
-                .and_then(|v| v.as_str())
-                .unwrap_or("/opt")
-                .to_string();
-            (archive_type, install_path)
-        } else {
-            ("tar.gz".to_string(), "/opt".to_string())
-        }
-    } else {
-        ("tar.gz".to_string(), "/opt".to_string())
-    };
+    let archive_type = "tar.gz".to_string();
+    let install_path = "/opt".to_string();
 
     Ok(RepoConfig {
         name: repo.name.clone(),

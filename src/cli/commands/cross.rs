@@ -190,7 +190,7 @@ pub async fn cmd_list_slots(app_state: &AppState, package_filter: Option<String>
         // Re-open connection for this query
         let db2 = rusqlite::Connection::open(&app_state.config.db_path)
             .map_err(IiError::DatabaseError)?;
-        let mut stmt = db2.prepare("SELECT DISTINCT name FROM installed_packages ORDER BY name")?;
+        let mut stmt = db2.prepare("SELECT DISTINCT name FROM packages WHERE status = 'installed' ORDER BY name")?;
 
         let package_names: Vec<String> = stmt
             .query_map([], |row| row.get(0))?

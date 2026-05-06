@@ -658,28 +658,22 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     let out = Output::new();
     const OFFICIAL_REPO: &str = "https://github.com/nathansandev/ii";
 
-    let installed = history.db.query_row(
-        "SELECT version, source, launcher_path, repo_name
-         FROM installed_packages
-         WHERE name = 'ii' AND slot = 'default'
-         LIMIT 1",
-        [],
-        |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
-            ))
-        },
-    );
+    use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+    let pkg_repo = PackageRepository::new(&history.db);
+    let binary_repo = PackageBinaryRepository::new(&history.db);
 
-    let (current_version, source, launcher_path, repo_name) = match installed {
-        Ok(value) => value,
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
+    let package = pkg_repo.get_by_identity("ii", "git", "github", "default")?;
+
+    let (current_version, source, launcher_path, repo_name) = match package {
+        Some(pkg) => {
+            // Get the binary path
+            let binaries = binary_repo.list_by_package_id(pkg.id).ok();
+            let launcher = binaries.and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+            (pkg.version, "git".to_string(), launcher, Some(pkg.source_name))
+        }
+        None => {
             return Err(IiError::PackageNotInstalled("ii".to_string()))
         }
-        Err(error) => return Err(IiError::DatabaseError(error)),
     };
 
     if source != "git-github" {

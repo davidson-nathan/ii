@@ -21,56 +21,61 @@ impl SlotManager {
 
     /// Get all slots for a package
     pub fn get_slots(&self, package_name: &str) -> Result<Vec<SlotInfo>> {
-        let mut stmt = self.db.prepare(
-            "SELECT name, slot, source, launcher_path, version 
-             FROM installed_packages 
-             WHERE name = ? 
-             ORDER BY slot",
-        )?;
+        use crate::core::dal::{PackageRepository, PackageBinaryRepository};
 
-        let slots = stmt.query_map([package_name], |row| {
-            Ok(SlotInfo {
-                name: row.get(0)?,
-                slot: row.get(1)?,
-                source: row
-                    .get::<_, String>(2)?
-                    .parse()
-                    .unwrap_or(PackageSource::Native),
-                binary_path: row.get(3)?,
-                version: row.get(4)?,
-            })
-        })?;
+        let pkg_repo = PackageRepository::new(&self.db);
+        let binary_repo = PackageBinaryRepository::new(&self.db);
 
-        slots
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(IiError::from)
+        let packages = pkg_repo.list_packages(None, None, Some(package_name), None)?;
+        let mut slots = Vec::new();
+
+        for pkg in packages {
+            if pkg.name == package_name {
+                let binaries = binary_repo.list_by_package_id(pkg.id).ok();
+                let binary_path = binaries
+                    .and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+
+                slots.push(SlotInfo {
+                    name: pkg.name,
+                    slot: pkg.slot,
+                    source: format!("{}-{}", pkg.source_type, pkg.source_name)
+                        .parse()
+                        .unwrap_or(PackageSource::Native),
+                    binary_path,
+                    version: Some(pkg.version),
+                });
+            }
+        }
+
+        Ok(slots)
     }
 
     /// Get a specific slot for a package
     pub fn get_slot(&self, package_name: &str, slot_name: &str) -> Result<Option<SlotInfo>> {
-        let mut stmt = self.db.prepare(
-            "SELECT name, slot, source, launcher_path, version 
-             FROM installed_packages 
-             WHERE name = ? AND slot = ?",
-        )?;
+        use crate::core::dal::{PackageRepository, PackageBinaryRepository};
 
-        let result = stmt.query_row([package_name, slot_name], |row| {
-            Ok(SlotInfo {
-                name: row.get(0)?,
-                slot: row.get(1)?,
-                source: row
-                    .get::<_, String>(2)?
-                    .parse()
-                    .unwrap_or(PackageSource::Native),
-                binary_path: row.get(3)?,
-                version: row.get(4)?,
-            })
-        });
+        let pkg_repo = PackageRepository::new(&self.db);
+        let binary_repo = PackageBinaryRepository::new(&self.db);
 
-        match result {
-            Ok(info) => Ok(Some(info)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(IiError::from(e)),
+        let packages = pkg_repo.list_packages(None, None, Some(package_name), Some(slot_name))?;
+
+        match packages.into_iter().next() {
+            Some(pkg) => {
+                let binaries = binary_repo.list_by_package_id(pkg.id).ok();
+                let binary_path = binaries
+                    .and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+
+                Ok(Some(SlotInfo {
+                    name: pkg.name,
+                    slot: pkg.slot,
+                    source: format!("{}-{}", pkg.source_type, pkg.source_name)
+                        .parse()
+                        .unwrap_or(PackageSource::Native),
+                    binary_path,
+                    version: Some(pkg.version),
+                }))
+            }
+            None => Ok(None),
         }
     }
 
@@ -193,29 +198,12 @@ impl std::str::FromStr for ConflictPolicy {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+    use crate::core::schema::SchemaManager;
 
     fn create_test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute(
-            "CREATE TABLE installed_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                repo_name TEXT,
-                install_mode TEXT NOT NULL,
-                install_date TEXT NOT NULL,
-                last_checked TEXT,
-                latest_available TEXT,
-                install_dir TEXT,
-                launcher_path TEXT,
-                desktop_entry_path TEXT,
-                source TEXT NOT NULL DEFAULT 'native',
-                slot TEXT NOT NULL DEFAULT 'default',
-                UNIQUE(name, source, slot)
-            )",
-            [],
-        )
-        .unwrap();
+        // Initialize the v5 schema using SchemaManager
+        SchemaManager::initialize(&conn).unwrap();
         conn
     }
 
@@ -277,17 +265,19 @@ mod tests {
     fn test_slot_exists_returns_true_for_existing_slot() {
         let conn = create_test_db();
         conn.execute(
-            "INSERT INTO installed_packages
-                (name, version, repo_name, install_mode, install_date, source, slot)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO packages
+                (name, version, source_type, source_name, slot, install_path, is_default, status, install_mode)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 "test-pkg",
                 "1.0",
-                "test-repo",
-                "user",
-                "2024-01-01",
-                "native",
+                "tar",
+                "local-tar",
                 "default",
+                "/opt/test-pkg",
+                "1",
+                "installed",
+                "user",
             ],
         )
         .unwrap();
@@ -300,32 +290,36 @@ mod tests {
     fn test_get_slots_returns_all_slots_for_package() {
         let conn = create_test_db();
         conn.execute(
-            "INSERT INTO installed_packages
-                (name, version, repo_name, install_mode, install_date, source, slot)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO packages
+                (name, version, source_type, source_name, slot, install_path, is_default, status, install_mode)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 "firefox",
                 "120.0",
-                "core",
-                "user",
-                "2024-01-01",
-                "CrossDeb",
+                "tar",
+                "local-tar",
                 "default",
+                "/opt/firefox-120",
+                "1",
+                "installed",
+                "user",
             ],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO installed_packages
-                (name, version, repo_name, install_mode, install_date, source, slot)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO packages
+                (name, version, source_type, source_name, slot, install_path, is_default, status, install_mode)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 "firefox",
                 "115.0",
-                "core",
-                "user",
-                "2024-01-01",
-                "CrossDeb",
+                "tar",
+                "local-tar",
                 "esr",
+                "/opt/firefox-115",
+                "0",
+                "installed",
+                "user",
             ],
         )
         .unwrap();
