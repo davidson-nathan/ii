@@ -2,8 +2,8 @@
 
 use crate::app::AppState;
 use crate::cli::output::Output;
+use crate::core::dal::{PackageBinaryRepository, PackageRepository};
 use crate::core::errors::{IiError, Result};
-use crate::core::dal::{PackageRepository, PackageBinaryRepository};
 use std::process::Command;
 
 /// Parse package name and optional slot from input
@@ -35,7 +35,8 @@ pub async fn run(
     let binary_repo = PackageBinaryRepository::new(&db);
 
     // Try to find the package
-    let package = pkg_repo.get_by_identity(&package_name, "git", "github", slot_name)
+    let package = pkg_repo
+        .get_by_identity(&package_name, "git", "github", slot_name)
         .or(pkg_repo.get_by_identity(&package_name, "git", "gitlab", slot_name))
         .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
         .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
@@ -46,7 +47,11 @@ pub async fn run(
         Some(pkg) => {
             // Get binaries for this package
             let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-            binaries.and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path))
+            binaries.and_then(|bins| {
+                bins.into_iter()
+                    .find(|b| b.is_primary)
+                    .map(|b| b.symlink_path)
+            })
         }
         None => None,
     };
@@ -77,7 +82,8 @@ pub async fn run(
         }
         None => {
             // Check if package exists at all
-            let exists = pkg_repo.get_by_identity(&package_name, "git", "github", slot_name)
+            let exists = pkg_repo
+                .get_by_identity(&package_name, "git", "github", slot_name)
                 .or(pkg_repo.get_by_identity(&package_name, "git", "gitlab", slot_name))
                 .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
                 .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
@@ -91,7 +97,10 @@ pub async fn run(
                     package_name, slot_name
                 )))
             } else {
-                Err(IiError::PackageNotInstalled(format!("{}@{}", package_name, slot_name)))
+                Err(IiError::PackageNotInstalled(format!(
+                    "{}@{}",
+                    package_name, slot_name
+                )))
             }
         }
     }

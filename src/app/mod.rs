@@ -307,9 +307,7 @@ component = "main"
         let db = app_state.db();
         // Just verify tables exist by querying packages
         let count: i64 = db
-            .query_row("SELECT COUNT(*) FROM packages", [], |row| {
-                row.get(0)
-            })
+            .query_row("SELECT COUNT(*) FROM packages", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
     }
@@ -481,9 +479,7 @@ component = "main"
         // Verify we can use it
         let db = db_arc.lock().unwrap();
         let count: i64 = db
-            .query_row("SELECT COUNT(*) FROM packages", [], |row| {
-                row.get(0)
-            })
+            .query_row("SELECT COUNT(*) FROM packages", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
     }

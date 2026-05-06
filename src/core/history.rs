@@ -554,10 +554,12 @@ impl History {
         slot: &str,
     ) -> Result<(), IiError> {
         use crate::core::dal::{
-            PackageRepository, GitPackageDetailsRepository,
-            PackageBinaryRepository, PackageDesktopEntryRepository,
+            GitPackageDetailsRepository, PackageBinaryRepository, PackageDesktopEntryRepository,
+            PackageRepository,
         };
-        use crate::core::models::{Package, SourceType, GitPackageDetails, PackageBinary, PackageDesktopEntry};
+        use crate::core::models::{
+            GitPackageDetails, Package, PackageBinary, PackageDesktopEntry, SourceType,
+        };
 
         let normalized_slot = if slot.trim().is_empty() {
             DEFAULT_SLOT
@@ -621,11 +623,7 @@ impl History {
         // Update desktop entries
         if let Some(de_path) = desktop_entry_path {
             PackageDesktopEntryRepository::new(&self.db).delete_by_package_id(pkg_id)?;
-            let entry = PackageDesktopEntry::new(
-                pkg_id,
-                name.to_string(),
-                de_path.to_string(),
-            );
+            let entry = PackageDesktopEntry::new(pkg_id, name.to_string(), de_path.to_string());
             PackageDesktopEntryRepository::new(&self.db).insert(&entry)?;
         }
 
@@ -1174,7 +1172,7 @@ impl History {
                     install_dir: row.get(8)?,
                     launcher_path: row.get(9)?,
                     desktop_entry_path: None, // Loaded separately from package_desktop_entries
-                    source: row.get(10)?, // source_type
+                    source: row.get(10)?,     // source_type
                     slot: row.get(11)?,
                 })
             })
@@ -1222,7 +1220,7 @@ impl History {
                 install_dir: row.get(8)?,
                 launcher_path: row.get(9)?,
                 desktop_entry_path: None, // Loaded separately
-                source: row.get(10)?, // source_type
+                source: row.get(10)?,     // source_type
                 slot: row.get(11)?,
             })
         });
@@ -1237,7 +1235,10 @@ impl History {
     /// Remove a package record.
     pub fn remove_package(&self, name: &str) -> Result<(), IiError> {
         self.db
-            .execute("DELETE FROM packages WHERE name = ? AND status = 'installed'", [name])
+            .execute(
+                "DELETE FROM packages WHERE name = ? AND status = 'installed'",
+                [name],
+            )
             .to_db_result()?;
         Ok(())
     }

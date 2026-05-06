@@ -21,7 +21,7 @@ impl SlotManager {
 
     /// Get all slots for a package
     pub fn get_slots(&self, package_name: &str) -> Result<Vec<SlotInfo>> {
-        use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+        use crate::core::dal::{PackageBinaryRepository, PackageRepository};
 
         let pkg_repo = PackageRepository::new(&self.db);
         let binary_repo = PackageBinaryRepository::new(&self.db);
@@ -32,8 +32,11 @@ impl SlotManager {
         for pkg in packages {
             if pkg.name == package_name {
                 let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-                let binary_path = binaries
-                    .and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+                let binary_path = binaries.and_then(|bins| {
+                    bins.into_iter()
+                        .find(|b| b.is_primary)
+                        .map(|b| b.symlink_path)
+                });
 
                 slots.push(SlotInfo {
                     name: pkg.name,
@@ -52,7 +55,7 @@ impl SlotManager {
 
     /// Get a specific slot for a package
     pub fn get_slot(&self, package_name: &str, slot_name: &str) -> Result<Option<SlotInfo>> {
-        use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+        use crate::core::dal::{PackageBinaryRepository, PackageRepository};
 
         let pkg_repo = PackageRepository::new(&self.db);
         let binary_repo = PackageBinaryRepository::new(&self.db);
@@ -62,8 +65,11 @@ impl SlotManager {
         match packages.into_iter().next() {
             Some(pkg) => {
                 let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-                let binary_path = binaries
-                    .and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+                let binary_path = binaries.and_then(|bins| {
+                    bins.into_iter()
+                        .find(|b| b.is_primary)
+                        .map(|b| b.symlink_path)
+                });
 
                 Ok(Some(SlotInfo {
                     name: pkg.name,
@@ -197,8 +203,8 @@ impl std::str::FromStr for ConflictPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rusqlite::Connection;
     use crate::core::schema::SchemaManager;
+    use rusqlite::Connection;
 
     fn create_test_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();

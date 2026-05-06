@@ -150,18 +150,13 @@ fn remove_self_package(
     package_name: &str,
     slot: Option<&str>,
 ) -> Result<()> {
-    use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+    use crate::core::dal::{PackageBinaryRepository, PackageRepository};
 
     let slot_name = slot.unwrap_or("default");
 
     // Find the package using the new schema
     let pkg_repo = PackageRepository::new(&history.db);
-    let package = pkg_repo.get_by_identity(
-        package_name,
-        "git",
-        "github",
-        slot_name,
-    )?;
+    let package = pkg_repo.get_by_identity(package_name, "git", "github", slot_name)?;
 
     let package_id = match package {
         Some(pkg) => pkg.id,
@@ -253,9 +248,19 @@ pub async fn remove(
         if let Some(ref source) = installed_source {
             let source_str = source.to_string().to_lowercase();
             let non_native_sources: &[&str] = &[
-                "git", "git-github", "git-gitlab", "github", "gitlab",
-                "appimage", "tar", "tarball", "cross-tar", "cross-deb", "cross-rpm",
-                "flatpak", "url",
+                "git",
+                "git-github",
+                "git-gitlab",
+                "github",
+                "gitlab",
+                "appimage",
+                "tar",
+                "tarball",
+                "cross-tar",
+                "cross-deb",
+                "cross-rpm",
+                "flatpak",
+                "url",
             ];
             if non_native_sources.iter().any(|s| source_str.contains(*s)) {
                 non_native_packages.push(package.to_string());
@@ -306,8 +311,8 @@ pub async fn remove(
             return Ok(());
         }
 
-        let mut pm = PackageManagerExecutor::new(config)?
-            .with_animation(config.loading_animation());
+        let mut pm =
+            PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
         if config.dry_run() {
             pm = pm.with_dry_run();
         }
@@ -482,13 +487,15 @@ pub async fn remove(
                         package_name
                     ));
                     out.info("Run with sudo:  sudo ii --remove <package>");
-                    failed_packages
-                        .push((package_name.clone(), "requires root (run with sudo)".to_string()));
+                    failed_packages.push((
+                        package_name.clone(),
+                        "requires root (run with sudo)".to_string(),
+                    ));
                     continue;
                 }
 
-                let mut pm = PackageManagerExecutor::new(config)?
-                    .with_animation(config.loading_animation());
+                let mut pm =
+                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -608,13 +615,15 @@ pub async fn remove(
                         package_name
                     ));
                     out.info("Run with sudo:  sudo ii --remove <package>");
-                    failed_packages
-                        .push((package_name.clone(), "requires root (run with sudo)".to_string()));
+                    failed_packages.push((
+                        package_name.clone(),
+                        "requires root (run with sudo)".to_string(),
+                    ));
                     continue;
                 }
 
-                let mut pm = PackageManagerExecutor::new(config)?
-                    .with_animation(config.loading_animation());
+                let mut pm =
+                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -722,11 +731,13 @@ pub async fn remove(
                     package_name
                 ));
                 out.info("Run with sudo:  sudo ii --remove <package>");
-                failed_packages
-                    .push((package_name.to_string(), "requires root (run with sudo)".to_string()));
+                failed_packages.push((
+                    package_name.to_string(),
+                    "requires root (run with sudo)".to_string(),
+                ));
             } else {
-                let mut pm = PackageManagerExecutor::new(config)?
-                    .with_animation(config.loading_animation());
+                let mut pm =
+                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -827,7 +838,11 @@ fn remove_url_package(
     // Delete from new schema
     use crate::core::dal::PackageRepository;
     let pkg_repo = PackageRepository::new(&history.db);
-    if let Some(pkg) = pkg_repo.get_by_identity(package_name, "url", "local-url", slot_name).ok().flatten() {
+    if let Some(pkg) = pkg_repo
+        .get_by_identity(package_name, "url", "local-url", slot_name)
+        .ok()
+        .flatten()
+    {
         pkg_repo.delete(pkg.id)?;
     }
 

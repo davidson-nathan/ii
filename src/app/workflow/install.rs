@@ -8,12 +8,12 @@ use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::{Config, RepoConfig, RepoType};
-use crate::core::models::Repository;
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, Action, History, OperationDetails, VersionCompare};
 use crate::core::models::install_mode::InstallContext;
 use crate::core::models::package::{InstallMode, PackageType};
+use crate::core::models::Repository;
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 use std::sync::{Arc, Mutex};
@@ -353,10 +353,7 @@ pub async fn install(
                         tracing::error!("Failed to record installation of {}: {}", pkg, e);
                     }
                 }
-                tracing::info!(
-                    "Installed {} native package(s)",
-                    native_packages.len()
-                );
+                tracing::info!("Installed {} native package(s)", native_packages.len());
             }
             Err(_) => {
                 // The native PM already displayed its error output.
@@ -663,10 +660,7 @@ pub async fn install(
             PackageType::Native => {
                 // Native packages are batch-installed above; reaching here
                 // indicates a partitioning invariant violation.
-                tracing::error!(
-                    "Native package '{}' bypassed batch handler",
-                    package
-                );
+                tracing::error!("Native package '{}' bypassed batch handler", package);
                 failed_packages.push((package.clone(), "internal: bypassed batch".to_string()));
             }
             PackageType::Flatpak => {
@@ -774,40 +768,40 @@ pub async fn install(
                     }
                 }
             }
-        PackageType::Tarball => {
-            spinner.set_message("Installing tarball...");
-            match ctx_pm.install_tarball(package, &context.install_path).await {
-                Ok(_) => {
-                    history.record_install_cross(
-                        Action::InstallCross,
-                        package,
-                        PackageSource::Tar,
-                        Some(&slot_name),
-                        None,
-                        Some(OperationDetails::tar(
-                            package.clone(),
-                            Some(context.install_path.clone()),
+            PackageType::Tarball => {
+                spinner.set_message("Installing tarball...");
+                match ctx_pm.install_tarball(package, &context.install_path).await {
+                    Ok(_) => {
+                        history.record_install_cross(
+                            Action::InstallCross,
+                            package,
+                            PackageSource::Tar,
+                            Some(&slot_name),
                             None,
-                            None,
-                            Vec::new(),
-                        )),
-                    )?;
-                    // Also record in installed_packages so the package is
-                    // visible to `i list`, `ii update`, `ii remove`, etc.
-                    history.record_package(
-                        "",
-                        &package_name,
-                        "0.0.0", // version not resolved in this path
-                        if is_root { "system" } else { "user" },
-                        Some(&context.install_path),
-                        None,  // launcher_path
-                        None,  // desktop_entry_path
-                        "tar",
-                        &slot_name,
-                    )?;
-                    tracing::info!("Successfully installed tarball {}", package);
-                    spinner.success(format!("Installed '{}'", package));
-                }
+                            Some(OperationDetails::tar(
+                                package.clone(),
+                                Some(context.install_path.clone()),
+                                None,
+                                None,
+                                Vec::new(),
+                            )),
+                        )?;
+                        // Also record in installed_packages so the package is
+                        // visible to `i list`, `ii update`, `ii remove`, etc.
+                        history.record_package(
+                            "",
+                            &package_name,
+                            "0.0.0", // version not resolved in this path
+                            if is_root { "system" } else { "user" },
+                            Some(&context.install_path),
+                            None, // launcher_path
+                            None, // desktop_entry_path
+                            "tar",
+                            &slot_name,
+                        )?;
+                        tracing::info!("Successfully installed tarball {}", package);
+                        spinner.success(format!("Installed '{}'", package));
+                    }
                     Err(e) => {
                         // Don't log error for user interrupts (Ctrl+C)
                         if !matches!(e, IiError::AbortedByUser) {

@@ -456,10 +456,7 @@ mod tests {
             apt.remove_command(&["vim"]),
             vec!["apt-get", "remove", "vim"]
         );
-        assert_eq!(
-            apt.purge_command(&["vim"]),
-            vec!["apt-get", "purge", "vim"]
-        );
+        assert_eq!(apt.purge_command(&["vim"]), vec!["apt-get", "purge", "vim"]);
         assert_eq!(apt.refresh_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.update_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade"]);
@@ -475,14 +472,8 @@ mod tests {
             dnf.install_command(&["vim", "curl"]),
             vec!["dnf", "install", "vim", "curl"]
         );
-        assert_eq!(
-            dnf.remove_command(&["vim"]),
-            vec!["dnf", "remove", "vim"]
-        );
-        assert_eq!(
-            dnf.purge_command(&["vim"]),
-            vec!["dnf", "remove", "vim"]
-        );
+        assert_eq!(dnf.remove_command(&["vim"]), vec!["dnf", "remove", "vim"]);
+        assert_eq!(dnf.purge_command(&["vim"]), vec!["dnf", "remove", "vim"]);
         assert_eq!(dnf.refresh_command(), vec!["dnf", "makecache"]);
         assert_eq!(dnf.update_command(), vec!["dnf", "update"]);
         assert_eq!(dnf.upgrade_command(), vec!["dnf", "upgrade"]);
@@ -514,10 +505,7 @@ mod tests {
 
         // Test Pacman commands
         let pacman = PackageManager::Pacman;
-        assert_eq!(
-            pacman.remove_command(&["vim"]),
-            vec!["pacman", "-R", "vim"]
-        );
+        assert_eq!(pacman.remove_command(&["vim"]), vec!["pacman", "-R", "vim"]);
         assert!(pacman.update_includes_upgrade());
 
         // Test Apk commands

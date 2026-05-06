@@ -277,7 +277,8 @@ async fn install_git_tarball(
         }
         None => {
             // Ask user interactively
-            let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            let should_create =
+                crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
             if should_create {
                 let desktop_dir = git_desktop_dir(is_root)?;
                 std::fs::create_dir_all(&desktop_dir)?;

@@ -6,29 +6,29 @@
 // ============================================================================
 // Package repositories (schema v5)
 // ============================================================================
-pub mod package_repository;
 pub mod git_package_details_repository;
-pub mod tar_package_details_repository;
-pub mod url_package_details_repository;
 pub mod package_binary_repository;
 pub mod package_desktop_entry_repository;
 pub mod package_file_repository;
+pub mod package_repository;
+pub mod tar_package_details_repository;
+pub mod url_package_details_repository;
 
 // Re-export models from models directory
 pub use crate::core::models::{
-    Package, PackageBinary, PackageDesktopEntry, PackageFile, PackageStatus,
-    PackageWithDetails, SourceType, InstallMode, FileType,
-    GitPackageDetails, TarPackageDetails, UrlPackageDetails,
+    FileType, GitPackageDetails, InstallMode, Package, PackageBinary, PackageDesktopEntry,
+    PackageFile, PackageStatus, PackageWithDetails, SourceType, TarPackageDetails,
+    UrlPackageDetails,
 };
 
 // Re-export repositories
-pub use package_repository::PackageRepository;
 pub use git_package_details_repository::GitPackageDetailsRepository;
-pub use tar_package_details_repository::TarPackageDetailsRepository;
-pub use url_package_details_repository::UrlPackageDetailsRepository;
 pub use package_binary_repository::PackageBinaryRepository;
 pub use package_desktop_entry_repository::PackageDesktopEntryRepository;
 pub use package_file_repository::PackageFileRepository;
+pub use package_repository::PackageRepository;
+pub use tar_package_details_repository::TarPackageDetailsRepository;
+pub use url_package_details_repository::UrlPackageDetailsRepository;
 
 // ============================================================================
 // Legacy modules (repositories, keys, sync)

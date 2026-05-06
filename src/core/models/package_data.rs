@@ -323,7 +323,12 @@ impl Package {
 
     /// Get the package identity tuple
     pub fn identity(&self) -> (&str, &str, &str, &str) {
-        (&self.name, self.source_type.as_str(), &self.source_name, &self.slot)
+        (
+            &self.name,
+            self.source_type.as_str(),
+            &self.source_name,
+            &self.slot,
+        )
     }
 }
 
@@ -626,14 +631,23 @@ mod tests {
 
     #[test]
     fn test_package_status_conversion() {
-        assert_eq!(PackageStatus::from_str("installed").unwrap(), PackageStatus::Installed);
-        assert_eq!(PackageStatus::from_str("removed").unwrap(), PackageStatus::Removed);
+        assert_eq!(
+            PackageStatus::from_str("installed").unwrap(),
+            PackageStatus::Installed
+        );
+        assert_eq!(
+            PackageStatus::from_str("removed").unwrap(),
+            PackageStatus::Removed
+        );
         assert_eq!(PackageStatus::Installed.as_str(), "installed");
     }
 
     #[test]
     fn test_install_mode_conversion() {
-        assert_eq!(InstallMode::from_str("native").unwrap(), InstallMode::Native);
+        assert_eq!(
+            InstallMode::from_str("native").unwrap(),
+            InstallMode::Native
+        );
         assert_eq!(InstallMode::from_str("git").unwrap(), InstallMode::Git);
         assert_eq!(InstallMode::Archive.as_str(), "archive");
     }

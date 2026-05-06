@@ -7,8 +7,8 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 
 use crate::config::{Config, RepoConfig};
-use crate::core::models::Repository;
 use crate::core::dal::repository::RepositoryManager;
+use crate::core::models::Repository;
 
 use crate::core::errors::IiError;
 use crate::core::DbResultExt;

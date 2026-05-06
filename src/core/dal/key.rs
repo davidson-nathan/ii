@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 
-use crate::core::models::Key;
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
 use crate::core::errors::IiError;
+use crate::core::models::Key;
 use crate::core::DbResultExt;
 
 /// Parsed GPG key metadata from ASCII-armored data

@@ -116,9 +116,11 @@ mod tests {
 
         let count: i64 = history
             .db
-            .query_row("SELECT COUNT(*) FROM packages WHERE name = 'firefox'", [], |row| {
-                row.get(0)
-            })
+            .query_row(
+                "SELECT COUNT(*) FROM packages WHERE name = 'firefox'",
+                [],
+                |row| row.get(0),
+            )
             .unwrap();
         assert_eq!(count, 0);
     }

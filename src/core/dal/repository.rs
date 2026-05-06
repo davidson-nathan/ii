@@ -5,9 +5,9 @@
 use chrono::Utc;
 use rusqlite::{params, Connection};
 
-use crate::core::models::{Key, Repository};
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
 use crate::core::errors::IiError;
+use crate::core::models::{Key, Repository};
 use crate::core::DbResultExt;
 
 /// Repository manager for database operations
@@ -717,7 +717,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
             .unwrap();
 
         // Get the repo ID first
-        let repo = repo_mgr.get_repository("repo-with-packages").unwrap().unwrap();
+        let repo = repo_mgr
+            .get_repository("repo-with-packages")
+            .unwrap()
+            .unwrap();
 
         // Insert a package from this repository
         db.execute(

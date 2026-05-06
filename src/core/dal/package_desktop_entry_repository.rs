@@ -4,8 +4,8 @@
 
 use rusqlite::{params, Connection};
 
-use crate::core::models::PackageDesktopEntry;
 use crate::core::errors::IiError;
+use crate::core::models::PackageDesktopEntry;
 use crate::core::DbResultExt;
 
 /// Repository for package desktop entries
@@ -21,17 +21,14 @@ impl<'a> PackageDesktopEntryRepository<'a> {
 
     /// Insert a desktop entry
     pub fn insert(&self, entry: &PackageDesktopEntry) -> Result<i64, IiError> {
-        self.db.execute(
-            "INSERT INTO package_desktop_entries (
+        self.db
+            .execute(
+                "INSERT INTO package_desktop_entries (
                 package_id, name, desktop_entry_path
             ) VALUES (?, ?, ?)",
-            params![
-                entry.package_id,
-                entry.name,
-                entry.desktop_entry_path,
-            ],
-        )
-        .to_db_result()?;
+                params![entry.package_id, entry.name, entry.desktop_entry_path,],
+            )
+            .to_db_result()?;
 
         Ok(self.db.last_insert_rowid())
     }

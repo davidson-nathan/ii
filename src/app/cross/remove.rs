@@ -90,9 +90,9 @@ pub async fn remove_cross_package_direct(
         for p in &all_packages {
             tracing::debug!("Found: {} source={} slot={}", p.name, p.source, p.slot);
         }
-        let pkg_info = all_packages
-            .into_iter()
-            .find(|p| p.name.to_lowercase() == package_name.to_lowercase() && p.source.to_lowercase() == "url");
+        let pkg_info = all_packages.into_iter().find(|p| {
+            p.name.to_lowercase() == package_name.to_lowercase() && p.source.to_lowercase() == "url"
+        });
 
         if let Some(info) = pkg_info {
             // Package is in database - use its data
@@ -354,11 +354,9 @@ pub async fn remove_cross_package_direct(
                 ))),
             }
         }
-        None => {
-            Err(IiError::PackageNotFoundInRepo(
-                package_name.to_string(),
-                "Package not found in installed packages".to_string(),
-            ))
-        }
+        None => Err(IiError::PackageNotFoundInRepo(
+            package_name.to_string(),
+            "Package not found in installed packages".to_string(),
+        )),
     }
 }

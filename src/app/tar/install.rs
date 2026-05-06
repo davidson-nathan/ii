@@ -83,7 +83,8 @@ pub async fn install(
             "No tar repositories enabled.\n\nPossible solutions:\n\
              1. Add a repository: ii repo add tarball <name> <url> --archive-type tar.gz\n\
              2. Sync repositories: ii repo sync\n\
-             3. Enable repository: ii repo enable <name>".to_string()
+             3. Enable repository: ii repo enable <name>"
+                .to_string(),
         ));
     }
 
@@ -280,7 +281,8 @@ pub async fn install(
             };
             std::fs::create_dir_all(&desktop_dir)?;
             let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-            let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
+            let _ =
+                git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
             Some(desktop_path)
         }
         Some(false) => {
@@ -289,7 +291,8 @@ pub async fn install(
         }
         None => {
             // Ask user interactively
-            let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            let should_create =
+                crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
             if should_create {
                 let desktop_dir = if is_root {
                     PathBuf::from("/usr/share/applications")
@@ -300,7 +303,12 @@ pub async fn install(
                 };
                 std::fs::create_dir_all(&desktop_dir)?;
                 let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-                let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
+                let _ = git_install::write_desktop_entry(
+                    package_name,
+                    &desktop_path,
+                    &launcher_path,
+                    None,
+                );
                 Some(desktop_path)
             } else {
                 None
@@ -318,7 +326,9 @@ pub async fn install(
         &pkg_info.url,
         Some(install_dir.to_string_lossy().to_string()),
         Some(launcher_path.to_string_lossy().to_string()),
-        desktop_entry_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
         Vec::new(), // extracted_files - could be populated if needed
     );
 
@@ -338,7 +348,10 @@ pub async fn install(
         "archive",
         Some(install_dir.to_string_lossy().as_ref()),
         Some(launcher_path.to_string_lossy().as_ref()),
-        desktop_entry_path.as_ref().map(|p| p.to_string_lossy().to_string()).as_deref(),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string())
+            .as_deref(),
         "tar",
         slot_name,
     )?;
