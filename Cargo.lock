@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "ii"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "bitflags",
  "bzip2",
@@ -1079,7 +1079,7 @@ dependencies = [
  "tar",
  "tempfile",
  "termion",
- "thiserror 2.0.18",
+ "thiserror 1.0.69",
  "tokio",
  "toml",
  "tracing",

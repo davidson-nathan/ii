@@ -886,12 +886,12 @@ mod tests {
         let mut stmt = db
             .prepare(&format!("PRAGMA table_info({})", table))
             .unwrap();
-        stmt.query_map([], |row| row.get::<_, String>(1))
+        !stmt
+            .query_map([], |row| row.get::<_, String>(1))
             .unwrap()
             .collect::<std::result::Result<Vec<_>, _>>()
             .unwrap()
-            .len()
-            > 0
+            .is_empty()
     }
 
     #[test]
