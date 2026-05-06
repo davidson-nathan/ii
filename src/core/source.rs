@@ -28,6 +28,8 @@ pub enum PackageSource {
     AppImage,
     /// Flatpak package
     Flatpak,
+    /// URL-based package (direct URL install, no updates)
+    Url,
 }
 
 impl PackageSource {
@@ -45,7 +47,8 @@ impl PackageSource {
             | PackageSource::Tar
             | PackageSource::GitHub
             | PackageSource::GitLab
-            | PackageSource::AppImage => true,
+            | PackageSource::AppImage
+            | PackageSource::Url => true,
         }
     }
 
@@ -84,6 +87,7 @@ impl PackageSource {
             PackageSource::GitLab => "GitLab",
             PackageSource::AppImage => "appimage",
             PackageSource::Flatpak => "Flatpak",
+            PackageSource::Url => "url",
         }
     }
 }
@@ -108,6 +112,7 @@ impl std::str::FromStr for PackageSource {
             "gitlab" | "git-gitlab" => Ok(PackageSource::GitLab),
             "appimage" => Ok(PackageSource::AppImage),
             "flatpak" => Ok(PackageSource::Flatpak),
+            "url" => Ok(PackageSource::Url),
             _ => Err(format!("Unknown package source: {}", s)),
         }
     }

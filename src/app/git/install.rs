@@ -268,7 +268,7 @@ async fn install_git_tarball(
             let desktop_dir = git_desktop_dir(is_root)?;
             std::fs::create_dir_all(&desktop_dir)?;
             let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-            let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
+            let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
             Some(desktop_path)
         }
         Some(false) => {
@@ -282,7 +282,7 @@ async fn install_git_tarball(
                 let desktop_dir = git_desktop_dir(is_root)?;
                 std::fs::create_dir_all(&desktop_dir)?;
                 let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-                let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path);
+                let _ = write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
                 Some(desktop_path)
             } else {
                 None
@@ -903,11 +903,18 @@ pub fn create_symlink(target: &Path, link_path: &Path) -> Result<()> {
 // Use crate::app::common::sandbox_fix::detect_and_prompt_sandbox_fix() instead.
 
 /// Write a .desktop entry for a GUI application.
+///
+/// `display_name` overrides the `Name=` field inside the desktop file.
+/// When `None`, `package_name` is used as-is. Pass `Some("name (slot)")`
+/// when installing into a non-default slot so the desktop launcher shows
+/// a human-readable label like "code (v1.110.0)".
 pub fn write_desktop_entry(
     package_name: &str,
     desktop_path: &Path,
     executable_path: &Path,
+    display_name: Option<&str>,
 ) -> Result<()> {
+    let name = display_name.unwrap_or(package_name);
     let content = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -915,7 +922,7 @@ pub fn write_desktop_entry(
          Exec={} %F\n\
          Terminal=false\n\
          Categories=Utility;\n",
-        package_name,
+        name,
         executable_path.display()
     );
     std::fs::write(desktop_path, content).map_err(IiError::IoError)

@@ -22,7 +22,7 @@ pub use update::{update, UpdateOutput, UpdatePackage, UpdateSummary};
 
 /// Parse package specification to extract prefix and package name
 ///
-/// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", "zst", "git", or None.
+/// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", "zst", "git", "url", or None.
 pub fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
     if let Some(rest) = spec.strip_prefix("tar:") {
         (Some("tar"), rest)
@@ -34,6 +34,8 @@ pub fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
         (Some("zst"), rest)
     } else if let Some(rest) = spec.strip_prefix("git:") {
         (Some("git"), rest)
+    } else if let Some(rest) = spec.strip_prefix("url:") {
+        (Some("url"), rest)
     } else if let Some(rest) = spec.strip_prefix("tarball:") {
         (Some("tar"), rest)
     } else {
@@ -56,6 +58,7 @@ pub fn detect_package_source(
             "rpm" => PackageSource::CrossRpm,
             "zst" => PackageSource::CrossZst,
             "git" => PackageSource::GitHub,
+            "url" => PackageSource::Url,
             _ => PackageSource::Native,
         }
     } else {

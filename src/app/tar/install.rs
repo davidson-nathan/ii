@@ -80,7 +80,10 @@ pub async fn install(
 
     if repos.is_empty() {
         return Err(IiError::PackageOperationFailed(
-            "No tar repositories enabled. Enable a repository with: ii repo sync && ii repo enable <name>".to_string()
+            "No tar repositories enabled.\n\nPossible solutions:\n\
+             1. Add a repository: ii repo add tarball <name> <url> --archive-type tar.gz\n\
+             2. Sync repositories: ii repo sync\n\
+             3. Enable repository: ii repo enable <name>".to_string()
         ));
     }
 
@@ -277,7 +280,7 @@ pub async fn install(
             };
             std::fs::create_dir_all(&desktop_dir)?;
             let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-            let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path);
+            let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
             Some(desktop_path)
         }
         Some(false) => {
@@ -297,7 +300,7 @@ pub async fn install(
                 };
                 std::fs::create_dir_all(&desktop_dir)?;
                 let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-                let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path);
+                let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
                 Some(desktop_path)
             } else {
                 None

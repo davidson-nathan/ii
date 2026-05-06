@@ -43,6 +43,158 @@ pub async fn remove_cross_package_direct(
         return Ok(());
     }
 
+    if pkg_type == "url" {
+        // URL package removal - user-local, no root needed
+        tracing::debug!("URL remove handler for: {}", package_spec);
+        let (_, inner) = crate::app::workflow::parse_cross_package_prefix(package_spec);
+        let (package_name, slot_name) = if let Some((n, s)) = inner.split_once('@') {
+            (n.to_string(), s.to_string())
+        } else {
+            (inner.to_string(), "default".to_string())
+        };
+        tracing::debug!("Parsed: name={}, slot={}", package_name, slot_name);
+
+        let is_root = crate::security::Security::is_root();
+
+        // Determine paths based on package name and slot
+        let install_root = if is_root {
+            PathBuf::from("/opt/ii/apps")
+        } else {
+            dirs::data_local_dir()
+                .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+                .join("ii/apps")
+        };
+        let install_dir = if slot_name == "default" {
+            install_root.join(&package_name)
+        } else {
+            install_root.join(format!("{}-{}", package_name, slot_name))
+        };
+
+        let bin_dir = if is_root {
+            PathBuf::from("/usr/local/bin")
+        } else {
+            dirs::home_dir()
+                .unwrap_or_else(|| PathBuf::from("/tmp"))
+                .join(".local/bin")
+        };
+        let launcher_name = if slot_name == "default" {
+            package_name.clone()
+        } else {
+            format!("{}-{}", package_name, slot_name)
+        };
+        let launcher_path = bin_dir.join(&launcher_name);
+
+        // Try to find in database first - search for matching name AND source
+        let all_packages = history.list_packages().unwrap_or_default();
+        tracing::debug!("Looking for {} with source=url", package_name);
+        for p in &all_packages {
+            tracing::debug!("Found: {} source={} slot={}", p.name, p.source, p.slot);
+        }
+        let pkg_info = all_packages
+            .into_iter()
+            .find(|p| p.name.to_lowercase() == package_name.to_lowercase() && p.source.to_lowercase() == "url");
+
+        if let Some(info) = pkg_info {
+            // Package is in database - use its data
+            let actual_name = &info.name;
+            let actual_slot = &info.slot;
+
+            // Desktop filename uses slot syntax for non-default slots
+            let desktop_filename = if actual_slot == "default" {
+                format!("{}.desktop", actual_name)
+            } else {
+                format!("{}@{}.desktop", actual_name, actual_slot)
+            };
+            let desktop_dir = if is_root {
+                PathBuf::from("/usr/share/applications")
+            } else {
+                dirs::data_dir()
+                    .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+                    .join("applications")
+            };
+            let desktop_entry_path = desktop_dir.join(&desktop_filename);
+
+            // Remove launcher
+            if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
+                let _ = std::fs::remove_file(&launcher_path);
+            }
+
+            // Remove desktop entry
+            if desktop_entry_path.exists() {
+                let _ = std::fs::remove_file(&desktop_entry_path);
+            }
+
+            // Remove install directory
+            if install_dir.exists() {
+                std::fs::remove_dir_all(&install_dir)
+                    .map_err(crate::core::errors::IiError::IoError)?;
+            }
+
+            // Record removal
+            history.record_remove_for_installed(actual_name, Some(&info.slot))?;
+            history.remove_package(actual_name)?;
+
+            let out = Output::new();
+            out.section_header(&format!(
+                "Successfully removed url package '{}'",
+                actual_name
+            ));
+            return Ok(());
+        } else {
+            // Package not in database - try to remove anyway based on filesystem
+            // This handles packages installed with older code that didn't record in DB
+            tracing::debug!("Package not in DB, trying filesystem fallback");
+            let mut removed_something = false;
+
+            // Desktop filename uses slot syntax for non-default slots
+            let desktop_filename = if slot_name == "default" {
+                format!("{}.desktop", package_name)
+            } else {
+                format!("{}@{}.desktop", package_name, slot_name)
+            };
+            let desktop_dir = if is_root {
+                PathBuf::from("/usr/share/applications")
+            } else {
+                dirs::data_dir()
+                    .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+                    .join("applications")
+            };
+            let desktop_entry_path = desktop_dir.join(&desktop_filename);
+
+            // Remove launcher if exists
+            if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
+                std::fs::remove_file(&launcher_path)
+                    .map_err(crate::core::errors::IiError::IoError)?;
+                removed_something = true;
+            }
+
+            // Remove desktop entry if exists
+            if desktop_entry_path.exists() {
+                std::fs::remove_file(&desktop_entry_path)
+                    .map_err(crate::core::errors::IiError::IoError)?;
+                removed_something = true;
+            }
+
+            // Remove install directory if exists
+            if install_dir.exists() {
+                std::fs::remove_dir_all(&install_dir)
+                    .map_err(crate::core::errors::IiError::IoError)?;
+                removed_something = true;
+            }
+
+            if removed_something {
+                let out = Output::new();
+                out.section_header(&format!(
+                    "Successfully removed url package '{}' (not in database)",
+                    package_name
+                ));
+                return Ok(());
+            }
+
+            return Err(IiError::PackageNotInstalled(package_name));
+        }
+    }
+
     // Parse package spec to get the package name (without prefix)
     let (_, package_name) = crate::app::cross::install::parse_package_spec(package_spec)?;
 
@@ -186,7 +338,7 @@ pub async fn remove_cross_package_direct(
                             Ok(())
                         }
                         Err(e) => {
-                            tracing::error!(
+                            tracing::debug!(
                                 "Failed to remove {} package {}: {}",
                                 pkg_type.to_uppercase(),
                                 package_name,
@@ -203,10 +355,9 @@ pub async fn remove_cross_package_direct(
             }
         }
         None => {
-            tracing::warn!("Cross-distro package '{}' not found", package_name);
             Err(IiError::PackageNotFoundInRepo(
                 package_name.to_string(),
-                "Package not found in cross-distro package history".to_string(),
+                "Package not found in installed packages".to_string(),
             ))
         }
     }

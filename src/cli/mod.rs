@@ -160,6 +160,10 @@ pub enum Commands {
         /// Skip .desktop file creation (CLI-only install, no app launcher entry)
         #[arg(long, conflicts_with = "desktop")]
         cli: bool,
+
+        /// Override package name for url: installs (used for binary name, cache, and launcher)
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
     },
 
     /// Remove one or more packages
@@ -710,19 +714,20 @@ mod tests {
         ]);
 
         match cli.command.unwrap() {
-            Commands::Install {
-                packages,
-                format,
-                asset,
-                prerelease,
-                version,
-                arch,
-                libc,
-                component: _,
-                link_all: _,
-                desktop: _,
-                cli: _,
-            } => {
+        Commands::Install {
+            packages,
+            format,
+            asset,
+            prerelease,
+            version,
+            arch,
+            libc,
+            component: _,
+            link_all: _,
+            desktop: _,
+            cli: _,
+            name: _,
+        } => {
                 assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
                 assert_eq!(format, Some("tar.gz".to_string()));
                 assert_eq!(
