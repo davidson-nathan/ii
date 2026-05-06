@@ -568,7 +568,17 @@ impl History {
         };
 
         // Parse source_type string to SourceType enum
-        let source_type_enum = match source_type {
+        // Use the raw source_type string directly to maintain consistency
+        let source_type_str = match source_type {
+            "git-github" => "git-github",
+            "git-gitlab" => "git-gitlab",
+            "github" => "git-github",
+            "gitlab" => "git-gitlab",
+            "git" => "git",
+            _ => source_type,
+        };
+
+        let source_type_enum = match source_type_str {
             "git-github" => SourceType::Github,
             "git-gitlab" => SourceType::Gitlab,
             "git" => SourceType::Git,
@@ -580,7 +590,7 @@ impl History {
             name.to_string(),
             version.to_string(),
             source_type_enum,
-            source_type.to_string(), // source_name is the source_type string
+            source_type_str.to_string(), // source_name is the normalized source_type string
             install_path.to_string(),
         );
         package.slot = normalized_slot.to_string();
