@@ -42,7 +42,7 @@ impl TarManifest {
             "SELECT id FROM packages WHERE name = ? AND source_type = 'tar' AND source_name = ? AND slot = ? AND status = 'installed'",
             params![self.name, self.source_url, self.slot],
             |row| row.get(0),
-        ).map_err(|e| IiError::DatabaseError(e))?;
+        ).map_err(IiError::DatabaseError)?;
 
         // Insert or update tar_package_details
         db.execute(

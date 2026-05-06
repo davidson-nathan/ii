@@ -341,7 +341,7 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                 }
                 Err(e) => {
                     out.warning(format!("Failed to enable repository: {}", e));
-                    out.print(&format!("Run 'ii repo enable {}' to enable manually", name));
+                    out.print(format!("Run 'ii repo enable {}' to enable manually", name));
                 }
             }
 

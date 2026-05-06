@@ -285,16 +285,16 @@ pub async fn remove(
 
     // ii confirmation is only needed for non-native packages.
     // For native-only removals the native PM handles its own prompts.
-    if has_non_native {
-        if !prompts::confirm_remove(
+    if has_non_native
+        && !prompts::confirm_remove(
             &packages,
             prompt_behavior.auto_yes,
             prompt_behavior.no_confirm,
-        )? {
-            tracing::warn!("Removal cancelled by user.");
-            out.warning("Removal cancelled by user.");
-            return Ok(());
-        }
+        )?
+    {
+        tracing::warn!("Removal cancelled by user.");
+        out.warning("Removal cancelled by user.");
+        return Ok(());
     }
 
     let mut successfully_removed = 0;
