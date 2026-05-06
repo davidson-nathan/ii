@@ -661,7 +661,7 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     let pkg_repo = PackageRepository::new(&history.db);
     let binary_repo = PackageBinaryRepository::new(&history.db);
 
-    let package = pkg_repo.get_by_identity("ii", "git", "github", "default")?;
+    let package = pkg_repo.get_by_identity("ii", "git-github", "git-github", "default")?;
 
     let (current_version, source, launcher_path, repo_name) = match package {
         Some(pkg) => {

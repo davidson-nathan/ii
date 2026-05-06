@@ -156,7 +156,7 @@ fn remove_self_package(
 
     // Find the package using the new schema
     let pkg_repo = PackageRepository::new(&history.db);
-    let package = pkg_repo.get_by_identity(package_name, "git", "github", slot_name)?;
+    let package = pkg_repo.get_by_identity(package_name, "git-github", "git-github", slot_name)?;
 
     let package_id = match package {
         Some(pkg) => pkg.id,
@@ -251,8 +251,6 @@ pub async fn remove(
                 "git",
                 "git-github",
                 "git-gitlab",
-                "github",
-                "gitlab",
                 "appimage",
                 "tar",
                 "tarball",
