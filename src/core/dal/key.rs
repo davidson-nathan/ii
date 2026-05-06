@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 
-use crate::core::dal::models::Key;
+use crate::core::models::Key;
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
 use crate::core::errors::IiError;
 use crate::core::DbResultExt;
@@ -624,7 +624,7 @@ mQINBF123456BEADH1UEAB...
             .add_repository(
                 "test-repo-replace",
                 "https://example.com/repo2",
-                "apt",
+                "deb",
                 100,
                 None,
             )
@@ -686,7 +686,7 @@ mQINBF123456BEADH1UEAB...
             .add_repository(
                 "test-repo-replace",
                 "https://example.com/repo2",
-                "apt",
+                "deb",
                 100,
                 None,
             )

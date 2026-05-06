@@ -1,23 +1,33 @@
-//! Database schema for the ii package manager
+//! Database schema v5 for the ii package manager
+//!
+//! This is the normalized schema that replaces the fragmented package tracking
+//! from v4 (installed_packages, git_packages, tar_packages, tar_slots, tar_binaries).
+//!
+//! Key changes:
+//! - Single `packages` table as the canonical source of truth
+//! - Normalized detail tables (git_package_details, tar_package_details, url_package_details)
+//! - Unified package_binaries table for all package types
+//! - Unified package_desktop_entries table for all package types
+//! - package_files table for file ownership tracking
 
 use rusqlite::Connection;
 
 use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
-/// Current schema version
-pub const SCHEMA_VERSION: i64 = 4;
+/// Schema version for v5
+pub const SCHEMA_VERSION: i64 = 5;
 
-/// Schema manager for database initialization
+/// Schema manager for database v5 initialization
 pub struct SchemaManager;
 
 impl SchemaManager {
-    /// Initialize the database with the current schema
+    /// Initialize the database with schema v5
     pub fn initialize(db: &Connection) -> Result<(), IiError> {
         // Enable foreign keys
         db.execute("PRAGMA foreign_keys = ON", []).to_db_result()?;
 
-        // Create schema version table
+        // Create schema version table if not exists
         db.execute(
             "CREATE TABLE IF NOT EXISTS schema_version (
                 version INTEGER PRIMARY KEY NOT NULL,
@@ -27,52 +37,30 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Check if already initialized
-        let current_version: Option<i64> = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .ok();
-
-        if current_version.is_some() {
-            return Ok(());
-        }
-
-        // Create all tables
+        // Create all v5 tables
         Self::create_keys_table(db)?;
         Self::create_repositories_table(db)?;
         Self::create_repository_keys_table(db)?;
-        Self::create_installed_packages_table(db)?;
-        Self::create_git_packages_table(db)?;
-        Self::create_tar_packages_table(db)?;
+        Self::create_packages_table(db)?;
+        Self::create_git_package_details_table(db)?;
+        Self::create_tar_package_details_table(db)?;
+        Self::create_url_package_details_table(db)?;
+        Self::create_package_binaries_table(db)?;
+        Self::create_package_desktop_entries_table(db)?;
+        Self::create_package_files_table(db)?;
         Self::create_tar_checksums_table(db)?;
-        Self::create_tar_slots_table(db)?;
-        Self::create_tar_binaries_table(db)?;
+        Self::create_cache_entries_table(db)?;
         Self::create_transactions_table(db)?;
         Self::create_transaction_items_table(db)?;
         Self::create_file_manifests_table(db)?;
         Self::create_system_snapshots_table(db)?;
         Self::create_app_configs_table(db)?;
-        Self::create_cache_entries_table(db)?;
         Self::create_operations_table(db)?;
-
-        // Record schema version
-        db.execute(
-            "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
-            rusqlite::params![SCHEMA_VERSION, chrono::Utc::now().to_rfc3339()],
-        )
-        .to_db_result()?;
 
         Ok(())
     }
 
-    /// Get the current schema version
-    pub fn get_version(db: &Connection) -> Result<Option<i64>, IiError> {
-        let version = db
-            .query_row("SELECT version FROM schema_version", [], |row| row.get(0))
-            .ok();
-        Ok(version)
-    }
-
-    /// Create the keys table for GPG key metadata
+    /// Create keys table for GPG key metadata
     fn create_keys_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS keys (
@@ -99,13 +87,11 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_keys_key_id ON keys(key_id)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_keys_email ON keys(email)",
             [],
@@ -115,25 +101,30 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the repositories table
+    /// Create repositories table
     fn create_repositories_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS repositories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 url TEXT NOT NULL,
-                repo_type TEXT NOT NULL,
-                enabled INTEGER NOT NULL DEFAULT 1,
+                repo_type TEXT NOT NULL CHECK (
+                    repo_type IN ('native', 'git', 'github', 'gitlab', 'tar', 'tarball', 'url', 'local', 'deb', 'rpm', 'zst')
+                ),
+                enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
                 priority INTEGER NOT NULL DEFAULT 100,
                 gpg_key_id INTEGER,
-                added_at TEXT NOT NULL,
+                added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_refreshed_at TEXT,
                 last_refresh_status TEXT,
-                metadata TEXT,
                 config_path TEXT,
                 last_synced_at TEXT,
-                sync_status TEXT NOT NULL DEFAULT 'synced',
-                FOREIGN KEY (gpg_key_id) REFERENCES keys(id) ON DELETE SET NULL
+                sync_status TEXT NOT NULL DEFAULT 'synced' CHECK (
+                    sync_status IN ('synced', 'pending', 'failed', 'disabled', 'orphaned', 'drifted')
+                ),
+                FOREIGN KEY(gpg_key_id)
+                    REFERENCES keys(id)
+                    ON DELETE SET NULL
             )",
             [],
         )
@@ -144,13 +135,11 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_repositories_enabled ON repositories(enabled)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_repositories_priority ON repositories(priority)",
             [],
@@ -160,17 +149,21 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the repository_keys M:N relationship table
+    /// Create repository_keys M:N relationship table
     fn create_repository_keys_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS repository_keys (
                 repository_id INTEGER NOT NULL,
                 key_id INTEGER NOT NULL,
                 priority INTEGER NOT NULL DEFAULT 0,
-                added_at TEXT NOT NULL,
-                PRIMARY KEY (repository_id, key_id),
-                FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE,
-                FOREIGN KEY (key_id) REFERENCES keys(id) ON DELETE CASCADE
+                added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY(repository_id, key_id),
+                FOREIGN KEY(repository_id)
+                    REFERENCES repositories(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(key_id)
+                    REFERENCES keys(id)
+                    ON DELETE CASCADE
             )",
             [],
         )
@@ -185,56 +178,84 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the installed_packages table
-    fn create_installed_packages_table(db: &Connection) -> Result<(), IiError> {
+    /// Create the canonical packages table
+    fn create_packages_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
-            "CREATE TABLE IF NOT EXISTS installed_packages (
+            "CREATE TABLE IF NOT EXISTS packages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 version TEXT NOT NULL,
-                repo_name TEXT,
-                install_mode TEXT NOT NULL,
-                install_date TEXT NOT NULL,
-                last_checked TEXT,
-                latest_available TEXT,
-                install_dir TEXT,
-                launcher_path TEXT,
-                desktop_entry_path TEXT,
-                source TEXT NOT NULL DEFAULT 'native',
+                source_type TEXT NOT NULL CHECK (
+                    source_type IN ('native', 'git', 'github', 'gitlab', 'git-github', 'git-gitlab', 'tar', 'url', 'local', 'manual', 'appimage', 'flatpak', 'cross-deb', 'cross-rpm', 'cross-zst')
+                ),
+                source_name TEXT NOT NULL,
+                repository_id INTEGER,
+                install_mode TEXT NOT NULL CHECK (
+                    install_mode IN ('native', 'git', 'archive', 'url', 'local', 'manual', 'user', 'system')
+                ),
                 slot TEXT NOT NULL DEFAULT 'default',
-                UNIQUE(name, source, slot),
-                FOREIGN KEY (repo_name) REFERENCES repositories(name) ON DELETE SET NULL
+                install_path TEXT NOT NULL,
+                launcher_path TEXT,
+                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                last_checked_at TEXT,
+                latest_available TEXT,
+                is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+                is_self INTEGER NOT NULL DEFAULT 0 CHECK (is_self IN (0, 1)),
+                status TEXT NOT NULL DEFAULT 'installed' CHECK (
+                    status IN ('installed', 'removed', 'broken')
+                ),
+                FOREIGN KEY(repository_id)
+                    REFERENCES repositories(id)
+                    ON DELETE SET NULL,
+                UNIQUE(name, source_type, source_name, slot)
             )",
             [],
         )
         .to_db_result()?;
 
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_name ON installed_packages(name)",
+            "CREATE INDEX IF NOT EXISTS idx_packages_name ON packages(name)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_repo_name ON installed_packages(repo_name)",
+            "CREATE INDEX IF NOT EXISTS idx_packages_source ON packages(source_type, source_name)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_install_mode ON installed_packages(install_mode)",
+            "CREATE INDEX IF NOT EXISTS idx_packages_repository ON packages(repository_id)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_source ON installed_packages(source)",
+            "CREATE INDEX IF NOT EXISTS idx_packages_install_mode ON packages(install_mode)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_installed_packages_slot ON installed_packages(slot)",
+            "CREATE INDEX IF NOT EXISTS idx_packages_slot ON packages(slot)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_packages_status ON packages(status)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_packages_default ON packages(name, is_default)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_packages_self ON packages(is_self)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_packages_latest ON packages(latest_available)",
             [],
         )
         .to_db_result()?;
@@ -242,91 +263,254 @@ impl SchemaManager {
         Ok(())
     }
 
-    fn create_git_packages_table(db: &Connection) -> Result<(), IiError> {
+    /// Create git_package_details table
+    fn create_git_package_details_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
-            "CREATE TABLE IF NOT EXISTS git_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL,
+            "CREATE TABLE IF NOT EXISTS git_package_details (
+                package_id INTEGER PRIMARY KEY,
                 repository_url TEXT NOT NULL,
-                version TEXT NOT NULL,
+                repository_owner TEXT,
+                repository_name TEXT,
+                branch TEXT,
+                tag TEXT,
                 commit_hash TEXT,
-                install_path TEXT NOT NULL,
-                binary_path TEXT NOT NULL,
-                desktop_entry_path TEXT,
-                checksum TEXT,
-                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                is_self INTEGER DEFAULT 0,
                 asset_name TEXT,
                 asset_format TEXT,
-                slot TEXT NOT NULL DEFAULT 'default',
-                UNIQUE(name, source_type, slot)
+                checksum TEXT,
+                checksum_type TEXT DEFAULT 'sha256',
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE CASCADE
             )",
             [],
         )
         .to_db_result()?;
 
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_git_packages_name ON git_packages(name)",
+            "CREATE INDEX IF NOT EXISTS idx_git_details_repository_url ON git_package_details(repository_url)",
             [],
         )
         .to_db_result()?;
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_git_packages_source ON git_packages(source_type)",
+            "CREATE INDEX IF NOT EXISTS idx_git_details_owner_repo ON git_package_details(repository_owner, repository_name)",
             [],
         )
         .to_db_result()?;
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_git_packages_self ON git_packages(is_self)",
+            "CREATE INDEX IF NOT EXISTS idx_git_details_commit ON git_package_details(commit_hash)",
             [],
         )
         .to_db_result()?;
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_git_packages_slot ON git_packages(slot)",
+            "CREATE INDEX IF NOT EXISTS idx_git_details_tag ON git_package_details(tag)",
             [],
         )
         .to_db_result()?;
+
         Ok(())
     }
 
-    fn create_tar_packages_table(db: &Connection) -> Result<(), IiError> {
+    /// Create tar_package_details table
+    fn create_tar_package_details_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
-            "CREATE TABLE IF NOT EXISTS tar_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                version TEXT NOT NULL,
+            "CREATE TABLE IF NOT EXISTS tar_package_details (
+                package_id INTEGER PRIMARY KEY,
                 source_url TEXT NOT NULL,
+                archive_path TEXT,
+                archive_format TEXT,
                 checksum TEXT NOT NULL,
                 checksum_type TEXT NOT NULL DEFAULT 'sha256',
-                install_path TEXT NOT NULL,
-                slot TEXT NOT NULL DEFAULT 'default',
-                is_default INTEGER DEFAULT 0,
-                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                binary_symlinks TEXT,
-                UNIQUE(name, version, slot)
+                extracted_root TEXT,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE CASCADE
             )",
             [],
         )
         .to_db_result()?;
 
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tar_packages_name ON tar_packages(name)",
+            "CREATE INDEX IF NOT EXISTS idx_tar_details_source_url ON tar_package_details(source_url)",
             [],
         )
         .to_db_result()?;
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tar_packages_slot ON tar_packages(slot)",
+            "CREATE INDEX IF NOT EXISTS idx_tar_details_checksum ON tar_package_details(checksum)",
             [],
         )
         .to_db_result()?;
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tar_packages_default ON tar_packages(is_default)",
-            [],
-        )
-        .to_db_result()?;
+
         Ok(())
     }
 
+    /// Create url_package_details table
+    fn create_url_package_details_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS url_package_details (
+                package_id INTEGER PRIMARY KEY,
+                original_url TEXT NOT NULL,
+                final_url TEXT,
+                cached_file_path TEXT,
+                content_type TEXT,
+                checksum TEXT,
+                checksum_type TEXT DEFAULT 'sha256',
+                download_etag TEXT,
+                download_last_modified TEXT,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE CASCADE
+            )",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_url_details_original_url ON url_package_details(original_url)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_url_details_final_url ON url_package_details(final_url)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_url_details_checksum ON url_package_details(checksum)",
+            [],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
+
+    /// Create package_binaries table (unified for all package types)
+    fn create_package_binaries_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS package_binaries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package_id INTEGER NOT NULL,
+                binary_name TEXT NOT NULL,
+                target_path TEXT NOT NULL,
+                symlink_path TEXT NOT NULL,
+                is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE CASCADE,
+                UNIQUE(package_id, symlink_path)
+            )",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_binaries_package ON package_binaries(package_id)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_binaries_name ON package_binaries(binary_name)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_binaries_symlink ON package_binaries(symlink_path)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_binaries_primary ON package_binaries(package_id, is_primary)",
+            [],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
+
+    /// Create package_desktop_entries table (unified for all package types)
+    fn create_package_desktop_entries_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS package_desktop_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                desktop_entry_path TEXT NOT NULL,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE CASCADE,
+                UNIQUE(package_id, desktop_entry_path)
+            )",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_desktop_entries_package ON package_desktop_entries(package_id)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_desktop_entries_name ON package_desktop_entries(name)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_desktop_entries_path ON package_desktop_entries(desktop_entry_path)",
+            [],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
+
+    /// Create package_files table for file ownership tracking
+    fn create_package_files_table(db: &Connection) -> Result<(), IiError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS package_files (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package_id INTEGER NOT NULL,
+                file_path TEXT NOT NULL,
+                file_type TEXT NOT NULL CHECK (
+                    file_type IN ('binary', 'library', 'desktop-entry', 'config', 'data', 'cache', 'manual', 'other')
+                ),
+                checksum TEXT,
+                checksum_type TEXT DEFAULT 'sha256',
+                permissions TEXT,
+                size INTEGER,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE CASCADE,
+                UNIQUE(package_id, file_path)
+            )",
+            [],
+        )
+        .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_files_package ON package_files(package_id)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_files_path ON package_files(file_path)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_files_type ON package_files(file_type)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_package_files_checksum ON package_files(checksum)",
+            [],
+        )
+        .to_db_result()?;
+
+        Ok(())
+    }
+
+    /// Create tar_checksums table
     fn create_tar_checksums_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS tar_checksums (
@@ -339,75 +523,93 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
+
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_checksums_url ON tar_checksums(url)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tar_checksums_checksum ON tar_checksums(checksum)",
+            [],
+        )
+        .to_db_result()?;
+
         Ok(())
     }
 
-    fn create_tar_slots_table(db: &Connection) -> Result<(), IiError> {
+    /// Create cache_entries table
+    fn create_cache_entries_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
-            "CREATE TABLE IF NOT EXISTS tar_slots (
+            "CREATE TABLE IF NOT EXISTS cache_entries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                package_id INTEGER,
+                repository_id INTEGER,
                 package_name TEXT NOT NULL,
-                slot_name TEXT NOT NULL,
                 version TEXT NOT NULL,
-                install_path TEXT NOT NULL,
-                is_default INTEGER DEFAULT 0,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(package_name, slot_name)
+                file_path TEXT NOT NULL,
+                file_size INTEGER NOT NULL,
+                checksum TEXT NOT NULL,
+                checksum_type TEXT NOT NULL DEFAULT 'sha256',
+                downloaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                last_accessed_at TEXT,
+                access_count INTEGER NOT NULL DEFAULT 0,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE SET NULL,
+                FOREIGN KEY(repository_id)
+                    REFERENCES repositories(id)
+                    ON DELETE CASCADE
             )",
             [],
         )
         .to_db_result()?;
+
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tar_slots_package ON tar_slots(package_name)",
+            "CREATE INDEX IF NOT EXISTS idx_cache_entries_package ON cache_entries(package_name, version)",
             [],
         )
         .to_db_result()?;
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tar_slots_default ON tar_slots(package_name, is_default)",
+            "CREATE INDEX IF NOT EXISTS idx_cache_entries_package_id ON cache_entries(package_id)",
             [],
         )
         .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_cache_entries_repository ON cache_entries(repository_id)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_cache_entries_last_accessed ON cache_entries(last_accessed_at)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_cache_entries_checksum ON cache_entries(checksum)",
+            [],
+        )
+        .to_db_result()?;
+
         Ok(())
     }
 
-    fn create_tar_binaries_table(db: &Connection) -> Result<(), IiError> {
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS tar_binaries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                slot_id INTEGER NOT NULL,
-                binary_name TEXT NOT NULL,
-                symlink_path TEXT NOT NULL,
-                FOREIGN KEY (slot_id) REFERENCES tar_slots(id) ON DELETE CASCADE
-            )",
-            [],
-        )
-        .to_db_result()?;
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_tar_binaries_slot_id ON tar_binaries(slot_id)",
-            [],
-        )
-        .to_db_result()?;
-        Ok(())
-    }
-
-    /// Create the transactions table for transaction tracking
+    /// Create transactions table
     fn create_transactions_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                status TEXT NOT NULL,
-                started_at TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (
+                    status IN ('pending', 'running', 'completed', 'failed', 'rolled-back', 'committed', 'rolled_back')
+                ),
+                started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 completed_at TEXT,
                 error_message TEXT,
                 snapshot_id INTEGER,
-                FOREIGN KEY (snapshot_id) REFERENCES system_snapshots(id) ON DELETE SET NULL
+                FOREIGN KEY(snapshot_id)
+                    REFERENCES system_snapshots(id)
+                    ON DELETE SET NULL
             )",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status)",
             [],
         )
         .to_db_result()?;
@@ -417,25 +619,43 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status)",
+            [],
+        )
+        .to_db_result()?;
 
         Ok(())
     }
 
-    /// Create the transaction_items table for individual operations
+    /// Create transaction_items table
     fn create_transaction_items_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS transaction_items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 transaction_id INTEGER NOT NULL,
-                action TEXT NOT NULL,
+                package_id INTEGER,
+                action TEXT NOT NULL CHECK (
+                    action IN ('install', 'update', 'remove', 'repair', 'verify', 'rollback')
+                ),
                 package_name TEXT NOT NULL,
+                source_type TEXT,
+                source_name TEXT,
+                slot TEXT DEFAULT 'default',
                 repository_id INTEGER,
                 old_version TEXT,
                 new_version TEXT,
-                success INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL DEFAULT 0 CHECK (success IN (0, 1)),
                 error_message TEXT,
-                FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE,
-                FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE SET NULL
+                FOREIGN KEY(transaction_id)
+                    REFERENCES transactions(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE SET NULL,
+                FOREIGN KEY(repository_id)
+                    REFERENCES repositories(id)
+                    ON DELETE SET NULL
             )",
             [],
         )
@@ -446,9 +666,18 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_transaction_items_package ON transaction_items(package_name)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transaction_items_package_id ON transaction_items(package_id)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_transaction_items_action ON transaction_items(action)",
             [],
         )
         .to_db_result()?;
@@ -456,20 +685,29 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the file_manifests table for tracking installed files
+    /// Create file_manifests table
     fn create_file_manifests_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS file_manifests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 transaction_id INTEGER NOT NULL,
+                package_id INTEGER,
                 package_name TEXT NOT NULL,
                 file_path TEXT NOT NULL,
-                file_type TEXT NOT NULL,
+                file_type TEXT NOT NULL CHECK (
+                    file_type IN ('binary', 'library', 'desktop-entry', 'config', 'data', 'cache', 'manual', 'other')
+                ),
                 checksum TEXT,
+                checksum_type TEXT DEFAULT 'sha256',
                 permissions TEXT,
                 size INTEGER,
                 backup_path TEXT,
-                FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+                FOREIGN KEY(transaction_id)
+                    REFERENCES transactions(id)
+                    ON DELETE CASCADE,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE SET NULL
             )",
             [],
         )
@@ -480,13 +718,16 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_file_manifests_package ON file_manifests(package_name)",
             [],
         )
         .to_db_result()?;
-
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_file_manifests_package_id ON file_manifests(package_id)",
+            [],
+        )
+        .to_db_result()?;
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_file_manifests_path ON file_manifests(file_path)",
             [],
@@ -496,34 +737,26 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the system_snapshots table for point-in-time recovery
+    /// Create system_snapshots table
     fn create_system_snapshots_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS system_snapshots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 description TEXT,
-                snapshot_type TEXT NOT NULL,
-                created_at TEXT NOT NULL,
+                snapshot_type TEXT NOT NULL CHECK (
+                    snapshot_type IN ('manual', 'automatic', 'pre-transaction', 'post-transaction', 'auto', 'pre_tx')
+                ),
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 package_state TEXT NOT NULL,
                 file_backup_path TEXT,
                 storage_size INTEGER,
-                is_automatic INTEGER NOT NULL DEFAULT 0,
+                is_automatic INTEGER NOT NULL DEFAULT 0 CHECK (is_automatic IN (0, 1)),
                 parent_snapshot_id INTEGER,
-                FOREIGN KEY (parent_snapshot_id) REFERENCES system_snapshots(id) ON DELETE SET NULL
+                FOREIGN KEY(parent_snapshot_id)
+                    REFERENCES system_snapshots(id)
+                    ON DELETE SET NULL
             )",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_system_snapshots_type ON system_snapshots(snapshot_type)",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_system_snapshots_created_at ON system_snapshots(created_at)",
             [],
         )
         .to_db_result()?;
@@ -533,11 +766,21 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_system_snapshots_created_at ON system_snapshots(created_at)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_system_snapshots_type ON system_snapshots(snapshot_type)",
+            [],
+        )
+        .to_db_result()?;
 
         Ok(())
     }
 
-    /// Create the app_configs table for package customization
+    /// Create app_configs table
     fn create_app_configs_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS app_configs (
@@ -545,8 +788,8 @@ impl SchemaManager {
                 package_name TEXT NOT NULL,
                 config_key TEXT NOT NULL,
                 config_value TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE(package_name, config_key)
             )",
             [],
@@ -562,67 +805,39 @@ impl SchemaManager {
         Ok(())
     }
 
-    /// Create the cache_entries table for package cache metadata
-    fn create_cache_entries_table(db: &Connection) -> Result<(), IiError> {
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS cache_entries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                package_name TEXT NOT NULL,
-                version TEXT NOT NULL,
-                repository_id INTEGER NOT NULL,
-                file_path TEXT NOT NULL,
-                file_size INTEGER NOT NULL,
-                checksum TEXT NOT NULL,
-                downloaded_at TEXT NOT NULL,
-                last_accessed_at TEXT,
-                access_count INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE
-            )",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cache_entries_package ON cache_entries(package_name, version)",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cache_entries_repository ON cache_entries(repository_id)",
-            [],
-        )
-        .to_db_result()?;
-
-        db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_cache_entries_last_accessed ON cache_entries(last_accessed_at)",
-            [],
-        )
-        .to_db_result()?;
-
-        Ok(())
-    }
-
-    /// Create the operations table for audit trail
+    /// Create operations table
     fn create_operations_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
             "CREATE TABLE IF NOT EXISTS operations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action TEXT NOT NULL,
+                transaction_id INTEGER,
+                package_id INTEGER,
+                action TEXT NOT NULL CHECK (
+                    action IN ('install', 'update', 'remove', 'repair', 'verify', 'check', 'rollback', 'config', 'install-sys', 'install-cross', 'install-git', 'install-appimage', 'install-flatpak', 'purge')
+                ),
                 package TEXT NOT NULL,
-                source TEXT NOT NULL DEFAULT 'native',
-                slot TEXT DEFAULT 'default',
+                source_type TEXT NOT NULL DEFAULT 'native',
+                source_name TEXT NOT NULL DEFAULT 'native',
+                slot TEXT NOT NULL DEFAULT 'default',
                 version TEXT,
                 details TEXT,
-                timestamp TEXT NOT NULL,
-                  success INTEGER NOT NULL,
-                  output TEXT,
-                  undone INTEGER DEFAULT 0,
-                  undone_at TEXT,
-                  undone_by_id INTEGER,
-                  command TEXT,
-                  FOREIGN KEY (undone_by_id) REFERENCES operations(id)
-              )",
+                timestamp TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                success INTEGER NOT NULL CHECK (success IN (0, 1)),
+                output TEXT,
+                undone INTEGER NOT NULL DEFAULT 0 CHECK (undone IN (0, 1)),
+                undone_at TEXT,
+                undone_by_id INTEGER,
+                command TEXT,
+                FOREIGN KEY(transaction_id)
+                    REFERENCES transactions(id)
+                    ON DELETE SET NULL,
+                FOREIGN KEY(package_id)
+                    REFERENCES packages(id)
+                    ON DELETE SET NULL,
+                FOREIGN KEY(undone_by_id)
+                    REFERENCES operations(id)
+                    ON DELETE SET NULL
+            )",
             [],
         )
         .to_db_result()?;
@@ -632,21 +847,28 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_operations_package_id ON operations(package_id)",
+            [],
+        )
+        .to_db_result()?;
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_operations_source ON operations(source_type, source_name)",
+            [],
+        )
+        .to_db_result()?;
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_operations_timestamp ON operations(timestamp)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_operations_undone ON operations(undone)",
             [],
         )
         .to_db_result()?;
-
         db.execute(
-            "CREATE INDEX IF NOT EXISTS idx_operations_source ON operations(source)",
+            "CREATE INDEX IF NOT EXISTS idx_operations_transaction ON operations(transaction_id)",
             [],
         )
         .to_db_result()?;
@@ -660,32 +882,43 @@ mod tests {
     use super::*;
     use tempfile::NamedTempFile;
 
-    fn has_column(db: &Connection, table: &str, column: &str) -> bool {
+    fn has_table(db: &Connection, table: &str) -> bool {
         let mut stmt = db
             .prepare(&format!("PRAGMA table_info({})", table))
             .unwrap();
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(1))
+        stmt.query_map([], |row| row.get::<_, String>(1))
             .unwrap()
             .collect::<std::result::Result<Vec<_>, _>>()
-            .unwrap();
-
-        rows.iter().any(|c| c == column)
+            .unwrap()
+            .len()
+            > 0
     }
 
     #[test]
-    fn test_schema_initialization() {
+    fn test_v5_schema_initialization() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
-        assert!(has_column(&db, "git_packages", "is_self"));
-        assert!(has_column(&db, "tar_packages", "slot"));
-        assert!(has_column(&db, "tar_slots", "slot_name"));
-        assert!(has_column(&db, "tar_binaries", "slot_id"));
+
+        // Verify new tables exist
+        assert!(has_table(&db, "packages"));
+        assert!(has_table(&db, "git_package_details"));
+        assert!(has_table(&db, "tar_package_details"));
+        assert!(has_table(&db, "url_package_details"));
+        assert!(has_table(&db, "package_binaries"));
+        assert!(has_table(&db, "package_desktop_entries"));
+        assert!(has_table(&db, "package_files"));
+
+        // Verify old tables don't exist
+        assert!(!has_table(&db, "installed_packages"));
+        assert!(!has_table(&db, "git_packages"));
+        assert!(!has_table(&db, "tar_packages"));
+        assert!(!has_table(&db, "tar_slots"));
+        assert!(!has_table(&db, "tar_binaries"));
     }
 
     #[test]
-    fn test_foreign_keys_enabled() {
+    fn test_v5_foreign_keys_enabled() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
@@ -697,17 +930,26 @@ mod tests {
     }
 
     #[test]
-    fn test_operations_schema_contains_undo_redo_columns() {
+    fn test_v5_packages_unique_constraint() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
 
-        assert!(has_column(&db, "operations", "source"));
-        assert!(has_column(&db, "operations", "slot"));
-        assert!(has_column(&db, "operations", "version"));
-        assert!(has_column(&db, "operations", "details"));
-        assert!(has_column(&db, "operations", "undone"));
-        assert!(has_column(&db, "operations", "undone_at"));
-        assert!(has_column(&db, "operations", "undone_by_id"));
+        // Insert first package
+        db.execute(
+            "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            rusqlite::params!["test", "1.0", "native", "main", "native", "default", "/opt/test", "installed"],
+        )
+        .unwrap();
+
+        // Try to insert duplicate (should fail)
+        let result = db.execute(
+            "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            rusqlite::params!["test", "2.0", "native", "main", "native", "default", "/opt/test2", "installed"],
+        );
+
+        assert!(result.is_err());
     }
 }

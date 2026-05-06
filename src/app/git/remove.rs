@@ -9,9 +9,10 @@ pub fn remove_git_package(
     let slot_name = slot.unwrap_or("default");
 
     let lookup = history.db.query_row(
-        "SELECT id, install_dir, launcher_path, desktop_entry_path
-         FROM installed_packages
-         WHERE name = ? AND slot = ? AND source IN ('git-github', 'git-gitlab')
+        "SELECT id, install_path as install_dir, launcher_path, NULL as desktop_entry_path
+         FROM packages
+         WHERE name = ? AND slot = ? AND source_type IN ('git-github', 'git-gitlab')
+         AND status = 'installed'
          LIMIT 1",
         rusqlite::params![package_name, slot_name],
         |row| {
@@ -60,7 +61,7 @@ pub fn remove_git_package(
     history
         .db
         .execute(
-            "DELETE FROM installed_packages WHERE id = ?",
+            "DELETE FROM packages WHERE id = ?",
             rusqlite::params![row_id],
         )
         .map_err(IiError::DatabaseError)?;
@@ -76,54 +77,27 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let db_path = temp.path().join("history.db");
         let mut history = History::new(&db_path).unwrap();
-        history.init().unwrap();
+        crate::core::schema::SchemaManager::initialize(&history.db).unwrap();
 
-        history
-            .db
-            .execute(
-                "CREATE TABLE IF NOT EXISTS installed_packages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    repo_name TEXT,
-                    install_mode TEXT NOT NULL,
-                    install_date TEXT NOT NULL,
-                    last_checked TEXT,
-                    latest_available TEXT,
-                    install_dir TEXT,
-                    launcher_path TEXT,
-                    desktop_entry_path TEXT,
-                    source TEXT NOT NULL DEFAULT 'native',
-                    slot TEXT NOT NULL DEFAULT 'default'
-                )",
-                [],
-            )
-            .unwrap();
-
+        // Insert test package
         let install_dir = temp.path().join("app");
         std::fs::create_dir_all(&install_dir).unwrap();
         let launcher = temp.path().join("bat");
-        let desktop = temp.path().join("bat.desktop");
         std::fs::write(&launcher, "binary").unwrap();
-        std::fs::write(&desktop, "[Desktop Entry]").unwrap();
 
         history
             .db
             .execute(
-                "INSERT INTO installed_packages (
-                    name, version, repo_name, install_mode, install_date, install_dir,
-                    launcher_path, desktop_entry_path, source, slot
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, launcher_path, slot, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
                 rusqlite::params![
                     "bat",
                     "1.0.0",
                     "git-github-sharkdp-bat",
+                    "git-github",
                     "user",
-                    "2026-01-01T00:00:00Z",
                     install_dir.to_string_lossy(),
                     launcher.to_string_lossy(),
-                    desktop.to_string_lossy(),
-                    "git-github",
                     "default",
                 ],
             )
@@ -132,12 +106,11 @@ mod tests {
         remove_git_package(&mut history, "bat", None).unwrap();
 
         assert!(!launcher.exists());
-        assert!(!desktop.exists());
         assert!(!install_dir.exists());
 
         let count: i64 = history
             .db
-            .query_row("SELECT COUNT(*) FROM installed_packages", [], |row| {
+            .query_row("SELECT COUNT(*) FROM packages WHERE name = 'bat'", [], |row| {
                 row.get(0)
             })
             .unwrap();

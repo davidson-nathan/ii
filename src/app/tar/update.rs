@@ -10,7 +10,6 @@ use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::config::Config;
 use crate::core::dal::repository::RepositoryManager;
-use crate::core::error_ext::DbResultExt;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, History, VersionCompare};
 use crate::core::models::package_info::PackageInfo;
@@ -25,39 +24,32 @@ use super::common::{
 pub fn list_installed_tar_packages(
     history: &History,
 ) -> Result<Vec<crate::core::history::PackageInfo>> {
-    let mut stmt = history.db.prepare(
-        "SELECT id, name, version, repo_name, install_mode, install_date, last_checked, latest_available, install_dir, launcher_path, desktop_entry_path, source, slot
-         FROM installed_packages
-         WHERE source = 'tar' OR source = 'tarball'
-         ORDER BY name"
-    ).to_db_result()?;
+    use crate::core::dal::PackageRepository;
 
-    let rows = stmt
-        .query_map([], |row| {
-            Ok(crate::core::history::PackageInfo {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                version: row.get(2)?,
-                repo_name: row.get(3)?,
-                install_mode: row.get(4)?,
-                install_date: row.get(5)?,
-                last_checked: row.get(6)?,
-                latest_available: row.get(7)?,
-                install_dir: row.get(8)?,
-                launcher_path: row.get(9)?,
-                desktop_entry_path: row.get(10)?,
-                source: row.get(11)?,
-                slot: row.get(12)?,
-            })
-        })
-        .to_db_result()?;
+    let pkg_repo = PackageRepository::new(&history.db);
+    let packages = pkg_repo.list_packages(Some("installed"), Some("tar"), None, None)?;
 
-    let mut packages = Vec::new();
-    for row in rows {
-        packages.push(row?);
+    let mut result = Vec::new();
+    for pkg in packages {
+        let install_date_ts = pkg.installed_at.timestamp().to_string();
+        result.push(crate::core::history::PackageInfo {
+            id: pkg.id,
+            name: pkg.name,
+            version: pkg.version,
+            repo_name: pkg.source_name.clone(),
+            install_mode: "binary".to_string(),
+            install_date: install_date_ts,
+            last_checked: None,
+            latest_available: None,
+            install_dir: Some(pkg.install_path.clone()),
+            launcher_path: None,
+            desktop_entry_path: None,
+            source: "tar".to_string(),
+            slot: pkg.slot.clone(),
+        });
     }
 
-    Ok(packages)
+    Ok(result)
 }
 
 /// Update a single tar-installed package.

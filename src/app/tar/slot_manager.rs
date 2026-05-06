@@ -1,6 +1,8 @@
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 
 use crate::app::tar::{TarInstallError, TarInstallResult};
+use crate::core::dal::PackageRepository;
+use crate::core::errors::IiError;
 use crate::core::source::validate_slot_name;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,36 +41,61 @@ impl SlotManager {
         is_default: bool,
     ) -> TarInstallResult<i64> {
         Self::validate_slot(slot_name)?;
-        self.db.execute(
-            "INSERT INTO tar_slots (package_name, slot_name, version, install_path, is_default)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(package_name, slot_name)
-             DO UPDATE SET version = excluded.version, install_path = excluded.install_path, is_default = excluded.is_default",
-            params![package_name, slot_name, version, install_path, if is_default { 1 } else { 0 }],
+
+        // Check if package already exists
+        let pkg_repo = PackageRepository::new(&self.db);
+        let existing = pkg_repo.get_by_identity(
+            package_name,
+            "tar",
+            "local-tar",
+            slot_name,
         )?;
-        Ok(self.db.last_insert_rowid())
+
+        if let Some(mut pkg) = existing {
+            // Update existing package
+            pkg.version = version.to_string();
+            pkg.install_path = install_path.to_string();
+            pkg.is_default = is_default;
+            let id = pkg_repo.upsert(&pkg).map_err(TarInstallError::Ii)?;
+            Ok(id)
+        } else {
+            // Create new package - use new() with Tar SourceType
+            let pkg = crate::core::models::Package::new(
+                package_name.to_string(),
+                version.to_string(),
+                crate::core::models::SourceType::Tar,
+                "local-tar".to_string(),
+                install_path.to_string(),
+            );
+            let mut pkg = pkg;
+            pkg.slot = slot_name.to_string();
+            pkg.is_default = is_default;
+            pkg.status = crate::core::models::PackageStatus::Installed;
+            pkg_repo.upsert(&pkg).map_err(TarInstallError::Ii)
+        }
     }
 
     pub fn list_slots(&self, package_name: &str) -> TarInstallResult<Vec<TarSlotInfo>> {
-        let mut stmt = self.db.prepare(
-            "SELECT id, package_name, slot_name, version, install_path, is_default
-             FROM tar_slots
-             WHERE package_name = ?
-             ORDER BY slot_name",
-        )?;
-        let rows = stmt.query_map([package_name], |row| {
-            Ok(TarSlotInfo {
-                id: row.get(0)?,
-                package_name: row.get(1)?,
-                slot_name: row.get(2)?,
-                version: row.get(3)?,
-                install_path: row.get(4)?,
-                is_default: row.get::<_, i64>(5)? != 0,
-            })
-        })?;
+        let pkg_repo = PackageRepository::new(&self.db);
+        let packages = pkg_repo.list_packages(
+            Some("installed"),
+            Some("tar"),
+            Some(package_name),
+            None,
+        ).map_err(TarInstallError::Ii)?;
+
         let mut slots = Vec::new();
-        for row in rows {
-            slots.push(row?);
+        for pkg in packages {
+            if pkg.name == package_name {
+                slots.push(TarSlotInfo {
+                    id: pkg.id,
+                    package_name: pkg.name,
+                    slot_name: pkg.slot.clone(),
+                    version: pkg.version,
+                    install_path: pkg.install_path,
+                    is_default: pkg.is_default,
+                });
+            }
         }
         Ok(slots)
     }
@@ -78,48 +105,53 @@ impl SlotManager {
         package_name: &str,
         slot_name: &str,
     ) -> TarInstallResult<Option<TarSlotInfo>> {
-        let mut stmt = self.db.prepare(
-            "SELECT id, package_name, slot_name, version, install_path, is_default
-             FROM tar_slots
-             WHERE package_name = ? AND slot_name = ?
-             LIMIT 1",
-        )?;
-        let result = stmt.query_row(params![package_name, slot_name], |row| {
-            Ok(TarSlotInfo {
-                id: row.get(0)?,
-                package_name: row.get(1)?,
-                slot_name: row.get(2)?,
-                version: row.get(3)?,
-                install_path: row.get(4)?,
-                is_default: row.get::<_, i64>(5)? != 0,
-            })
-        });
-        match result {
-            Ok(slot) => Ok(Some(slot)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(error) => Err(TarInstallError::Database(error)),
+        let pkg_repo = PackageRepository::new(&self.db);
+        let package = pkg_repo.get_by_identity(
+            package_name,
+            "tar",
+            "local-tar",
+            slot_name,
+        ).map_err(TarInstallError::Ii)?;
+
+        match package {
+            Some(pkg) => Ok(Some(TarSlotInfo {
+                id: pkg.id,
+                package_name: pkg.name,
+                slot_name: pkg.slot.clone(),
+                version: pkg.version,
+                install_path: pkg.install_path,
+                is_default: pkg.is_default,
+            })),
+            None => Ok(None),
         }
     }
 
     pub fn set_default(&self, package_name: &str, slot_name: &str) -> TarInstallResult<()> {
         Self::validate_slot(slot_name)?;
-        self.db.execute(
-            "UPDATE tar_slots SET is_default = CASE WHEN slot_name = ? THEN 1 ELSE 0 END WHERE package_name = ?",
-            params![slot_name, package_name],
-        )?;
-        self.db.execute(
-            "UPDATE tar_packages SET is_default = CASE WHEN slot = ? THEN 1 ELSE 0 END WHERE name = ?",
-            params![slot_name, package_name],
-        )?;
+        let pkg_repo = PackageRepository::new(&self.db);
+        pkg_repo.set_default(package_name, slot_name).map_err(TarInstallError::Ii)?;
         Ok(())
     }
 
     pub fn remove_slot(&self, package_name: &str, slot_name: &str) -> TarInstallResult<()> {
-        self.db.execute(
-            "DELETE FROM tar_slots WHERE package_name = ? AND slot_name = ?",
-            params![package_name, slot_name],
-        )?;
-        Ok(())
+        let pkg_repo = PackageRepository::new(&self.db);
+        let package = pkg_repo.get_by_identity(
+            package_name,
+            "tar",
+            "local-tar",
+            slot_name,
+        ).map_err(TarInstallError::Ii)?;
+
+        match package {
+            Some(pkg) => {
+                pkg_repo.delete(pkg.id).map_err(TarInstallError::Ii)?;
+                Ok(())
+            }
+            None => Err(TarInstallError::Ii(IiError::PackageNotInstalled(format!(
+                "Package '{}' with slot '{}' not found",
+                package_name, slot_name
+            )))),
+        }
     }
 }
 
@@ -140,13 +172,20 @@ mod tests {
         let db = Connection::open_in_memory().unwrap();
         SchemaManager::initialize(&db).unwrap();
         let manager = SlotManager::new(db);
-        manager
-            .create_slot("go", "1.22", "1.22.5", "/tmp/go-1.22", true)
-            .unwrap();
 
+        // Create a package with default slot
+        manager.create_slot("go", "default", "1.22", "/tmp/go", true).unwrap();
+
+        // List slots - should return the package as a "slot"
         let slots = manager.list_slots("go").unwrap();
         assert_eq!(slots.len(), 1);
-        assert_eq!(slots[0].slot_name, "1.22");
+        assert_eq!(slots[0].slot_name, "default");
         assert!(slots[0].is_default);
+
+        // Create another slot
+        manager.create_slot("go", "1.21", "1.21", "/tmp/go-1.21", false).unwrap();
+
+        let slots = manager.list_slots("go").unwrap();
+        assert_eq!(slots.len(), 2);
     }
 }

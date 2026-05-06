@@ -28,25 +28,24 @@ impl ConflictDetector {
         source: &PackageSource,
         slot: &str,
     ) -> Result<Option<IiError>> {
-        // Query for existing package with same name
-        let mut stmt = self
-            .db
-            .prepare("SELECT name, slot, source, version FROM installed_packages WHERE name = ?")?;
+        use crate::core::dal::PackageRepository;
 
-        let existing: Vec<SlotInfo> = stmt
-            .query_map([package_name], |row| {
-                Ok(SlotInfo {
-                    name: row.get(0)?,
-                    slot: row.get(1)?,
-                    source: row
-                        .get::<_, String>(2)?
-                        .parse()
-                        .unwrap_or(PackageSource::Native),
-                    binary_path: None,
-                    version: row.get(3)?,
-                })
-            })?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        // Query for existing package with same name
+        let pkg_repo = PackageRepository::new(&self.db);
+        let packages = pkg_repo.list_packages(None, None, Some(package_name), None)?;
+
+        let existing: Vec<SlotInfo> = packages
+            .into_iter()
+            .map(|pkg| SlotInfo {
+                name: pkg.name,
+                slot: pkg.slot,
+                source: format!("{}-{}", pkg.source_type, pkg.source_name)
+                    .parse()
+                    .unwrap_or(PackageSource::Native),
+                binary_path: None,
+                version: Some(pkg.version),
+            })
+            .collect();
 
         if existing.is_empty() {
             // No existing package - no conflict
@@ -107,39 +106,42 @@ impl ConflictDetector {
 
     /// Check if a specific slot exists for a package
     pub fn slot_exists(&self, package_name: &str, slot: &str) -> Result<bool> {
-        let count: i64 = self.db.query_row(
-            "SELECT COUNT(*) FROM installed_packages WHERE name = ? AND slot = ?",
-            rusqlite::params![package_name, slot],
-            |row| row.get(0),
-        )?;
-        Ok(count > 0)
+        use crate::core::dal::PackageRepository;
+
+        let pkg_repo = PackageRepository::new(&self.db);
+        let packages = pkg_repo.list_packages(None, None, Some(package_name), Some(slot))?;
+        Ok(!packages.is_empty())
     }
 
     /// Get all existing installations of a package
     pub fn get_existing(&self, package_name: &str) -> Result<Vec<SlotInfo>> {
-        let mut stmt = self.db.prepare(
-            "SELECT name, slot, source, launcher_path, version 
-             FROM installed_packages 
-             WHERE name = ? 
-             ORDER BY slot",
-        )?;
+        use crate::core::dal::{PackageRepository, PackageBinaryRepository};
 
-        let slots = stmt.query_map([package_name], |row| {
-            Ok(SlotInfo {
-                name: row.get(0)?,
-                slot: row.get(1)?,
-                source: row
-                    .get::<_, String>(2)?
-                    .parse()
-                    .unwrap_or(PackageSource::Native),
-                binary_path: row.get(3)?,
-                version: row.get(4)?,
-            })
-        })?;
+        let pkg_repo = PackageRepository::new(&self.db);
+        let binary_repo = PackageBinaryRepository::new(&self.db);
 
-        slots
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(IiError::from)
+        let packages = pkg_repo.list_packages(None, None, Some(package_name), None)?;
+
+        let mut slots = Vec::new();
+        for pkg in packages {
+            if pkg.name == package_name {
+                let binaries = binary_repo.list_by_package_id(pkg.id).ok();
+                let binary_path = binaries
+                    .and_then(|bins| bins.into_iter().find(|b| b.is_primary).map(|b| b.symlink_path));
+
+                slots.push(SlotInfo {
+                    name: pkg.name,
+                    slot: pkg.slot,
+                    source: format!("{}-{}", pkg.source_type, pkg.source_name)
+                        .parse()
+                        .unwrap_or(PackageSource::Native),
+                    binary_path,
+                    version: Some(pkg.version),
+                });
+            }
+        }
+
+        Ok(slots)
     }
 }
 

@@ -232,13 +232,12 @@ impl NativeTracker {
         // Note: Native packages are marked with a special repo name
         for package in packages {
             self.db.execute(
-                "INSERT INTO installed_packages (name, version, repo_name, install_mode, install_date, source, slot)
-                 VALUES (?, ?, 'native', 'system', ?, 'native', 'default')
-                 ON CONFLICT(name, source, slot) DO UPDATE SET version = excluded.version",
+                "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, slot, status)
+                 VALUES (?, ?, 'native', 'native', 'native', '/usr', 'default', 'installed')
+                 ON CONFLICT(name, source_type, source_name, slot) DO UPDATE SET version = excluded.version, updated_at = CURRENT_TIMESTAMP",
                 rusqlite::params![
                     package.name,
-                    package.version,
-                    now.to_string()
+                    package.version
                 ],
             ).map_err(IiError::DatabaseError)?;
         }
@@ -248,7 +247,7 @@ impl NativeTracker {
         if !package_names.is_empty() {
             let placeholders: Vec<String> = package_names.iter().map(|_| "?".to_string()).collect();
             let sql = format!(
-                "DELETE FROM installed_packages WHERE source = 'native' AND name NOT IN ({})",
+                "DELETE FROM packages WHERE source_type = 'native' AND name NOT IN ({})",
                 placeholders.join(",")
             );
 
@@ -267,7 +266,7 @@ impl NativeTracker {
     /// Check if a package is installed natively
     pub fn is_installed(&self, package_name: &str) -> Result<bool> {
         let count: i64 = self.db.query_row(
-            "SELECT COUNT(*) FROM installed_packages WHERE name = ? AND source = 'native'",
+            "SELECT COUNT(*) FROM packages WHERE name = ? AND source_type = 'native' AND status = 'installed'",
             [package_name],
             |row| row.get(0),
         )?;
@@ -277,7 +276,7 @@ impl NativeTracker {
     /// Get all native packages
     pub fn get_native_packages(&self) -> Result<Vec<NativePackage>> {
         let mut stmt = self.db.prepare(
-            "SELECT name, version, source FROM installed_packages WHERE source = 'native' ORDER BY name"
+            "SELECT name, version FROM packages WHERE source_type = 'native' AND status = 'installed' ORDER BY name"
         )?;
 
         let packages = stmt.query_map([], |row| {
