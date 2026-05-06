@@ -305,9 +305,9 @@ component = "main"
 
         // Verify we can access the database through AppState
         let db = app_state.db();
-        // Just verify tables exist by querying installed_packages
+        // Just verify tables exist by querying packages
         let count: i64 = db
-            .query_row("SELECT COUNT(*) FROM installed_packages", [], |row| {
+            .query_row("SELECT COUNT(*) FROM packages", [], |row| {
                 row.get(0)
             })
             .unwrap();
@@ -382,7 +382,7 @@ component = "main"
 
         // Test with_db method
         let count = app_state.with_db(|db| {
-            db.query_row("SELECT COUNT(*) FROM installed_packages", [], |row| {
+            db.query_row("SELECT COUNT(*) FROM packages", [], |row| {
                 row.get::<_, i64>(0)
             })
             .unwrap()
@@ -481,7 +481,7 @@ component = "main"
         // Verify we can use it
         let db = db_arc.lock().unwrap();
         let count: i64 = db
-            .query_row("SELECT COUNT(*) FROM installed_packages", [], |row| {
+            .query_row("SELECT COUNT(*) FROM packages", [], |row| {
                 row.get(0)
             })
             .unwrap();

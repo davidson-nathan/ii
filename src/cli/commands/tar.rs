@@ -207,31 +207,6 @@ async fn install_tar_package(app_state: &AppState, request: InstallRequest<'_>) 
         )?;
     }
 
-    // Also record in installed_packages so the package is visible to
-    // `i list`, `ii update`, `ii remove`, etc.
-    let launcher_path_str = manifest
-        .binary_symlinks
-        .first()
-        .map(|s| s.as_str())
-        .unwrap_or("");
-    let db_for_installed =
-        Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?;
-    db_for_installed
-        .execute(
-            "INSERT OR REPLACE INTO installed_packages
-            (name, version, repo_name, install_mode, install_date, source, slot, install_dir, launcher_path, desktop_entry_path)
-            VALUES (?, ?, '', 'tar', ?, 'tar', ?, ?, ?, NULL)",
-            params![
-                package,
-                version,
-                chrono::Utc::now().to_rfc3339(),
-                slot_name,
-                outcome.install_dir.to_string_lossy().as_ref(),
-                launcher_path_str,
-            ],
-        )
-        .map_err(IiError::DatabaseError)?;
-
     out.success(format!(
         "Installed {} {} in slot '{}' at {}",
         package,

@@ -150,41 +150,45 @@ fn remove_self_package(
     package_name: &str,
     slot: Option<&str>,
 ) -> Result<()> {
+    use crate::core::dal::{PackageRepository, PackageBinaryRepository};
+
     let slot_name = slot.unwrap_or("default");
-    let row = history.db.query_row(
-        "SELECT id, launcher_path FROM installed_packages
-         WHERE name = ? AND slot = ? AND source = 'git-github'
-         LIMIT 1",
-        rusqlite::params![package_name, slot_name],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
-    );
-    let (row_id, launcher_path) = match row {
-        Ok(value) => value,
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
+
+    // Find the package using the new schema
+    let pkg_repo = PackageRepository::new(&history.db);
+    let package = pkg_repo.get_by_identity(
+        package_name,
+        "git",
+        "github",
+        slot_name,
+    )?;
+
+    let package_id = match package {
+        Some(pkg) => pkg.id,
+        None => {
             return Err(IiError::PackageNotInstalled(format!(
                 "{}@{}",
                 package_name, slot_name
             )))
         }
-        Err(error) => return Err(IiError::DatabaseError(error)),
     };
 
-    if let Some(path) = launcher_path {
-        let binary = PathBuf::from(path);
-        if binary.exists() && binary.is_file() {
-            fs::remove_file(&binary).map_err(IiError::IoError)?;
+    // Remove binaries
+    let binary_repo = PackageBinaryRepository::new(&history.db);
+    let binaries = binary_repo.list_by_package_id(package_id)?;
+
+    for binary in binaries {
+        let binary_path = PathBuf::from(&binary.symlink_path);
+        if binary_path.exists() && binary_path.is_file() {
+            fs::remove_file(&binary_path).map_err(IiError::IoError)?;
         }
     }
 
     history.record_remove_for_installed(package_name, Some(slot_name))?;
-    history.db.execute(
-        "DELETE FROM installed_packages WHERE id = ?",
-        rusqlite::params![row_id],
-    )?;
-    history.db.execute(
-        "DELETE FROM git_packages WHERE name = ? AND source_type = 'git-github'",
-        [package_name],
-    )?;
+
+    // Delete binaries and package (cascade will handle details)
+    binary_repo.delete_by_package_id(package_id)?;
+    pkg_repo.delete(package_id)?;
 
     Ok(())
 }
@@ -238,22 +242,22 @@ pub async fn remove(
         // This handles the case where PackageType::detect says "Native" but the
         // package was actually installed via url:, git:, tar:, etc.
         let (pkg_name, _pkg_slot) = parse_package_and_slot(package);
-        let installed_source: Option<String> = history
-            .db
-            .query_row(
-                "SELECT source FROM installed_packages WHERE name = ? LIMIT 1",
-                rusqlite::params![pkg_name],
-                |row| row.get(0),
-            )
-            .ok();
+
+        use crate::core::dal::PackageRepository;
+        let installed_source = PackageRepository::new(&history.db)
+            .list_packages(None, None, Some(pkg_name.as_str()), None)
+            .ok()
+            .and_then(|pkgs| pkgs.into_iter().next())
+            .map(|pkg| pkg.source_type);
 
         if let Some(ref source) = installed_source {
-            let non_native_sources = [
-                "git-github", "git-gitlab", "github", "gitlab", "git",
+            let source_str = source.to_string().to_lowercase();
+            let non_native_sources: &[&str] = &[
+                "git", "git-github", "git-gitlab", "github", "gitlab",
                 "appimage", "tar", "tarball", "cross-tar", "cross-deb", "cross-rpm",
                 "flatpak", "url",
             ];
-            if non_native_sources.iter().any(|s| source.eq_ignore_ascii_case(s)) {
+            if non_native_sources.iter().any(|s| source_str.contains(*s)) {
                 non_native_packages.push(package.to_string());
                 continue;
             }
@@ -819,10 +823,13 @@ fn remove_url_package(
 
     // Record removal in history
     history.record_remove_for_installed(package_name, Some(slot_name))?;
-    history.db.execute(
-        "DELETE FROM installed_packages WHERE name = ? AND slot = ?",
-        rusqlite::params![package_name, slot_name],
-    )?;
+
+    // Delete from new schema
+    use crate::core::dal::PackageRepository;
+    let pkg_repo = PackageRepository::new(&history.db);
+    if let Some(pkg) = pkg_repo.get_by_identity(package_name, "url", "local-url", slot_name).ok().flatten() {
+        pkg_repo.delete(pkg.id)?;
+    }
 
     Ok(())
 }

@@ -160,9 +160,11 @@ impl<'a> SnapshotManager<'a> {
         let mut stmt = self
             .db
             .prepare(
-                "SELECT name, version, repo_name, install_mode, install_date
-                FROM installed_packages
-                ORDER BY name",
+                "SELECT p.name, p.version, COALESCE(r.name, p.source_name) as repo_name, p.install_mode, p.installed_at as install_date
+                FROM packages p
+                LEFT JOIN repositories r ON p.repository_id = r.id
+                WHERE p.status = 'installed'
+                ORDER BY p.name",
             )
             .to_db_result()?;
 

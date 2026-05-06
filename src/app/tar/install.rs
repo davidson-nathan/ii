@@ -335,7 +335,7 @@ pub async fn install(
         &found_repo_name,
         package_name,
         &pkg_info.version,
-        "tar",
+        "archive",
         Some(install_dir.to_string_lossy().as_ref()),
         Some(launcher_path.to_string_lossy().as_ref()),
         desktop_entry_path.as_ref().map(|p| p.to_string_lossy().to_string()).as_deref(),
