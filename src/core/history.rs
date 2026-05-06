@@ -1410,8 +1410,7 @@ impl History {
             packages.push(pkg.to_db_result()?);
         }
 
-        self.append_git_packages_missing_from_installed(&mut packages)?;
-        packages.sort_by(|a, b| {
+    packages.sort_by(|a, b| {
             a.name
                 .cmp(&b.name)
                 .then_with(|| a.source.cmp(&b.source))
@@ -1459,79 +1458,6 @@ impl History {
             .execute("DELETE FROM installed_packages WHERE name = ?", [name])
             .to_db_result()?;
         Ok(())
-    }
-
-    fn append_git_packages_missing_from_installed(
-        &self,
-        packages: &mut Vec<PackageInfo>,
-    ) -> Result<(), IiError> {
-        if !self.table_exists("git_packages")? {
-            return Ok(());
-        }
-
-        let mut stmt = self
-            .db
-            .prepare(
-                "SELECT gp.id,
-                        gp.name,
-                        gp.version,
-                        gp.repository_url,
-                        COALESCE(gp.installed_at, ''),
-                        NULLIF(gp.install_path, ''),
-                        NULLIF(gp.binary_path, ''),
-                        gp.desktop_entry_path,
-                        gp.source_type,
-                        COALESCE(NULLIF(gp.slot, ''), 'default')
-                 FROM git_packages gp
-                 WHERE gp.source_type IN ('git-github', 'git-gitlab')
-                   AND NOT EXISTS (
-                       SELECT 1
-                       FROM installed_packages ip
-                       WHERE ip.name = gp.name
-                         AND ip.source = gp.source_type
-                         AND ip.slot = COALESCE(NULLIF(gp.slot, ''), 'default')
-                   )",
-            )
-            .to_db_result()?;
-
-        let rows = stmt
-            .query_map([], |row| {
-                let source: String = row.get(8)?;
-                Ok(PackageInfo {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    version: row.get(2)?,
-                    repo_name: row.get(3)?,
-                    install_mode: "git".to_string(),
-                    install_date: row.get(4)?,
-                    last_checked: None,
-                    latest_available: None,
-                    install_dir: row.get(5)?,
-                    launcher_path: row.get(6)?,
-                    desktop_entry_path: row.get(7)?,
-                    source,
-                    slot: row.get(9)?,
-                })
-            })
-            .to_db_result()?;
-
-        for pkg in rows {
-            packages.push(pkg.to_db_result()?);
-        }
-
-        Ok(())
-    }
-
-    fn table_exists(&self, table_name: &str) -> Result<bool, IiError> {
-        self.db
-            .query_row(
-                "SELECT COUNT(*) > 0
-                 FROM sqlite_master
-                 WHERE type = 'table' AND name = ?",
-                [table_name],
-                |row| row.get(0),
-            )
-            .map_err(IiError::DatabaseError)
     }
 }
 
@@ -1624,6 +1550,7 @@ fn source_to_db(source: &PackageSource) -> &'static str {
         PackageSource::GitLab => "git-gitlab",
         PackageSource::AppImage => "appimage",
         PackageSource::Flatpak => "flatpak",
+        PackageSource::Url => "url",
     }
 }
 
@@ -2349,92 +2276,6 @@ mod tests {
             .query_map([], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         assert_eq!(slots, vec!["default".to_string(), "musl".to_string()]);
-
-        Ok(())
-    }
-
-    #[test]
-    fn list_packages_includes_git_slots_missing_from_installed_packages(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempdir()?;
-        let db_path = dir.path().join("test.db");
-        let history = History::new(&db_path)?;
-        history.init()?;
-        create_installed_packages_table(&history)?;
-        history.db.execute(
-            "CREATE TABLE git_packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                source_type TEXT NOT NULL,
-                repository_url TEXT NOT NULL,
-                version TEXT NOT NULL,
-                commit_hash TEXT,
-                install_path TEXT NOT NULL,
-                binary_path TEXT NOT NULL,
-                desktop_entry_path TEXT,
-                checksum TEXT,
-                installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                is_self INTEGER DEFAULT 0,
-                asset_name TEXT,
-                asset_format TEXT,
-                slot TEXT NOT NULL DEFAULT 'default',
-                UNIQUE(name, source_type, slot)
-            )",
-            [],
-        )?;
-
-        history.record_package(
-            "",
-            "opencode",
-            "v1.14.18",
-            "user",
-            Some("/home/user/.local/share/ii/apps/opencode"),
-            Some("/home/user/.local/bin/opencode"),
-            None,
-            "git-github",
-            "default",
-        )?;
-
-        history.upsert_git_package_metadata(
-            "opencode",
-            "git-github",
-            "https://github.com/anomalyco/opencode",
-            "v1.14.18",
-            None,
-            "/home/user/.local/share/ii/apps/opencode",
-            "/home/user/.local/bin/opencode",
-            None,
-            None,
-            false,
-            Some("opencode-linux-x64.tar.gz"),
-            Some("TarGz"),
-            "default",
-        )?;
-
-        history.upsert_git_package_metadata(
-            "opencode",
-            "git-github",
-            "https://github.com/anomalyco/opencode",
-            "v1.14.18",
-            None,
-            "/home/user/.local/share/ii/apps/opencode-musl",
-            "/home/user/.local/bin/opencode-musl",
-            None,
-            None,
-            false,
-            Some("opencode-linux-x64-musl.tar.gz"),
-            Some("TarGz"),
-            "musl",
-        )?;
-
-        let packages = history.list_packages()?;
-        let git_slots: Vec<String> = packages
-            .iter()
-            .filter(|pkg| pkg.name == "opencode" && pkg.source == "git-github")
-            .map(|pkg| pkg.slot.clone())
-            .collect();
-
-        assert_eq!(git_slots, vec!["default".to_string(), "musl".to_string()]);
 
         Ok(())
     }

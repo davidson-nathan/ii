@@ -21,6 +21,7 @@ fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHa
         PackageSource::GitHub | PackageSource::GitLab => Box::new(GitUndoHandler::new(config)),
         PackageSource::AppImage => Box::new(AppImageUndoHandler::new(config)),
         PackageSource::Flatpak => Box::new(FlatpakUndoHandler::new(config)),
+        PackageSource::Url => Box::new(CrossUndoHandler::new(config)),
     }
 }
 

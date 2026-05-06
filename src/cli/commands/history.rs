@@ -34,6 +34,7 @@ fn source_display_label(source: &PackageSource) -> &'static str {
         PackageSource::GitLab => "git",
         PackageSource::AppImage => "appimage",
         PackageSource::Flatpak => "flatpak",
+        PackageSource::Url => "url",
     }
 }
 

@@ -205,19 +205,65 @@ pub async fn remove(
     // Partition: native packages are batched into a single PM command;
     // everything else is processed individually by ii.
     let mut native_packages: Vec<String> = Vec::new();
-    let mut non_native_packages: Vec<&String> = Vec::new();
+    let mut non_native_packages: Vec<String> = Vec::new();
 
-    for package in &packages {
-        let (prefix, _) = parse_cross_package_prefix(package);
-        if prefix.is_some() {
-            non_native_packages.push(package);
+    let mut i = 0;
+    while i < packages.len() {
+        let package = &packages[i];
+        let (prefix, rest) = parse_cross_package_prefix(package);
+
+        // Handle "url:" followed by another argument (shell splits "url: linux-x64" into two args)
+        if prefix == Some("url") && rest.is_empty() {
+            // url: is followed by another argument - combine them
+            if i + 1 < packages.len() {
+                let combined = format!("url:{}", packages[i + 1]);
+                non_native_packages.push(combined);
+                i += 2;
+                continue;
+            }
+            // No following argument - treat as empty URL (will fail later)
+            non_native_packages.push(package.clone());
+            i += 1;
             continue;
         }
+
+        if prefix.is_some() {
+            non_native_packages.push(package.clone());
+            i += 1;
+            continue;
+        }
+
+        // Normal case: no prefix - check DB for source type
+        // Check if this package is installed in the database with a non-native source.
+        // This handles the case where PackageType::detect says "Native" but the
+        // package was actually installed via url:, git:, tar:, etc.
+        let (pkg_name, _pkg_slot) = parse_package_and_slot(package);
+        let installed_source: Option<String> = history
+            .db
+            .query_row(
+                "SELECT source FROM installed_packages WHERE name = ? LIMIT 1",
+                rusqlite::params![pkg_name],
+                |row| row.get(0),
+            )
+            .ok();
+
+        if let Some(ref source) = installed_source {
+            let non_native_sources = [
+                "git-github", "git-gitlab", "github", "gitlab", "git",
+                "appimage", "tar", "tarball", "cross-tar", "cross-deb", "cross-rpm",
+                "flatpak", "url",
+            ];
+            if non_native_sources.iter().any(|s| source.eq_ignore_ascii_case(s)) {
+                non_native_packages.push(package.to_string());
+                continue;
+            }
+        }
+
         match crate::core::models::package::PackageType::detect(package) {
             Ok(crate::core::models::package::PackageType::Native) => {
                 native_packages.push(package.clone());
             }
-            _ => non_native_packages.push(package),
+            _ => non_native_packages.push(package.to_string()),
         }
     }
 
@@ -298,7 +344,7 @@ pub async fn remove(
                 Err(e) => {
                     // Don't log error for user interrupts (Ctrl+C)
                     if !matches!(e, IiError::AbortedByUser) {
-                        tracing::error!("Failed to remove cross package {}: {}", package, e);
+                        tracing::debug!("Failed to remove cross package {}: {}", package, e);
                     }
                     failed_packages
                         .push(((*package).clone(), format!("cross package ({})", pkg_type)));
@@ -380,6 +426,29 @@ pub async fn remove(
                         &package_name,
                         Some(&slot_info.slot),
                     ) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_info.slot
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_info.slot,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if slot_info.source == PackageSource::Url {
+                    match remove_url_package(history, &package_name, &slot_info.slot, is_root) {
                         Ok(_) => {
                             tracing::info!(
                                 "Successfully removed {} (slot: {})",
@@ -505,6 +574,29 @@ pub async fn remove(
                     }
                     continue;
                 }
+                if slot_info.source == PackageSource::Url {
+                    match remove_url_package(history, &package_name, &slot_name, is_root) {
+                        Ok(_) => {
+                            tracing::info!(
+                                "Successfully removed {} (slot: {})",
+                                package_name,
+                                slot_name
+                            );
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            tracing::error!(
+                                "Failed to remove {} (slot: {}): {}",
+                                package_name,
+                                slot_name,
+                                e
+                            );
+                            failed_packages
+                                .push((package_name.clone(), "slot removal failed".to_string()));
+                        }
+                    }
+                    continue;
+                }
 
                 if !is_root {
                     out.error(format!(
@@ -602,6 +694,22 @@ pub async fn remove(
                     }
                     continue;
                 }
+                if default_slot.source == PackageSource::Url {
+                    match remove_url_package(history, &package_name, "default", is_root) {
+                        Ok(_) => {
+                            tracing::info!("Successfully removed {}", package_name);
+                            successfully_removed += 1;
+                        }
+                        Err(e) => {
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!("Failed to remove {}: {}", package_name, e);
+                            }
+                            failed_packages
+                                .push((package_name.to_string(), "url package".to_string()));
+                        }
+                    }
+                    continue;
+                }
             }
 
             if !is_root {
@@ -656,10 +764,65 @@ pub async fn remove(
             .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::error!("{}", error_msg);
+        tracing::debug!("Failed packages: {}", error_msg);
         out.error(&error_msg);
         return Err(IiError::PackageOperationFailed(error_msg));
     }
+
+    Ok(())
+}
+
+/// Remove a URL-installed package (cleanup install dir, launcher, history)
+fn remove_url_package(
+    history: &mut History,
+    package_name: &str,
+    slot_name: &str,
+    is_root: bool,
+) -> Result<()> {
+    // Determine install dir (mirrors url::install logic)
+    let install_root = if is_root {
+        PathBuf::from("/opt/ii/apps")
+    } else {
+        dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+            .join("ii/apps")
+    };
+
+    let install_dir = if slot_name == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot_name))
+    };
+
+    // Remove install directory
+    if install_dir.exists() {
+        fs::remove_dir_all(&install_dir).map_err(IiError::IoError)?;
+    }
+
+    // Remove launcher symlink
+    let bin_dir = if is_root {
+        PathBuf::from("/usr/local/bin")
+    } else {
+        dirs::home_dir()
+            .unwrap_or_else(|| PathBuf::from("/tmp"))
+            .join(".local/bin")
+    };
+    let launcher_name = if slot_name == "default" {
+        package_name.to_string()
+    } else {
+        format!("{}-{}", package_name, slot_name)
+    };
+    let launcher_path = bin_dir.join(&launcher_name);
+    if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
+        let _ = fs::remove_file(&launcher_path);
+    }
+
+    // Record removal in history
+    history.record_remove_for_installed(package_name, Some(slot_name))?;
+    history.db.execute(
+        "DELETE FROM installed_packages WHERE name = ? AND slot = ?",
+        rusqlite::params![package_name, slot_name],
+    )?;
 
     Ok(())
 }

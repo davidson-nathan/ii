@@ -27,6 +27,8 @@ pub struct InstallOptions {
     pub slot: Option<String>,
     pub git: crate::app::git::GitInstallOptions,
     pub prompt: PromptBehavior,
+    /// Override package name (for url: installs)
+    pub name: Option<String>,
 }
 
 fn parse_package_slot(spec: &str) -> (&str, Option<&str>) {
@@ -395,6 +397,7 @@ pub async fn install(
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
         if let Some(pkg_type) = prefix {
+            tracing::info!("Dispatching package: {} with type: {}", package, pkg_type);
             match pkg_type {
                 "tar" | "tarball" => {
                     // Route to independent tar module
@@ -466,6 +469,44 @@ pub async fn install(
                                 );
                             }
                             failed_packages.push((package.clone(), "git package".to_string()));
+                            continue;
+                        }
+                    }
+                }
+                "url" => {
+                    // Route to url install module
+                    if crate::infra::debug::is_enabled() {
+                        crate::infra::debug::log(
+                            "workflow.install",
+                            &format!("dispatch_url package={}", package),
+                        );
+                    }
+
+                    let url_result = crate::app::url::install(
+                        config,
+                        history,
+                        package,
+                        slot.as_deref(),
+                        prompt_behavior,
+                        git_options.create_desktop,
+                        options.name.as_deref(),
+                    )
+                    .await;
+
+                    match url_result {
+                        Ok(_) => {
+                            tracing::info!("Successfully installed url package: {}", package);
+                            continue;
+                        }
+                        Err(e) => {
+                            if !matches!(e, IiError::AbortedByUser) {
+                                tracing::error!(
+                                    "Failed to install url package: {} - {}",
+                                    package,
+                                    e
+                                );
+                            }
+                            failed_packages.push((package.clone(), "url package".to_string()));
                             continue;
                         }
                     }
@@ -758,27 +799,40 @@ pub async fn install(
                     }
                 }
             }
-            PackageType::Tarball => {
-                spinner.set_message("Installing tarball...");
-                match ctx_pm.install_tarball(package, &context.install_path).await {
-                    Ok(_) => {
-                        history.record_install_cross(
-                            Action::InstallCross,
-                            package,
-                            PackageSource::Tar,
-                            Some(&slot_name),
+        PackageType::Tarball => {
+            spinner.set_message("Installing tarball...");
+            match ctx_pm.install_tarball(package, &context.install_path).await {
+                Ok(_) => {
+                    history.record_install_cross(
+                        Action::InstallCross,
+                        package,
+                        PackageSource::Tar,
+                        Some(&slot_name),
+                        None,
+                        Some(OperationDetails::tar(
+                            package.clone(),
+                            Some(context.install_path.clone()),
                             None,
-                            Some(OperationDetails::tar(
-                                package.clone(),
-                                Some(context.install_path.clone()),
-                                None,
-                                None,
-                                Vec::new(),
-                            )),
-                        )?;
-                        tracing::info!("Successfully installed tarball {}", package);
-                        spinner.success(format!("Installed '{}'", package));
-                    }
+                            None,
+                            Vec::new(),
+                        )),
+                    )?;
+                    // Also record in installed_packages so the package is
+                    // visible to `i list`, `ii update`, `ii remove`, etc.
+                    history.record_package(
+                        "",
+                        &package_name,
+                        "0.0.0", // version not resolved in this path
+                        if is_root { "system" } else { "user" },
+                        Some(&context.install_path),
+                        None,  // launcher_path
+                        None,  // desktop_entry_path
+                        "tar",
+                        &slot_name,
+                    )?;
+                    tracing::info!("Successfully installed tarball {}", package);
+                    spinner.success(format!("Installed '{}'", package));
+                }
                     Err(e) => {
                         // Don't log error for user interrupts (Ctrl+C)
                         if !matches!(e, IiError::AbortedByUser) {

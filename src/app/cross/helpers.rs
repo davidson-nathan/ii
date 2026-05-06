@@ -782,11 +782,18 @@ pub fn write_launcher_script(
 }
 
 /// Write a desktop entry for a GUI application.
+///
+/// `display_name` overrides the `Name=` field inside the desktop file.
+/// When `None`, `package_name` is used as-is. Pass `Some("name (slot)")`
+/// when installing into a non-default slot so the desktop launcher shows
+/// a human-readable label like "code (v1.110.0)".
 pub fn write_desktop_entry(
     package_name: &str,
     desktop_path: &Path,
     launcher_path: &Path,
+    display_name: Option<&str>,
 ) -> Result<()> {
+    let name = display_name.unwrap_or(package_name);
     let content = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
@@ -794,7 +801,7 @@ pub fn write_desktop_entry(
          Exec={} %F\n\
          Terminal=false\n\
          Categories=Utility;\n",
-        package_name,
+        name,
         launcher_path.display()
     );
 

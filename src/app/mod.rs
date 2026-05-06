@@ -20,6 +20,7 @@ pub mod flatpak;
 pub mod git;
 pub mod native;
 pub mod tar;
+pub mod url;
 pub mod workflow;
 
 /// Application state containing all initialized resources

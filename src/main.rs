@@ -289,6 +289,7 @@ fn main() -> Result<()> {
             link_all,
             desktop,
             cli: cli_flag,
+            name,
         }) => {
             let mut pm = PackageManagerExecutor::new(config)?
             // NOTE: .with_sudo() is intentionally NOT called here.
@@ -333,6 +334,7 @@ fn main() -> Result<()> {
                 slot: cli.slot.clone(),
                 git: git_options,
                 prompt: prompt_behavior,
+                name,
             };
 
             rt.block_on(cmd_install(
@@ -398,6 +400,7 @@ fn main() -> Result<()> {
                     slot: cli.slot.clone(),
                     git: ii::app::git::GitInstallOptions::default(),
                     prompt: prompt_behavior,
+                    name: None,
                 },
             )) {
                 ErrorReporter::show_error(&e);

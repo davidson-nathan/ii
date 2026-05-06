@@ -143,6 +143,7 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
         "appi" | "appimage" => Ok(PackageSource::AppImage),
         "flatpak" => Ok(PackageSource::Flatpak),
         "native" | "sys" | "system" | "nat" => Ok(PackageSource::Native),
+        "url" => Ok(PackageSource::Url),
         _ => Err(IiError::ValidationError(format!(
             "Unknown package source type: {}",
             filter

@@ -318,6 +318,33 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
             config.save_repo(&repo)?;
 
+            // Sync and enable repository in database
+            let repo_name = name.clone();
+            let enable_result = app_state.with_db(|db| -> crate::core::errors::Result<()> {
+                use crate::core::dal::repository::RepositoryManager;
+                use crate::core::dal::sync::ConfigSync;
+
+                let repo_mgr = RepositoryManager::new(db);
+
+                // Sync to add to database
+                ConfigSync::sync_repository(config, db, &repo_name)?;
+
+                // Enable the repository
+                repo_mgr.enable_repository(&repo_name)?;
+
+                Ok(())
+            });
+
+            match enable_result {
+                Ok(_) => {
+                    out.print(format!("Repository '{}' enabled and ready to use", name));
+                }
+                Err(e) => {
+                    out.warning(format!("Failed to enable repository: {}", e));
+                    out.print(&format!("Run 'ii repo enable {}' to enable manually", name));
+                }
+            }
+
             tracing::info!("Added repository: {}", name);
         }
         RepoAction::List => {

@@ -497,6 +497,8 @@ fn kind_for_installed_package(_history: &History, pkg: &PackageInfo) -> Result<O
         PackageSource::CrossZst => Ok(Some(UpdateKind::CrossZst)),
         PackageSource::Flatpak => Ok(Some(UpdateKind::Flatpak)),
         PackageSource::Native => Ok(Some(UpdateKind::Native)),
+        // Url packages don't support updates
+        PackageSource::Url => Ok(None),
     }
 }
 
