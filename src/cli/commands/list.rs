@@ -205,7 +205,7 @@ fn display_packages(out: &Output, packages: &[crate::core::history::PackageInfo]
 /// Get a short type label for a package source
 fn get_type_label(source: &str) -> &'static str {
     match source {
-        "git-github" | "git-gitlab" => "git",
+        "git-github" | "git-gitlab" | "github" | "gitlab" => "git",
         "tar" => "tar",
         "cross-zst" => "zst",
         "cross-deb" | "Cross-DEB" => "deb",
@@ -425,9 +425,11 @@ mod tests {
         // Test cross-rpm packages
         assert_eq!(get_type_label("cross-rpm"), "rpm");
         assert_eq!(get_type_label("Cross-RPM"), "rpm");
-        // Test git packages
+        // Test git packages (both old and new formats)
         assert_eq!(get_type_label("git-github"), "git");
         assert_eq!(get_type_label("git-gitlab"), "git");
+        assert_eq!(get_type_label("github"), "git");
+        assert_eq!(get_type_label("gitlab"), "git");
         // Test other package types
         assert_eq!(get_type_label("appimage"), "appimage");
         assert_eq!(get_type_label("flatpak"), "flatpak");

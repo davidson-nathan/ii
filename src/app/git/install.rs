@@ -312,20 +312,6 @@ async fn install_git_tarball(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
-    history.record_package(
-        "",
-        package_name,
-        version,
-        if is_root { "system" } else { "user" },
-        Some(install_dir.to_string_lossy().as_ref()),
-        Some(launcher_path.to_string_lossy().as_ref()),
-        desktop_entry_path
-            .as_ref()
-            .map(|path| path.to_string_lossy())
-            .as_deref(),
-        source_type,
-        slot,
-    )?;
 
     // Upsert git package metadata for future updates
     history.upsert_git_package_metadata(
@@ -381,17 +367,6 @@ async fn install_git_deb(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
-    history.record_package(
-        "",
-        package_name,
-        version,
-        "git",
-        None,
-        None,
-        None,
-        source_type,
-        slot,
-    )?;
 
     history.upsert_git_package_metadata(
         package_name,
@@ -443,17 +418,6 @@ async fn install_git_rpm(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
-    history.record_package(
-        "",
-        package_name,
-        version,
-        "git",
-        None,
-        None,
-        None,
-        source_type,
-        slot,
-    )?;
 
     history.upsert_git_package_metadata(
         package_name,
@@ -555,17 +519,6 @@ async fn install_git_appimage(
     );
 
     history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
-    history.record_package(
-        "",
-        package_name,
-        version,
-        if is_root { "system" } else { "user" },
-        Some(install_dir.to_string_lossy().as_ref()),
-        Some(launcher_path.to_string_lossy().as_ref()),
-        None,
-        source_type,
-        slot,
-    )?;
 
     history.upsert_git_package_metadata(
         package_name,

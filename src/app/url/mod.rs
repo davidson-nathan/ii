@@ -116,10 +116,15 @@ impl UrlFormat {
         }
 
         // ELF executable (AppImage)
-        if buffer[0] == 0x7f && buffer[1] == 0x45 && buffer[2] == 0x4c && buffer[3] == 0x46 {
-            if buffer.len() > 9 && buffer[8] == 0x41 && buffer[9] == 0x49 {
-                return UrlFormat::AppImage;
-            }
+        if buffer[0] == 0x7f
+            && buffer[1] == 0x45
+            && buffer[2] == 0x4c
+            && buffer[3] == 0x46
+            && buffer.len() > 9
+            && buffer[8] == 0x41
+            && buffer[9] == 0x49
+        {
+            return UrlFormat::AppImage;
         }
 
         UrlFormat::Unknown
@@ -677,7 +682,7 @@ fn install_tar(archive: &Path, dest: &Path, format: UrlFormat) -> Result<()> {
         UrlFormat::TarXz => Box::new(XzDecoder::new(file)),
         UrlFormat::TarBz2 => Box::new(BzDecoder::new(file)),
         UrlFormat::TarZst => {
-            let decoder = ZstdDecoder::new(file).map_err(|e| IiError::IoError(e.into()))?;
+            let decoder = ZstdDecoder::new(file).map_err(IiError::IoError)?;
             Box::new(decoder)
         }
         _ => Box::new(file),

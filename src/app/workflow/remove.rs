@@ -156,7 +156,7 @@ fn remove_self_package(
 
     // Find the package using the new schema
     let pkg_repo = PackageRepository::new(&history.db);
-    let package = pkg_repo.get_by_identity(package_name, "git", "github", slot_name)?;
+    let package = pkg_repo.get_by_identity(package_name, "git-github", "git-github", slot_name)?;
 
     let package_id = match package {
         Some(pkg) => pkg.id,
@@ -251,8 +251,6 @@ pub async fn remove(
                 "git",
                 "git-github",
                 "git-gitlab",
-                "github",
-                "gitlab",
                 "appimage",
                 "tar",
                 "tarball",
@@ -285,16 +283,16 @@ pub async fn remove(
 
     // ii confirmation is only needed for non-native packages.
     // For native-only removals the native PM handles its own prompts.
-    if has_non_native {
-        if !prompts::confirm_remove(
+    if has_non_native
+        && !prompts::confirm_remove(
             &packages,
             prompt_behavior.auto_yes,
             prompt_behavior.no_confirm,
-        )? {
-            tracing::warn!("Removal cancelled by user.");
-            out.warning("Removal cancelled by user.");
-            return Ok(());
-        }
+        )?
+    {
+        tracing::warn!("Removal cancelled by user.");
+        out.warning("Removal cancelled by user.");
+        return Ok(());
     }
 
     let mut successfully_removed = 0;

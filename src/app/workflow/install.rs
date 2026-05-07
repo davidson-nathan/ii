@@ -321,16 +321,16 @@ pub async fn install(
 
     // ii confirmation is only needed for non-native packages.
     // For native-only installs the native PM handles its own prompts.
-    if has_non_native {
-        if !prompts::confirm_install(
+    if has_non_native
+        && !prompts::confirm_install(
             &packages,
             prompt_behavior.auto_yes,
             prompt_behavior.no_confirm,
-        )? {
-            tracing::warn!("Installation cancelled by user.");
-            out.warning("Installation cancelled by user.");
-            return Ok(());
-        }
+        )?
+    {
+        tracing::warn!("Installation cancelled by user.");
+        out.warning("Installation cancelled by user.");
+        return Ok(());
     }
 
     let mut failed_packages: Vec<(String, String)> = Vec::new();
