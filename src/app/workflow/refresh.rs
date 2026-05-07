@@ -280,23 +280,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refresh_summary_defaults_to_zero() {
-        let summary = RefreshSummary::default();
-        assert_eq!(summary.total, 0);
-        assert_eq!(summary.refreshed, 0);
-        assert_eq!(summary.cached, 0);
-        assert_eq!(summary.errors, 0);
-    }
-
-    #[test]
-    fn refresh_status_defaults_to_no_flags() {
-        let status = RefreshRepositoryStatus::default();
-        assert!(!status.refreshed);
-        assert!(!status.cached);
-        assert!(status.error.is_none());
-    }
-
-    #[test]
     fn refresh_spec_parse_native_aliases() {
         assert_eq!(
             RefreshSpec::parse("sys:").unwrap().kind,

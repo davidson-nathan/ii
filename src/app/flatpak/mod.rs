@@ -26,13 +26,4 @@ pub use undo::FlatpakUndoHandler;
 pub use output::{FlatpakInstallSummary, FlatpakOutput};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn module_re_exports_are_accessible() {
-        // Verify that key types are accessible
-        let _options = FlatpakInstallOptions::new();
-        let _result = FlatpakInstallResult::success("com.example.App".to_string());
-    }
-}
+mod tests {}

@@ -1,0 +1,19 @@
+# Cargo-nextest configuration
+# https://nexte.st/book/configuration.html
+
+[profile.default]
+# Default profile for local development
+status-level = "all"
+final-status-level = "slow"
+failure-output = "immediate"
+
+[profile.ci]
+# CI profile - minimal output, JUnit XML via --junit flag in Makefile
+status-level = "fail"
+final-status-level = "flaky"
+failure-output = "immediate"
+retries = 0
+
+[profile.no-fail-fast]
+# Run all tests even if some fail - useful for seeing all failures at once
+fail-fast = false

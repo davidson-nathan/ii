@@ -54,11 +54,4 @@ pub async fn cmd_ru(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_cmd_ru_function_exists() {
-        let _ = cmd_ru;
-    }
-}
+mod tests {}

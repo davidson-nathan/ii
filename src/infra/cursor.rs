@@ -97,38 +97,4 @@ impl Drop for CursorGuard {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_cursor_hide_show() {
-        // These tests just verify the functions don't panic
-        Cursor::hide();
-        Cursor::show();
-        Cursor::clear_line();
-    }
-
-    #[test]
-    fn test_cursor_operations_return_result() {
-        // Verify Result-based operations compile
-        let _ = Cursor::hide_to_io();
-        let _ = Cursor::show_to_io();
-        let _ = Cursor::clear_line_to_io();
-    }
-
-    #[test]
-    fn test_cursor_save_restore() {
-        // Verify position save/restore don't panic
-        Cursor::save_position();
-        Cursor::restore_position();
-    }
-
-    #[test]
-    fn test_cursor_guard() {
-        // Test that guard can be created and dropped
-        {
-            let _guard = CursorGuard::hide();
-            // Cursor is hidden here
-        } // Cursor restored on drop
-    }
-}
+mod tests {}

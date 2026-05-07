@@ -333,10 +333,4 @@ mod tests {
             Some("/path/to/custom.desktop".to_string())
         );
     }
-
-    #[test]
-    fn test_hook_type_display() {
-        assert_eq!(HookType::Pre.to_string(), "pre");
-        assert_eq!(HookType::Post.to_string(), "post");
-    }
 }

@@ -118,18 +118,4 @@ impl Clone for Remote {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn test_remote_type() {
-        // Test that the function compiles
-        // Actual testing requires a real Flatpak installation
-        // This is a compile-time check only
-    }
-
-    #[test]
-    fn test_disabled_flag() {
-        // Test that the function compiles
-        // Actual testing requires a real Flatpak installation
-        // This is a compile-time check only
-    }
-}
+mod tests {}

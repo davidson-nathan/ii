@@ -290,30 +290,10 @@ impl<'a> std::fmt::Debug for Package<'a> {
 mod tests {
     use super::*;
 
-    // Test Display implementation - verify the trait is implemented
-    #[test]
-    fn test_package_display_trait_implemented() {
-        fn takes_display<T: std::fmt::Display>() {}
-        takes_display::<Package<'_>>();
-    }
-
-    // Test Debug implementation - verify trait is implemented
-    #[test]
-    fn test_package_debug_trait_implemented() {
-        fn takes_debug<T: std::fmt::Debug>() {}
-        takes_debug::<Package<'_>>();
-    }
-
     // Test list_to_strings with null pointer - safe, no FFI
     #[test]
     fn test_list_to_strings_null() {
         let result = unsafe { list_to_strings(std::ptr::null_mut()) };
         assert!(result.is_empty());
-    }
-
-    // Test list_to_strings function exists and is callable
-    #[test]
-    fn test_list_to_strings_function_exists() {
-        let _ = list_to_strings;
     }
 }

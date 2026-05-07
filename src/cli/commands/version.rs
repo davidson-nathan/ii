@@ -15,11 +15,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cmd_version_function_exists() {
-        let _ = cmd_version;
-    }
-
-    #[test]
     fn test_version_constant() {
         assert!(!VERSION.is_empty());
     }

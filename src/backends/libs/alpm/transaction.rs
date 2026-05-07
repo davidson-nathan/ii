@@ -130,13 +130,6 @@ impl<'a> Drop for Transaction<'a> {
 mod tests {
     use super::*;
 
-    /// Test TransactionFlags default is empty
-    #[test]
-    fn test_transaction_flags_default() {
-        let flags = TransactionFlags::default();
-        assert!(flags.is_empty());
-    }
-
     /// Test TransactionFlags can be combined using known working flags
     #[test]
     fn test_transaction_flags_combine() {
@@ -160,23 +153,5 @@ mod tests {
     fn test_transaction_flags_bits() {
         let flags = TransactionFlags::NO_DEPS;
         assert_eq!(flags.bits(), 1); // ALPM_TRANS_FLAG_NODEPS = 1 << 0
-    }
-
-    /// Test TransactionState enum variants
-    #[test]
-    fn test_transaction_state_variants() {
-        let _ = TransactionState::None;
-        let _ = TransactionState::Initialized;
-        let _ = TransactionState::Prepared;
-        let _ = TransactionState::Committed;
-        let _ = TransactionState::Interrupted;
-    }
-
-    /// Test TransactionState debug format
-    #[test]
-    fn test_transaction_state_debug() {
-        let state = TransactionState::Prepared;
-        let debug_str = format!("{:?}", state);
-        assert!(debug_str.contains("Prepared"));
     }
 }

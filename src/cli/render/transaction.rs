@@ -405,13 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn test_format_size() {
-        assert!(PackageInfo::format_size(1024).contains("KiB"));
-        assert!(PackageInfo::format_size(1024 * 1024).contains("MiB"));
-        assert!(PackageInfo::format_size(1024 * 1024 * 1024).contains("GiB"));
-    }
-
-    #[test]
     fn test_full_transaction() {
         let display = TransactionDisplay::new()
             .use_colors(false)

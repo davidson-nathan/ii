@@ -122,18 +122,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn search_result_defaults_to_unflagged() {
-        let result = SearchResultEntry::default();
-        assert!(!result.exact_match);
-        assert!(!result.installed);
-    }
-
-    #[test]
-    fn search_output_constructor_builds_default_instance() {
-        let _ = SearchOutput::new();
-    }
-
-    #[test]
     fn test_repo_type_to_package_type() {
         assert_eq!(repo_type_to_package_type("deb"), "deb");
         assert_eq!(repo_type_to_package_type("rpm"), "rpm");

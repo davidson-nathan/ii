@@ -35,10 +35,4 @@ mod tests {
 
     type SearchFuture =
         std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<String>>> + Send>>;
-
-    #[test]
-    fn test_search_function_signature() {
-        // Verify the function type exists - this is a compile-time check
-        let _fn_type: fn(&str) -> SearchFuture = |_| Box::pin(async { Ok(vec![]) });
-    }
 }

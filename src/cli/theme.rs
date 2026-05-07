@@ -602,14 +602,4 @@ mod tests {
         });
         assert_eq!(support, ColorSupport::Basic);
     }
-
-    #[test]
-    fn test_detect_color_support() {
-        let _ = ThemeConfig::detect_color_support();
-    }
-
-    #[test]
-    fn test_should_use_colors() {
-        let _ = ThemeConfig::should_use_colors();
-    }
 }
