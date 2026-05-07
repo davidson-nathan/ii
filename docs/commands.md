@@ -153,8 +153,10 @@ ii update rpm:
 ii update zst:
 ii update appi:
 ii update appimage:
+ii update app:
 ii update flatpak:
 ii update fp:
+ii update fpk:
 ii update sys:
 ii update pm:
 ii update native:
@@ -167,8 +169,10 @@ ii rpm:
 ii zst:
 ii appi:
 ii appimage:
+ii app:
 ii flatpak:
 ii fp:
+ii fpk:
 ii sys:
 ii pm:
 ii native:
@@ -343,8 +347,8 @@ Package source types are selected with `type:` prefixes. A prefix with a package
 | DEB repositories | `ii deb:firefox` | `ii deb:` |
 | RPM repositories | `ii rpm:google-chrome-stable` | `ii rpm:` |
 | Arch `.pkg.tar.zst` repositories | `ii zst:package-name` | `ii zst:` |
-| AppImage | `ii appi:https://example.com/App-x86_64.AppImage` | `ii appi:` or `ii appimage:` |
-| Flatpak | `ii flatpak:com.spotify.Client` | `ii flatpak:` or `ii fp:` |
+| AppImage | `ii appi:https://example.com/App-x86_64.AppImage` | `ii appi:`, `ii appimage:`, or `ii app:` |
+| Flatpak | `ii flatpak:com.spotify.Client` | `ii flatpak:`, `ii fp:`, or `ii fpk:` |
 
 **All supported source selectors:**
 
@@ -357,8 +361,8 @@ Package source types are selected with `type:` prefixes. A prefix with a package
 | DEB repositories | `deb` |
 | RPM repositories | `rpm` |
 | ZST repositories | `zst` |
-| AppImage | `appi`, `appimage` |
-| Flatpak | `flatpak`, `fp` |
+| AppImage | `appi`, `appimage`, `app` |
+| Flatpak | `flatpak`, `fp`, `fpk` |
 
 **Examples:**
 
@@ -679,7 +683,7 @@ ii list [type_filter] [options]
 
 | Option | Description |
 | --- | --- |
-| `<type_filter>` | Optional source type filter: `git:`, `tar:`, `deb:`, `rpm:`, `appi:`, `flatpak:`, `native:`, `sys:` |
+| `<type_filter>` | Optional source type filter: `git:`, `tar:`, `deb:`, `rpm:`, `appi:`, `appimage:`, `app:`, `flatpak:`, `fpk:`, `native:`, `sys:` |
 | `--name <NAME>` | Filter by package name (case-insensitive substring match) |
 | `--updates` | Show only packages with updates available |
 | `--slots` | Show packages with slot information (display multiple versions) |
@@ -715,8 +719,8 @@ ii list git: --name firefox --updates
 - `tar:` — Tarball packages
 - `deb:` — DEB packages
 - `rpm:` — RPM packages
-- `appi:` — AppImage packages
-- `flatpak:` — Flatpak packages
+- `appi:`, `appimage:`, `app:` — AppImage packages
+- `flatpak:`, `fpk:` — Flatpak packages
 - `native:` / `sys:` — Native system packages
 
 ### run

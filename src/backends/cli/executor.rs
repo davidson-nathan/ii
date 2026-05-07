@@ -35,6 +35,23 @@ fn validate_package_name(name: &str) -> Result<()> {
     InputValidator::validate_package_name(name)
 }
 
+/// Strip flatpak prefix from package name (flatpak:, fpk:)
+fn strip_flatpak_prefix(package: &str) -> &str {
+    package
+        .strip_prefix("flatpak:")
+        .or_else(|| package.strip_prefix("fpk:"))
+        .unwrap_or(package)
+}
+
+/// Strip appimage prefix from package name (appi:, appimage:, app:)
+fn strip_appimage_prefix(package: &str) -> &str {
+    package
+        .strip_prefix("appi:")
+        .or_else(|| package.strip_prefix("appimage:"))
+        .or_else(|| package.strip_prefix("app:"))
+        .unwrap_or(package)
+}
+
 /// Executor for package manager operations
 pub struct PackageManagerExecutor {
     pm: PackageManager,
@@ -741,12 +758,7 @@ impl PackageManagerExecutor {
             args.push("--user".to_string());
         }
         args.push("-y".to_string());
-        args.push(
-            package
-                .strip_prefix("flatpak:")
-                .unwrap_or(package)
-                .to_string(),
-        );
+        args.push(strip_flatpak_prefix(package).to_string());
 
         self.show_loading(&format!("Installing Flatpak package {}...", package), 2);
         self.execute_command(&args).await
@@ -761,12 +773,7 @@ impl PackageManagerExecutor {
             args.push("--system".to_string());
         }
         args.push("-y".to_string());
-        args.push(
-            package
-                .strip_prefix("flatpak:")
-                .unwrap_or(package)
-                .to_string(),
-        );
+        args.push(strip_flatpak_prefix(package).to_string());
 
         self.show_loading(&format!("Uninstalling Flatpak package {}...", package), 2);
         self.execute_command(&args).await
@@ -786,12 +793,7 @@ impl PackageManagerExecutor {
         }
         args.push("-y".to_string());
         if let Some(package) = package {
-            args.push(
-                package
-                    .strip_prefix("flatpak:")
-                    .unwrap_or(package)
-                    .to_string(),
-            );
+            args.push(strip_flatpak_prefix(package).to_string());
         }
 
         let label = package.unwrap_or("all Flatpak packages");
