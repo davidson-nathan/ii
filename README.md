@@ -1,28 +1,32 @@
-# ii - Install It
+<div align="center">
+
+# ii — Install It
+
+A unified package management interface for Linux.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-linux-lightgrey.svg)](https://github.com/nathansandev/ii)
 
-A unified package management interface for Linux. Install packages from any source on any distribution.
+</div>
 
 ## Features
 
-- **Cross-distribution support**: Works on Debian/Ubuntu, Fedora/RHEL, and Arch Linux
-- **Universal package installation**: Install DEB, RPM, and tarball packages on any distribution
-- **Git release integration**: Install directly from GitHub/GitLab release assets
-- **Version management**: Keep multiple versions side-by-side (e.g., stable and nightly builds)
-- **AppImage support**: Install and manage AppImage packages with tracked metadata
-- **Repository management**: Add and manage DEB, RPM, and tarball repositories
-- **Operation history**: Track and undo package operations
+- **Cross-distribution installs** — Debian, Fedora, Arch (DEB, RPM, ZST)
+- **Universal installs** — tarball, AppImage, Flatpak
+- **Git releases** — Install directly from GitHub/GitLab
+- **URL installs** — Install any archive from a direct URL
+- **Version slots** — Multiple versions side-by-side
+- **Operation history** — Track, undo, and redo any operation
+- **Parallel downloads** — Up to 16 concurrent downloads
 
-## Installation
+## Install
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sudo bash
 ```
 
-## Building from Source
+Or build from source:
 
 ```bash
 git clone https://github.com/nathansandev/ii.git
@@ -31,243 +35,129 @@ make build
 sudo make install
 ```
 
-## Quick Start
+## Usage
 
-### Installing Packages
-
-```bash
-# Install by package name (uses native package manager)
-ii package-name
-
-# Install by source type
-ii deb:firefox
-ii rpm:google-chrome-stable
-ii tar:vscode
-ii git:https://github.com/sharkdp/bat
-ii appi:https://example.com/MyTool-x86_64.AppImage
-ii flatpak:com.spotify.Client
-```
-
-### Removing Packages
+### Install Packages
 
 ```bash
-ii remove package-name
+ii htop                              # native package manager
+ii deb:firefox                       # Cross Install using added DEB repository
+ii rpm:google-chrome-stable          # Cross Install using added RPM repository
+ii zst:package-name                  # Cross Install using addedArch ZST repository
+ii tar:vscode                        # Using tarball repository
+ii git:https://github.com/sharkdp/bat  # GitHub/GitLab release
+ii url:https://example.com/app.tar.gz  # direct URL
+ii appi:https://example.com/App.AppImage  # AppImage
+ii flatpak:com.spotify.Client        # Flatpak
 ```
 
-### Updating Packages
+### Install Options
 
 ```bash
-# Refresh package metadata only
-ii refresh
-
-# Update installed packages only
-ii update
-
-# Refresh and update everything
-ii
+ii git:<repo> --version v0.26.1          # specific version
+ii git:<repo> --component garden          # specific binary from multi-binary package
+ii git:<repo> --link-all                  # install all binaries
+ii url:<url> --name myapp                 # override package name
+ii <package> --desktop                    # create app launcher entry
+ii <package> --cli                        # skip app launcher entry
+ii <package> --slot nightly               # install into named slot
 ```
 
-## Package Sources
-
-### Cross-Distribution Installation
-
-Install packages from other distributions using their native package formats:
+### Remove & Update
 
 ```bash
-# Install a DEB package on Fedora or Arch
-ii deb:firefox
-
-# Install an RPM package on Ubuntu or Arch
-ii rpm:google-chrome-stable
+ii remove <package>                      # remove package
+ii remove <package> --all-slots          # remove all versions
+ii update                                # update all packages
+ii update <package>                      # update specific package
+ii update git:                           # update all git packages
+ii                                       # refresh + update everything
 ```
 
-### Tarball Packages
-
-Install pre-built binaries distributed as tarball archives:
+### Version Slots
 
 ```bash
-ii tar:vscode
-
-# Specify format
-ii tar:vscode --format tar.xz
+ii git:<repo> --slot v0.60 --version v0.60.0
+ii run lazygit                           # run default version
+ii run lazygit@v0.60                     # run specific slot
 ```
 
-Tarball packages work on any Linux distribution and are ideal for applications that don't provide distro-specific packages.
-
-### Git Releases
-
-Install directly from GitHub or GitLab releases:
+### Search & History
 
 ```bash
-# Install latest release
-ii git:https://github.com/sharkdp/bat
-
-# Install specific version
-ii git:https://github.com/sharkdp/bat --version v0.26.1
+ii search <query>
+ii list                                  # list all packages
+ii list git:                             # filter by source type
+ii list --updates                        # packages with updates
+ii list --slots                          # show version slots
+ii history                               # operation history
+ii undo                                  # undo last operation
+ii redo                                  # redo last undone operation
 ```
 
-ii automatically detects your platform and downloads the correct asset.
-
-#### Multi-Binary Packages
-
-Some packages contain multiple binaries (e.g., language runtimes with formatters, linters, package managers). Choose how to install them:
-
-**Auto-detect** (default) — let ii select the best binary:
+### Repositories
 
 ```bash
-ii git:https://github.com/nathansandev/tulipscript
-# → Links the most important binary (typically the package manager or runtime)
+ii repo add deb my-repo <url> --dist jammy --component main --key-url <key>
+ii repo add rpm fedora <url> --key-url <key>
+ii repo add tarball my-apps <url> --archive-type tar.gz
+ii repo list
+ii repo remove <name>
+ii repo sync                             # sync config → database
 ```
 
-**Component selection** — install a specific binary:
+### Tar Tool Management
 
 ```bash
-ii git:https://github.com/nathansandev/tulipscript --component garden
-# → Creates: ~/.local/bin/garden
-
-ii git:https://github.com/nathansandev/tulipscript --component soilvm
-# → Creates: ~/.local/bin/soilvm
+ii tar install go --version 1.21.5       # install tool version
+ii tar install nodejs --version 20.10.0 --slot lts
+ii tar list                              # list installed tools
+ii tar run go --version                  # run tool
+ii tar default go 1.21                   # set default slot
+ii tar cleanup                           # remove orphaned artifacts
 ```
 
-**Full toolchain** — install all binaries:
+## Source Types
 
-```bash
-ii git:https://github.com/nathansandev/tulipscript --link-all
-# → Links ALL executables from the package
-# → Creates: ~/.local/bin/garden, soilvm, tlp, tulipfmt
-```
-
-- **Auto-detect** — End users installing applications (VS Code, Firefox)
-- **Component** — Installing specific tools (package manager, linter only)
-- **Full toolchain** — Language developers needing all tools (formatters, linters, VM)
-
-### AppImage
-
-Install AppImage packages directly from URLs:
-
-```bash
-ii appi:https://example.com/MyTool-x86_64.AppImage
-```
-
-AppImage packages are self-contained and work on any Linux distribution.
-
-### Flatpak
-
-Install Flatpak applications from Flathub:
-
-```bash
-ii flatpak:com.spotify.Client
-
-# Install from a specific branch
-ii flatpak:com.spotify.Client//stable
-```
-
-## Repositories
-
-Add and manage DEB, RPM, and tarball repositories:
-
-```bash
-# Add tarball repository
-ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz
-
-# Add DEB repository
-ii repo add deb mozilla https://packages.mozilla.org/apt --dist mozilla --component main --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg
-
-# Add RPM repository
-ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
-
-# Refresh repository metadata
-ii refresh
-```
-
-## Version Management
-
-### Slots
-
-Slots allow you to maintain multiple versions of a package side-by-side:
-
-```bash
-# Install different versions in different slots
-ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
-ii git:https://github.com/jesseduffield/lazygit --slot v0.61
-
-# Install with a named slot
-ii appi:https://example.com/MyTool-x86_64.AppImage --slot nightly
-```
-
-When you install without specifying a slot, the `default` slot is used.
-
-### Running Applications
-
-Run installed packages directly through ii:
-
-```bash
-# Run default version
-ii run lazygit
-
-# Run specific version by slot
-ii run lazygit@v0.60
-ii run lazygit@v0.61
-```
-
-## Search & History
-
-```bash
-# Search for packages
-ii search query
-
-# View operation history
-ii history
-
-# Undo an operation
-ii undo <operation-id>
-
-# List installed packages
-ii list
-
-# List packages by type
-ii list git:
-ii list tar:
-ii list deb:
-ii list native:
-
-# List packages with updates available
-ii list --updates
-
-# List packages with slot information
-ii list --slots
-```
-
-### Post-Installation Hooks
-
-Packages can define post-installation hooks that run automatically after installation. These hooks are useful for performing additional setup tasks like:
-
-- Registering file type associations
-- Setting up default configurations
-- Running initialization scripts
-- Installing additional dependencies
-
-Hooks are configured in the package's app configuration and execute in the package's installation directory. Hook output is logged, and any errors are reported to help with troubleshooting.
+| Prefix | Example | Install from |
+| --- | --- | --- |
+| *(none)* | `ii htop` | Native package manager |
+| `deb:` | `ii deb:firefox` | DEB repository |
+| `rpm:` | `ii rpm:nginx` | RPM repository |
+| `tar:` | `ii tar:vscode` | Tarball repository |
+| `zst:` | `ii zst:package` | Arch ZST repository |
+| `git:` | `ii git:<repo-url>` | GitHub/GitLab releases |
+| `url:` | `ii url:<file-url>` | Direct download URL |
+| `appi:` | `ii appi:<url>` | AppImage |
+| `flatpak:` | `ii flatpak:com.spotify.Client` | Flathub |
 
 ## Supported Distributions
 
-| Distribution  | Package Management | Cross-Install | Git Releases | Tar Installs | AppImage Installs |
-| ------------- | :----------------: | :-----------: | :----------: | :----------: | :---------------: |
-| Ubuntu/Debian |         ✓          |       ✗       |      ✓       |      ✓       |         ✓         |
-| Fedora/RHEL   |         ✓          |       ✗       |      ✓       |      ✓       |         ✓         |
-| Arch Linux    |         ✓          |       ✓       |      ✓       |      ✓       |         ✓         |
+| Distribution | Native | Cross-Install | Git | Tarball | AppImage | Flatpak |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| Ubuntu/Debian | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Fedora/RHEL | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Arch Linux | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| openSUSE | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ |
 
 ## Documentation
 
-For detailed usage information, see the [documentation](docs/):
+**Reference**
 
-- [Command Reference](docs/commands.md) - Complete CLI documentation
-- [Configuration Guide](docs/configuration.md) - Configuration options
-- [Cross-Distro Installation](docs/cross-install.md) - Installing DEB/RPM packages from other distributions
-- [Tarball Installation](docs/tarball.md) - Installing tarball packages
-- [Git Releases](docs/git-releases.md) - Installing from GitHub/GitLab releases
-- [AppImage Workflow](docs/appimage.md) - AppImage package management
-- [Slots](docs/slots.md) - Version management
+- [Command Reference](docs/commands.md) — Complete CLI documentation
+- [Configuration](docs/configuration.md) — Config files, env vars, directory structure
+- [Display & Themes](docs/display.md) — Themes, animations, spinner config
+- [Permissions](docs/permissions.md) — sudo requirements, user vs system mode
+
+**Guides**
+
+- [Cross-Distro Installation](docs/guides/cross-install.md) — DEB/RPM/ZST packages
+- [Tarball Packages](docs/guides/tarball.md) — Tarball repos & language toolchains
+- [Git Releases](docs/guides/git-releases.md) — GitHub/GitLab release assets
+- [URL Installation](docs/guides/url-install.md) — Direct download installs
+- [AppImage](docs/guides/appimage.md) — AppImage package management
+- [Slots & Versioning](docs/guides/slots.md) — Multiple versions side-by-side
+- [Repository Management](docs/guides/repo-management.md) — Adding, syncing, managing repos
 
 ## License
 
