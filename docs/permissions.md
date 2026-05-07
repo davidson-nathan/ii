@@ -20,7 +20,7 @@ How ii handles permissions — which commands need `sudo`, which don't, and how 
 | `ii update` | ❌ (fails at native) | Updates all packages |
 | `ii update git:` | ✅ | Updates in system dirs |
 | `ii update tar:` | ✅ | Updates in system dirs |
-| `ii update deb:` / `rpm:` | ❌ (makepkg + pacman -U) | System directories |
+| `ii update deb:` / `rpm:` | ❌ (requires makepkg + pacman -U) | System directories |
 | `ii refresh` | ❌ (fails at native) | Refreshes all repos |
 | `ii refresh deb:` / `tar:` | ✅ Cross-distro only | Same as user mode |
 | `ii ru` | ❌ (fails at native) | Refreshes + updates all |
@@ -51,7 +51,7 @@ Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. 
 
 **Fully managed by ii** — download, extraction, symlinks, desktop entries, updates, removal. No external package manager involved. Works without `sudo` by default.
 
-> **Note:** Cross-distro DEB/RPM packages on Arch use `debtap` conversion → `pacman -U`, which requires `sudo` for updates.
+> **Note:** Cross-distro DEB/RPM packages on Arch use ii's internal PKGBUILD generator → `makepkg` → `pacman -U`, which requires `sudo` for updates. No external conversion tools like `debtap` are needed.
 
 ## How ii Determines Mode
 

@@ -119,6 +119,6 @@ ii htop --theme monochrome
 
 <div align="center">
 
-**[← Configuration](configuration.md)** · **[Permissions →](permissions.md)**
+**[← Configuration](configuration.md)** · **[Cross-Distro Installation →](guides/cross-install.md)**
 
 </div>

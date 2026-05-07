@@ -175,6 +175,6 @@ ii git:https://github.com/BurntSushi/ripgrep --cli
 
 <div align="center">
 
-**[← Tarball Packages](tarball.md)** · **[URL Installation →](url-install.md)**
+**[← URL Installation](url-install.md)** · **[Tarball Packages →](tarball.md)**
 
 </div>

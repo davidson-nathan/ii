@@ -37,20 +37,6 @@ ii refresh
 ii tar:vscode
 ```
 
-## Direct Installation
-
-Install without adding a repository:
-
-```bash
-# From URL
-ii url:https://example.com/app-1.0.0.tar.gz
-
-# Local file
-ii ./app-1.0.0.tar.gz
-```
-
-See [URL Installation](url-install.md) for full details on direct URL installs.
-
 ## Installation Paths
 
 | Context | App Directory | Launcher |
@@ -198,6 +184,6 @@ update-desktop-database ~/.local/share/applications/
 
 <div align="center">
 
-**[← Cross-Distro](cross-install.md)** · **[Git Releases →](git-releases.md)**
+**[← Git Releases](git-releases.md)** · **[AppImage →](appimage.md)**
 
 </div>
