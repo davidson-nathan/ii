@@ -122,7 +122,7 @@ impl<'a> PackageRepository<'a> {
             )
             .to_db_result()?;
 
-        let result = stmt.query_row([id], |row| Self::row_to_package(row));
+        let result = stmt.query_row([id], Self::row_to_package);
 
         match result {
             Ok(pkg) => Ok(Some(pkg)),
@@ -212,9 +212,7 @@ impl<'a> PackageRepository<'a> {
 
         let mut stmt = self.db.prepare(&query).to_db_result()?;
 
-        let rows = stmt
-            .query_map([], |row| Self::row_to_package(row))
-            .to_db_result()?;
+        let rows = stmt.query_map([], Self::row_to_package).to_db_result()?;
 
         let mut packages = Vec::new();
         for row in rows {
@@ -240,7 +238,7 @@ impl<'a> PackageRepository<'a> {
             .to_db_result()?;
 
         let rows = stmt
-            .query_map([source_type], |row| Self::row_to_package(row))
+            .query_map([source_type], Self::row_to_package)
             .to_db_result()?;
 
         let mut packages = Vec::new();
@@ -318,7 +316,7 @@ impl<'a> PackageRepository<'a> {
             )
             .to_db_result()?;
 
-        let result = stmt.query_row([name], |row| Self::row_to_package(row));
+        let result = stmt.query_row([name], Self::row_to_package);
 
         match result {
             Ok(pkg) => Ok(Some(pkg)),
@@ -340,13 +338,11 @@ impl<'a> PackageRepository<'a> {
                 WHERE status = 'installed'
                   AND latest_available IS NOT NULL
                   AND latest_available != version
-                ORDER BY name",
+                  ORDER BY name",
             )
             .to_db_result()?;
 
-        let rows = stmt
-            .query_map([], |row| Self::row_to_package(row))
-            .to_db_result()?;
+        let rows = stmt.query_map([], Self::row_to_package).to_db_result()?;
 
         let mut packages = Vec::new();
         for row in rows {

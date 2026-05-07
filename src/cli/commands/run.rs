@@ -36,8 +36,8 @@ pub async fn run(
 
     // Try to find the package
     let package = pkg_repo
-        .get_by_identity(&package_name, "git", "github", slot_name)
-        .or(pkg_repo.get_by_identity(&package_name, "git", "gitlab", slot_name))
+        .get_by_identity(&package_name, "git-github", "git-github", slot_name)
+        .or(pkg_repo.get_by_identity(&package_name, "git-gitlab", "git-gitlab", slot_name))
         .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
         .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
         .ok()
@@ -83,8 +83,8 @@ pub async fn run(
         None => {
             // Check if package exists at all
             let exists = pkg_repo
-                .get_by_identity(&package_name, "git", "github", slot_name)
-                .or(pkg_repo.get_by_identity(&package_name, "git", "gitlab", slot_name))
+                .get_by_identity(&package_name, "git-github", "git-github", slot_name)
+                .or(pkg_repo.get_by_identity(&package_name, "git-gitlab", "git-gitlab", slot_name))
                 .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
                 .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
                 .ok()
