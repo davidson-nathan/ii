@@ -16,11 +16,4 @@ pub async fn cmd_update(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_cmd_update_function_exists() {
-        let _ = cmd_update;
-    }
-}
+mod tests {}

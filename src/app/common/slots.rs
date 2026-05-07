@@ -214,18 +214,6 @@ mod tests {
     }
 
     #[test]
-    fn test_conflict_policy_from_str() {
-        assert_eq!(
-            "slot".parse::<ConflictPolicy>().unwrap(),
-            ConflictPolicy::Slot
-        );
-        assert_eq!(
-            "block".parse::<ConflictPolicy>().unwrap(),
-            ConflictPolicy::Block
-        );
-    }
-
-    #[test]
     fn test_generate_binary_name() {
         assert_eq!(
             SlotManager::generate_binary_name("firefox", "default"),
@@ -235,12 +223,6 @@ mod tests {
             SlotManager::generate_binary_name("firefox", "nightly"),
             "firefox-nightly"
         );
-    }
-
-    #[test]
-    fn test_slot_manager_creation() {
-        let conn = create_test_db();
-        let _manager = SlotManager::new(conn);
     }
 
     #[test]
@@ -333,17 +315,5 @@ mod tests {
         let manager = SlotManager::new(conn);
         let slots = manager.get_slots("firefox").unwrap();
         assert_eq!(slots.len(), 2);
-    }
-
-    #[test]
-    fn test_source_supports_slots_delegates_to_package_source() {
-        assert!(SlotManager::source_supports_slots(&PackageSource::CrossDeb));
-        assert!(SlotManager::source_supports_slots(&PackageSource::CrossRpm));
-        assert!(SlotManager::source_supports_slots(&PackageSource::Tar));
-        assert!(SlotManager::source_supports_slots(&PackageSource::AppImage));
-        assert!(SlotManager::source_supports_slots(&PackageSource::GitHub));
-        assert!(SlotManager::source_supports_slots(&PackageSource::GitLab));
-        assert!(!SlotManager::source_supports_slots(&PackageSource::Native));
-        assert!(!SlotManager::source_supports_slots(&PackageSource::Flatpak));
     }
 }

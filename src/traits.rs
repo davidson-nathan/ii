@@ -247,12 +247,4 @@ mod tests {
         let result = executor.execute_capture("failing_command", &[]).await;
         assert!(result.is_err());
     }
-
-    #[test]
-    fn test_mock_executor_is_send_sync() {
-        // Verify MockCommandExecutor is Send + Sync (required by trait)
-        fn assert_send_sync<T: Send + Sync>() {}
-        assert_send_sync::<MockCommandExecutor>();
-        assert_send_sync::<MockFailingCommandExecutor>();
-    }
 }

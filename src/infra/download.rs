@@ -438,14 +438,6 @@ pub fn download_and_verify_sync(url: &str, dest: &Path, expected_sha256: &str) -
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn test_download_to_string() {
-        let mut _downloader = Downloader::new();
-        // This test would need a real URL
-        // let result = downloader.download_to_string("https://example.com").await;
-        // assert!(result.is_ok());
-    }
-
     #[test]
     fn test_compute_sha256() {
         // Create a test file

@@ -34,14 +34,4 @@ pub use undo::NativeUndoHandler;
 pub use output::{NativeInstallSummary, NativeOutput};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn module_re_exports_are_accessible() {
-        // Verify that key types are accessible
-        let _options = NativeInstallOptions::new();
-        let _result = NativeInstallResult::success("test".to_string());
-        let _manager = NativeRepoManager::new().expect("Failed to create NativeRepoManager");
-    }
-}
+mod tests {}

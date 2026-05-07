@@ -242,56 +242,6 @@ mod tests {
         assert!(handle.is_ok(), "Failed to create ALPM handle");
     }
 
-    /// Test local database access - runs only on Arch-based systems
-    #[ignore]
-    #[test]
-    fn test_local_db() {
-        let handle = Handle::new(
-            std::path::Path::new("/"),
-            std::path::Path::new("/var/lib/pacman"),
-        )
-        .unwrap();
-        let local_db = handle.local_db();
-
-        // Just verify we can get the database name
-        let _name = local_db.name();
-    }
-
-    /// Test package query - runs only on Arch-based systems
-    #[ignore]
-    #[test]
-    fn test_get_package() {
-        let handle = Handle::new(
-            std::path::Path::new("/"),
-            std::path::Path::new("/var/lib/pacman"),
-        )
-        .unwrap();
-        let local_db = handle.local_db();
-
-        // Try to get a common package (pacman itself)
-        let result = local_db.get_pkg("pacman");
-        if let Ok(pkg) = result {
-            println!("Found package: {} {}", pkg.name(), pkg.version());
-        }
-    }
-
-    /// Test register sync database - runs only on Arch-based systems
-    #[ignore]
-    #[test]
-    fn test_register_syncdb() {
-        let handle = Handle::new(
-            std::path::Path::new("/"),
-            std::path::Path::new("/var/lib/pacman"),
-        )
-        .unwrap();
-
-        // Try to register core database
-        let result = handle.register_syncdb("core", SigLevel::DEFAULT);
-        if let Ok(db) = result {
-            println!("Registered sync database: {}", db.name());
-        }
-    }
-
     /// Test version comparison - works on any system (doesn't need libalpm)
     #[test]
     fn test_version_compare() {

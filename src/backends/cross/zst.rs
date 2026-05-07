@@ -221,10 +221,4 @@ mod tests {
             assert_eq!(result.unwrap(), expected, "Failed for: {}", filename);
         }
     }
-
-    #[test]
-    fn test_module_exists() {
-        // This test just verifies the module compiles
-        // The function signatures are checked by the compiler
-    }
 }

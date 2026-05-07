@@ -51,15 +51,4 @@ impl UndoHandler for GitUndoHandler {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn create_git_undo_handler_returns_handler() {
-        let config = Config::default();
-        let _handler = create_git_undo_handler(&config);
-        // Just verify it creates successfully - the actual functionality
-        // is tested in the update module tests
-        // Note: handler.config is private, so we just verify creation doesn't panic
-    }
-}
+mod tests {}

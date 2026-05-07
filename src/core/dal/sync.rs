@@ -571,15 +571,6 @@ component = "main"
     }
 
     #[test]
-    fn test_sync_action_variants() {
-        assert_eq!(SyncAction::Added, SyncAction::Added);
-        assert_eq!(SyncAction::Updated, SyncAction::Updated);
-        assert_eq!(SyncAction::Removed, SyncAction::Removed);
-        assert_eq!(SyncAction::Orphaned, SyncAction::Orphaned);
-        assert_eq!(SyncAction::NoChange, SyncAction::NoChange);
-    }
-
-    #[test]
     fn test_drift_report_new() {
         let report = DriftReport::new();
         assert!(report.config_only.is_empty());

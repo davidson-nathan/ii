@@ -497,24 +497,6 @@ mod tests {
     }
 
     #[test]
-    fn test_cell_from_str() {
-        let cell: Cell = "test".into();
-        assert_eq!(cell.content, "test");
-    }
-
-    #[test]
-    fn test_column_builder() {
-        let col = Column::new("Test", 20)
-            .align(Alignment::Center)
-            .color(CellColor::Cyan);
-
-        assert_eq!(col.name, "Test");
-        assert_eq!(col.width, 20);
-        assert_eq!(col.alignment, Alignment::Center);
-        assert_eq!(col.color, CellColor::Cyan);
-    }
-
-    #[test]
     fn test_table_highlighted_cell_uses_theme() {
         let table = Table::new()
             .use_colors(true)

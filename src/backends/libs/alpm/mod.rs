@@ -48,15 +48,4 @@ pub use utils::SigLevel;
 #[cfg(feature = "alpm")]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_module_exports() {
-        // Verify re-exports are available when feature is enabled
-        let _db = Db::name;
-        let _error = Error::message;
-        let _handle = Handle::new;
-        let _package = Package::name;
-        let _transaction = Transaction::new;
-        let _sig_level = SigLevel::DEFAULT;
-    }
 }

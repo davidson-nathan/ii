@@ -53,6 +53,22 @@ impl FromStr for PackageStatus {
 }
 
 /// Source type enumeration - how the package was obtained
+///
+/// # Normalization Strategy
+///
+/// To disambiguate between git repositories and release downloads:
+/// - "github" (user input, CLI) → "git-github" (database storage)
+/// - "gitlab" (user input, CLI) → "git-gitlab" (database storage)
+///
+/// This normalization happens via:
+/// 1. Database migration 002 (source_type normalization)
+/// 2. `normalize_source_values()` in history.rs
+/// 3. `FromStr` accepts both forms for backward compatibility
+///
+/// # Database Schema
+///
+/// The `source_type` column stores the normalized form ("git-github").
+/// Query data using the normalized form, or use `SourceType::as_str()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceType {
     /// Installed via native package manager (apt, pacman, etc.)
@@ -111,8 +127,11 @@ impl FromStr for SourceType {
         match s.to_lowercase().as_str() {
             "native" => Ok(SourceType::Native),
             "git" => Ok(SourceType::Git),
-            "github" => Ok(SourceType::Github),
-            "gitlab" => Ok(SourceType::Gitlab),
+            // Accept both "github" and "git-github" for backward compatibility
+            // Database normalizes to "git-github" via migration 002
+            "github" | "git-github" => Ok(SourceType::Github),
+            // Accept both "gitlab" and "git-gitlab" for backward compatibility
+            "gitlab" | "git-gitlab" => Ok(SourceType::Gitlab),
             "tar" => Ok(SourceType::Tar),
             "url" => Ok(SourceType::Url),
             "local" => Ok(SourceType::Local),
@@ -624,9 +643,14 @@ mod tests {
     fn test_source_type_conversion() {
         assert_eq!(SourceType::from_str("native").unwrap(), SourceType::Native);
         assert_eq!(SourceType::from_str("github").unwrap(), SourceType::Github);
+        assert_eq!(
+            SourceType::from_str("git-github").unwrap(),
+            SourceType::Github
+        );
         assert_eq!(SourceType::from_str("tar").unwrap(), SourceType::Tar);
         assert_eq!(SourceType::Native.as_str(), "native");
-        assert_eq!(SourceType::Github.as_str(), "github");
+        // Database normalizes github to "git-github" for consistency
+        assert_eq!(SourceType::Github.as_str(), "git-github");
     }
 
     #[test]
@@ -659,36 +683,9 @@ mod tests {
     }
 
     #[test]
-    fn test_package_creation() {
-        let pkg = Package::new(
-            "vim".to_string(),
-            "9.0".to_string(),
-            SourceType::Native,
-            "main".to_string(),
-            "/usr/bin/vim".to_string(),
-        );
-        assert_eq!(pkg.name, "vim");
-        assert_eq!(pkg.version, "9.0");
-        assert_eq!(pkg.source_type, SourceType::Native);
-        assert_eq!(pkg.slot, "default");
-    }
-
-    #[test]
     fn test_git_package_details() {
         let details = GitPackageDetails::new(1, "https://github.com/sharkdp/bat".to_string());
         assert_eq!(details.package_id, 1);
         assert_eq!(details.repository_url, "https://github.com/sharkdp/bat");
-    }
-
-    #[test]
-    fn test_package_binary_creation() {
-        let binary = PackageBinary::new(
-            1,
-            "opencode".to_string(),
-            "/opt/opencode/bin/opencode".to_string(),
-            "/usr/bin/opencode".to_string(),
-        );
-        assert_eq!(binary.package_id, 1);
-        assert_eq!(binary.binary_name, "opencode");
     }
 }

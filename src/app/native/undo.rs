@@ -60,13 +60,4 @@ impl UndoHandler for NativeUndoHandler {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn native_undo_handler_new_works() {
-        // This test verifies the constructor works
-        // (We can't test full functionality without a Config)
-        let _handler_type: fn(&Config) -> NativeUndoHandler = NativeUndoHandler::new;
-    }
-}
+mod tests {}

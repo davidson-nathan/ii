@@ -14,11 +14,4 @@ pub async fn cmd_refresh(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_cmd_refresh_function_exists() {
-        let _ = cmd_refresh;
-    }
-}
+mod tests {}

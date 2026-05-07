@@ -436,15 +436,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_distro_detection() {
-        // This test would need mock /etc/os-release
-        // For now, just verify the enum variants exist
-        let _ = Distro::Debian;
-        let _ = Distro::Ubuntu;
-        let _ = Distro::Arch;
-    }
-
-    #[test]
     fn test_package_manager_commands() {
         // Test Apt commands
         let apt = PackageManager::Apt;

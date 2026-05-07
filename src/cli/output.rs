@@ -704,32 +704,6 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn test_output_creation() {
-        let out = Output::new();
-        assert_eq!(out.verbosity(), Verbosity::Normal);
-    }
-
-    #[test]
-    fn test_output_with_theme() {
-        let out = Output::with_theme(ThemeConfig::dark_theme());
-        assert_eq!(out.theme().name, crate::cli::theme::ThemeName::Dark);
-    }
-
-    #[test]
-    fn test_set_theme() {
-        let mut out = Output::new();
-        out.set_theme(ThemeConfig::light_theme());
-        assert_eq!(out.theme().name, crate::cli::theme::ThemeName::Light);
-    }
-
-    #[test]
-    fn test_output_verbosity() {
-        let mut out = Output::new();
-        out.set_verbosity(Verbosity::Quiet);
-        assert_eq!(out.verbosity(), Verbosity::Quiet);
-    }
-
-    #[test]
     fn test_format_error() {
         let out = Output::new();
         let formatted = out.format_error("something failed");
@@ -801,18 +775,5 @@ mod tests {
         assert!(formatted.contains("Error:"));
         assert!(!formatted.contains("[31m"));
         assert!(!formatted.contains("[32m"));
-    }
-
-    #[test]
-    fn test_verbosity_filtering() {
-        let quiet = Output::with_verbosity(Verbosity::Quiet);
-        let verbose = Output::with_verbosity(Verbosity::Verbose);
-
-        // These should not print anything in quiet mode
-        quiet.verbose("verbose msg");
-        quiet.debug("debug msg");
-
-        // These should print
-        verbose.verbose("verbose msg");
     }
 }

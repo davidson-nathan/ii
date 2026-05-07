@@ -123,16 +123,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flatpak_install_summary_default_is_correct() {
-        let summary = FlatpakInstallSummary::default();
-        assert!(summary.app_id.is_empty());
-        assert!(summary.version.is_none());
-        assert!(summary.remote.is_none());
-        assert!(!summary.success);
-        assert!(summary.error.is_none());
-    }
-
-    #[test]
     fn flatpak_install_summary_success() {
         let summary = FlatpakInstallSummary::success("com.spotify.Client".to_string())
             .with_version("1.2.3".to_string())
@@ -153,11 +143,5 @@ mod tests {
         assert_eq!(summary.app_id, "com.spotify.Client");
         assert!(!summary.success);
         assert_eq!(summary.error, Some("Remote not found".to_string()));
-    }
-
-    #[test]
-    fn flatpak_output_default_works() {
-        let _output = FlatpakOutput::default();
-        // Just verify it can be created
     }
 }

@@ -44,15 +44,4 @@ pub use utils::VersionRelation;
 #[cfg(feature = "dpkg")]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_module_exports() {
-        // Verify re-exports are available when feature is enabled
-        let _error = Error::message;
-        let _handle = Handle::new;
-        let _package = Package::name;
-        let _status = PackageStatus::Installed;
-        let _priority = PackagePriority::Required;
-        let _version = VersionRelation::EQ;
-    }
 }

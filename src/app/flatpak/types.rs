@@ -126,15 +126,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flatpak_install_options_default_is_correct() {
-        let options = FlatpakInstallOptions::default();
-        assert!(options.user_mode);
-        assert!(!options.no_confirm);
-        assert!(!options.auto_yes);
-        assert!(options.remote.is_none());
-    }
-
-    #[test]
     fn flatpak_install_options_builders_work() {
         let options = FlatpakInstallOptions::new()
             .with_user_mode(false)

@@ -17,11 +17,4 @@ pub async fn cmd_remove(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_cmd_remove_function_exists() {
-        let _ = cmd_remove;
-    }
-}
+mod tests {}

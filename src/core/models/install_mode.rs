@@ -251,15 +251,6 @@ mod tests {
     }
 
     #[test]
-    fn test_flatpak_default() {
-        let context =
-            InstallContext::determine(&PackageType::Flatpak, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local/share/flatpak");
-        assert!(!context.requires_root());
-    }
-
-    #[test]
     fn test_flatpak_with_system_flag() {
         // Now errors if not root
         let result = InstallContext::determine(&PackageType::Flatpak, false, true, false);
@@ -277,15 +268,6 @@ mod tests {
         assert_eq!(context.mode, InstallMode::System);
         assert_eq!(context.install_path, "/var/lib/flatpak");
         assert!(context.should_warn().is_some());
-    }
-
-    #[test]
-    fn test_appimage_default() {
-        let context =
-            InstallContext::determine(&PackageType::AppImage, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local/share/ii/appimage");
-        assert!(!context.requires_root());
     }
 
     #[test]

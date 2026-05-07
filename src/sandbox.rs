@@ -474,16 +474,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_into_command_no_privilege_drop_no_sandbox() {
-        // When no privilege dropping is needed and no sandbox tools available,
-        // the command should still be constructed (direct execution)
-        let sb = Sandbox::new("echo").arg("hello");
-        let cmd = sb.into_command();
-        // Command should be valid (either echo or false depending on tool availability)
-        let _ = cmd;
-    }
-
     // Legacy test kept for backward compatibility
     #[test]
     fn test_wrap_in_runuser_if_needed_no_priv_drop() {
