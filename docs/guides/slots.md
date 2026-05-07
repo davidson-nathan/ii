@@ -47,10 +47,12 @@ Slot names must contain only alphanumeric characters, dashes, underscores, and d
 | URL installs | ✅ |
 | AppImage | ✅ |
 | Tarball packages | ✅ |
-| Cross-distro (deb/rpm/zst) | ✅ |
 | Native packages | ❌ |
 | Flatpak | ❌ |
+| Cross-distro (deb/rpm/zst) | ❌ |
 | Git releases (deb/rpm assets) | ❌ |
+
+> **Why no slots for cross-distro?** Cross-distro packages are installed via native package managers (apt, dnf, pacman) which don't support slots. Even on Arch where ii converts DEB/RPM to .pkg.tar.zst, the final installation uses `pacman -U`, which only allows one version per package.
 
 If a source doesn't support slots, ii returns a validation error.
 

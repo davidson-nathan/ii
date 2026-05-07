@@ -1,33 +1,44 @@
 # Cross-Distribution Installation
 
-Install DEB and RPM packages on any Linux distribution.
+Install DEB, RPM, and ZST packages on Arch Linux, or use native package installation on any distro.
 
 ## Overview
 
-Cross-distribution installation lets you install packages from other distro formats:
+Cross-distribution installation handles packages from different distro formats. Behavior depends on the host system:
 
-| Type   | Format         | Source Distros         |
-| ------ | -------------- | ---------------------- |
-| `deb:` | `.deb`         | Debian, Ubuntu, Mint   |
-| `rpm:` | `.rpm`         | Fedora, RHEL, openSUSE |
-| `zst:` | `.pkg.tar.zst` | Arch, Manjaro          |
+| Host System | Behavior |
+| --- | --- |
+| **Arch Linux** | Converts DEB/RPM → `.pkg.tar.zst` via internal PKGBUILD generator, installs with `pacman -U` |
+| **Debian/Ubuntu** | Installs `.deb` packages natively via `dpkg/apt` |
+| **Fedora/RHEL** | Installs `.rpm` packages natively via `dnf/rpm` |
+| **openSUSE** | Installs `.rpm` packages natively via `zypper` |
+
+All DEB/RPM/ZST operations **require `sudo`** because they use native package managers.
+
+| Type | Format | Source Distros |
+| --- | --- | --- |
+| `deb:` | `.deb` | Debian, Ubuntu, Mint |
+| `rpm:` | `.rpm` | Fedora, RHEL, openSUSE |
+| `zst:` | `.pkg.tar.zst` | Arch, Manjaro |
 
 ```bash
-ii deb:firefox
-ii rpm:google-chrome-stable
-ii zst:package-name
+sudo ii deb:firefox
+sudo ii rpm:google-chrome-stable
+sudo ii zst:package-name
 ```
 
 ## Smart Routing
 
 When a package format matches the native package manager, ii installs it natively:
 
-| System          | Package    | Behavior                         |
+| System | Package | Behavior |
 | --------------- | ---------- | -------------------------------- |
-| Debian/Ubuntu   | `.deb`     | Installs via `dpkg/apt` natively |
-| Fedora/RHEL     | `.rpm`     | Installs via `rpm/dnf` natively  |
-| Arch/Manjaro    | `.zst`     | Installs via `pacman` natively   |
-| Any other combo | Cross-type | Uses cross-distro conversion     |
+| Debian/Ubuntu | `.deb` | Installs via `dpkg/apt` natively |
+| Fedora/RHEL | `.rpm` | Installs via `rpm/dnf` natively |
+| Arch/Manjaro | `.zst` | Installs via `pacman` natively |
+| Arch (DEB/RPM) | Cross-format | Converts to `.pkg.tar.zst` via internal PKGBUILD, installs with `pacman -U` |
+
+> All routes require `sudo` because they delegate to native package managers.
 
 ## Adding Repositories
 
@@ -42,7 +53,7 @@ ii repo add deb mozilla https://packages.mozilla.org/apt \
 gpg --show-keys --with-fingerprint ~/.config/ii/keyrings/mozilla.gpg
 
 ii refresh
-ii deb:firefox
+sudo ii deb:firefox
 ```
 
 ### RPM Repository
@@ -55,17 +66,21 @@ ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_
   --key-url 'https://dl.google.com/linux/linux_signing_key.pub'
 
 ii refresh
-ii rpm:google-chrome-stable
+sudo ii rpm:google-chrome-stable
 ```
 
 ## Installation Paths
 
-Cross-distro packages are installed to ii-managed directories:
+DEB/RPM/ZST packages are installed via native package managers, so files go to the directories defined by each package — typically system directories like `/usr/bin`, `/usr/lib`, `/etc`, etc.
 
-| Context         | App Directory                      | Launcher                   |
-| --------------- | ---------------------------------- | -------------------------- |
-| User (non-root) | `~/.local/share/ii/apps/<package>` | `~/.local/bin/<package>`   |
-| Root/System     | `/opt/ii/apps/<package>`           | `/usr/local/bin/<package>` |
+| System | Package Manager | File Locations |
+| --- | --- | --- |
+| Debian/Ubuntu | `dpkg/apt` | Package-defined system directories |
+| Fedora/RHEL | `dnf/rpm` | Package-defined system directories |
+| openSUSE | `zypper` | Package-defined system directories |
+| Arch/Manjaro | `pacman` | Package-defined system directories |
+
+> Unlike ii-managed installs (Git, URL, Tarball, AppImage), cross-distro packages do **not** go to `~/.local/share/ii/apps/`. The native package manager controls where files are placed.
 
 ## Arch Linux Specifics
 
@@ -104,12 +119,13 @@ sudo ii ru
 
 ```bash
 sudo ii remove <package>
-sudo ii remove <package> --all-slots
 ```
+
+Removal is handled by the native package manager (`apt`, `dnf`, `pacman`, `zypper`).
 
 ## Limitations
 
-- **Slots:** DEB/RPM packages don't support slots (native package manager limitation)
+- **Slots:** DEB/RPM/ZST packages don't support slots (installed via native package managers: apt, dnf, pacman)
 - **DEB/RPM on Arch:** Updates require `sudo` (uses `makepkg` + `pacman -U`)
 - **System integration:** DEB/RPM packages installed through native PM get better integration
 

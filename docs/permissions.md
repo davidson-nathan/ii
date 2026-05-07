@@ -11,18 +11,19 @@ How ii handles permissions — which commands need `sudo`, which don't, and how 
 | `ii git:<url>` | ✅ `~/.local/bin/` | `/usr/local/bin/` |
 | `ii url:<url>` | ✅ `~/.local/bin/` | `/usr/local/bin/` |
 | `ii appi:<url>` | ✅ `~/.local/share/ii/appimage/` | `/opt/ii/appimage/` |
-| `ii deb:<pkg>` | ✅ User directories | System directories |
-| `ii rpm:<pkg>` | ✅ User directories | System directories |
+| `ii deb:<pkg>` | ❌ (requires native PM) | Installs via native package manager |
+| `ii rpm:<pkg>` | ❌ (requires native PM) | Installs via native package manager |
+| `ii zst:<pkg>` | ❌ (requires native PM) | Installs via native package manager |
 | `ii tar:<pkg>` | ✅ User directories | System directories |
-| `ii zst:<pkg>` | ✅ User directories | System directories |
 | `ii remove <native>` | ❌ | Removes via native PM |
-| `ii remove <pkg>` | ✅ Removes from user dirs | Removes from system dirs |
+| `ii remove <pkg>` | ✅ Removes ii-managed packages | Removes from system dirs |
 | `ii update` | ❌ (fails at native) | Updates all packages |
 | `ii update git:` | ✅ | Updates in system dirs |
 | `ii update tar:` | ✅ | Updates in system dirs |
 | `ii update deb:` / `rpm:` | ❌ (requires makepkg + pacman -U) | System directories |
 | `ii refresh` | ❌ (fails at native) | Refreshes all repos |
-| `ii refresh deb:` / `tar:` | ✅ Cross-distro only | Same as user mode |
+| `ii refresh deb:` / `rpm:` | ✅ Downloads metadata only | Same as user mode |
+| `ii refresh tar:` | ✅ Downloads metadata only | Same as user mode |
 | `ii ru` | ❌ (fails at native) | Refreshes + updates all |
 | `ii ru git:` | ✅ | System directories |
 | `ii ru tar:` | ✅ | System directories |
@@ -47,11 +48,13 @@ Managed by the system package manager. **Always require `sudo`.** ii wraps the n
 
 Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. User vs system installation is Flatpak's concept, not ii's.
 
-### ii-Managed Packages (Git, URL, AppImage, Tarball, Cross-distro)
+### ii-Managed Packages (Git, URL, AppImage, Tarball)
 
 **Fully managed by ii** — download, extraction, symlinks, desktop entries, updates, removal. No external package manager involved. Works without `sudo` by default.
 
-> **Note:** Cross-distro DEB/RPM packages on Arch use ii's internal PKGBUILD generator → `makepkg` → `pacman -U`, which requires `sudo` for updates. No external conversion tools like `debtap` are needed.
+### Cross-Distro Packages (DEB, RPM, ZST)
+
+**Installed via native package managers** — ii handles the conversion on Arch (internal PKGBUILD → `makepkg` → `pacman -U`), but the final installation always uses the system's native package manager. **Always requires `sudo`.** No slots support.
 
 ## How ii Determines Mode
 
@@ -77,17 +80,19 @@ Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. 
 | Type | Binary | Data |
 | --- | --- | --- |
 | Git release / URL | `~/.local/bin/` | `~/.local/share/ii/apps/` |
-| Cross-distro (deb/rpm/tar/zst) | `~/.local/bin/` | `~/.local/share/ii/apps/` |
+| Tarball packages | `~/.local/bin/` | `~/.local/share/ii/apps/` |
 | AppImage | `~/.local/bin/` | `~/.local/share/ii/appimage/` |
 | Tarball tools | `~/.local/bin/` | `~/.local/opt/ii-tar/` |
 | Flatpak | — | `~/.local/share/flatpak/` |
+| Cross-distro (deb/rpm/zst) | ❌ Requires sudo | ❌ Requires sudo |
 
 ### System Mode
 
 | Type | Binary | Data |
 | --- | --- | --- |
 | Git release / URL | `/usr/local/bin/` | `/opt/ii/apps/` |
-| Cross-distro (deb/rpm/tar/zst) | System dirs | System dirs |
+| Tarball packages | `/usr/local/bin/` | `/opt/ii/apps/` |
+| Cross-distro (deb/rpm/zst) | Package-defined | Package-defined (via native PM) |
 | AppImage | `/usr/local/bin/` | `/opt/ii/appimage/` |
 | Tarball tools | `/usr/local/bin/` | `/usr/local/opt/ii-tar/` |
 | Flatpak | — | `/var/lib/flatpak/` |

@@ -15,7 +15,7 @@ Complete command documentation for ii.
 | `--debug-log <PATH>` | Custom debug diagnostics log path (implies --debug) |
 | `--dry-run` | Dry run mode (show commands without executing) |
 | `--system` | Force system-wide mode (requires root/sudo). Native packages always require system-wide mode. |
-| `--user` | Force user-local mode (no sudo required). Not valid for native packages. Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro, Git, URL. |
+| `--user` | Force user-local mode (no sudo required). Not valid for native packages or DEB/RPM/ZST cross-distro. Supported for: Flatpak, AppImage, Tarball, Build, Git, URL. |
 | `-y`, `--yes` | Auto-answer yes to all prompts |
 | `--no-confirm` | Skip all prompts (for scripts) |
 | `--cache-dir <PATH>` | Override cache directory for this run |
