@@ -83,13 +83,4 @@ impl UndoHandler for FlatpakUndoHandler {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn flatpak_undo_handler_new_works() {
-        // This test verifies the constructor works
-        // (We can't test full functionality without a Config)
-        let _handler_type: fn(&Config) -> FlatpakUndoHandler = FlatpakUndoHandler::new;
-    }
-}
+mod tests {}

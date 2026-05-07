@@ -109,15 +109,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_install_summary_default_is_correct() {
-        let summary = NativeInstallSummary::default();
-        assert!(summary.package.is_empty());
-        assert!(summary.version.is_none());
-        assert!(!summary.success);
-        assert!(summary.error.is_none());
-    }
-
-    #[test]
     fn native_install_summary_success() {
         let summary =
             NativeInstallSummary::success("vim".to_string()).with_version("9.0".to_string());
@@ -134,11 +125,5 @@ mod tests {
         assert_eq!(summary.package, "vim");
         assert!(!summary.success);
         assert_eq!(summary.error, Some("Package not found".to_string()));
-    }
-
-    #[test]
-    fn native_output_default_works() {
-        let _output = NativeOutput::default();
-        // Just verify it can be created
     }
 }

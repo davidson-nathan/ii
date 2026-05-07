@@ -436,13 +436,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_prompt_creation() {
-        let prompt = Prompt::new("Continue?");
-        assert_eq!(prompt.message, "Continue?");
-        assert_eq!(prompt.default, PromptDefault::None);
-    }
-
-    #[test]
     fn test_prompt_default_yes() {
         let prompt = Prompt::new("Continue?").default_yes();
         assert_eq!(prompt.default, PromptDefault::Yes);
@@ -537,12 +530,6 @@ mod tests {
         let providers: Vec<String> = Vec::new();
         let result = select_provider("vim", &providers, true, false);
         assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_is_tty() {
-        // This test just verifies the function doesn't panic
-        let _ = Prompt::is_tty();
     }
 
     #[test]

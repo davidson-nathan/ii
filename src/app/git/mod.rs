@@ -46,16 +46,4 @@ pub use undo::{create_git_undo_handler, UndoHandlerImpl};
 pub use output::{GitInstallSummary, GitOutput};
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn module_re_exports_are_accessible() {
-        // Verify that key types are accessible
-        let _target: GitTarget = parse_git_target("git:https://github.com/test/repo").unwrap();
-        let _format = AssetFormat::TarGz;
-        let _arch = Architecture::X86_64;
-        let _libc = Libc::Gnu;
-        let _os = OperatingSystem::Linux;
-    }
-}
+mod tests {}

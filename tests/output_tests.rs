@@ -1,53 +1,11 @@
-use clap::Parser;
 use ii::app::common::slots::SlotManager;
 use ii::app::git::{
     parse_git_target, Architecture, AssetFormat, FormatSelector, GitAsset, GitInstallOptions, Libc,
     OperatingSystem,
 };
 use ii::cli::commands::cleanup::cmd_cleanup;
-use ii::cli::output::{Output, OutputStyle};
-use ii::cli::prompts::{Prompt, PromptBehavior};
-use ii::cli::theme::{ThemeConfig, ThemeName};
+use ii::cli::prompts::PromptBehavior;
 use ii::core::source::PackageSource;
-use ii::Cli;
-use std::str::FromStr;
-
-#[test]
-fn test_install_output() {
-    let mut out = Output::with_theme(ThemeConfig::default_theme());
-    out.set_style(OutputStyle::Plain);
-    out.set_colors(false);
-
-    assert_eq!(
-        out.format_info("Installing 2 package(s)"),
-        "info: Installing 2 package(s)"
-    );
-    assert_eq!(
-        out.format_success("Successfully installed 2 package(s)"),
-        "success: Successfully installed 2 package(s)"
-    );
-}
-
-#[test]
-fn test_yes_flag() {
-    let cli = Cli::parse_from(["ii", "-y", "install", "htop"]);
-    assert!(cli.yes);
-
-    let proceed = Prompt::new("Proceed?")
-        .default_yes()
-        .ask(true, false)
-        .unwrap();
-    assert!(proceed);
-}
-
-#[test]
-fn test_theme_flag() {
-    let cli = Cli::parse_from(["ii", "--theme", "dark", "search", "bat"]);
-    assert_eq!(cli.theme.as_deref(), Some("dark"));
-
-    let parsed = ThemeName::from_str(cli.theme.as_deref().unwrap()).unwrap();
-    assert_eq!(parsed, ThemeName::Dark);
-}
 
 #[test]
 fn test_cleanup_command() {

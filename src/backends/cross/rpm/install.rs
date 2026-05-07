@@ -176,10 +176,4 @@ fn extract_package_name(rpm_path: &Path) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn test_module_exists() {
-        // This test just verifies the module compiles
-        // The function signatures are checked by the compiler
-    }
-}
+mod tests {}

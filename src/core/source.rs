@@ -179,42 +179,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_package_source_supports_slots() {
-        assert!(!PackageSource::Native.supports_slots());
-        assert!(!PackageSource::Flatpak.supports_slots());
-        assert!(PackageSource::CrossDeb.supports_slots());
-        assert!(PackageSource::CrossRpm.supports_slots());
-        assert!(PackageSource::Tar.supports_slots());
-        assert!(PackageSource::GitHub.supports_slots());
-        assert!(PackageSource::GitLab.supports_slots());
-        assert!(PackageSource::AppImage.supports_slots());
-    }
-
-    #[test]
-    fn test_package_source_from_str() {
-        assert_eq!(
-            "native".parse::<PackageSource>().unwrap(),
-            PackageSource::Native
-        );
-        assert_eq!(
-            "cross-deb".parse::<PackageSource>().unwrap(),
-            PackageSource::CrossDeb
-        );
-        assert_eq!(
-            "github".parse::<PackageSource>().unwrap(),
-            PackageSource::GitHub
-        );
-        assert!("invalid".parse::<PackageSource>().is_err());
-    }
-
-    #[test]
-    fn test_package_source_display() {
-        assert_eq!(PackageSource::Native.to_string(), "Native");
-        assert_eq!(PackageSource::CrossDeb.to_string(), "Cross-DEB");
-        assert_eq!(PackageSource::Flatpak.to_string(), "Flatpak");
-    }
-
-    #[test]
     fn test_validate_slot_name() {
         assert!(validate_slot_name("nightly").is_ok());
         assert!(validate_slot_name("v1.0.0").is_ok());

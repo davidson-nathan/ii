@@ -76,29 +76,4 @@ mod tests {
             git_format_preference: None,
         }
     }
-
-    #[test]
-    fn test_cmd_install_sync_no_runtime() {
-        // Without tokio runtime, should return error
-        let temp = TempDir::new().unwrap();
-        let config = create_test_config(&temp);
-
-        // Create necessary directories
-        std::fs::create_dir_all(&config.root_dir).unwrap();
-        std::fs::create_dir_all(config.db_path.parent().unwrap()).unwrap();
-
-        // This will fail because there's no runtime, but that's expected
-        let _result = cmd_install_sync(
-            &config,
-            &mut History::new(&config.db_path).unwrap(),
-            vec!["test".to_string()],
-            PackageManagerExecutor::new(&config).unwrap(),
-            false,
-            false,
-            crate::app::workflow::InstallOptions::default(),
-        );
-
-        // Either succeeds (if no actual install happens) or fails gracefully
-        // We're just testing the function signature works
-    }
 }

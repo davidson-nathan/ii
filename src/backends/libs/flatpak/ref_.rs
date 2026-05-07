@@ -325,11 +325,4 @@ mod tests {
         assert_eq!(RefKind::App.to_int(), FLATPAK_REF_KIND_APP);
         assert_eq!(RefKind::Runtime.to_int(), FLATPAK_REF_KIND_RUNTIME);
     }
-
-    #[test]
-    fn test_ref_kind_equality() {
-        assert_eq!(RefKind::App, RefKind::App);
-        assert_eq!(RefKind::Runtime, RefKind::Runtime);
-        assert_ne!(RefKind::App, RefKind::Runtime);
-    }
 }

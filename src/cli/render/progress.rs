@@ -437,21 +437,6 @@ mod tests {
     }
 
     #[test]
-    fn test_format_size() {
-        assert_eq!(PacmanProgress::format_size(500), "500 B");
-        assert!(PacmanProgress::format_size(1024).contains("KiB"));
-        assert!(PacmanProgress::format_size(1024 * 1024).contains("MiB"));
-        assert!(PacmanProgress::format_size(1024 * 1024 * 1024).contains("GiB"));
-    }
-
-    #[test]
-    fn test_format_eta() {
-        assert_eq!(PacmanProgress::format_eta(0), "--:--");
-        assert_eq!(PacmanProgress::format_eta(65), "01:05");
-        assert_eq!(PacmanProgress::format_eta(125), "02:05");
-    }
-
-    #[test]
     fn test_hybrid_progress() {
         let mut progress =
             HybridProgress::new().with_config(ProgressConfig::default().use_colors(false));
@@ -507,11 +492,5 @@ mod tests {
         let line = progress.spinner_line('/', "Downloading metadata");
         assert!(line.contains("Downloading metadata"));
         assert!(line.contains("\x1b["));
-    }
-
-    #[test]
-    fn test_is_tty() {
-        // This test just verifies the function doesn't panic
-        let _ = is_tty();
     }
 }

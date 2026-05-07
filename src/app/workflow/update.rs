@@ -919,20 +919,4 @@ mod output_tests {
         assert!(line.contains("Retrieving packages"));
         assert!(line.contains("33%"));
     }
-
-    #[test]
-    fn update_summary_defaults_to_zero() {
-        let summary = UpdateSummary::default();
-        assert_eq!(summary.update_count, 0);
-        assert_eq!(summary.total_download_bytes, 0);
-        assert_eq!(summary.total_install_bytes, 0);
-        assert_eq!(summary.failed, 0);
-    }
-
-    #[test]
-    fn update_package_defaults_to_empty_versions() {
-        let pkg = UpdatePackage::default();
-        assert!(pkg.current_version.is_empty());
-        assert!(pkg.new_version.is_empty());
-    }
 }

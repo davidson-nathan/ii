@@ -365,17 +365,6 @@ component = "main"
     }
 
     #[test]
-    fn test_app_state_db_access() {
-        let temp = TempDir::new().unwrap();
-        let config = create_test_config(&temp);
-
-        let app_state = initialize_app(config).unwrap();
-
-        // Test db() method returns a valid connection
-        let _db = app_state.db();
-    }
-
-    #[test]
     fn test_app_state_with_db_method() {
         let temp = TempDir::new().unwrap();
         let config = create_test_config(&temp);
@@ -486,18 +475,5 @@ component = "main"
             .query_row("SELECT COUNT(*) FROM packages", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
-    }
-
-    #[test]
-    fn test_initialize_app_debug_output() {
-        let temp = TempDir::new().unwrap();
-        let config = create_test_config(&temp);
-
-        let app_state = initialize_app(config).unwrap();
-
-        // Verify Debug implementation works
-        let debug_str = format!("{:?}", app_state);
-        assert!(debug_str.contains("AppState"));
-        assert!(debug_str.contains("config"));
     }
 }

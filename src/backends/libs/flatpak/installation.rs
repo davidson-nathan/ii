@@ -302,18 +302,4 @@ impl Clone for Installation {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_installation_kind() {
-        assert_eq!(InstallationKind::System, InstallationKind::System);
-        assert_eq!(InstallationKind::User, InstallationKind::User);
-        assert_ne!(InstallationKind::System, InstallationKind::User);
-    }
-
-    #[test]
-    #[ignore = "requires Flatpak installation"]
-    fn test_new_system() {
-        let installation = Installation::new_system();
-        assert!(installation.is_ok() || installation.is_err());
-    }
 }

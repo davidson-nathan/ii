@@ -32,10 +32,4 @@ mod tests {
     use super::*;
 
     type InstallFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>>;
-
-    #[test]
-    fn test_install_function_signature() {
-        // Verify the function type exists - this is a compile-time check
-        let _fn_type: fn(&str, bool) -> InstallFuture = |_, _| Box::pin(async { Ok(()) });
-    }
 }
