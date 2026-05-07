@@ -1,76 +1,97 @@
 # Configuration Guide
 
+ii uses TOML configuration files stored in standard Linux directories.
+
 ## Directory Structure
 
-The ii configuration follows Linux conventions with user configs in `~/.config/ii/` and system configs in `/etc/ii/`.
-
-### User-local Mode (Default)
+### User Mode (Default)
 
 ```
 ~/.config/ii/
-├── ii.conf              # Main configuration file
+├── ii.conf              # Main configuration
 ├── repos.d/             # Repository configurations (.conf)
-│   ├── my-repo.conf
-│   └── another-repo.conf
 ├── apps.d/              # App customizations (.conf)
-│   ├── vscode.conf
-│   └── firefox.conf
-├── user.d/              # User package configurations (.conf)
-├── keyrings/            # GPG keyrings
-├── build/               # Build directory
-└── ii.log               # Log file
+├── user.d/              # User package configurations
+├── keyrings/            # GPG keys
+└── build/               # Build directory
 
 ~/.local/share/ii/
-└── ii.db                # History database
+├── ii.db                # History database
+└── journal/             # Operation journal
 
 ~/.cache/ii/
-└── [downloaded packages]
+└── (downloaded packages, metadata)
 ```
 
-### System-wide Mode (Requires root/sudo)
+### System Mode (requires sudo)
 
 ```
 /etc/ii/
-├── ii.conf              # Main configuration file
-├── repos.d/             # Repository configurations (.conf)
-├── apps.d/              # App customizations (.conf)
-├── system.d/            # System package configurations (.conf)
-├── keyrings/            # GPG keyrings
-├── build/               # Build directory
-└── ii.log               # Log file
+├── ii.conf
+├── repos.d/
+├── apps.d/
+├── system.d/
+├── keyrings/
+└── build/
 
 /var/lib/ii/
-└── ii.db                # History database
+├── ii.db
+└── journal/
 
 /var/cache/ii/
-└── [downloaded packages]
+└── (downloaded packages, metadata)
 ```
 
-## Configuration Directories
+### Directory Summary
 
-| Directory   | User Mode               | System Mode         | Purpose                       |
-| ----------- | ----------------------- | ------------------- | ----------------------------- |
-| `repos.d/`  | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/`  | Repository configurations     |
-| `apps.d/`   | `~/.config/ii/apps.d/`  | `/etc/ii/apps.d/`   | App customizations            |
-| `user.d/`   | `~/.config/ii/user.d/`  | -                   | User package configurations   |
-| `system.d/` | -                       | `/etc/ii/system.d/` | System package configurations |
+| Directory | User Mode | System Mode |
+| --- | --- | --- |
+| Config root | `~/.config/ii/` | `/etc/ii/` |
+| Repositories | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
+| App configs | `~/.config/ii/apps.d/` | `/etc/ii/apps.d/` |
+| Keyrings | `~/.config/ii/keyrings/` | `/etc/ii/keyrings/` |
+| Database | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
+| Cache | `~/.cache/ii/` | `/var/cache/ii/` |
+| Journal | `~/.local/share/ii/journal/` | `/var/lib/ii/journal/` |
 
-All configuration files use the `.conf` extension and are written in TOML format for consistency.
+All config files use `.conf` extension in TOML format.
 
-## Configuration Format
+## Main Config (`ii.conf`)
 
-Configuration files use the TOML format with `.conf` extension.
+ii accepts `ii.conf` or `config.toml` as filenames.
 
-### Directory Structure
+```toml
+# Top-level settings
+loading_animation = "moving_dots"  # dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random
+dry_run = false
+worker_user = "nobody"             # User for privilege-dropped workers (when running as root)
 
-- Repository configs: `~/.config/ii/repos.d/*.conf` (user) or `/etc/ii/repos.d/*.conf` (system)
-- App configs: `~/.config/ii/apps.d/*.conf` (user) or `/etc/ii/apps.d/*.conf` (system)
-- User packages: `~/.config/ii/user.d/*.conf`
-- System packages: `/etc/ii/system.d/*.conf`
+# Theme (alternative to [theme] table)
+# theme = "default"
+
+[theme]
+name = "default"                   # default | dark | light | monochrome
+
+[spinner]
+theme = "ocean"                    # ocean | ember | mono
+min_message_interval_ms = 500      # 50–10000ms
+
+[git]
+format_preference = "tar.gz"       # Preferred format for git release assets
+
+[cache]
+directory = ""                     # Empty = XDG default
+download_ttl = "7d"                # e.g., 7d, 24h, 30m, 3600s
+git_metadata_ttl = "1h"
+repo_metadata_ttl = "6h"
+auto_cleanup = true
+auto_cleanup_threshold = "500MB"
+max_cache_size = "2GB"
+```
 
 ## Repository Configuration
 
-Repository configurations are stored in `repos.d/` with `.conf` extension.
+Repositories are stored as individual `.conf` files in `repos.d/`. Only HTTPS URLs are accepted.
 
 ### DEB Repository
 
@@ -80,10 +101,11 @@ name = "my-repo"
 url = "https://deb.example.com"
 enabled = true
 
-[repo_type]
+[deb]
 type = "deb"
 dist = "jammy"
 component = "main"
+key_url = "https://example.com/keys/deb.asc"  # optional
 ```
 
 ### RPM Repository
@@ -94,8 +116,9 @@ name = "fedora-repo"
 url = "https://download.fedoraproject.org/pub/fedora/linux/releases"
 enabled = true
 
-[repo_type]
+[rpm]
 type = "rpm"
+key_url = "https://example.com/keys/rpm.asc"  # optional
 ```
 
 ### Tarball Repository
@@ -106,21 +129,28 @@ name = "my-apps"
 url = "https://example.com/tarballs"
 enabled = true
 
-[repo_type]
+[tarball]
 type = "tarball"
-archive_type = "tar.gz"
-install_path = "/opt/my-apps"
+archive_type = "tar.gz"        # default: tar.gz
+install_path = "/opt/my-apps"  # default: /usr/local
+```
+
+### ZST Repository
+
+```toml
+# repos.d/arch-repo.conf
+name = "arch-repo"
+url = "https://example.com/arch/packages"
+enabled = true
+
+[zst]
+type = "zst"
+arch = "x86_64"  # default: x86_64
 ```
 
 ## App Configuration
 
-App customizations are stored in `apps.d/` with `.conf` extension. These customizations allow you to:
-
-- Set custom display names for applications
-- Use custom desktop files
-- Define post-installation hooks
-
-### App Config File Format
+Per-package customizations stored in `apps.d/`:
 
 ```toml
 # apps.d/vscode.conf
@@ -132,181 +162,66 @@ custom_desktop = "/path/to/custom.desktop"
 type = "post"
 script_path = "/path/to/post-install.sh"
 enabled = true
-
-[pre_hook]
-type = "pre"
-script_path = "/path/to/pre-install.sh"
-enabled = true
 ```
 
 ### Hook Environment Variables
 
-When hooks are executed, the following environment variables are available:
-
-| Variable         | Description                 |
-| ---------------- | --------------------------- |
+| Variable | Description |
+| --- | --- |
 | `II_INSTALL_DIR` | Installation directory path |
-| `II_HOOK_TYPE`   | Hook type (pre or post)     |
+| `II_HOOK_TYPE` | Hook type (`pre` or `post`) |
 
-### Hook Script Example
+Hooks run on both initial installation and subsequent updates.
 
-```bash
-#!/bin/sh
-# post-install.sh
+## Priority Order
 
-echo "Running post-installation hook..."
-echo "Install directory: $II_INSTALL_DIR"
-echo "Hook type: $II_HOOK_TYPE"
+Configuration values are resolved in this order (highest wins):
 
-# Your custom commands here
-# For example, create symlinks, set permissions, etc.
-```
-
-**Note:** App configuration is currently only fully supported for tarball packages. DEB and RPM packages have scaffolds in place but are not fully implemented yet.
-
-**Hook Execution:** Hooks are executed on both initial installation and subsequent updates. You can set up hooks before installing a package by:
-1. Adding the repository first
-2. Setting up the app configuration with hooks
-3. Installing the package (hooks will run automatically)
-
-## Main Config (`ii.conf`)
-
-```toml
-loading_animation = "moving_dots"
-dry_run = false
-worker_user = "nobody"
-
-[theme]
-name = "default"                 # default | dark | light | monochrome
-
-[spinner]
-theme = "ocean"                  # ocean | ember | mono
-min_message_interval_ms = 500    # clamps to 50..10000
-
-[git]
-format_preference = "tar.gz"     # Preferred format for git releases (tar.gz, tar.xz, tar.bz2, rpm, deb, appimage)
-
-[cache]
-directory = ""                   # Empty string uses default cache location
-download_ttl = "7d"              # Download cache time-to-live (e.g., 7d, 24h, 3600s)
-git_metadata_ttl = "1h"          # Git metadata cache time-to-live
-repo_metadata_ttl = "4h"         # Repository metadata cache time-to-live
-auto_cleanup = true              # Enable automatic cache cleanup on startup
-auto_cleanup_threshold = "500MB" # Cache size threshold for auto-cleanup
-max_cache_size = "5GB"           # Maximum total cache size
-```
+1. **CLI flags** — `ii --theme dark --cache-dir /path`
+2. **Environment variables** — `II_THEME=dark`
+3. **Config file** — `ii.conf`
+4. **Built-in defaults**
 
 ## Environment Variables
 
-### Configuration Directories
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `II_CONFIG_DIR` | Custom configuration directory | `~/.config/ii/` |
-
 ### Cache Control
 
-| Variable | Description | Default |
-| --- | --- | --- |
-| `II_CACHE_DIR` | Override cache directory (empty string uses default) | `~/.cache/ii/` |
-| `II_CACHE_DOWNLOAD_TTL` | Download cache time-to-live | `7d` |
-| `II_CACHE_GIT_METADATA_TTL` | Git metadata cache time-to-live | `1h` |
-| `II_CACHE_REPO_METADATA_TTL` | Repository metadata cache time-to-live | `4h` |
-| `II_CACHE_AUTO_CLEANUP` | Enable/disable auto cleanup (true/false) | `true` |
-| `II_CACHE_AUTO_CLEANUP_THRESHOLD` | Auto cleanup threshold size | `500MB` |
-| `II_CACHE_MAX_CACHE_SIZE` | Maximum total cache size | `5GB` |
+| Variable | Default |
+| --- | --- |
+| `II_CACHE_DIR` | `~/.cache/ii/` |
+| `II_CACHE_DOWNLOAD_TTL` | `7d` |
+| `II_CACHE_GIT_METADATA_TTL` | `1h` |
+| `II_CACHE_REPO_METADATA_TTL` | `6h` |
+| `II_CACHE_AUTO_CLEANUP` | `true` |
+| `II_CACHE_AUTO_CLEANUP_THRESHOLD` | `500MB` |
+| `II_CACHE_MAX_CACHE_SIZE` | `2GB` |
 
-**Examples:**
+### Display
 
-```bash
-# Set custom cache directory
-II_CACHE_DIR=/tmp/ii-cache ii vim
-
-# Set cache TTL durations
-II_CACHE_DOWNLOAD_TTL=14d ii vim
-II_CACHE_GIT_METADATA_TTL=2h ii vim
-
-# Disable auto cleanup
-II_CACHE_AUTO_CLEANUP=false ii vim
-
-# Set cleanup threshold
-II_CACHE_AUTO_CLEANUP_THRESHOLD=1GB ii vim
-
-# Set max cache size
-II_CACHE_MAX_CACHE_SIZE=10GB ii vim
-```
-
-### Theme and Display
-
-| Variable | Description | Default |
-| --- | --- | --- |
-| `II_THEME` | Override theme (default, dark, light, monochrome) | `default` |
-| `NO_COLOR` | Disable colored output (set to any value) | (unset) |
-
-**Examples:**
-
-```bash
-# Set dark theme
-II_THEME=dark ii vim
-
-# Disable colors
-NO_COLOR=1 ii vim
-```
+| Variable | Default |
+| --- | --- |
+| `II_THEME` | `default` |
+| `II_CONFIG_DIR` | `~/.config/ii/` |
+| `NO_COLOR` | (unset) |
 
 ### Logging
 
-| Variable | Description | Default |
-| --- | --- | --- |
-| `RUST_LOG` | Logging level (error, warn, info, debug, trace) | `info` |
+| Variable | Default |
+| --- | --- |
+| `RUST_LOG` | `info` |
 
-**Examples:**
-
-```bash
-# Enable debug logging
-RUST_LOG=debug ii vim
-
-# Enable trace logging
-RUST_LOG=trace ii vim
-```
-
-### Priority Order
-
-Configuration values are applied in the following priority order (highest to lowest):
-
-1. **CLI flags** (e.g., `--theme dark`, `--cache-dir /path`)
-2. **Environment variables** (e.g., `II_THEME=dark`)
-3. **Config file** (`ii.conf`)
-4. **Built-in defaults**
-
-**Example resolution for theme:**
+Levels: `error`, `warn`, `info`, `debug`, `trace`
 
 ```bash
-# Built-in default is used
-ii vim
-
-# Config file value is used (if set in ii.conf)
-II_THEME=light ii vim
-
-# Environment variable overrides config file
-II_THEME=dark ii vim
-
-# CLI flag overrides everything
-ii vim --theme monochrome
+RUST_LOG=debug ii htop
+II_CACHE_DIR=/tmp/ii-cache ii htop
+II_CACHE_MAX_CACHE_SIZE=10GB ii htop
 ```
 
-## Logging Levels
+---
 
-- `error` - Only errors
-- `warn` - Warnings and errors
-- `info` - Default level
-- `debug` - Debug information
-- `trace` - All messages
+<div align="center">
 
-```bash
-RUST_LOG=debug ii vim
-```
+**[↑ Commands Reference](commands.md)** · **[Display & Themes →](display.md)**
 
-## Permissions
-
-- User directories use `0o755` permissions
-- System directories use `0o755` permissions
+</div>

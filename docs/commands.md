@@ -4,8 +4,6 @@ Complete command documentation for ii.
 
 ## Global Options
 
-These options can be used with any command:
-
 | Option | Description |
 | --- | --- |
 | `-a`, `--animation <ANIMATION>` | Loading animation type (dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random) |
@@ -13,14 +11,16 @@ These options can be used with any command:
 | `-p`, `--process <TYPE>` | Choose process type for demo: fetch, install, compute (default: fetch) |
 | `-n`, `--name <NAME>` | Set a custom name for demo greeting |
 | `-v`, `--verbose` | Verbose output |
+| `--debug` | Enable global debug diagnostics logging |
+| `--debug-log <PATH>` | Custom debug diagnostics log path (implies --debug) |
 | `--dry-run` | Dry run mode (show commands without executing) |
-| `--system` | Force system-wide mode (requires root/sudo). Note: Native packages always require system-wide mode. Flatpak and AppImage prefer user-local mode. |
-| `--user` | Force user-local mode (no sudo required). Note: Not valid for native packages (apt/pacman/dnf). Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro. |
+| `--system` | Force system-wide mode (requires root/sudo). Native packages always require system-wide mode. |
+| `--user` | Force user-local mode (no sudo required). Not valid for native packages. Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro, Git, URL. |
 | `-y`, `--yes` | Auto-answer yes to all prompts |
 | `--no-confirm` | Skip all prompts (for scripts) |
 | `--cache-dir <PATH>` | Override cache directory for this run |
 | `--no-auto-cleanup` | Disable startup auto-cleanup for this run |
-| `--cache-threshold <SIZE>` | Override startup cleanup threshold (for example: 500MB, 2GB) |
+| `--cache-threshold <SIZE>` | Override startup cleanup threshold (e.g., 500MB, 2GB) |
 | `--theme <THEME>` | Override theme (default, dark, light, monochrome) |
 | `--concurrent <N>` | Max concurrent downloads (1-16, default: 4) |
 | `--no-parallel` | Disable parallel downloads (same as --concurrent 1) |
@@ -34,20 +34,11 @@ These options can be used with any command:
 
 ### install
 
-Install one or more packages.
+Install one or more packages. The `install` keyword is optional.
 
 ```bash
 ii install <package> [package...] [options]
 ii <package> [package...] [options]
-```
-
-`install` is optional for package installs:
-
-```bash
-ii install <package>
-ii <package>
-ii install <type>:<package>
-ii <type>:<package>
 ```
 
 **Install Options:**
@@ -57,9 +48,14 @@ ii <type>:<package>
 | `--format <FORMAT>` | Preferred release asset format for git installs. Supported: tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, appimage |
 | `--asset <NUMBER\|NAME>` | Release asset selection for git installs (1-based index or exact file name) |
 | `--prerelease` | Include pre-release versions when selecting the latest git release |
-| `--version <VERSION>` | Install a specific git release tag/version (for git: URLs) |
+| `--version <VERSION>` | Install a specific git release tag/version (for `git:` URLs) |
 | `--arch <ARCH>` | Override architecture detection for git asset matching (x86_64, aarch64, armv7l, armhf, i686) |
 | `--libc <LIBC>` | Override libc detection for git asset matching (gnu or musl) |
+| `--component <NAME>` | Install specific binary from multi-binary packages |
+| `--link-all` | Link all binaries from the package (useful for language toolchains) |
+| `--desktop` | Create a .desktop file (show in app launcher) |
+| `--cli` | Skip .desktop file creation (CLI-only install) |
+| `--name <NAME>` | Override package name for `url:` installs (used for binary name, cache, and launcher) |
 
 **Examples:**
 
@@ -68,7 +64,7 @@ ii <type>:<package>
 ii htop
 ii htop git curl
 
-# Local files
+# Local/remote files
 ii ./package.deb
 ii https://example.com/downloads/package.deb
 
@@ -76,10 +72,22 @@ ii https://example.com/downloads/package.deb
 ii deb:vscode
 ii tar:vscode
 ii rpm:vscode
+ii zst:package-name
 
 # Git releases
 ii git:https://github.com/sharkdp/bat --format tar.gz
 ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
+ii git:https://github.com/nathansandev/tulipscript --component garden
+ii git:https://github.com/nathansandev/tulipscript --link-all
+
+# URL installs (direct download)
+ii url:https://example.com/app-1.0.0-x86_64-linux.tar.gz
+ii url:https://example.com/tool-v2.AppImage --name mytool
+ii url:https://example.com/package.deb
+
+# Desktop entry control
+ii tar:vscode --desktop
+ii git:https://github.com/sharkdp/bat --cli
 
 # With slot
 ii firefox --slot nightly
@@ -168,10 +176,26 @@ ii native:
 
 ### refresh
 
-Refresh package manager cache.
+Refresh package manager cache. Supports optional type filter to refresh only specific repository types.
 
 ```bash
+ii refresh [type_filter]
+```
+
+**Examples:**
+
+```bash
+# Refresh all
 ii refresh
+
+# Refresh only DEB repositories
+ii refresh deb:
+
+# Refresh only tarball repositories
+ii refresh tar:
+
+# Refresh only native package manager cache
+ii refresh native:
 ```
 
 ### ri
@@ -182,7 +206,33 @@ Refresh and install packages in one command.
 ii ri <package> [package...]
 ```
 
-**Note:** This is equivalent to running `ii refresh` followed by an install.
+Equivalent to running `ii refresh` followed by an install.
+
+### ru
+
+Refresh and update in one command.
+
+```bash
+ii ru [type_filter]
+```
+
+Refreshes repositories then updates packages. With a type filter, refreshes only that type's repos and updates only that type.
+
+**Examples:**
+
+```bash
+# Refresh all repos, then update all packages
+ii ru
+
+# Refresh DEB repos, then update DEB packages
+ii ru deb:
+
+# Refresh tar repos, then update tar packages
+ii ru tar:
+
+# Update git packages (no repo refresh needed)
+ii ru git:
+```
 
 ---
 
@@ -264,23 +314,19 @@ ii repo search <package>
 
 ### repo sync
 
-Synchronize repositories between config and database.
+Synchronize repositories between config and database. Adds new repos, updates changed repos, and removes orphaned repos.
 
 ```bash
 ii repo sync
 ```
 
-This command syncs the repository configuration files with the database state. It will add new repos, update changed repos, and remove orphaned repos.
-
 ### repo status
 
-Show drift status between config and database.
+Show drift status between config and database without making changes.
 
 ```bash
 ii repo status
 ```
-
-This command displays any differences between the repository configuration files and the database state without making any changes.
 
 ---
 
@@ -292,19 +338,21 @@ Package source types are selected with `type:` prefixes. A prefix with a package
 | --- | --- | --- |
 | Native system packages | `ii htop` | `ii sys:` or `ii pm:` |
 | Git releases | `ii git:https://github.com/sharkdp/bat` | `ii git:` |
-| Tarball repositories | `ii tar:vscode` | `ii tar:`, `ii tarball:`, or `ii :tar` |
+| URL (direct download) | `ii url:https://example.com/app.tar.gz` | — |
+| Tarball repositories | `ii tar:vscode` | `ii tar:` or `ii tarball:` |
 | DEB repositories | `ii deb:firefox` | `ii deb:` |
 | RPM repositories | `ii rpm:google-chrome-stable` | `ii rpm:` |
 | Arch `.pkg.tar.zst` repositories | `ii zst:package-name` | `ii zst:` |
 | AppImage | `ii appi:https://example.com/App-x86_64.AppImage` | `ii appi:` or `ii appimage:` |
 | Flatpak | `ii flatpak:com.spotify.Client` | `ii flatpak:` or `ii fp:` |
 
-**All supported source selectors**
+**All supported source selectors:**
 
 | Source type | Supported selectors |
 | --- | --- |
 | Native system packages | `sys`, `system`, `pm`, `native`, `apt`, `dnf`, `pac`, `pacman`, `zypper`, `apk` |
 | Git releases | `git` |
+| URL (direct download) | `url` |
 | Tarball repositories | `tar`, `tarball` |
 | DEB repositories | `deb` |
 | RPM repositories | `rpm` |
@@ -319,6 +367,7 @@ Package source types are selected with `type:` prefixes. A prefix with a package
 ii deb:firefox
 ii rpm:google-chrome-stable
 ii tar:vscode
+ii url:https://example.com/tool-1.0.tar.gz
 
 # Update by source type
 ii git:
@@ -439,12 +488,6 @@ Show configuration for a specific package.
 ii app-config show <package>
 ```
 
-**Example:**
-
-```bash
-ii app-config show vscode
-```
-
 ### app-config set
 
 Set configuration for a package.
@@ -466,9 +509,6 @@ ii app-config set <package> [options]
 ```bash
 # Set custom name
 ii app-config set vscode --custom-name "Visual Studio Code"
-
-# Set custom desktop file
-ii app-config set vscode --custom-desktop /path/to/custom.desktop
 
 # Set post hook
 ii app-config set vscode --post-hook /path/to/post-install.sh
@@ -498,12 +538,6 @@ Edit configuration for a package using the default editor.
 ii app-config edit <package>
 ```
 
-**Example:**
-
-```bash
-ii app-config edit vscode
-```
-
 ### app-config delete
 
 Delete configuration for a package.
@@ -512,13 +546,7 @@ Delete configuration for a package.
 ii app-config delete <package>
 ```
 
-**Example:**
-
-```bash
-ii app-config delete vscode
-```
-
-**Note:** App configuration supports tarball, DEB, and RPM package customization flows. Hooks are executed on both initial installation and subsequent updates.
+**Note:** App configuration supports tarball, DEB, RPM, and URL package customization flows. Hooks are executed on both initial installation and subsequent updates.
 
 ---
 
@@ -539,7 +567,7 @@ ii history [options]
 | `-l`, `--limit <N>` | Limit number of entries |
 | `--package <PACKAGE>` | Filter history by package name |
 | `--operation <TYPE>` | Filter history by operation type (install, remove, update, purge, ...) |
-| `--source <TYPE>` | Filter history by source type (native, git-github, appimage, ...) |
+| `--source <TYPE>` | Filter history by source type (native, git-github, appimage, url, ...) |
 
 **Examples:**
 
@@ -683,13 +711,13 @@ ii list git: --name firefox --updates
 
 **Type Filters:**
 
-- `git:` - Git-installed packages (GitHub, GitLab)
-- `tar:` - Tarball packages
-- `deb:` - DEB packages
-- `rpm:` - RPM packages
-- `appi:` - AppImage packages
-- `flatpak:` - Flatpak packages
-- `native:` / `sys:` - Native system packages
+- `git:` — Git-installed packages (GitHub, GitLab)
+- `tar:` — Tarball packages
+- `deb:` — DEB packages
+- `rpm:` — RPM packages
+- `appi:` — AppImage packages
+- `flatpak:` — Flatpak packages
+- `native:` / `sys:` — Native system packages
 
 ### run
 
@@ -704,6 +732,7 @@ ii run <package> [options]
 | Option | Description |
 | --- | --- |
 | `--slot <SLOT>` | Slot to run (alternative to @syntax) |
+| `-b`, `--background` | Run in background without waiting for the process to exit |
 
 **Examples:**
 
@@ -716,6 +745,9 @@ ii run firefox@nightly
 
 # Run specific slot using flag
 ii run firefox --slot nightly
+
+# Run in background
+ii run firefox --background
 ```
 
 ### cleanup
@@ -774,10 +806,10 @@ ii version
 | `II_CACHE_DIR` | Override cache directory | `~/.cache/ii/` |
 | `II_CACHE_DOWNLOAD_TTL` | Cache download TTL duration | `7d` |
 | `II_CACHE_GIT_METADATA_TTL` | Git metadata cache TTL duration | `1h` |
-| `II_CACHE_REPO_METADATA_TTL` | Repository metadata cache TTL duration | `4h` |
+| `II_CACHE_REPO_METADATA_TTL` | Repository metadata cache TTL duration | `6h` |
 | `II_CACHE_AUTO_CLEANUP` | Enable/disable auto cleanup | `true` |
 | `II_CACHE_AUTO_CLEANUP_THRESHOLD` | Auto cleanup threshold size | `500MB` |
-| `II_CACHE_MAX_CACHE_SIZE` | Maximum cache size | `5GB` |
+| `II_CACHE_MAX_CACHE_SIZE` | Maximum cache size | `2GB` |
 | `NO_COLOR` | Disable colored output | (unset) |
 | `TERM` | Terminal type for color detection | (auto) |
 | `COLORTERM` | Enable true color support | (auto) |
@@ -811,3 +843,11 @@ II_CACHE_DIR=/tmp/ii-cache ii vim
 | 4 | Build failed |
 | 5 | Download failed |
 | 6 | Verification failed |
+
+---
+
+<div align="center">
+
+**[↑ README](../README.md)** · **[Configuration →](configuration.md)**
+
+</div>
