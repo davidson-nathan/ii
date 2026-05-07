@@ -89,17 +89,6 @@ Examples:
 
 Use `--name` when the URL produces an undesired name.
 
-## DEB and RPM via URL
-
-ii can install DEB and RPM packages from direct URLs:
-
-```bash
-ii url:https://example.com/package.deb
-ii url:https://example.com/package.rpm
-```
-
-These use the system's native package manager (dpkg/rpm) for installation, same as `ii ./package.deb`.
-
 ## Installation Paths
 
 | Context | App Directory | Launcher |
@@ -150,6 +139,6 @@ ii url:http://example.com/package.tar.gz
 
 <div align="center">
 
-**[← Git Releases](git-releases.md)** · **[AppImage →](appimage.md)**
+**[← Cross-Distro](cross-install.md)** · **[Git Releases →](git-releases.md)**
 
 </div>
