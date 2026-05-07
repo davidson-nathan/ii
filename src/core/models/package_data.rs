@@ -78,8 +78,8 @@ impl std::fmt::Display for SourceType {
         match self {
             SourceType::Native => write!(f, "native"),
             SourceType::Git => write!(f, "git"),
-            SourceType::Github => write!(f, "github"),
-            SourceType::Gitlab => write!(f, "gitlab"),
+            SourceType::Github => write!(f, "git-github"),
+            SourceType::Gitlab => write!(f, "git-gitlab"),
             SourceType::Tar => write!(f, "tar"),
             SourceType::Url => write!(f, "url"),
             SourceType::Local => write!(f, "local"),
@@ -94,8 +94,8 @@ impl SourceType {
         match self {
             SourceType::Native => "native",
             SourceType::Git => "git",
-            SourceType::Github => "github",
-            SourceType::Gitlab => "gitlab",
+            SourceType::Github => "git-github",
+            SourceType::Gitlab => "git-gitlab",
             SourceType::Tar => "tar",
             SourceType::Url => "url",
             SourceType::Local => "local",
