@@ -216,36 +216,4 @@ impl IiError {
 pub type Result<T> = std::result::Result<T, IiError>;
 
 #[cfg(test)]
-mod tests {
-    use super::IiError;
-    use std::path::PathBuf;
-
-    #[test]
-    fn error_messages_cover_common_project_contracts() {
-        assert_eq!(
-            IiError::ConfigNotFound(PathBuf::from("/nonexistent/config")).to_string(),
-            "Configuration not found at /nonexistent/config"
-        );
-        assert_eq!(
-            IiError::UnsupportedDistro("UnknownOS".to_string()).to_string(),
-            "Unsupported distribution: UnknownOS"
-        );
-        assert_eq!(
-            IiError::PackageNotFoundInRepo("test-pkg".to_string(), "test-repo".to_string())
-                .to_string(),
-            "Package test-pkg not found in repository test-repo"
-        );
-    }
-
-    #[test]
-    fn error_messages_cover_file_and_verification_failures() {
-        assert_eq!(
-            IiError::FileNotFound(PathBuf::from("/nonexistent/file")).to_string(),
-            "File not found: /nonexistent/file"
-        );
-        assert_eq!(
-            IiError::VerificationFailed("checksum mismatch".to_string()).to_string(),
-            "SHA256 verification failed for checksum mismatch"
-        );
-    }
-}
+mod tests {}

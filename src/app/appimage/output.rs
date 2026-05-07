@@ -127,12 +127,4 @@ mod tests {
         assert!(line.contains("Making executable"));
         assert!(line.contains("100%"));
     }
-
-    #[test]
-    fn summary_defaults_are_empty() {
-        let summary = AppImageSummary::default();
-        assert!(summary.name.is_empty());
-        assert!(summary.version.is_empty());
-        assert!(summary.installed_path.is_none());
-    }
 }

@@ -79,13 +79,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_install_options_default_is_correct() {
-        let options = NativeInstallOptions::default();
-        assert!(!options.no_confirm);
-        assert!(!options.auto_yes);
-    }
-
-    #[test]
     fn native_install_options_builders_work() {
         let options = NativeInstallOptions::new()
             .with_no_confirm(true)

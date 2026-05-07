@@ -307,12 +307,4 @@ pub struct NativePackage {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_native_tracker_creation() {
-        let db = Connection::open_in_memory().unwrap();
-        let tracker = NativeTracker::new(db);
-        // Just verify it can be created
-        assert!(true);
-    }
 }

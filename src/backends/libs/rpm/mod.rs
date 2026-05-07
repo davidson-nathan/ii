@@ -53,16 +53,4 @@ pub use utils::{
 #[cfg(feature = "rpm")]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_module_exports() {
-        // Verify re-exports are available when feature is enabled.
-        let _ts = TransactionSet::new;
-        let _db = TransactionSet::database;
-        let _package = Package::name;
-        let _error = Error::TransactionFailed;
-        let _header: fn(&Header) = |_| {};
-        let _verlt = verlt;
-        let _set_debug = set_debug;
-    }
 }

@@ -473,10 +473,4 @@ pub struct RefreshDetail {
 #[cfg(test)]
 mod tests {
     // use super::*;
-
-    #[test]
-    fn test_version_cache_key() {
-        let key = format!("{}:{}", "my-repo", "https://example.com/repo");
-        assert_eq!(key, "my-repo:https://example.com/repo");
-    }
 }

@@ -44,11 +44,4 @@ pub async fn remove_native_packages(
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn remove_native_packages_function_exists() {
-        // This test verifies the module exists and compiles
-        // The function signatures are checked by the compiler
-        // Actual functionality would require mocking the package manager
-    }
-}
+mod tests {}

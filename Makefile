@@ -65,7 +65,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-backend lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
+.PHONY: all build test test-ci test-backend lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
 # Build release binary - removes old binary only, keeps library cache
 build: fmt version-generate tidy
@@ -132,8 +132,13 @@ debug: fmt version-generate
 
 # Run tests
 test: fmt version-generate tidy
-	@printf "$(GREEN)Running tests...$(NC)\n"
-	@$(CARGO) test --lib 2>&1 | grep -v '\[TEST\]'
+	@printf "$(GREEN)Running tests with cargo-nextest...$(NC)\n"
+	@cargo nextest run --profile default
+
+# Run tests for CI (outputs JUnit XML for GitHub Actions)
+test-ci: fmt version-generate tidy
+	@printf "$(GREEN)Running tests with cargo-nextest (CI profile)...$(NC)\n"
+	@cargo nextest run --profile ci --junit target/nextest/junit.xml
 
 # Run backend-specific tests (auto-detects distro)
 test-backend: fmt version-generate tidy
@@ -141,7 +146,7 @@ test-backend: fmt version-generate tidy
 	@if [ -z "$(TEST_BACKEND)" ]; then \
 		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
 	else \
-		$(CARGO) test --lib --features $(TEST_BACKEND) -- --ignored; \
+		cargo nextest run --profile default --features $(TEST_BACKEND) -- --ignored; \
 	fi
 
 # Run tests with coverage
@@ -251,7 +256,9 @@ help:
 	@echo "  build-rpm        - Build with rpm + flatpak (Fedora/OpenSUSE)"
 	@echo "  build-flatpak    - Build with flatpak only"
 	@echo "  debug            - Build debug binary"
-	@echo "  test             - Run all tests (369 tests)"
+	@echo "  test             - Run all tests (unit + integration) with cargo-nextest"
+	@echo "  test-ci          - Run tests with CI profile (JUnit XML for GitHub Actions)"
+	@echo "  test-backend    - Run distro-specific backend tests (auto-detects)"
 	@echo "  test-backend    - Run distro-specific backend tests (auto-detects)"
 	@echo "  test-coverage    - Run tests with coverage report"
 	@echo " lint - Run clippy linter"

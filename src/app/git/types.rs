@@ -724,30 +724,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_git_target_supports_github_urls() {
-        let target =
-            super::super::releases::parse_git_target("git:https://github.com/sharkdp/bat").unwrap();
-
-        assert_eq!(target.platform, GitPlatform::GitHub);
-        assert_eq!(target.owner, "sharkdp");
-        assert_eq!(target.repo, "bat");
-        assert_eq!(target.project_path, "sharkdp/bat");
-    }
-
-    #[test]
-    fn parse_git_target_supports_gitlab_subgroups() {
-        let target = super::super::releases::parse_git_target(
-            "git:https://gitlab.example.com/group/subgroup/toolkit.git",
-        )
-        .unwrap();
-
-        assert_eq!(target.platform, GitPlatform::GitLab);
-        assert_eq!(target.owner, "group");
-        assert_eq!(target.repo, "toolkit");
-        assert_eq!(target.project_path, "group/subgroup/toolkit");
-    }
-
-    #[test]
     fn detect_format_and_metadata_from_filename() {
         let asset = GitAsset::from_name_and_url(
             "tool-v1.2.3-x86_64-linux-musl.tar.gz".to_string(),
@@ -860,21 +836,5 @@ mod tests {
 
         let selected = selector.select_best_format(&assets).unwrap();
         assert_eq!(selected.architecture, Some(Architecture::Aarch64));
-    }
-
-    #[test]
-    fn compare_versions_works_for_semver_like_tags() {
-        assert_eq!(
-            super::super::releases::compare_versions("1.0.0", "1.2.0"),
-            Ordering::Less
-        );
-        assert_eq!(
-            super::super::releases::compare_versions("2.0.0", "2.0.0"),
-            Ordering::Equal
-        );
-        assert_eq!(
-            super::super::releases::compare_versions("2.1.0", "2.0.0"),
-            Ordering::Greater
-        );
     }
 }

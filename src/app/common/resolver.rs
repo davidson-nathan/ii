@@ -27,15 +27,6 @@ mod tests {
     use crate::core::models::package::PackageType;
 
     #[test]
-    fn test_resolver_new() {
-        // Test that resolver can be created with a config reference
-        // We use a default config for testing
-        let config = crate::config::Config::new().unwrap();
-        let _resolver = Resolver::new(&config);
-        // Just verify it can be created without panicking
-    }
-
-    #[test]
     fn test_resolve_for_package_native() {
         let config = crate::config::Config::new().unwrap();
         let resolver = Resolver::new(&config);

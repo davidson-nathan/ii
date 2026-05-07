@@ -1984,8 +1984,9 @@ mod tests {
         )?;
 
         // Verify the package was created in packages table
+        // Note: source_type is normalized to "git-github" in the database
         let count: i64 = history.db.query_row(
-            "SELECT COUNT(*) FROM packages WHERE name = 'opencode' AND source_type = 'github'",
+            "SELECT COUNT(*) FROM packages WHERE name = 'opencode' AND source_type = 'git-github'",
             [],
             |row| row.get(0),
         )?;
@@ -2041,8 +2042,9 @@ mod tests {
         )?;
 
         // Verify two packages were created with different slots
+        // Note: source_type is normalized to "git-github" in the database
         let count: i64 = history.db.query_row(
-            "SELECT COUNT(*) FROM packages WHERE name = 'opencode' AND source_type = 'github'",
+            "SELECT COUNT(*) FROM packages WHERE name = 'opencode' AND source_type = 'git-github'",
             [],
             |row| row.get(0),
         )?;

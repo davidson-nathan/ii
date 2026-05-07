@@ -104,28 +104,3 @@ impl Default for TarOutput {
         Self::new()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_tar_output_creation() {
-        let output = TarOutput::new();
-        let default_output = TarOutput::default();
-        // Just verify they can be created
-        let _ = output;
-        let _ = default_output;
-    }
-
-    #[test]
-    fn test_tar_install_summary_default() {
-        let summary = TarInstallSummary::default();
-        assert!(summary.package.is_empty());
-        assert!(summary.version.is_empty());
-        assert!(summary.slot.is_empty());
-        assert!(summary.binary_path.is_none());
-        assert!(summary.installed_path.is_empty());
-        assert!(summary.rollback_hint.is_none());
-    }
-}

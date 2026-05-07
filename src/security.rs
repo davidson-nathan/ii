@@ -310,14 +310,6 @@ mod tests {
     use std::env;
 
     #[test]
-    fn test_is_root_returns_bool() {
-        // Just verify the function returns a boolean without panicking
-        let result = Security::is_root();
-        // Any boolean value is valid
-        let _ = result;
-    }
-
-    #[test]
     fn test_verify_not_root_when_non_root() {
         // This test should pass when not running as root
         if !Security::is_root() {
@@ -364,14 +356,6 @@ mod tests {
 
         // Clean up
         env::remove_var("SUDO_USER");
-    }
-
-    #[test]
-    fn test_get_sudo_user_handles_missing_env() {
-        // This test verifies the function handles the case where SUDO_USER is not set
-        // We can't reliably test for None since the environment might have SUDO_USER set
-        // But we can verify the function doesn't panic
-        let _ = Security::get_sudo_user();
     }
 
     #[test]

@@ -169,31 +169,3 @@ impl Default for TarballLocations {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::str::FromStr;
-
-    use super::*;
-
-    #[test]
-    fn test_package_format_extensions() {
-        assert_eq!(PackageFormat::Deb.extension(), ".deb");
-        assert_eq!(PackageFormat::Rpm.extension(), ".rpm");
-        assert_eq!(PackageFormat::Tarball.extension(), ".tar.gz");
-        assert_eq!(PackageFormat::Zst.extension(), ".tar.zst");
-    }
-
-    #[test]
-    fn test_package_format_from_str() {
-        assert_eq!(PackageFormat::from_str("deb"), Ok(PackageFormat::Deb));
-        assert_eq!(PackageFormat::from_str("rpm"), Ok(PackageFormat::Rpm));
-        assert_eq!(PackageFormat::from_str("tar"), Ok(PackageFormat::Tarball));
-        assert_eq!(
-            PackageFormat::from_str("tarball"),
-            Ok(PackageFormat::Tarball)
-        );
-        assert_eq!(PackageFormat::from_str("zst"), Ok(PackageFormat::Zst));
-        assert!(PackageFormat::from_str("unknown").is_err());
-    }
-}

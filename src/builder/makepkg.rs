@@ -201,10 +201,4 @@ mod tests {
             assert!(version.is_ok());
         }
     }
-
-    #[test]
-    fn test_arch_detection() {
-        // This test result depends on the system
-        let _ = is_arch_linux();
-    }
 }

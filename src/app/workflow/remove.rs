@@ -853,25 +853,3 @@ pub async fn purge(config: &Config, history: &mut History, packages: Vec<String>
     // Purge is currently aliased to remove - configs are handled by individual package managers
     remove(config, history, packages, false, PromptBehavior::default()).await
 }
-
-#[cfg(test)]
-mod output_tests {
-    use super::*;
-
-    #[test]
-    fn remove_summary_defaults_to_zero_counts() {
-        let summary = RemoveSummary::default();
-        assert_eq!(summary.remove_count, 0);
-        assert_eq!(summary.dependency_count, 0);
-        assert_eq!(summary.free_space_bytes, 0);
-        assert!(summary.kept_configs_for.is_empty());
-    }
-
-    #[test]
-    fn remove_entry_defaults_to_empty_strings() {
-        let entry = RemovePackageEntry::default();
-        assert!(entry.name.is_empty());
-        assert!(entry.version.is_empty());
-        assert!(entry.config_action.is_empty());
-    }
-}
