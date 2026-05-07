@@ -40,59 +40,59 @@ sudo make install
 ### Install Packages
 
 ```bash
-ii htop                              # native package manager
-ii deb:firefox                       # Cross Install using added DEB repository
-ii rpm:google-chrome-stable          # Cross Install using added RPM repository
-ii zst:package-name                  # Cross Install using addedArch ZST repository
-ii tar:vscode                        # Using tarball repository
-ii git:https://github.com/sharkdp/bat  # GitHub/GitLab release
-ii url:https://example.com/app.tar.gz  # direct URL
-ii appi:https://example.com/App.AppImage  # AppImage
-ii flatpak:com.spotify.Client        # Flatpak
+ii htop                                     # Native package manager
+ii deb:firefox                              # Cross Install using added DEB repository
+ii rpm:google-chrome-stable                 # Cross Install using added RPM repository
+ii zst:package-name                         # Cross Install using addedArch ZST repository
+ii tar:vscode                               # Using tarball repository
+ii git:https://github.com/sharkdp/bat       # GitHub/GitLab release
+ii url:https://example.com/app.tar.gz       # Direct URL
+ii app:https://example.com/App.AppImage     # AppImage
+ii fpk:com.spotify.Client                   # Flatpak
 ```
 
 ### Install Options
 
 ```bash
-ii git:<repo> --version v0.26.1          # specific version
-ii git:<repo> --component garden          # specific binary from multi-binary package
-ii git:<repo> --link-all                  # install all binaries
-ii url:<url> --name myapp                 # override package name
-ii <package> --desktop                    # create app launcher entry
-ii <package> --cli                        # skip app launcher entry
-ii <package> --slot nightly               # install into named slot
+ii git:<repo> --version v0.26.1             # specific version
+ii git:<repo> --component garden            # specific binary from multi-binary package
+ii git:<repo> --link-all                    # install all binaries
+ii url:<url> --name myapp                   # override package name
+ii <package> --desktop                      # create app launcher entry
+ii <package> --cli                          # skip app launcher entry
+ii <package> --slot nightly                 # install into named slot
 ```
 
 ### Remove & Update
 
 ```bash
-ii remove <package>                      # remove package
-ii remove <package> --all-slots          # remove all versions
-ii update                                # update all packages
-ii update <package>                      # update specific package
-ii update git:                           # update all git packages
-ii                                       # refresh + update everything
+ii remove <package>                         # remove package
+ii remove <package> --all-slots             # remove all versions
+ii update                                   # update all packages
+ii update <package>                         # update specific package
+ii update git:                              # update all git packages
+ii                                          # refresh + update everything
 ```
 
 ### Version Slots
 
 ```bash
 ii git:<repo> --slot v0.60 --version v0.60.0
-ii run lazygit                           # run default version
-ii run lazygit@v0.60                     # run specific slot
+ii run lazygit                              # run default version
+ii run lazygit@v0.60                        # run specific slot
 ```
 
 ### Search & History
 
 ```bash
 ii search <query>
-ii list                                  # list all packages
-ii list git:                             # filter by source type
-ii list --updates                        # packages with updates
-ii list --slots                          # show version slots
-ii history                               # operation history
-ii undo                                  # undo last operation
-ii redo                                  # redo last undone operation
+ii list                                     # list all packages
+ii list git:                                # filter by source type
+ii list --updates                           # packages with updates
+ii list --slots                             # show version slots
+ii history                                  # operation history
+ii undo                                     # undo last operation
+ii redo                                     # redo last undone operation
 ```
 
 ### Repositories
@@ -103,42 +103,42 @@ ii repo add rpm fedora <url> --key-url <key>
 ii repo add tarball my-apps <url> --archive-type tar.gz
 ii repo list
 ii repo remove <name>
-ii repo sync                             # sync config → database
+ii repo sync                                # sync config → database
 ```
 
 ### Tar Tool Management
 
 ```bash
-ii tar install go --version 1.21.5       # install tool version
+ii tar install go --version 1.21.5          # install tool version
 ii tar install nodejs --version 20.10.0 --slot lts
-ii tar list                              # list installed tools
-ii tar run go --version                  # run tool
-ii tar default go 1.21                   # set default slot
-ii tar cleanup                           # remove orphaned artifacts
+ii tar list                                 # list installed tools
+ii tar run go --version                     # run tool
+ii tar default go 1.21                      # set default slot
+ii tar cleanup                              # remove orphaned artifacts
 ```
 
 ## Source Types
 
-| Prefix | Example | Install from |
-| --- | --- | --- |
-| *(none)* | `ii htop` | Native package manager |
-| `deb:` | `ii deb:firefox` | DEB repository |
-| `rpm:` | `ii rpm:nginx` | RPM repository |
-| `tar:` | `ii tar:vscode` | Tarball repository |
-| `zst:` | `ii zst:package` | Arch ZST repository |
-| `git:` | `ii git:<repo-url>` | GitHub/GitLab releases |
-| `url:` | `ii url:<file-url>` | Direct download URL |
-| `appi:` | `ii appi:<url>` | AppImage |
-| `flatpak:` | `ii flatpak:com.spotify.Client` | Flathub |
+| Prefix   | Example                     | Install from           |
+| -------- | --------------------------- | ---------------------- |
+| *(none)* | `ii htop`                   | Native package manager |
+| `deb:`   | `ii deb:firefox`            | DEB repository         |
+| `rpm:`   | `ii rpm:nginx`              | RPM repository         |
+| `tar:`   | `ii tar:vscode`             | Tarball repository     |
+| `zst:`   | `ii zst:package`            | Arch ZST repository    |
+| `git:`   | `ii git:<repo-url>`         | GitHub/GitLab releases |
+| `url:`   | `ii url:<file-url>`         | Direct download URL    |
+| `app:`   | `ii app:<url>`              | AppImage               |
+| `fpk:`   | `ii fpk:com.spotify.Client` | Flatpak                |
 
 ## Supported Distributions
 
-| Distribution | Native | Cross-Install | Git | Tarball | AppImage | Flatpak |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Ubuntu/Debian | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ |
-| Fedora/RHEL | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ |
-| Arch Linux | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| openSUSE | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ |
+| Distribution  | Native | Cross-Install |  Git  | Tarball | AppImage | Flatpak |
+| ------------- | :----: | :-----------: | :---: | :-----: | :------: | :-----: |
+| Ubuntu/Debian |   ✓    |       ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
+| Fedora/RHEL   |   ✓    |       ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
+| Arch Linux    |   ✓    |       ✓       |   ✓   |    ✓    |    ✓     |    ✓    |
+| openSUSE      |   ✓    |       ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
 
 ## Documentation
 

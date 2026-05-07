@@ -71,10 +71,13 @@ impl PackageType {
         }
 
         // Check for prefixes first
-        if package.starts_with("flatpak:") {
+        if package.starts_with("flatpak:") || package.starts_with("fpk:") {
             return Ok(PackageType::Flatpak);
         }
-        if package.starts_with("appi:") || package.starts_with("appimage:") {
+        if package.starts_with("appi:")
+            || package.starts_with("appimage:")
+            || package.starts_with("app:")
+        {
             return Ok(PackageType::AppImage);
         }
         if package.starts_with("deb:")
@@ -193,10 +196,16 @@ impl PackageType {
         if let Some(rest) = package.strip_prefix("flatpak:") {
             return rest;
         }
+        if let Some(rest) = package.strip_prefix("fpk:") {
+            return rest;
+        }
         if let Some(rest) = package.strip_prefix("appi:") {
             return rest;
         }
         if let Some(rest) = package.strip_prefix("appimage:") {
+            return rest;
+        }
+        if let Some(rest) = package.strip_prefix("app:") {
             return rest;
         }
         if let Some(rest) = package.strip_prefix("deb:") {
