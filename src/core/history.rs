@@ -12,6 +12,49 @@ const DEFAULT_SLOT: &str = "default";
 const OPERATION_COLUMNS: &str =
     "id, action, package, source_type, source_name, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command";
 
+/// Normalize source_type and source_name values to prevent duplicate package entries.
+///
+/// This function ensures consistent values are stored in the database by:
+/// 1. Converting legacy "github"/"gitlab" to "git-github"/"git-gitlab"
+/// 2. Replacing empty source_name with the source_type value
+/// 3. Preserving non-empty source_name values
+///
+/// Returns: (normalized_source_type, normalized_source_name)
+pub fn normalize_source_values(source_type: &str, source_name: &str) -> (String, String) {
+    let st = source_type.to_lowercase();
+    let sn_empty = source_name.is_empty();
+
+    // Normalize source_type first
+    let norm_type = match st.as_str() {
+        "github" | "git" => "git-github",
+        "gitlab" => "git-gitlab",
+        "git-github" | "git-gitlab" => st.as_str(),
+        _ => st.as_str(),
+    };
+
+    // Determine source_name based on type and emptiness
+    let norm_name: String = if sn_empty {
+        // Use source_type as fallback for empty source_name
+        match norm_type {
+            "git-github" => "git-github".to_string(),
+            "git-gitlab" => "git-gitlab".to_string(),
+            "tar" => "tar".to_string(),
+            "url" => "url".to_string(),
+            "appimage" => "appimage".to_string(),
+            "native" => "native".to_string(),
+            "flatpak" => "flatpak".to_string(),
+            "cross-deb" => "cross-deb".to_string(),
+            "cross-rpm" => "cross-rpm".to_string(),
+            "cross-zst" => "cross-zst".to_string(),
+            _ => norm_type.to_string(),
+        }
+    } else {
+        source_name.to_string()
+    };
+
+    (norm_type.to_string(), norm_name)
+}
+
 /// Action types for history tracking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -1092,6 +1135,9 @@ impl History {
         source: &str,
         slot: &str,
     ) -> Result<i64, IiError> {
+        // Normalize source_type and source_name to prevent duplicate entries
+        let (norm_source_type, norm_source_name) = normalize_source_values(source, repo_name);
+
         let mut stmt = self.db.prepare(
         "INSERT INTO packages (name, version, source_name, install_mode, install_path, launcher_path, source_type, slot, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')
@@ -1106,11 +1152,11 @@ impl History {
         stmt.execute(rusqlite::params![
             name,
             version,
-            repo_name,
+            norm_source_name,
             install_mode,
             install_dir,
             launcher_path,
-            source,
+            norm_source_type,
             slot,
         ])
         .to_db_result()?;

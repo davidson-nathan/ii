@@ -60,6 +60,37 @@ impl SchemaManager {
         Ok(())
     }
 
+    /// Run pending database migrations
+    pub fn run_migrations(db: &Connection) -> Result<(), IiError> {
+        // Check current version
+        let current_version: i64 = db
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+
+        // Run migration 002 if not applied
+        if current_version < 2 {
+            tracing::info!("Running migration 002: Normalize source types");
+
+            let migration_sql = include_str!("../../migrations/002_normalize_source_types.sql");
+            db.execute_batch(migration_sql).to_db_result()?;
+
+            // Mark as applied
+            db.execute(
+                "INSERT INTO schema_version (version, applied_at) VALUES (2, datetime('now'))",
+                [],
+            )
+            .to_db_result()?;
+
+            tracing::info!("Migration 002 completed successfully");
+        }
+
+        Ok(())
+    }
+
     /// Create keys table for GPG key metadata
     fn create_keys_table(db: &Connection) -> Result<(), IiError> {
         db.execute(
