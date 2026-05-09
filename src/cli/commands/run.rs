@@ -44,15 +44,7 @@ pub async fn run(
         .flatten();
 
     let binary_path = match package {
-        Some(pkg) => {
-            // Get binaries for this package
-            let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-            binaries.and_then(|bins| {
-                bins.into_iter()
-                    .find(|b| b.is_primary)
-                    .map(|b| b.symlink_path)
-            })
-        }
+        Some(pkg) => binary_repo.get_primary_binary_path(pkg.id).ok().flatten(),
         None => None,
     };
 

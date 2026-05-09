@@ -670,7 +670,9 @@ impl History {
                 binary_path.to_string(),
                 binary_path.to_string(), // symlink_path same as target for now
             );
-            PackageBinaryRepository::new(&self.db).insert(&binary)?;
+            let binary_repo = PackageBinaryRepository::new(&self.db);
+            let binary_id = binary_repo.insert(&binary)?;
+            binary_repo.set_primary(pkg_id, binary_id)?;
         }
 
         // Update desktop entries
