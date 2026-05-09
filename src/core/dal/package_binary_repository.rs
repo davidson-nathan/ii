@@ -202,6 +202,17 @@ impl<'a> PackageBinaryRepository<'a> {
         Ok(())
     }
 
+    /// Get the symlink path of the primary binary for a package.
+    /// Falls back to the first binary if no primary is set.
+    pub fn get_primary_binary_path(&self, package_id: i64) -> Result<Option<String>, IiError> {
+        let binaries = self.list_by_package_id(package_id)?;
+        Ok(binaries
+            .iter()
+            .find(|b| b.is_primary)
+            .or(binaries.first())
+            .map(|b| b.symlink_path.clone()))
+    }
+
     /// Count binaries for a package
     pub fn count_by_package_id(&self, package_id: i64) -> Result<i64, IiError> {
         self.db

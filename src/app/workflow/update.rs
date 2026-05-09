@@ -666,12 +666,7 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     let (current_version, source, launcher_path, repo_name) = match package {
         Some(pkg) => {
             // Get the binary path
-            let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-            let launcher = binaries.and_then(|bins| {
-                bins.into_iter()
-                    .find(|b| b.is_primary)
-                    .map(|b| b.symlink_path)
-            });
+            let launcher = binary_repo.get_primary_binary_path(pkg.id).ok().flatten();
             (
                 pkg.version,
                 "git".to_string(),

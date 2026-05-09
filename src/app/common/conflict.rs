@@ -125,12 +125,7 @@ impl ConflictDetector {
         let mut slots = Vec::new();
         for pkg in packages {
             if pkg.name == package_name {
-                let binaries = binary_repo.list_by_package_id(pkg.id).ok();
-                let binary_path = binaries.and_then(|bins| {
-                    bins.into_iter()
-                        .find(|b| b.is_primary)
-                        .map(|b| b.symlink_path)
-                });
+                let binary_path = binary_repo.get_primary_binary_path(pkg.id).ok().flatten();
 
                 slots.push(SlotInfo {
                     name: pkg.name,
