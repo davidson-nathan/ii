@@ -183,22 +183,43 @@ fn extract_package_name(deb_path: &Path) -> Result<String> {
         .tempdir()
         .map_err(crate::core::errors::IiError::IoError)?;
 
-    let control_archive = temp_dir.path().join("control");
-    let _ = Command::new("ar")
+    // ar extracts the member with its original name (e.g. control.tar.gz)
+    let ar_output = Command::new("ar")
         .arg("x")
         .arg(deb_path)
         .arg(control_file)
         .current_dir(temp_dir.path())
         .output();
 
-    // Extract control archive
+    if let Ok(out) = &ar_output {
+        if !out.status.success() {
+            return Err(crate::core::errors::IiError::CommandFailed(
+                "Failed to extract control archive from .deb".to_string(),
+            ));
+        }
+    }
+
+    // The extracted file keeps its original name (e.g. control.tar.gz)
+    let control_archive = temp_dir.path().join(control_file);
+
+    // Extract control archive to get the ./control metadata file
     let extract_dir = temp_dir.path().join("extract");
     std::fs::create_dir_all(&extract_dir).map_err(crate::core::errors::IiError::IoError)?;
-    let _ = Command::new("tar")
+    let tar_output = Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
         .current_dir(&extract_dir)
         .output();
+
+    if let Ok(out) = &tar_output {
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(crate::core::errors::IiError::CommandFailed(format!(
+                "Failed to extract control archive: {}",
+                stderr.trim()
+            )));
+        }
+    }
 
     // Read control file and parse package name
     let control_path = extract_dir.join("./control");

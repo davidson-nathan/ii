@@ -25,15 +25,12 @@
 //! - Consistent with the repository installation flow
 
 use super::CrossDistroBackend;
-use crate::app::common::updater::UpdateInfo;
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
 use crate::core::models::package_info::PackageInfo;
-use crate::core::repository_service::RepositoryService;
 use crate::infra::command::run_command_with_status;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
 
 /// Arch Linux backend implementation
 ///
@@ -85,14 +82,16 @@ impl CrossDistroBackend for ArchBackend {
         let build_dir = config.build_root.join(format!("ii-cross-{}", package_name));
         std::fs::create_dir_all(&build_dir)?;
 
+        let filename = package_url
+            .split('/')
+            .next_back()
+            .unwrap_or("package")
+            .to_string();
+
         let package_info = PackageInfo {
             name: package_name.to_string(),
             version: package_version.to_string(),
-            filename: package_url
-                .split('/')
-                .next_back()
-                .unwrap_or("package")
-                .to_string(),
+            filename: filename.clone(),
             sha256: None,
             url: package_url.to_string(),
             repo_name: repo.name.clone(),
@@ -102,26 +101,20 @@ impl CrossDistroBackend for ArchBackend {
             desktop_entry_path: None,
         };
 
-        let _update_info = UpdateInfo {
-            name: package_name.to_string(),
-            current_version: package_version.to_string(),
-            latest_version: package_version.to_string(),
-            repo_name: repo.name.clone(),
-            repo_type: match &repo.repo_type {
-                crate::config::RepoType::Deb { .. } => "deb",
-                crate::config::RepoType::Rpm { .. } => "rpm",
-                crate::config::RepoType::Tarball { .. } => "tarball",
-                crate::config::RepoType::Zst { .. } => "zst",
-            }
-            .to_string(),
-            package_info: package_info.clone(),
-        };
+        // Download the package file to the build directory
+        let local_pkg_path = build_dir.join(&filename);
+        if !local_pkg_path.exists() {
+            let mut downloader = crate::infra::download::Downloader::new();
+            use crate::core::errors::IiError;
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    downloader.download(package_url, &local_pkg_path).await
+                })
+            })
+            .map_err(|e| IiError::PackageOperationFailed(format!("Download failed: {}", e)))?;
+        }
 
-        // Create RepositoryService for generate_pkgbuild_for_cross
-        let db_conn =
-            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
-        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
-
+        // Generate a proper PKGBUILD using PkgBuildGenerator
         let pkgbuild_content =
             crate::app::cross::generate_pkgbuild_for_cross(&package_info, &build_dir)?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
@@ -185,32 +178,13 @@ impl CrossDistroBackend for ArchBackend {
             desktop_entry_path: None,
         };
 
-        let _update_info = UpdateInfo {
-            name: package_name.clone(),
-            current_version: "1.0".to_string(),
-            latest_version: "1.0".to_string(),
-            repo_name: "local-deb".to_string(),
-            repo_type: "deb".to_string(),
-            package_info: package_info.clone(),
-        };
-
-        let db_conn =
-            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
-        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
-
-        let pkgbuild_content =
-            crate::app::cross::generate_pkgbuild_for_cross(&package_info, &build_dir)?;
+        // Generate a proper PKGBUILD using PkgBuildGenerator
+        let pkgbuild_content = crate::builder::pkgbuild::PkgBuildGenerator::generate_deb_pkgbuild(
+            &package_name,
+            &package_info,
+            &local_deb_path,
+        )?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
-
-        // Copy DEB file to build directory for makepkg
-        let deb_filename = local_deb_path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let pkgbuild_dir = build_dir.join("src");
-        std::fs::create_dir_all(&pkgbuild_dir)?;
-        std::fs::copy(&local_deb_path, pkgbuild_dir.join(&deb_filename))?;
 
         println!("Building package from DEB...");
         let built_pkg = crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?;
@@ -258,30 +232,13 @@ impl CrossDistroBackend for ArchBackend {
             desktop_entry_path: None,
         };
 
-        let _update_info = UpdateInfo {
-            name: package_name.clone(),
-            current_version: "1.0".to_string(),
-            latest_version: "1.0".to_string(),
-            repo_name: "local-rpm".to_string(),
-            repo_type: "rpm".to_string(),
-            package_info: package_info.clone(),
-        };
-
-        let db_conn =
-            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
-        let _repository_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
-
-        let pkgbuild_content =
-            crate::app::cross::generate_pkgbuild_for_cross(&package_info, &build_dir)?;
+        // Generate a proper PKGBUILD using PkgBuildGenerator
+        let pkgbuild_content = crate::builder::pkgbuild::PkgBuildGenerator::generate_rpm_pkgbuild(
+            &package_name,
+            &package_info,
+            &local_rpm_path,
+        )?;
         std::fs::write(build_dir.join("PKGBUILD"), pkgbuild_content)?;
-        let rpm_filename = local_rpm_path
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let pkgbuild_dir = build_dir.join("src");
-        std::fs::create_dir_all(&pkgbuild_dir)?;
-        std::fs::copy(&local_rpm_path, pkgbuild_dir.join(&rpm_filename))?;
 
         println!("Building package from RPM...");
         let built_pkg = crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?;
@@ -589,27 +546,53 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
         .find(|line| line.starts_with("control.tar."))
         .ok_or_else(|| IiError::InvalidDebFile("No control.tar found".to_string()))?;
 
-    // Extract control archive
-    let control_archive = temp_dir.path().join("control");
-    let _ = Command::new("ar")
+    // Extract control archive — ar extracts with the original member name
+    let ar_output = Command::new("ar")
         .arg("x")
         .arg(deb_path)
         .arg(control_file)
         .current_dir(temp_dir.path())
         .output();
 
-    // Extract to get control file
+    if let Ok(out) = &ar_output {
+        if !out.status.success() {
+            return Err(IiError::CommandFailed(
+                "Failed to extract control archive from .deb".to_string(),
+            ));
+        }
+    }
+
+    // The extracted file keeps its original name (e.g. control.tar.gz)
+    let control_archive = temp_dir.path().join(control_file);
+
+    // Extract control archive to get the ./control metadata file
     let extract_dir = temp_dir.path().join("extract");
     std::fs::create_dir_all(&extract_dir).map_err(IiError::IoError)?;
-    let _ = Command::new("tar")
+    let tar_output = Command::new("tar")
         .arg("xf")
         .arg(&control_archive)
         .current_dir(&extract_dir)
         .output();
 
+    if let Ok(out) = &tar_output {
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(IiError::CommandFailed(format!(
+                "Failed to extract control archive: {}",
+                stderr.trim()
+            )));
+        }
+    }
+
     // Read control file and parse package name
     let control_path = extract_dir.join("./control");
-    let content = std::fs::read_to_string(&control_path).map_err(IiError::IoError)?;
+    let content = std::fs::read_to_string(&control_path).map_err(|e| {
+        IiError::InvalidDebFile(format!(
+            "Cannot read control file at {}: {}",
+            control_path.display(),
+            e
+        ))
+    })?;
 
     for line in content.lines() {
         if let Some(name) = line.strip_prefix("Package: ") {

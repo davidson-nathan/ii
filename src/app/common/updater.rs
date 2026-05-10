@@ -9,8 +9,7 @@ use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{History, VersionCompare};
 use crate::core::models::package_info::PackageInfo;
-use crate::core::repository_service::RepositoryService;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// Cross-distro package updater
 #[derive(Debug)]
@@ -511,21 +510,13 @@ impl CrossUpdater {
         }
         std::fs::copy(&download_path, &src_file)?;
 
-        // Create RepositoryService with a NEW connection to the same database
-        let db_conn =
-            rusqlite::Connection::open(&self.config.db_path).map_err(IiError::DatabaseError)?;
-        let db_arc = Arc::new(Mutex::new(db_conn));
-        let _repository_service = RepositoryService::new(db_arc);
+        // Generate PKGBUILD — pass src_dir so the source references the local file
         let pkgbuild_content =
-            crate::app::cross::generate_pkgbuild_for_cross(&update_info.package_info, &build_dir)?;
+            crate::app::cross::generate_pkgbuild_for_cross(&update_info.package_info, &src_dir)?;
 
-        // Modify PKGBUILD to use local source file
+        // Write PKGBUILD (already references the correct local source path)
         let pkgbuild_path = build_dir.join("PKGBUILD");
-        let pkgbuild_with_local_source = pkgbuild_content.replace(
-            &update_info.package_info.url,
-            &src_file.display().to_string(),
-        );
-        std::fs::write(&pkgbuild_path, pkgbuild_with_local_source)?;
+        std::fs::write(&pkgbuild_path, pkgbuild_content)?;
 
         // Build the package (unsandboxed - bwrap may not be available)
         println!("==> Building package...");

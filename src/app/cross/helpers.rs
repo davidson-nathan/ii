@@ -810,12 +810,23 @@ pub fn write_desktop_entry(
 
 /// Generate a PKGBUILD for cross-installation (Arch-specific).
 pub fn generate_pkgbuild_for_cross(
-    _package_info: &crate::core::models::package_info::PackageInfo,
-    _install_dir: &Path,
+    package_info: &crate::core::models::package_info::PackageInfo,
+    install_dir: &Path,
 ) -> Result<String> {
-    // This is a placeholder implementation
-    // The real implementation would generate a PKGBUILD file
-    Ok("# Placeholder PKGBUILD\n".to_string())
+    use crate::builder::pkgbuild::PkgBuildGenerator;
+
+    let filename = &package_info.filename;
+    let pkg_path = install_dir.join(filename);
+
+    // Determine format from file extension
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".deb") {
+        PkgBuildGenerator::generate_deb_pkgbuild(&package_info.name, package_info, &pkg_path)
+    } else if lower.ends_with(".rpm") {
+        PkgBuildGenerator::generate_rpm_pkgbuild(&package_info.name, package_info, &pkg_path)
+    } else {
+        PkgBuildGenerator::generate_tarball_pkgbuild(&package_info.name, package_info, &pkg_path)
+    }
 }
 
 #[cfg(test)]
