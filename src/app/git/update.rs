@@ -9,7 +9,7 @@ use crate::app::cross::{install_cross_package_direct, DirectInstallOptions};
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
-use crate::core::errors::Result;
+use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, Action, History, Operation, OperationDetails};
 use crate::core::repository_service::RepositoryService;
 use crate::infra::progress::Spinner;
@@ -240,17 +240,90 @@ pub async fn update_git_package(
         .download_with_progress(&selected_asset.download_url, &download_path)
         .await?;
 
-    // DEB/RPM updates are delegated to the cross backend directly.
+    // DEB/RPM updates use direct extraction (same as install, preserves slots).
     if matches!(selected_asset.format, AssetFormat::Deb | AssetFormat::Rpm) {
-        out.info("Installing update via cross backend...");
-        match selected_asset.format {
+        out.info("Extracting update...");
+
+        use crate::security::Security;
+        let is_root = Security::is_root();
+
+        let install_root = if is_root {
+            std::path::PathBuf::from("/opt/ii/apps")
+        } else {
+            dirs::data_local_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+                .join("ii/apps")
+        };
+
+        let install_dir = if installed_pkg.slot == "default" {
+            install_root.join(&installed_pkg.name)
+        } else {
+            install_root.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
+        };
+
+        // Backup existing installation
+        let backup_dir = install_dir.with_extension("backup");
+        let had_existing = install_dir.exists();
+        if had_existing {
+            if backup_dir.exists() {
+                std::fs::remove_dir_all(&backup_dir)?;
+            }
+            std::fs::rename(&install_dir, &backup_dir)?;
+        }
+
+        std::fs::create_dir_all(&install_dir)?;
+
+        let extract_result = match selected_asset.format {
             AssetFormat::Deb => {
-                crate::app::git::install::install_git_deb_via_cross(config, &download_path).await?
+                crate::app::git::install::extract_deb_to_dir(&download_path, &install_dir)
             }
             AssetFormat::Rpm => {
-                crate::app::git::install::install_git_rpm_via_cross(config, &download_path).await?
+                crate::app::git::install::extract_rpm_to_dir(&download_path, &install_dir)
             }
             _ => unreachable!(),
+        };
+
+        if let Err(e) = extract_result {
+            if had_existing {
+                let _ = std::fs::remove_dir_all(&install_dir);
+                let _ = std::fs::rename(&backup_dir, &install_dir);
+            }
+            return Err(e);
+        }
+
+        // Find the best executable
+        let executable =
+            crate::app::git::install::find_executable(&install_dir, &installed_pkg.name, None)
+                .ok_or_else(|| {
+                    if had_existing {
+                        let _ = std::fs::remove_dir_all(&install_dir);
+                        let _ = std::fs::rename(&backup_dir, &install_dir);
+                    }
+                    IiError::PackageOperationFailed("No executable found in package".to_string())
+                })?;
+
+        // Create/update symlink in bin dir
+        let bin_dir = if is_root {
+            std::path::PathBuf::from("/usr/local/bin")
+        } else {
+            dirs::executable_dir().ok_or_else(|| {
+                IiError::IoError(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Cannot determine executable directory",
+                ))
+            })?
+        };
+        std::fs::create_dir_all(&bin_dir)?;
+        let launcher_path = if installed_pkg.slot == "default" {
+            bin_dir.join(&installed_pkg.name)
+        } else {
+            bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
+        };
+        crate::app::git::install::create_symlink(&executable, &launcher_path)?;
+
+        // Clean up backup on success
+        if had_existing && backup_dir.exists() {
+            let _ = std::fs::remove_dir_all(&backup_dir);
         }
 
         history.update_package_version(&installed_pkg.name, &release.version)?;
@@ -267,12 +340,12 @@ pub async fn update_git_package(
             source_tag,
             &target.original_url,
             &release.version,
-            None, // commit_hash
-            "",
-            "",
-            None,  // desktop_entry_path
-            None,  // checksum
-            false, // is_self
+            None,
+            &install_dir.to_string_lossy(),
+            &executable.to_string_lossy(),
+            None,
+            None,
+            false,
             Some(&selected_asset.name),
             Some(&asset_format_str),
             &installed_pkg.slot,

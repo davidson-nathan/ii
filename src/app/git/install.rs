@@ -139,6 +139,8 @@ pub async fn install_git_release_package_direct(
                 &target.original_url,
                 source_type,
                 &selected_asset.name,
+                git_options,
+                prompt_behavior,
             )
             .await?;
         }
@@ -153,6 +155,8 @@ pub async fn install_git_release_package_direct(
                 &target.original_url,
                 source_type,
                 &selected_asset.name,
+                git_options,
+                prompt_behavior,
             )
             .await?;
         }
@@ -337,11 +341,11 @@ async fn install_git_tarball(
 }
 
 // ---------------------------------------------------------------------------
-// DEB-based git install
+// DEB-based git install (extract only — no package manager, preserves slots)
 // ---------------------------------------------------------------------------
 
 async fn install_git_deb(
-    config: &Config,
+    _config: &Config,
     history: &mut History,
     package_name: &str,
     version: &str,
@@ -350,19 +354,91 @@ async fn install_git_deb(
     repo_url: &str,
     source_type: &str,
     asset_name: &str,
+    git_options: &GitInstallOptions,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    // Install DEB through cross backend (native/cross conversion handled per distro)
-    install_git_deb_via_cross(config, deb_path).await?;
+    use crate::security::Security;
 
+    let is_root = Security::is_root();
+
+    // Resolve install directory
+    let install_root = git_install_root(is_root)?;
+    let install_dir = if slot == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot))
+    };
+
+    // Backup existing installation (safe reinstall / downgrade)
+    let backup_dir = install_dir.with_extension("backup");
+    let had_existing = install_dir.exists();
+    if had_existing {
+        if backup_dir.exists() {
+            std::fs::remove_dir_all(&backup_dir)?;
+        }
+        std::fs::rename(&install_dir, &backup_dir)?;
+    }
+
+    // Extract DEB contents into install dir
+    std::fs::create_dir_all(&install_dir)?;
+    if let Err(e) = extract_deb_to_dir(deb_path, &install_dir) {
+        if had_existing {
+            let _ = std::fs::remove_dir_all(&install_dir);
+            let _ = std::fs::rename(&backup_dir, &install_dir);
+        }
+        return Err(e);
+    }
+
+    // Detect and prompt to fix chrome-sandbox permissions (Electron / Chromium apps)
+    use crate::app::common::sandbox_fix;
+    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
+
+    // Find the best executable
+    let executable = find_executable(&install_dir, package_name, git_options.component.as_deref())
+        .ok_or_else(|| {
+            if had_existing {
+                let _ = std::fs::remove_dir_all(&install_dir);
+                let _ = std::fs::rename(&backup_dir, &install_dir);
+            }
+            IiError::PackageOperationFailed("No executable found in package".to_string())
+        })?;
+
+    // Create symlink in bin dir
+    let bin_dir = git_bin_dir(is_root)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    let launcher_path = if slot == "default" {
+        bin_dir.join(package_name)
+    } else {
+        bin_dir.join(format!("{}-{}", package_name, slot))
+    };
+    create_symlink(&executable, &launcher_path)?;
+
+    // Optionally create desktop entry
+    let desktop_entry_path = create_desktop_entry_if_needed(
+        package_name,
+        slot,
+        is_root,
+        &launcher_path,
+        git_options.create_desktop,
+    )?;
+
+    // Clean up backup on success
+    if had_existing && backup_dir.exists() {
+        let _ = std::fs::remove_dir_all(&backup_dir);
+    }
+
+    // Record in history
     let details = crate::core::history::OperationDetails::git(
         repo_url,
         Some("deb".to_string()),
         None,
         None,
         Some(slot.to_string()),
-        None,
-        None,
-        None,
+        Some(executable.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().to_string()),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
         Some(asset_name.to_string()),
     );
 
@@ -374,9 +450,12 @@ async fn install_git_deb(
         repo_url,
         version,
         None,
-        "",
-        "",
-        None,
+        &install_dir.to_string_lossy(),
+        &executable.to_string_lossy(),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy())
+            .as_deref(),
         None,
         false,
         Some(asset_name),
@@ -388,11 +467,11 @@ async fn install_git_deb(
 }
 
 // ---------------------------------------------------------------------------
-// RPM-based git install
+// RPM-based git install (extract only — no package manager, preserves slots)
 // ---------------------------------------------------------------------------
 
 async fn install_git_rpm(
-    config: &Config,
+    _config: &Config,
     history: &mut History,
     package_name: &str,
     version: &str,
@@ -401,19 +480,91 @@ async fn install_git_rpm(
     repo_url: &str,
     source_type: &str,
     asset_name: &str,
+    git_options: &GitInstallOptions,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    // Install RPM through cross backend (native/cross conversion handled per distro)
-    install_git_rpm_via_cross(config, rpm_path).await?;
+    use crate::security::Security;
 
+    let is_root = Security::is_root();
+
+    // Resolve install directory
+    let install_root = git_install_root(is_root)?;
+    let install_dir = if slot == "default" {
+        install_root.join(package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot))
+    };
+
+    // Backup existing installation (safe reinstall / downgrade)
+    let backup_dir = install_dir.with_extension("backup");
+    let had_existing = install_dir.exists();
+    if had_existing {
+        if backup_dir.exists() {
+            std::fs::remove_dir_all(&backup_dir)?;
+        }
+        std::fs::rename(&install_dir, &backup_dir)?;
+    }
+
+    // Extract RPM contents into install dir
+    std::fs::create_dir_all(&install_dir)?;
+    if let Err(e) = extract_rpm_to_dir(rpm_path, &install_dir) {
+        if had_existing {
+            let _ = std::fs::remove_dir_all(&install_dir);
+            let _ = std::fs::rename(&backup_dir, &install_dir);
+        }
+        return Err(e);
+    }
+
+    // Detect and prompt to fix chrome-sandbox permissions (Electron / Chromium apps)
+    use crate::app::common::sandbox_fix;
+    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
+
+    // Find the best executable
+    let executable = find_executable(&install_dir, package_name, git_options.component.as_deref())
+        .ok_or_else(|| {
+            if had_existing {
+                let _ = std::fs::remove_dir_all(&install_dir);
+                let _ = std::fs::rename(&backup_dir, &install_dir);
+            }
+            IiError::PackageOperationFailed("No executable found in package".to_string())
+        })?;
+
+    // Create symlink in bin dir
+    let bin_dir = git_bin_dir(is_root)?;
+    std::fs::create_dir_all(&bin_dir)?;
+    let launcher_path = if slot == "default" {
+        bin_dir.join(package_name)
+    } else {
+        bin_dir.join(format!("{}-{}", package_name, slot))
+    };
+    create_symlink(&executable, &launcher_path)?;
+
+    // Optionally create desktop entry
+    let desktop_entry_path = create_desktop_entry_if_needed(
+        package_name,
+        slot,
+        is_root,
+        &launcher_path,
+        git_options.create_desktop,
+    )?;
+
+    // Clean up backup on success
+    if had_existing && backup_dir.exists() {
+        let _ = std::fs::remove_dir_all(&backup_dir);
+    }
+
+    // Record in history
     let details = crate::core::history::OperationDetails::git(
         repo_url,
         Some("rpm".to_string()),
         None,
         None,
         Some(slot.to_string()),
-        None,
-        None,
-        None,
+        Some(executable.to_string_lossy().to_string()),
+        Some(launcher_path.to_string_lossy().to_string()),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string()),
         Some(asset_name.to_string()),
     );
 
@@ -425,9 +576,12 @@ async fn install_git_rpm(
         repo_url,
         version,
         None,
-        "",
-        "",
-        None,
+        &install_dir.to_string_lossy(),
+        &executable.to_string_lossy(),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy())
+            .as_deref(),
         None,
         false,
         Some(asset_name),
@@ -653,14 +807,204 @@ pub fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Install a DEB git release asset via the cross backend.
-pub(crate) async fn install_git_deb_via_cross(config: &Config, deb_path: &Path) -> Result<()> {
-    crate::backends::cross::deb::install_deb_file(config, &deb_path.to_string_lossy()).await
+/// Extract a DEB package's data payload into a destination directory.
+///
+/// A DEB is an `ar` archive containing `control.tar.*` and `data.tar.*`.
+/// This function extracts only the data payload (the actual files) into
+/// `destination`, stripping the leading `./` prefix that DEB archives use.
+pub fn extract_deb_to_dir(deb_path: &Path, destination: &Path) -> Result<()> {
+    use std::process::Command;
+
+    // List ar members to find the data archive
+    let output = Command::new("ar")
+        .arg("t")
+        .arg(deb_path)
+        .output()
+        .map_err(|e| IiError::CommandFailed(format!("ar command failed: {}", e)))?;
+
+    if !output.status.success() {
+        return Err(IiError::CommandFailed(
+            "Failed to list .deb contents".to_string(),
+        ));
+    }
+
+    let contents = String::from_utf8_lossy(&output.stdout);
+    let data_member = contents
+        .lines()
+        .find(|line| line.starts_with("data.tar."))
+        .ok_or_else(|| IiError::InvalidDebFile("No data.tar.* found in .deb".to_string()))?;
+
+    // Extract the data archive to a temp location
+    let temp_dir = tempfile::Builder::new()
+        .prefix("ii-deb-data-")
+        .tempdir()
+        .map_err(IiError::IoError)?;
+
+    let ar_output = Command::new("ar")
+        .arg("x")
+        .arg(deb_path)
+        .arg(data_member)
+        .current_dir(temp_dir.path())
+        .output()
+        .map_err(|e| IiError::CommandFailed(format!("ar extract failed: {}", e)))?;
+
+    if !ar_output.status.success() {
+        let stderr = String::from_utf8_lossy(&ar_output.stderr);
+        return Err(IiError::CommandFailed(format!(
+            "Failed to extract data archive: {}",
+            stderr.trim()
+        )));
+    }
+
+    // The extracted file keeps its original name (e.g. data.tar.gz)
+    let data_archive = temp_dir.path().join(data_member);
+
+    // Extract data archive into destination using tar (handles gz/xz/bz2/zst)
+    let tar_output = Command::new("tar")
+        .arg("xf")
+        .arg(&data_archive)
+        .arg("--strip-components=1")
+        .arg("--no-same-owner")
+        .arg("-C")
+        .arg(destination)
+        .output()
+        .map_err(|e| IiError::CommandFailed(format!("tar command failed: {}", e)))?;
+
+    if !tar_output.status.success() {
+        let stderr = String::from_utf8_lossy(&tar_output.stderr);
+        return Err(IiError::CommandFailed(format!(
+            "Failed to extract data archive: {}",
+            stderr.trim()
+        )));
+    }
+
+    Ok(())
 }
 
-/// Install an RPM git release asset via the cross backend.
-pub(crate) async fn install_git_rpm_via_cross(config: &Config, rpm_path: &Path) -> Result<()> {
-    crate::backends::cross::install_rpm_file(config, &rpm_path.to_string_lossy()).await
+/// Extract an RPM package's contents into a destination directory.
+///
+/// Uses `bsdtar` which can natively read RPM format, or falls back to
+/// `rpm2cpio` + `cpio`.
+pub fn extract_rpm_to_dir(rpm_path: &Path, destination: &Path) -> Result<()> {
+    use std::process::Command;
+
+    // Try bsdtar first (can read RPM directly, available on most distros)
+    let bsdtar_output = Command::new("bsdtar")
+        .arg("xf")
+        .arg(rpm_path)
+        .arg("-C")
+        .arg(destination)
+        .output();
+
+    match bsdtar_output {
+        Ok(output) if output.status.success() => return Ok(()),
+        _ => {
+            // Fall back to rpm2cpio | cpio
+            tracing::debug!("bsdtar failed for RPM, trying rpm2cpio fallback");
+
+            let rpm2cpio = Command::new("rpm2cpio")
+                .arg(rpm_path)
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| {
+                    IiError::CommandFailed(format!(
+                        "Neither bsdtar nor rpm2cpio available: {}",
+                        e
+                    ))
+                })?;
+
+            let stdout = rpm2cpio.stdout.ok_or_else(|| {
+                IiError::CommandFailed("rpm2cpio did not produce output".to_string())
+            })?;
+
+            let cpio_output = Command::new("cpio")
+                .arg("-idm")
+                .arg("--no-absolute-filenames")
+                .current_dir(destination)
+                .stdin(stdout)
+                .output()
+                .map_err(|e| IiError::CommandFailed(format!("cpio command failed: {}", e)))?;
+
+            if !cpio_output.status.success() {
+                let stderr = String::from_utf8_lossy(&cpio_output.stderr);
+                return Err(IiError::CommandFailed(format!(
+                    "Failed to extract RPM via rpm2cpio: {}",
+                    stderr.trim()
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Shared helper: optionally create a desktop entry based on user preference.
+fn create_desktop_entry_if_needed(
+    package_name: &str,
+    slot: &str,
+    is_root: bool,
+    launcher_path: &Path,
+    create_desktop: Option<bool>,
+) -> Result<Option<PathBuf>> {
+    match create_desktop {
+        Some(true) => {
+            let desktop_dir = git_desktop_dir(is_root)?;
+            std::fs::create_dir_all(&desktop_dir)?;
+            let display_name = if slot == "default" {
+                None
+            } else {
+                Some(format!("{} ({})", package_name, slot))
+            };
+            let desktop_path = desktop_dir.join(format!(
+                "{}{}.desktop",
+                package_name,
+                if slot == "default" {
+                    String::new()
+                } else {
+                    format!("-{}", slot)
+                }
+            ));
+            let _ = write_desktop_entry(
+                package_name,
+                &desktop_path,
+                launcher_path,
+                display_name.as_deref(),
+            );
+            Ok(Some(desktop_path))
+        }
+        Some(false) => Ok(None),
+        None => {
+            let should_create =
+                crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            if should_create {
+                let desktop_dir = git_desktop_dir(is_root)?;
+                std::fs::create_dir_all(&desktop_dir)?;
+                let display_name = if slot == "default" {
+                    None
+                } else {
+                    Some(format!("{} ({})", package_name, slot))
+                };
+                let desktop_path = desktop_dir.join(format!(
+                    "{}{}.desktop",
+                    package_name,
+                    if slot == "default" {
+                        String::new()
+                    } else {
+                        format!("-{}", slot)
+                    }
+                ));
+                let _ = write_desktop_entry(
+                    package_name,
+                    &desktop_path,
+                    launcher_path,
+                    display_name.as_deref(),
+                );
+                Ok(Some(desktop_path))
+            } else {
+                Ok(None)
+            }
+        }
+    }
 }
 
 fn extract_zip_archive(archive_path: &Path, destination: &Path) -> Result<()> {
