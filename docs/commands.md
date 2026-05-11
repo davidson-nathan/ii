@@ -147,23 +147,16 @@ ii update ii
 
 # Update by package source type (all installed packages of that type)
 ii update git:
-ii update :tar
 ii update deb:
 ii update rpm:
 ii update zst:
-ii update appi:
-ii update appimage:
+ii update tar:
 ii update app:
-ii update flatpak:
-ii update fp:
 ii update fpk:
 ii update sys:
-ii update pm:
-ii update native:
 
 # Shortcut update forms (equivalent to ii update <type>:)
 ii git:
-ii :tar
 ii deb:
 ii rpm:
 ii zst:
@@ -199,7 +192,7 @@ ii refresh deb:
 ii refresh tar:
 
 # Refresh only native package manager cache
-ii refresh native:
+ii refresh sys:
 ```
 
 ### ri
@@ -340,29 +333,29 @@ Package source types are selected with `type:` prefixes. A prefix with a package
 
 | Prefix | Install example | Update example |
 | --- | --- | --- |
-| Native system packages | `ii htop` | `ii sys:` or `ii pm:` |
+| Native system packages | `ii htop` | `ii sys:` |
 | Git releases | `ii git:https://github.com/sharkdp/bat` | `ii git:` |
 | URL (direct download) | `ii url:https://example.com/app.tar.gz` | — |
-| Tarball repositories | `ii tar:vscode` | `ii tar:` or `ii tarball:` |
+| Tarball repositories | `ii tar:vscode` | `ii tar:` |
 | DEB repositories | `ii deb:firefox` | `ii deb:` |
 | RPM repositories | `ii rpm:google-chrome-stable` | `ii rpm:` |
 | Arch `.pkg.tar.zst` repositories | `ii zst:package-name` | `ii zst:` |
-| AppImage | `ii appi:https://example.com/App-x86_64.AppImage` | `ii appi:`, `ii appimage:`, or `ii app:` |
-| Flatpak | `ii flatpak:com.spotify.Client` | `ii flatpak:`, `ii fp:`, or `ii fpk:` |
+| AppImage | `ii app:https://example.com/App-x86_64.AppImage` | `ii app:` |
+| Flatpak | `ii fpk:com.spotify.Client` | `ii fpk:` |
 
 **All supported source selectors:**
 
 | Source type | Supported selectors |
 | --- | --- |
-| Native system packages | `sys`, `system`, `pm`, `native`, `apt`, `dnf`, `pac`, `pacman`, `zypper`, `apk` |
+| Native system packages | `sys` |
 | Git releases | `git` |
 | URL (direct download) | `url` |
-| Tarball repositories | `tar`, `tarball` |
+| Tarball repositories | `tar` |
 | DEB repositories | `deb` |
 | RPM repositories | `rpm` |
 | ZST repositories | `zst` |
-| AppImage | `appi`, `appimage`, `app` |
-| Flatpak | `flatpak`, `fp`, `fpk` |
+| AppImage | `app` |
+| Flatpak | `fpk` |
 
 **Examples:**
 
@@ -701,7 +694,7 @@ ii list git:
 ii list tar:
 
 # List only native packages
-ii list native:
+ii list sys:
 
 # List packages with updates available
 ii list --updates
@@ -715,13 +708,14 @@ ii list git: --name firefox --updates
 
 **Type Filters:**
 
+- `sys:` — Native system packages
 - `git:` — Git-installed packages (GitHub, GitLab)
-- `tar:` — Tarball packages
 - `deb:` — DEB packages
 - `rpm:` — RPM packages
-- `appi:`, `appimage:`, `app:` — AppImage packages
-- `flatpak:`, `fpk:` — Flatpak packages
-- `native:` / `sys:` — Native system packages
+- `tar:` — Tarball packages
+- `zst:` — Arch ZST packages
+- `app:` — AppImage packages
+- `fpk:` — Flatpak packages
 
 ### run
 

@@ -19,7 +19,7 @@ module_name_repetitions = "allow"  # Repetition improves clarity
 
 [package]
 name = "ii"
-version = "0.1.7"
+version = "0.1.8"
 edition = "2021"
 description = "Install It - A unified package management interface for Linux"
 authors = ["ii Contributors"]

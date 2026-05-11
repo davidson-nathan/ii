@@ -116,6 +116,7 @@ pub struct Cli {
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Install one or more packages
+    #[command(alias = "add", alias = "i")]
     Install {
         packages: Vec<String>,
 
@@ -167,6 +168,7 @@ pub enum Commands {
     },
 
     /// Remove one or more packages
+    #[command(alias = "rm")]
     Remove {
         packages: Vec<String>,
 
@@ -195,22 +197,23 @@ pub enum Commands {
     },
 
     /// Update installed packages
+    #[command(alias = "up")]
     Update {
         /// Optional package names (for example: ii update ii)
         packages: Vec<String>,
     },
 
     /// Refresh package manager cache
+    #[command(alias = "sync")]
     Refresh {
         /// Optional type filter to refresh only specific repository types
         ///
-        /// Supported types: deb, rpm, tar, tarball, zst, git, appimage, flatpak,
-        /// sys (or: nat, distro, system, native, apt, dnf, pac, pacman)
+        /// Supported types: sys, git, deb, rpm, zst, tar, app, fpk
         ///
         /// Examples:
+        ///   ii refresh sys:     — Refresh only native package manager cache
         ///   ii refresh deb:     — Refresh only DEB repositories
         ///   ii refresh tar:     — Refresh only tarball repositories
-        ///   ii refresh native:  — Refresh only native package manager cache
         type_filter: Option<String>,
     },
 
@@ -224,15 +227,17 @@ pub enum Commands {
     ///
     /// Examples:
     ///   ii ru          — Refresh all repos, then update all packages
+    ///   ii ru sys:     — Refresh native cache, then update sys packages
     ///   ii ru deb:     — Refresh DEB repos, then update DEB packages
     ///   ii ru tar:     — Refresh tar repos, then update tar packages
     ///   ii ru git:     — Update git packages (no repo refresh needed)
     Ru {
-        /// Optional type filter (e.g., deb:, rpm:, tar:, git:, appimage:, flatpak:, sys:)
+        /// Optional type filter (e.g., sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:)
         type_filter: Option<String>,
     },
 
     /// Show operation history
+    #[command(alias = "log")]
     History {
         #[arg(short, long)]
         limit: Option<usize>,
@@ -251,6 +256,7 @@ pub enum Commands {
     },
 
     /// Clean cache entries
+    #[command(alias = "clean")]
     Cleanup {
         /// Clean all cache entries
         #[arg(long)]
@@ -305,24 +311,28 @@ pub enum Commands {
     },
 
     /// Search for a package
+    #[command(alias = "s")]
     Search {
         /// Package name to search for
         package: String,
     },
 
     /// List installed packages
+    #[command(alias = "ls")]
     List {
-        /// Optional source type filter (git:, tar:, deb:, rpm:, appi:, flatpak:, native:, sys:)
+        /// Optional source type filter
+        ///
+        /// Supported: sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:
         ///
         /// Examples:
+        ///   ii list           — List all packages
+        ///   ii list sys:      — List only native/system packages
         ///   ii list git:      — List only git-installed packages
-        ///   ii list tar:      — List only tarball packages
         ///   ii list deb:      — List only DEB packages
         ///   ii list rpm:      — List only RPM packages
-        ///   ii list appi:     — List only AppImage packages
-        ///   ii list flatpak:  — List only Flatpak packages
-        ///   ii list native:   — List only native packages (sys:)
-        ///   ii list           — List all packages
+        ///   ii list tar:      — List only tarball packages
+        ///   ii list app:      — List only AppImage packages
+        ///   ii list fpk:      — List only Flatpak packages
         type_filter: Option<String>,
 
         /// Filter by package name (case-insensitive substring match)

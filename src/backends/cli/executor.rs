@@ -751,6 +751,169 @@ impl PackageManagerExecutor {
         }
     }
 
+    /// Get the currently installed version of a package
+    pub async fn get_installed_version(&self, package: &str) -> Result<Option<String>> {
+        let args = match self.pm {
+            PackageManager::Pacman => {
+                vec![
+                    "pacman".to_string(),
+                    "-Q".to_string(),
+                    "--color".to_string(),
+                    "never".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Apt => {
+                vec![
+                    "dpkg-query".to_string(),
+                    "-W".to_string(),
+                    "-f".to_string(),
+                    "${Version}".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Dnf | PackageManager::Zypper => {
+                vec![
+                    "rpm".to_string(),
+                    "-q".to_string(),
+                    "--qf".to_string(),
+                    "%{VERSION}-%{RELEASE}".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Apk => {
+                vec![
+                    "apk".to_string(),
+                    "info".to_string(),
+                    "-vv".to_string(),
+                    package.to_string(),
+                ]
+            }
+        };
+
+        let args_str: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+        if self.dry_run {
+            tracing::info!("[DRY RUN] Get installed version: {}", package);
+            return Ok(Some("dry-run-version".to_string()));
+        }
+
+        let output = self
+            .executor
+            .execute_capture(args_str[0], &args_str[1..])
+            .await;
+
+        match output {
+            Ok(stdout) => {
+                let version = stdout.trim().to_string();
+                if version.is_empty() || version.contains("not installed") {
+                    Ok(None)
+                } else {
+                    // For apk, parse the version from multi-line output
+                    let version = if self.pm == PackageManager::Apk {
+                        version
+                            .lines()
+                            .find(|l| l.contains(package))
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .unwrap_or(&version)
+                            .to_string()
+                    } else {
+                        version
+                    };
+
+                    Ok(Some(version))
+                }
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Get the latest available version from repositories
+    pub async fn get_available_version(&self, package: &str) -> Result<Option<String>> {
+        let args = match self.pm {
+            PackageManager::Pacman => {
+                vec![
+                    "pacman".to_string(),
+                    "-Si".to_string(),
+                    "--color".to_string(),
+                    "never".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Apt => {
+                vec![
+                    "apt-cache".to_string(),
+                    "show".to_string(),
+                    "--no-all-versions".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Dnf => {
+                vec![
+                    "dnf".to_string(),
+                    "info".to_string(),
+                    "--available".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Zypper => {
+                vec![
+                    "zypper".to_string(),
+                    "info".to_string(),
+                    package.to_string(),
+                ]
+            }
+            PackageManager::Apk => {
+                vec!["apk".to_string(), "info".to_string(), package.to_string()]
+            }
+        };
+
+        let args_str: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+
+        if self.dry_run {
+            tracing::info!("[DRY RUN] Get available version: {}", package);
+            return Ok(Some("dry-run-latest".to_string()));
+        }
+
+        let output = self
+            .executor
+            .execute_capture(args_str[0], &args_str[1..])
+            .await;
+
+        match output {
+            Ok(stdout) => {
+                let version = self.parse_available_version(&stdout, package);
+                Ok(version)
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    fn parse_available_version(&self, output: &str, package: &str) -> Option<String> {
+        match self.pm {
+            PackageManager::Pacman => output
+                .lines()
+                .find(|l| l.starts_with("Version"))
+                .and_then(|l| l.split(':').nth(1))
+                .map(|v| v.trim().to_string()),
+            PackageManager::Apt => output
+                .lines()
+                .find(|l| l.starts_with("Version:"))
+                .and_then(|l| l.split(':').nth(1))
+                .map(|v| v.trim().to_string()),
+            PackageManager::Dnf | PackageManager::Zypper => output
+                .lines()
+                .find(|l| l.contains("Version") || l.contains(package))
+                .and_then(|l| l.split(':').nth(1).or_else(|| l.split_whitespace().nth(1)))
+                .map(|v| v.trim().to_string()),
+            PackageManager::Apk => output
+                .lines()
+                .find(|l| l.contains(package))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .map(|v| v.trim().to_string()),
+        }
+    }
+
     /// Install Flatpak with user/system mode
     pub async fn install_flatpak(&self, package: &str, user_mode: bool) -> Result<()> {
         let mut args = vec!["flatpak".to_string(), "install".to_string()];

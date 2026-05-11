@@ -907,10 +907,7 @@ pub fn extract_rpm_to_dir(rpm_path: &Path, destination: &Path) -> Result<()> {
                 .stdout(std::process::Stdio::piped())
                 .spawn()
                 .map_err(|e| {
-                    IiError::CommandFailed(format!(
-                        "Neither bsdtar nor rpm2cpio available: {}",
-                        e
-                    ))
+                    IiError::CommandFailed(format!("Neither bsdtar nor rpm2cpio available: {}", e))
                 })?;
 
             let stdout = rpm2cpio.stdout.ok_or_else(|| {

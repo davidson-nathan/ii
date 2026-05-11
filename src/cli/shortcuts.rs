@@ -94,15 +94,22 @@ fn is_known_command(token: &str) -> bool {
     matches!(
         token,
         "install"
+            | "add"
+            | "i"
             | "remove"
+            | "rm"
             | "purge"
             | "run"
             | "update"
+            | "up"
             | "refresh"
+            | "sync"
             | "ri"
             | "ru"
             | "history"
+            | "log"
             | "cleanup"
+            | "clean"
             | "undo"
             | "redo"
             | "repo"
@@ -110,7 +117,9 @@ fn is_known_command(token: &str) -> bool {
             | "version"
             | "build"
             | "search"
+            | "s"
             | "list"
+            | "ls"
             | "tar"
             | "internal-worker"
             | "app-config"
@@ -130,27 +139,7 @@ fn is_empty_type_selector(token: &str) -> bool {
 
     matches!(
         value,
-        "sys"
-            | "nat"
-            | "distro"
-            | "system"
-            | "native"
-            | "apt"
-            | "dnf"
-            | "pac"
-            | "pacman"
-            | "zypper"
-            | "apk"
-            | "git"
-            | "deb"
-            | "rpm"
-            | "tar"
-            | "tarball"
-            | "zst"
-            | "appi"
-            | "appimage"
-            | "flatpak"
-            | "fp"
+        "sys" | "git" | "deb" | "rpm" | "tar" | "zst" | "app" | "fpk"
     )
 }
 
@@ -209,5 +198,83 @@ mod tests {
             expand(&["ii", "--theme", "dark", "fd"]),
             vec!["ii", "--theme", "dark", "install", "fd"]
         );
+    }
+
+    #[test]
+    fn app_prefix_expands_to_ru() {
+        assert_eq!(expand(&["ii", "app:"]), vec!["ii", "ru", "app:"]);
+    }
+
+    #[test]
+    fn fpk_prefix_expands_to_ru() {
+        assert_eq!(expand(&["ii", "fpk:"]), vec!["ii", "ru", "fpk:"]);
+    }
+
+    #[test]
+    fn sys_prefix_expands_to_ru() {
+        assert_eq!(expand(&["ii", "sys:"]), vec!["ii", "ru", "sys:"]);
+    }
+
+    #[test]
+    fn app_typed_package_expands_to_install() {
+        assert_eq!(
+            expand(&["ii", "app:https://example.com/App.AppImage"]),
+            vec!["ii", "install", "app:https://example.com/App.AppImage"]
+        );
+    }
+
+    #[test]
+    fn fpk_typed_package_expands_to_install() {
+        assert_eq!(
+            expand(&["ii", "fpk:com.spotify.Client"]),
+            vec!["ii", "install", "fpk:com.spotify.Client"]
+        );
+    }
+
+    #[test]
+    fn sys_typed_package_expands_to_install() {
+        assert_eq!(
+            expand(&["ii", "sys:htop"]),
+            vec!["ii", "install", "sys:htop"]
+        );
+    }
+
+    #[test]
+    fn old_aliases_are_not_type_selectors() {
+        // Old aliases should NOT be recognized as type selectors
+        // They should be treated as package names and expand to "install"
+        assert_eq!(expand(&["ii", "native:"]), vec!["ii", "install", "native:"]);
+        assert_eq!(expand(&["ii", "appi:"]), vec!["ii", "install", "appi:"]);
+        assert_eq!(
+            expand(&["ii", "appimage:"]),
+            vec!["ii", "install", "appimage:"]
+        );
+        assert_eq!(
+            expand(&["ii", "flatpak:"]),
+            vec!["ii", "install", "flatpak:"]
+        );
+        assert_eq!(expand(&["ii", "fp:"]), vec!["ii", "install", "fp:"]);
+        assert_eq!(expand(&["ii", "system:"]), vec!["ii", "install", "system:"]);
+        assert_eq!(expand(&["ii", "apt:"]), vec!["ii", "install", "apt:"]);
+        assert_eq!(expand(&["ii", "dnf:"]), vec!["ii", "install", "dnf:"]);
+        assert_eq!(expand(&["ii", "pacman:"]), vec!["ii", "install", "pacman:"]);
+        assert_eq!(
+            expand(&["ii", "tarball:"]),
+            vec!["ii", "install", "tarball:"]
+        );
+    }
+
+    #[test]
+    fn only_canonical_prefixes_are_type_selectors() {
+        // Only the canonical 3-letter prefixes should be type selectors
+        // and expand to "ru" when used without a package name
+        assert_eq!(expand(&["ii", "sys:"]), vec!["ii", "ru", "sys:"]);
+        assert_eq!(expand(&["ii", "git:"]), vec!["ii", "ru", "git:"]);
+        assert_eq!(expand(&["ii", "deb:"]), vec!["ii", "ru", "deb:"]);
+        assert_eq!(expand(&["ii", "rpm:"]), vec!["ii", "ru", "rpm:"]);
+        assert_eq!(expand(&["ii", "zst:"]), vec!["ii", "ru", "zst:"]);
+        assert_eq!(expand(&["ii", "tar:"]), vec!["ii", "ru", "tar:"]);
+        assert_eq!(expand(&["ii", "app:"]), vec!["ii", "ru", "app:"]);
+        assert_eq!(expand(&["ii", "fpk:"]), vec!["ii", "ru", "fpk:"]);
     }
 }
