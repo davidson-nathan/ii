@@ -103,15 +103,16 @@ impl std::str::FromStr for PackageSource {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            "native" => Ok(PackageSource::Native),
-            "cross-deb" | "crossdeb" | "deb" => Ok(PackageSource::CrossDeb),
-            "cross-rpm" | "crossrpm" | "rpm" => Ok(PackageSource::CrossRpm),
-            "cross-zst" | "crosszst" | "zst" => Ok(PackageSource::CrossZst),
+            // Accept both new canonical 3-letter prefixes and legacy values for database compatibility
+            "sys" | "native" => Ok(PackageSource::Native),
+            "deb" | "cross-deb" | "crossdeb" => Ok(PackageSource::CrossDeb),
+            "rpm" | "cross-rpm" | "crossrpm" => Ok(PackageSource::CrossRpm),
+            "zst" | "cross-zst" | "crosszst" => Ok(PackageSource::CrossZst),
             "tar" | "tarball" => Ok(PackageSource::Tar),
             "github" | "git-github" => Ok(PackageSource::GitHub),
             "gitlab" | "git-gitlab" => Ok(PackageSource::GitLab),
-            "appimage" => Ok(PackageSource::AppImage),
-            "flatpak" => Ok(PackageSource::Flatpak),
+            "app" | "appimage" => Ok(PackageSource::AppImage),
+            "fpk" | "flatpak" => Ok(PackageSource::Flatpak),
             "url" => Ok(PackageSource::Url),
             _ => Err(format!("Unknown package source: {}", s)),
         }
@@ -199,5 +200,80 @@ mod tests {
             "firefox-nightly"
         );
         assert_eq!(SlotInfo::generate_binary_name("go", "1.21"), "go-1.21");
+    }
+
+    #[test]
+    fn test_from_str_accepts_canonical_prefixes() {
+        // Test that canonical 3-letter prefixes are accepted
+        assert_eq!("sys".parse::<PackageSource>(), Ok(PackageSource::Native));
+        assert_eq!("deb".parse::<PackageSource>(), Ok(PackageSource::CrossDeb));
+        assert_eq!("rpm".parse::<PackageSource>(), Ok(PackageSource::CrossRpm));
+        assert_eq!("zst".parse::<PackageSource>(), Ok(PackageSource::CrossZst));
+        assert_eq!("tar".parse::<PackageSource>(), Ok(PackageSource::Tar));
+        assert_eq!("app".parse::<PackageSource>(), Ok(PackageSource::AppImage));
+        assert_eq!("fpk".parse::<PackageSource>(), Ok(PackageSource::Flatpak));
+        assert_eq!("url".parse::<PackageSource>(), Ok(PackageSource::Url));
+
+        // Git sources accept both github and git-github formats
+        assert_eq!("github".parse::<PackageSource>(), Ok(PackageSource::GitHub));
+        assert_eq!(
+            "git-github".parse::<PackageSource>(),
+            Ok(PackageSource::GitHub)
+        );
+        assert_eq!("gitlab".parse::<PackageSource>(), Ok(PackageSource::GitLab));
+        assert_eq!(
+            "git-gitlab".parse::<PackageSource>(),
+            Ok(PackageSource::GitLab)
+        );
+    }
+
+    #[test]
+    fn test_from_str_accepts_legacy_values_for_database_compatibility() {
+        // Test that legacy database values are still accepted for backwards compatibility
+        assert_eq!("native".parse::<PackageSource>(), Ok(PackageSource::Native));
+        assert_eq!(
+            "appimage".parse::<PackageSource>(),
+            Ok(PackageSource::AppImage)
+        );
+        assert_eq!(
+            "flatpak".parse::<PackageSource>(),
+            Ok(PackageSource::Flatpak)
+        );
+        assert_eq!(
+            "cross-deb".parse::<PackageSource>(),
+            Ok(PackageSource::CrossDeb)
+        );
+        assert_eq!(
+            "cross-rpm".parse::<PackageSource>(),
+            Ok(PackageSource::CrossRpm)
+        );
+        assert_eq!(
+            "cross-zst".parse::<PackageSource>(),
+            Ok(PackageSource::CrossZst)
+        );
+        assert_eq!(
+            "crossdeb".parse::<PackageSource>(),
+            Ok(PackageSource::CrossDeb)
+        );
+        assert_eq!(
+            "crossrpm".parse::<PackageSource>(),
+            Ok(PackageSource::CrossRpm)
+        );
+        assert_eq!(
+            "crosszst".parse::<PackageSource>(),
+            Ok(PackageSource::CrossZst)
+        );
+        assert_eq!("tarball".parse::<PackageSource>(), Ok(PackageSource::Tar));
+
+        // Test case insensitivity for legacy values
+        assert_eq!("NATIVE".parse::<PackageSource>(), Ok(PackageSource::Native));
+        assert_eq!(
+            "APPIMAGE".parse::<PackageSource>(),
+            Ok(PackageSource::AppImage)
+        );
+        assert_eq!(
+            "FLATPAK".parse::<PackageSource>(),
+            Ok(PackageSource::Flatpak)
+        );
     }
 }

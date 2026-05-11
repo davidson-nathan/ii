@@ -17,7 +17,7 @@ A unified package management interface for Linux.
 - **Git releases** — Install directly from GitHub/GitLab
 - **URL installs** — Install any archive from a direct URL
 - **Version slots** — Multiple versions side-by-side
-- **Operation history** — Track, undo, and redo any operation
+- **Operation history** — Track all operations; undo/redo for install/remove
 - **Parallel downloads** — Up to 16 concurrent downloads
 
 ## Install

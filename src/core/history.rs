@@ -85,7 +85,31 @@ impl Action {
         }
     }
 
+    /// Check if this action type can be undone.
+    ///
+    /// Only install and remove operations can be undone safely.
+    /// Updates are recorded for history but cannot be undone due to:
+    /// - Unavailability of old version artifacts
+    /// - Potential configuration changes during updates
+    /// - Dependency changes that cannot be safely reversed
+    /// - Data migrations that may have occurred
+    pub fn is_undoable(&self) -> bool {
+        matches!(
+            self,
+            Action::Install
+                | Action::Remove
+                | Action::InstallSys
+                | Action::InstallCross
+                | Action::InstallGit
+                | Action::InstallAppImage
+                | Action::InstallFlatpak
+                | Action::Purge
+        )
+    }
+
     /// Get the reverse action for undo planning.
+    ///
+    /// Returns an error for non-undoable actions like Update.
     pub fn reverse(self) -> Result<Self, IiError> {
         match self {
             Action::Install
@@ -95,7 +119,9 @@ impl Action {
             | Action::InstallAppImage
             | Action::InstallFlatpak => Ok(Action::Remove),
             Action::Remove | Action::Purge => Ok(Action::Install),
-            Action::Update => Ok(Action::Update),
+            Action::Update => Err(IiError::InvalidOperation(
+                "Update operations cannot be undone. They are recorded for history only, as reverting an update would require access to old version artifacts and could not safely reverse configuration or data migrations. Use system snapshots if you need to rollback to a previous state.".to_string()
+            )),
         }
     }
 }
@@ -930,15 +956,30 @@ impl History {
 
     /// Get the last undoable operation.
     pub fn get_last_undoable(&self) -> Result<Option<Operation>, IiError> {
+        // Only select undoable action types (install, remove, purge, and their variants)
+        let undoable_actions = [
+            "install",
+            "install-sys",
+            "install-cross",
+            "install-git",
+            "install-appimage",
+            "install-flatpak",
+            "remove",
+            "purge",
+        ];
+
+        let placeholders = ["?"; 8]; // 8 undoable actions
+        let placeholders_str = placeholders.join(",");
+
         let mut stmt = self
             .db
             .prepare(&format!(
-                "SELECT {} FROM operations WHERE success = 1 AND undone = 0 ORDER BY id DESC LIMIT 1",
-                OPERATION_COLUMNS
+                "SELECT {} FROM operations WHERE success = 1 AND undone = 0 AND action IN ({}) ORDER BY id DESC LIMIT 1",
+                OPERATION_COLUMNS, placeholders_str
             ))
             .to_db_result()?;
 
-        match stmt.query_row([], parse_operation_row) {
+        match stmt.query_row(undoable_actions, parse_operation_row) {
             Ok(op) => Ok(Some(op)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(IiError::DatabaseError(e)),
@@ -982,6 +1023,16 @@ impl History {
             return Err(IiError::InvalidOperation(format!(
                 "Operation {} is already undone",
                 operation.id
+            )));
+        }
+
+        // Check if this action type can be undone
+        if !operation.action.is_undoable() {
+            return Err(IiError::InvalidOperation(format!(
+                "Operation {} ({}) cannot be undone. {} operations are recorded for history only. Use system snapshots if you need to rollback to a previous state.",
+                operation.id,
+                operation.action,
+                operation.action
             )));
         }
 
@@ -1251,6 +1302,47 @@ impl History {
         Ok(packages)
     }
 
+    /// List packages filtered by source type
+    pub fn list_packages_by_source(&self, source_type: &str) -> Result<Vec<PackageInfo>, IiError> {
+        let mut stmt = self.db.prepare(
+            "SELECT p.id, p.name, p.version, COALESCE(r.name, p.source_name) as repo_name, p.install_mode,
+                    p.installed_at as install_date, p.last_checked_at as last_checked,
+                    p.latest_available, p.install_path as install_dir,
+                    p.launcher_path, p.source_type as source, p.slot
+            FROM packages p
+            LEFT JOIN repositories r ON p.repository_id = r.id
+            WHERE p.status = 'installed' AND p.source_type = ?
+            ORDER BY p.name, p.slot"
+        ).to_db_result()?;
+
+        let rows = stmt
+            .query_map([source_type], |row| {
+                Ok(PackageInfo {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    version: row.get(2)?,
+                    repo_name: row.get(3)?,
+                    install_mode: row.get(4)?,
+                    install_date: row.get(5)?,
+                    last_checked: row.get(6)?,
+                    latest_available: row.get(7)?,
+                    install_dir: row.get(8)?,
+                    launcher_path: row.get(9)?,
+                    desktop_entry_path: None, // Loaded separately from package_desktop_entries
+                    source: row.get(10)?,     // source_type
+                    slot: row.get(11)?,
+                })
+            })
+            .to_db_result()?;
+
+        let mut packages = Vec::new();
+        for pkg in rows {
+            packages.push(pkg.to_db_result()?);
+        }
+
+        Ok(packages)
+    }
+
     /// Get a specific package by name.
     pub fn get_package(&self, name: &str) -> Result<Option<PackageInfo>, IiError> {
         let mut stmt = self.db.prepare(
@@ -1382,15 +1474,15 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
 
 fn source_to_db(source: &PackageSource) -> &'static str {
     match source {
-        PackageSource::Native => "native",
-        PackageSource::CrossDeb => "cross-deb",
-        PackageSource::CrossRpm => "cross-rpm",
-        PackageSource::CrossZst => "cross-zst",
+        PackageSource::Native => "sys",
+        PackageSource::CrossDeb => "deb",
+        PackageSource::CrossRpm => "rpm",
+        PackageSource::CrossZst => "zst",
         PackageSource::Tar => "tar",
         PackageSource::GitHub => "git-github",
         PackageSource::GitLab => "git-gitlab",
-        PackageSource::AppImage => "appimage",
-        PackageSource::Flatpak => "flatpak",
+        PackageSource::AppImage => "app",
+        PackageSource::Flatpak => "fpk",
         PackageSource::Url => "url",
     }
 }
@@ -2122,6 +2214,65 @@ mod tests {
         let other = history.get_package("other-package")?.unwrap();
         assert!(other.latest_available.is_none());
         assert!(!other.has_update());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_operations_cannot_be_undone() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let history = setup_test_history(&dir)?;
+
+        // Record an install operation (undoable)
+        let install_id = history.record_install("test-package")?;
+        assert!(install_id > 0);
+
+        // Record an update operation (NOT undoable)
+        let update_id = history.record(Action::Update, "test-package", true, None)?;
+        assert!(update_id > 0);
+
+        // Verify that the install operation can be undone
+        let install_op = history.get_undo_operation(Some(install_id))?;
+        assert_eq!(install_op.id, install_id);
+        assert!(install_op.action.is_undoable());
+
+        // Verify that the update operation cannot be undone
+        let result = history.get_undo_operation(Some(update_id));
+        assert!(result.is_err());
+        match result {
+            Err(IiError::InvalidOperation(msg)) => {
+                assert!(msg.contains("cannot be undone"));
+                assert!(msg.contains("update"));
+            }
+            _ => panic!("Expected InvalidOperation error for update undo"),
+        }
+
+        // Verify that Action::Update.is_undoable() returns false
+        assert!(!Action::Update.is_undoable());
+
+        // Verify that Action::Install.is_undoable() returns true
+        assert!(Action::Install.is_undoable());
+        assert!(Action::Remove.is_undoable());
+
+        // Verify that get_last_undoable skips update operations
+        history.record_install("another-package")?;
+        let last_undoable = history.get_last_undoable()?.unwrap();
+        assert_eq!(last_undoable.package, "another-package");
+        assert!(!matches!(last_undoable.action, Action::Update));
+
+        // Verify that reverse() returns an error for Update
+        let reverse_result = Action::Update.reverse();
+        assert!(reverse_result.is_err());
+        match reverse_result {
+            Err(IiError::InvalidOperation(msg)) => {
+                assert!(msg.contains("cannot be undone"));
+            }
+            _ => panic!("Expected InvalidOperation error for Update.reverse()"),
+        }
+
+        // Verify that reverse() works for undoable actions
+        assert!(matches!(Action::Install.reverse(), Ok(Action::Remove)));
+        assert!(matches!(Action::Remove.reverse(), Ok(Action::Install)));
 
         Ok(())
     }

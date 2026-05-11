@@ -107,9 +107,8 @@ impl CrossDistroBackend for ArchBackend {
             let mut downloader = crate::infra::download::Downloader::new();
             use crate::core::errors::IiError;
             tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current().block_on(async {
-                    downloader.download(package_url, &local_pkg_path).await
-                })
+                tokio::runtime::Handle::current()
+                    .block_on(async { downloader.download(package_url, &local_pkg_path).await })
             })
             .map_err(|e| IiError::PackageOperationFailed(format!("Download failed: {}", e)))?;
         }

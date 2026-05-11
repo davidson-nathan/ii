@@ -7,6 +7,9 @@ use crate::core::errors::Result;
 use crate::core::history::{Action, History};
 
 /// Get a human-readable description of the reverse action.
+///
+/// Note: This is only called for undoable actions. Update operations
+/// are filtered out by get_undo_operation() before reaching this.
 fn reverse_action_description(action: &Action) -> &'static str {
     match action {
         Action::Install
@@ -16,7 +19,10 @@ fn reverse_action_description(action: &Action) -> &'static str {
         | Action::InstallAppImage
         | Action::InstallFlatpak => "remove",
         Action::Remove | Action::Purge => "install",
-        Action::Update => "revert update",
+        // Update operations are not undoable and will be rejected by get_undo_operation()
+        Action::Update => {
+            unreachable!("Update operations should not reach reverse_action_description")
+        }
     }
 }
 
@@ -86,6 +92,7 @@ pub async fn cmd_undo(
     out.print(format!("  Reverse action: {}", reverse_label));
 
     // Build the reverse command for display
+    // Note: Update operations are filtered out by get_undo_operation()
     let reverse_cmd = match operation.action {
         Action::Install
         | Action::InstallSys
@@ -98,8 +105,9 @@ pub async fn cmd_undo(
         Action::Remove | Action::Purge => {
             format!("ii install {}", operation.package)
         }
+        // Update operations are not undoable and should never reach here
         Action::Update => {
-            format!("ii update {}", operation.package)
+            unreachable!("Update operations should be rejected by get_undo_operation()")
         }
     };
     out.print(format!("  Equivalent: {}", reverse_cmd));

@@ -294,15 +294,14 @@ impl UpdateSpec {
         };
 
         let kind = match kind_raw.to_ascii_lowercase().as_str() {
-            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman"
-            | "zypper" | "apk" => UpdateKind::Native,
+            "sys" => UpdateKind::Native,
             "git" => UpdateKind::Git,
             "deb" => UpdateKind::CrossDeb,
             "rpm" => UpdateKind::CrossRpm,
-            "tar" | "tarball" => UpdateKind::Tar,
+            "tar" => UpdateKind::Tar,
             "zst" => UpdateKind::CrossZst,
-            "appi" | "appimage" => UpdateKind::AppImage,
-            "flatpak" | "fp" => UpdateKind::Flatpak,
+            "app" => UpdateKind::AppImage,
+            "fpk" => UpdateKind::Flatpak,
             _ => return None,
         };
 
@@ -327,12 +326,12 @@ async fn update_all_package_types(
 
     let targets = vec![
         "git packages".to_string(),
-        "AppImage packages".to_string(),
+        "app packages".to_string(),
         "tar/zst packages".to_string(),
         "deb packages".to_string(),
         "rpm packages".to_string(),
-        "Flatpak packages".to_string(),
-        "system packages".to_string(),
+        "fpk packages".to_string(),
+        "sys packages".to_string(),
     ];
     if !prompts::confirm_update(
         &targets,
@@ -642,14 +641,14 @@ fn latest_install_details(
 
 fn update_kind_label(kind: UpdateKind) -> &'static str {
     match kind {
-        UpdateKind::Native => "system",
+        UpdateKind::Native => "sys",
         UpdateKind::Git => "git",
         UpdateKind::CrossDeb => "deb",
         UpdateKind::CrossRpm => "rpm",
         UpdateKind::Tar => "tar",
         UpdateKind::CrossZst => "zst",
-        UpdateKind::AppImage => "AppImage",
-        UpdateKind::Flatpak => "Flatpak",
+        UpdateKind::AppImage => "app",
+        UpdateKind::Flatpak => "fpk",
     }
 }
 
@@ -900,6 +899,56 @@ fn convert_tar_error(error: crate::app::tar::TarInstallError) -> IiError {
         | crate::app::tar::TarInstallError::InvalidMetadata(message) => {
             IiError::PackageOperationFailed(message)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_update_spec_parse_new_prefixes() {
+        // Test 3-char prefixes
+        assert_eq!(
+            UpdateSpec::parse("app:").unwrap().kind,
+            UpdateKind::AppImage
+        );
+        assert_eq!(UpdateSpec::parse("fpk:").unwrap().kind, UpdateKind::Flatpak);
+        assert_eq!(UpdateSpec::parse("sys:").unwrap().kind, UpdateKind::Native);
+        assert_eq!(UpdateSpec::parse("git:").unwrap().kind, UpdateKind::Git);
+        assert_eq!(
+            UpdateSpec::parse("deb:").unwrap().kind,
+            UpdateKind::CrossDeb
+        );
+        assert_eq!(
+            UpdateSpec::parse("rpm:").unwrap().kind,
+            UpdateKind::CrossRpm
+        );
+        assert_eq!(UpdateSpec::parse("tar:").unwrap().kind, UpdateKind::Tar);
+        assert_eq!(
+            UpdateSpec::parse("zst:").unwrap().kind,
+            UpdateKind::CrossZst
+        );
+
+        // Test with package names
+        let spec = UpdateSpec::parse("app:bat").unwrap();
+        assert_eq!(spec.kind, UpdateKind::AppImage);
+        assert_eq!(spec.package.as_deref(), Some("bat"));
+
+        let spec = UpdateSpec::parse("fpk:").unwrap();
+        assert!(spec.package.is_none());
+
+        // Test old aliases are rejected
+        assert!(UpdateSpec::parse("appi:").is_none());
+        assert!(UpdateSpec::parse("appimage:").is_none());
+        assert!(UpdateSpec::parse("flatpak:").is_none());
+        assert!(UpdateSpec::parse("fp:").is_none());
+        assert!(UpdateSpec::parse("system:").is_none());
+        assert!(UpdateSpec::parse("native:").is_none());
+        assert!(UpdateSpec::parse("apt:").is_none());
+        assert!(UpdateSpec::parse("dnf:").is_none());
+        assert!(UpdateSpec::parse("pacman:").is_none());
+        assert!(UpdateSpec::parse("tarball:").is_none());
     }
 }
 
