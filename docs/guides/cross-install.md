@@ -71,7 +71,7 @@ sudo ii rpm:google-chrome-stable
 
 ## Installation Paths
 
-DEB/RPM/ZST packages are installed via native package managers, so files go to the directories defined by each package — typically system directories like `/usr/bin`, `/usr/lib`, `/etc`, etc.
+DEB/RPM/ZST packages are installed via native package managers, so files go to the directories defined by each package: typically system directories like `/usr/bin`, `/usr/lib`, `/etc`, etc.
 
 | System | Package Manager | File Locations |
 | --- | --- | --- |

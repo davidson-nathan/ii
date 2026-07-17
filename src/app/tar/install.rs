@@ -169,6 +169,9 @@ pub async fn install(
         install_root.join(format!("{}-{}", package_name, slot_name))
     };
 
+    // Path policy: fail before backup/extract if destination is banned
+    config.policy.check_path(&install_dir)?;
+
     // ── 5. Backup existing installation (if any) ─────────────────────────
     let backup_dir = install_dir.with_extension("backup");
     let had_existing = install_dir.exists();

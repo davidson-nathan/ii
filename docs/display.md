@@ -1,6 +1,6 @@
 # Display & Themes
 
-Control ii's visual output — themes, loading animations, spinners, and color detection.
+Control ii's visual output: themes, loading animations, spinners, and color detection.
 
 ## Themes
 
@@ -25,7 +25,7 @@ ii htop --theme dark
 # Environment variable
 II_THEME=dark ii htop
 
-# Config file — add to ii.conf:
+# Config file: add to ii.conf:
 # [theme]
 # name = "dark"
 ```
@@ -53,7 +53,7 @@ Control the loading animation shown during long operations.
 # CLI flag
 ii htop --animation moon
 
-# Config file — add to ii.conf:
+# Config file: add to ii.conf:
 # loading_animation = "moon"
 ```
 
@@ -83,7 +83,7 @@ Spinners appear during downloads, extractions, and other operations.
 # ii.conf
 [spinner]
 theme = "ocean"                  # ocean | ember | mono
-min_message_interval_ms = 500    # 50–10000ms, controls update frequency
+min_message_interval_ms = 500    # 50-10000ms, controls update frequency
 ```
 
 ## Color Detection

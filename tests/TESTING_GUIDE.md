@@ -98,6 +98,6 @@ fn install_records_history_on_success() {
 - Name tests after the rule under test, not the input permutation alone.
 - Document replacement mapping when removing redundant tests (`dev/docs/test-baseline.md`).
 
-**Current inventory (2026-07-17):** ~480 lib unit tests; ~7 contract; ~5 workflow; ~20 legacy integration; 7 ignored system tests. See `dev/docs/test-baseline.md`. Further consolidation toward 380–420 remains optional for a later pass.
+**Current inventory (2026-07-17):** ~480 lib unit tests; ~7 contract; ~5 workflow; ~20 legacy integration; 7 ignored system tests. See `dev/docs/test-baseline.md`. Further consolidation toward 380-420 remains optional for a later pass.
 
 Last reviewed: 2026-07-17

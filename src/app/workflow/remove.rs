@@ -305,7 +305,7 @@ pub async fn remove(
     if !native_packages.is_empty() {
         if !is_root {
             out.error(format!(
-                "Cannot remove {} — native packages require root privileges.",
+                "Cannot remove {}: native packages require root privileges.",
                 native_packages.join(", ")
             ));
             out.info("Run with sudo:  sudo ii --remove <packages...>");
@@ -331,7 +331,7 @@ pub async fn remove(
             }
             Err(_) => {
                 // The native PM already displayed its error output.
-                // Nothing more to add — return immediately.
+                // Nothing more to add: return immediately.
                 return Ok(());
             }
         }
@@ -768,7 +768,7 @@ pub async fn remove(
         }
     }
 
-    // Success summary — only shown when ii managed non-native removals.
+    // Success summary: only shown when ii managed non-native removals.
     // For native-only removals the PM already presented its own output.
     if has_non_native {
         tracing::info!("Successfully removed {} package(s)", successfully_removed);

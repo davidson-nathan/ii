@@ -318,7 +318,7 @@ pub async fn install(
     // ── 7. Extract / Install ──────────────────────────────────────────
     std::fs::create_dir_all(&install_dir)?;
 
-    // Stop the spinner before extraction — tar extraction shows its own progress bar
+    // Stop the spinner before extraction: tar extraction shows its own progress bar
     // and we don't want both displaying simultaneously.
     spinner.clear();
 
@@ -378,7 +378,7 @@ pub async fn install(
         )),
     };
 
-    // Handle extraction failure — restore backup
+    // Handle extraction failure: restore backup
     if let Err(e) = extract_result {
         if had_existing {
             let _ = std::fs::remove_dir_all(&install_dir);

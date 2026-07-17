@@ -545,7 +545,7 @@ fn extract_package_name_from_deb(deb_path: &Path) -> Result<String> {
         .find(|line| line.starts_with("control.tar."))
         .ok_or_else(|| IiError::InvalidDebFile("No control.tar found".to_string()))?;
 
-    // Extract control archive — ar extracts with the original member name
+    // Extract control archive: ar extracts with the original member name
     let ar_output = Command::new("ar")
         .arg("x")
         .arg(deb_path)

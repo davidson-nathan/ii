@@ -107,7 +107,7 @@ ii cleanup --git               # Clear git metadata cache
 ii cleanup --expired --git     # Clear expired only
 ```
 
-Cache TTL is configurable — see [Configuration → Cache](../configuration.md).
+Cache TTL is configurable: see [Configuration → Cache](../configuration.md).
 
 ## Updating
 
@@ -158,16 +158,16 @@ ii git:https://github.com/OWNER/REPO --arch aarch64
 ## Examples
 
 ```bash
-# bat — cat replacement
+# bat: cat replacement
 ii git:https://github.com/sharkdp/bat
 
-# lazygit — terminal Git UI
+# lazygit: terminal Git UI
 ii git:https://github.com/jesseduffield/lazygit
 
-# starship — cross-shell prompt
+# starship: cross-shell prompt
 ii git:https://github.com/starship/starship --libc musl
 
-# ripgrep — fast search
+# ripgrep: fast search
 ii git:https://github.com/BurntSushi/ripgrep --cli
 ```
 

@@ -8,7 +8,7 @@ use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 
-/// Refresh and update — refreshes repositories then updates packages
+/// Refresh and update: refreshes repositories then updates packages
 pub async fn cmd_ru(
     config: &Config,
     history: &mut History,
@@ -24,7 +24,7 @@ pub async fn cmd_ru(
             // The refresh workflow already prints its own header
             crate::app::workflow::refresh(config, prompt_behavior, Some(filter.clone())).await?;
         } else {
-            // Not a refreshable type (git, appimage, flatpak) — skip refresh
+            // Not a refreshable type (git, appimage, flatpak): skip refresh
             out.info(format!(
                 "No repository refresh needed for '{}' type.",
                 filter

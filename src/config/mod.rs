@@ -5,8 +5,10 @@
 
 mod loading;
 mod paths;
+mod policy;
 mod types;
 
+pub use policy::{package_name_candidates, PackagePolicy};
 pub use types::{Config, ConfigMode, RepoConfig, RepoType};
 
 #[cfg(test)]
@@ -53,6 +55,7 @@ mod tests {
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
             git_format_preference: None,
+            policy: crate::config::PackagePolicy::default(),
         }
     }
 
