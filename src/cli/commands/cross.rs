@@ -156,13 +156,11 @@ pub async fn cmd_cross_list(
 /// List slots for packages
 pub async fn cmd_list_slots(app_state: &AppState, package_filter: Option<String>) -> Result<()> {
     use crate::app::common::slots::SlotManager;
-    use crate::core::errors::IiError;
 
     let out = Output::new();
 
     // Open a new database connection
-    let db =
-        rusqlite::Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?;
+    let db = crate::core::db::open(&app_state.config.db_path)?;
     let slot_manager = SlotManager::new(db);
 
     out.header("Package Slots");
@@ -188,8 +186,7 @@ pub async fn cmd_list_slots(app_state: &AppState, package_filter: Option<String>
     } else {
         // List all packages with their slots
         // Re-open connection for this query
-        let db2 = rusqlite::Connection::open(&app_state.config.db_path)
-            .map_err(IiError::DatabaseError)?;
+        let db2 = crate::core::db::open(&app_state.config.db_path)?;
         let mut stmt = db2.prepare(
             "SELECT DISTINCT name FROM packages WHERE status = 'installed' ORDER BY name",
         )?;

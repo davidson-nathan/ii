@@ -10,19 +10,22 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Transaction status
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransactionStatus {
     Pending,
     Committed,
     RolledBack,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl TransactionStatus {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             TransactionStatus::Pending => "pending",
             TransactionStatus::Committed => "committed",
             TransactionStatus::RolledBack => "rolled_back",
+            TransactionStatus::Unknown(s) => s.as_str(),
         }
     }
 }
@@ -31,11 +34,14 @@ impl std::str::FromStr for TransactionStatus {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "pending" => Ok(TransactionStatus::Pending),
-            "committed" => Ok(TransactionStatus::Committed),
-            "rolled_back" => Ok(TransactionStatus::RolledBack),
-            _ => Err(format!("Unknown transaction status: {}", s)),
+        use crate::core::db::enum_registry;
+        match enum_registry::canonicalize(&enum_registry::TRANSACTION_STATUS, s) {
+            Some("pending") => Ok(TransactionStatus::Pending),
+            Some("committed") => Ok(TransactionStatus::Committed),
+            Some("rolled_back") => Ok(TransactionStatus::RolledBack),
+            // Map other known registry values that are not first-class variants
+            Some(other) => Ok(TransactionStatus::Unknown(other.to_string())),
+            None => Ok(TransactionStatus::Unknown(s.to_string())),
         }
     }
 }
@@ -253,15 +259,15 @@ impl<'a> TransactionManager<'a> {
 
         let result = stmt.query_row([id], |row| {
             Ok(Transaction {
-                id: row.get(0)?,
+                id: row.get("id")?,
                 status: row
-                    .get::<_, String>(1)?
+                    .get::<_, String>("status")?
                     .parse::<TransactionStatus>()
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                started_at: parse_datetime(row.get(2)?)?,
-                completed_at: parse_optional_datetime(row.get(3)?)?,
-                error_message: row.get(4)?,
-                snapshot_id: row.get(5)?,
+                started_at: parse_datetime(row.get("started_at")?)?,
+                completed_at: parse_optional_datetime(row.get("completed_at")?)?,
+                error_message: row.get("error_message")?,
+                snapshot_id: row.get("snapshot_id")?,
             })
         });
 
@@ -285,18 +291,18 @@ impl<'a> TransactionManager<'a> {
         let rows = stmt
             .query_map([transaction_id], |row| {
                 Ok(TransactionItem {
-                    id: row.get(0)?,
-                    transaction_id: row.get(1)?,
+                    id: row.get("id")?,
+                    transaction_id: row.get("transaction_id")?,
                     action: row
-                        .get::<_, String>(2)?
+                        .get::<_, String>("action")?
                         .parse::<TransactionAction>()
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                    package_name: row.get(3)?,
-                    repository_id: row.get(4)?,
-                    old_version: row.get(5)?,
-                    new_version: row.get(6)?,
-                    success: row.get::<_, i32>(7)? != 0,
-                    error_message: row.get(8)?,
+                    package_name: row.get("package_name")?,
+                    repository_id: row.get("repository_id")?,
+                    old_version: row.get("old_version")?,
+                    new_version: row.get("new_version")?,
+                    success: row.get::<_, i32>("success")? != 0,
+                    error_message: row.get("error_message")?,
                 })
             })
             .to_db_result()?;
@@ -323,15 +329,15 @@ impl<'a> TransactionManager<'a> {
         let rows = stmt
             .query_map([limit as i64], |row| {
                 Ok(Transaction {
-                    id: row.get(0)?,
+                    id: row.get("id")?,
                     status: row
-                        .get::<_, String>(1)?
+                        .get::<_, String>("status")?
                         .parse::<TransactionStatus>()
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                    started_at: parse_datetime(row.get(2)?)?,
-                    completed_at: parse_optional_datetime(row.get(3)?)?,
-                    error_message: row.get(4)?,
-                    snapshot_id: row.get(5)?,
+                    started_at: parse_datetime(row.get("started_at")?)?,
+                    completed_at: parse_optional_datetime(row.get("completed_at")?)?,
+                    error_message: row.get("error_message")?,
+                    snapshot_id: row.get("snapshot_id")?,
                 })
             })
             .to_db_result()?;

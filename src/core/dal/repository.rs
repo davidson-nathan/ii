@@ -6,8 +6,9 @@ use chrono::Utc;
 use rusqlite::{params, Connection};
 
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
+use crate::core::db::columns::REPOSITORY_COLUMNS;
 use crate::core::errors::IiError;
-use crate::core::models::{Key, Repository};
+use crate::core::models::{parse_extra, Key, Repository, RepositoryExtra};
 use crate::core::DbResultExt;
 
 /// Repository manager for database operations
@@ -53,33 +54,13 @@ impl<'a> RepositoryManager<'a> {
 
     /// Get a repository by name
     pub fn get_repository(&self, name: &str) -> Result<Option<Repository>, IiError> {
-        let mut stmt = self
-            .db
-            .prepare(
-                "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status,
-                config_path, last_synced_at, sync_status
-                FROM repositories WHERE name = ?",
-            )
-            .to_db_result()?;
+        let sql = format!(
+            "SELECT {} FROM repositories WHERE name = ?",
+            REPOSITORY_COLUMNS
+        );
+        let mut stmt = self.db.prepare(&sql).to_db_result()?;
 
-        let result = stmt.query_row([name], |row| {
-            Ok(Repository {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                url: row.get(2)?,
-                repo_type: row.get(3)?,
-                enabled: row.get::<_, i32>(4)? != 0,
-                priority: row.get(5)?,
-                gpg_key_id: row.get(6)?,
-                added_at: parse_datetime(row.get(7)?)?,
-                last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
-                last_refresh_status: row.get(9)?,
-                config_path: row.get(10)?,
-                last_synced_at: parse_optional_datetime(row.get(11)?)?,
-                sync_status: row.get(12)?,
-            })
-        });
+        let result = stmt.query_row([name], Self::row_to_repository);
 
         match result {
             Ok(repo) => Ok(Some(repo)),
@@ -95,33 +76,13 @@ impl<'a> RepositoryManager<'a> {
 
     /// Get a repository by ID
     pub fn get_repository_by_id(&self, id: i64) -> Result<Option<Repository>, IiError> {
-        let mut stmt = self
-            .db
-            .prepare(
-                "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status,
-                config_path, last_synced_at, sync_status
-                FROM repositories WHERE id = ?",
-            )
-            .to_db_result()?;
+        let sql = format!(
+            "SELECT {} FROM repositories WHERE id = ?",
+            REPOSITORY_COLUMNS
+        );
+        let mut stmt = self.db.prepare(&sql).to_db_result()?;
 
-        let result = stmt.query_row([id], |row| {
-            Ok(Repository {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                url: row.get(2)?,
-                repo_type: row.get(3)?,
-                enabled: row.get::<_, i32>(4)? != 0,
-                priority: row.get(5)?,
-                gpg_key_id: row.get(6)?,
-                added_at: parse_datetime(row.get(7)?)?,
-                last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
-                last_refresh_status: row.get(9)?,
-                config_path: row.get(10)?,
-                last_synced_at: parse_optional_datetime(row.get(11)?)?,
-                sync_status: row.get(12)?,
-            })
-        });
+        let result = stmt.query_row([id], Self::row_to_repository);
 
         match result {
             Ok(repo) => Ok(Some(repo)),
@@ -132,35 +93,13 @@ impl<'a> RepositoryManager<'a> {
 
     /// List all repositories
     pub fn list_repositories(&self) -> Result<Vec<Repository>, IiError> {
-        let mut stmt = self
-            .db
-            .prepare(
-                "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status,
-                config_path, last_synced_at, sync_status
-                FROM repositories ORDER BY priority DESC, name",
-            )
-            .to_db_result()?;
+        let sql = format!(
+            "SELECT {} FROM repositories ORDER BY priority DESC, name",
+            REPOSITORY_COLUMNS
+        );
+        let mut stmt = self.db.prepare(&sql).to_db_result()?;
 
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(Repository {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    url: row.get(2)?,
-                    repo_type: row.get(3)?,
-                    enabled: row.get::<_, i32>(4)? != 0,
-                    priority: row.get(5)?,
-                    gpg_key_id: row.get(6)?,
-                    added_at: parse_datetime(row.get(7)?)?,
-                    last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
-                    last_refresh_status: row.get(9)?,
-                    config_path: row.get(10)?,
-                    last_synced_at: parse_optional_datetime(row.get(11)?)?,
-                    sync_status: row.get(12)?,
-                })
-            })
-            .to_db_result()?;
+        let rows = stmt.query_map([], Self::row_to_repository).to_db_result()?;
 
         let mut repos = Vec::new();
         for row in rows {
@@ -171,35 +110,13 @@ impl<'a> RepositoryManager<'a> {
 
     /// List enabled repositories
     pub fn list_enabled_repositories(&self) -> Result<Vec<Repository>, IiError> {
-        let mut stmt = self
-            .db
-            .prepare(
-                "SELECT id, name, url, repo_type, enabled, priority, gpg_key_id,
-                added_at, last_refreshed_at, last_refresh_status,
-                config_path, last_synced_at, sync_status
-                FROM repositories WHERE enabled = 1 ORDER BY priority DESC, name",
-            )
-            .to_db_result()?;
+        let sql = format!(
+            "SELECT {} FROM repositories WHERE enabled = 1 ORDER BY priority DESC, name",
+            REPOSITORY_COLUMNS
+        );
+        let mut stmt = self.db.prepare(&sql).to_db_result()?;
 
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(Repository {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    url: row.get(2)?,
-                    repo_type: row.get(3)?,
-                    enabled: row.get::<_, i32>(4)? != 0,
-                    priority: row.get(5)?,
-                    gpg_key_id: row.get(6)?,
-                    added_at: parse_datetime(row.get(7)?)?,
-                    last_refreshed_at: parse_optional_datetime(row.get(8)?)?,
-                    last_refresh_status: row.get(9)?,
-                    config_path: row.get(10)?,
-                    last_synced_at: parse_optional_datetime(row.get(11)?)?,
-                    sync_status: row.get(12)?,
-                })
-            })
-            .to_db_result()?;
+        let rows = stmt.query_map([], Self::row_to_repository).to_db_result()?;
 
         let mut repos = Vec::new();
         for row in rows {
@@ -244,8 +161,6 @@ impl<'a> RepositoryManager<'a> {
     }
 
     /// Insert or update a repository based on name
-    /// If repository with name exists, update it; otherwise insert new repository
-    /// Returns the repository ID
     pub fn upsert_repository(
         &self,
         name: &str,
@@ -255,18 +170,15 @@ impl<'a> RepositoryManager<'a> {
         gpg_key_id: Option<i64>,
         config_path: Option<&str>,
     ) -> Result<i64, IiError> {
-        // Check if repository exists
         let existing = self.get_repository(name)?;
 
         if let Some(repo) = existing {
-            // Update existing repository
             self.db.execute(
                 "UPDATE repositories SET url = ?, repo_type = ?, priority = ?, gpg_key_id = ?, config_path = ? WHERE name = ?",
                 params![url, repo_type, priority, gpg_key_id, config_path, name],
             ).to_db_result()?;
             Ok(repo.id)
         } else {
-            // Insert new repository
             let mut stmt = self
                 .db
                 .prepare(
@@ -292,11 +204,7 @@ impl<'a> RepositoryManager<'a> {
     }
 
     /// Delete orphaned repositories (repos with no config file and no packages)
-    /// Returns the number of deleted repositories
     pub fn delete_orphaned(&self) -> Result<usize, IiError> {
-        // Delete repositories where:
-        // 1. config_path IS NULL (no config file)
-        // 2. No packages are installed from this repository
         let count = self
             .db
             .execute(
@@ -310,9 +218,6 @@ impl<'a> RepositoryManager<'a> {
     }
 
     /// Mark repositories as orphaned if they have packages but no config file
-    /// Updates sync_status to 'orphaned' for repositories where config_path IS NULL
-    /// but packages are still installed from them
-    /// Returns the number of marked repositories
     pub fn mark_orphaned(&self) -> Result<usize, IiError> {
         let count = self
             .db
@@ -346,7 +251,6 @@ impl<'a> RepositoryManager<'a> {
     }
 
     /// Update repository fields
-    /// Updates url, repo_type, enabled, and last_synced_at
     pub fn update_repository(
         &self,
         name: &str,
@@ -397,18 +301,18 @@ impl<'a> RepositoryManager<'a> {
         let rows = stmt
             .query_map([repository_id], |row| {
                 Ok(Key {
-                    id: row.get(0)?,
-                    fingerprint: row.get(1)?,
-                    key_id: row.get(2)?,
-                    name: row.get(3)?,
-                    email: row.get(4)?,
-                    created_at: parse_datetime(row.get(5)?)?,
-                    expires_at: parse_optional_datetime(row.get(6)?)?,
-                    revoked_at: parse_optional_datetime(row.get(7)?)?,
-                    key_data: row.get(8)?,
-                    trust_level: row.get(9)?,
-                    imported_at: parse_datetime(row.get(10)?)?,
-                    last_used_at: parse_optional_datetime(row.get(11)?)?,
+                    id: row.get("id")?,
+                    fingerprint: row.get("fingerprint")?,
+                    key_id: row.get("key_id")?,
+                    name: row.get("name")?,
+                    email: row.get("email")?,
+                    created_at: parse_datetime(row.get("created_at")?)?,
+                    expires_at: parse_optional_datetime(row.get("expires_at")?)?,
+                    revoked_at: parse_optional_datetime(row.get("revoked_at")?)?,
+                    key_data: row.get("key_data")?,
+                    trust_level: row.get("trust_level")?,
+                    imported_at: parse_datetime(row.get("imported_at")?)?,
+                    last_used_at: parse_optional_datetime(row.get("last_used_at")?)?,
                 })
             })
             .to_db_result()?;
@@ -419,38 +323,59 @@ impl<'a> RepositoryManager<'a> {
         }
         Ok(keys)
     }
+
+    fn row_to_repository(row: &rusqlite::Row) -> Result<Repository, rusqlite::Error> {
+        let extra_json: Option<String> = row.get("extra")?;
+        Ok(Repository {
+            id: row.get("id")?,
+            name: row.get("name")?,
+            url: row.get("url")?,
+            repo_type: row.get("repo_type")?,
+            enabled: row.get::<_, i32>("enabled")? != 0,
+            priority: row.get("priority")?,
+            gpg_key_id: row.get("gpg_key_id")?,
+            added_at: parse_datetime(row.get("added_at")?)?,
+            last_refreshed_at: parse_optional_datetime(row.get("last_refreshed_at")?)?,
+            last_refresh_status: row.get("last_refresh_status")?,
+            config_path: row.get("config_path")?,
+            last_synced_at: parse_optional_datetime(row.get("last_synced_at")?)?,
+            sync_status: row.get("sync_status")?,
+            distro: row.get("distro")?,
+            suite: row.get("suite")?,
+            allow_unsigned: row.get::<_, i32>("allow_unsigned")? != 0,
+            extra: parse_extra::<RepositoryExtra>(extra_json),
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::schema::SchemaManager;
     use tempfile::NamedTempFile;
+
+    fn open_test_db() -> (NamedTempFile, Connection) {
+        let temp = NamedTempFile::new().unwrap();
+        let db = crate::core::db::open(temp.path()).unwrap();
+        (temp, db)
+    }
 
     #[test]
     fn test_repository_crud() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository
         let id = repo_mgr
             .add_repository("test-repo", "https://example.com", "deb", 100, None)
             .unwrap();
         assert!(id > 0);
 
-        // Get repository
         let repo = repo_mgr.get_repository("test-repo").unwrap();
         assert!(repo.is_some());
         assert_eq!(repo.unwrap().name, "test-repo");
 
-        // List repositories
         let repos = repo_mgr.list_repositories().unwrap();
         assert_eq!(repos.len(), 1);
 
-        // Remove repository
         repo_mgr.remove_repository("test-repo").unwrap();
         let repo = repo_mgr.get_repository("test-repo").unwrap();
         assert!(repo.is_none());
@@ -458,36 +383,26 @@ mod tests {
 
     #[test]
     fn test_get_by_name() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository
         repo_mgr
             .add_repository("test-repo", "https://example.com", "deb", 100, None)
             .unwrap();
 
-        // Get by name (alias for get_repository)
         let repo = repo_mgr.get_by_name("test-repo").unwrap();
         assert!(repo.is_some());
         assert_eq!(repo.unwrap().name, "test-repo");
 
-        // Non-existent repo
         let repo = repo_mgr.get_by_name("non-existent").unwrap();
         assert!(repo.is_none());
     }
 
     #[test]
     fn test_upsert_repository_insert() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Insert new repository
         let id = repo_mgr
             .upsert_repository(
                 "test-repo",
@@ -500,7 +415,6 @@ mod tests {
             .unwrap();
         assert!(id > 0);
 
-        // Verify it was inserted
         let repo = repo_mgr.get_repository("test-repo").unwrap().unwrap();
         assert_eq!(repo.name, "test-repo");
         assert_eq!(repo.url, "https://example.com");
@@ -515,13 +429,9 @@ mod tests {
 
     #[test]
     fn test_upsert_repository_update() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Insert initial repository
         let id1 = repo_mgr
             .upsert_repository(
                 "test-repo",
@@ -533,7 +443,6 @@ mod tests {
             )
             .unwrap();
 
-        // Update the same repository
         let id2 = repo_mgr
             .upsert_repository(
                 "test-repo",
@@ -545,10 +454,8 @@ mod tests {
             )
             .unwrap();
 
-        // ID should be the same
         assert_eq!(id1, id2);
 
-        // Verify it was updated
         let repo = repo_mgr.get_repository("test-repo").unwrap().unwrap();
         assert_eq!(repo.url, "https://updated.com");
         assert_eq!(repo.repo_type, "rpm");
@@ -557,24 +464,18 @@ mod tests {
 
     #[test]
     fn test_update_sync_status() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository
         repo_mgr
             .add_repository("test-repo", "https://example.com", "deb", 100, None)
             .unwrap();
 
-        // Update sync status
         let timestamp = Utc::now();
         repo_mgr
             .update_sync_status("test-repo", "drifted", Some(timestamp))
             .unwrap();
 
-        // Verify
         let repo = repo_mgr.get_repository("test-repo").unwrap().unwrap();
         assert_eq!(repo.sync_status, "drifted");
         assert!(repo.last_synced_at.is_some());
@@ -582,13 +483,9 @@ mod tests {
 
     #[test]
     fn test_delete_orphaned() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository with config_path
         repo_mgr
             .upsert_repository(
                 "repo-with-config",
@@ -600,7 +497,6 @@ mod tests {
             )
             .unwrap();
 
-        // Add repository without config_path (orphaned candidate)
         repo_mgr
             .upsert_repository(
                 "repo-no-config",
@@ -612,36 +508,27 @@ mod tests {
             )
             .unwrap();
 
-        // Delete orphaned should remove repo-no-config
         let deleted = repo_mgr.delete_orphaned().unwrap();
         assert_eq!(deleted, 1);
 
-        // Verify repo-no-config is gone
         let repo = repo_mgr.get_repository("repo-no-config").unwrap();
         assert!(repo.is_none());
 
-        // Verify repo-with-config still exists
         let repo = repo_mgr.get_repository("repo-with-config").unwrap();
         assert!(repo.is_some());
     }
 
     #[test]
     fn test_mark_orphaned() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository without config_path
         repo_mgr
             .upsert_repository("orphan-repo", "https://example.com", "deb", 100, None, None)
             .unwrap();
 
-        // Get the repo ID first
         let repo = repo_mgr.get_repository("orphan-repo").unwrap().unwrap();
 
-        // Insert a package from this repository to simulate installed packages
         db.execute(
             "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, slot, repository_id, status)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
@@ -658,24 +545,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
         )
         .unwrap();
 
-        // Mark orphaned
         let marked = repo_mgr.mark_orphaned().unwrap();
         assert_eq!(marked, 1);
 
-        // Verify sync_status is now 'orphaned'
         let repo = repo_mgr.get_repository("orphan-repo").unwrap().unwrap();
         assert_eq!(repo.sync_status, "orphaned");
     }
 
     #[test]
     fn test_mark_orphaned_no_packages() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository without config_path and without packages
         repo_mgr
             .upsert_repository(
                 "no-package-repo",
@@ -687,24 +568,18 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
             )
             .unwrap();
 
-        // Mark orphaned should not mark anything (no packages)
         let marked = repo_mgr.mark_orphaned().unwrap();
         assert_eq!(marked, 0);
 
-        // Verify sync_status is still 'synced'
         let repo = repo_mgr.get_repository("no-package-repo").unwrap().unwrap();
         assert_eq!(repo.sync_status, "synced");
     }
 
     #[test]
     fn test_delete_orphaned_with_packages() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
-
+        let (_temp, db) = open_test_db();
         let repo_mgr = RepositoryManager::new(&db);
 
-        // Add repository without config_path
         repo_mgr
             .upsert_repository(
                 "repo-with-packages",
@@ -716,13 +591,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
             )
             .unwrap();
 
-        // Get the repo ID first
         let repo = repo_mgr
             .get_repository("repo-with-packages")
             .unwrap()
             .unwrap();
 
-        // Insert a package from this repository
         db.execute(
             "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, slot, repository_id, status)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
@@ -739,11 +612,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
         )
         .unwrap();
 
-        // Delete orphaned should NOT delete because packages exist
         let deleted = repo_mgr.delete_orphaned().unwrap();
         assert_eq!(deleted, 0);
 
-        // Verify repo still exists
         let repo = repo_mgr.get_repository("repo-with-packages").unwrap();
         assert!(repo.is_some());
     }

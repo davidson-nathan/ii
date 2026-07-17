@@ -85,13 +85,13 @@ impl<'a> TarPackageDetailsRepository<'a> {
 
         let result = stmt.query_row([package_id], |row| {
             Ok(TarPackageDetails {
-                package_id: row.get(0)?,
-                source_url: row.get(1)?,
-                archive_path: row.get(2)?,
-                archive_format: row.get(3)?,
-                checksum: row.get(4)?,
-                checksum_type: row.get(5)?,
-                extracted_root: row.get(6)?,
+                package_id: row.get("package_id")?,
+                source_url: row.get("source_url")?,
+                archive_path: row.get("archive_path")?,
+                archive_format: row.get("archive_format")?,
+                checksum: row.get("checksum")?,
+                checksum_type: row.get("checksum_type")?,
+                extracted_root: row.get("extracted_root")?,
             })
         });
 
@@ -127,13 +127,13 @@ impl<'a> TarPackageDetailsRepository<'a> {
         let rows = stmt
             .query_map([], |row| {
                 Ok(TarPackageDetails {
-                    package_id: row.get(0)?,
-                    source_url: row.get(1)?,
-                    archive_path: row.get(2)?,
-                    archive_format: row.get(3)?,
-                    checksum: row.get(4)?,
-                    checksum_type: row.get(5)?,
-                    extracted_root: row.get(6)?,
+                    package_id: row.get("package_id")?,
+                    source_url: row.get("source_url")?,
+                    archive_path: row.get("archive_path")?,
+                    archive_format: row.get("archive_format")?,
+                    checksum: row.get("checksum")?,
+                    checksum_type: row.get("checksum_type")?,
+                    extracted_root: row.get("extracted_root")?,
                 })
             })
             .to_db_result()?;
@@ -159,13 +159,13 @@ impl<'a> TarPackageDetailsRepository<'a> {
 
         let result = stmt.query_row([url], |row| {
             Ok(TarPackageDetails {
-                package_id: row.get(0)?,
-                source_url: row.get(1)?,
-                archive_path: row.get(2)?,
-                archive_format: row.get(3)?,
-                checksum: row.get(4)?,
-                checksum_type: row.get(5)?,
-                extracted_root: row.get(6)?,
+                package_id: row.get("package_id")?,
+                source_url: row.get("source_url")?,
+                archive_path: row.get("archive_path")?,
+                archive_format: row.get("archive_format")?,
+                checksum: row.get("checksum")?,
+                checksum_type: row.get("checksum_type")?,
+                extracted_root: row.get("extracted_root")?,
             })
         });
 

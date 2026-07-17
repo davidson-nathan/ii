@@ -57,10 +57,10 @@ impl<'a> PackageDesktopEntryRepository<'a> {
 
         let result = stmt.query_row([id], |row| {
             Ok(PackageDesktopEntry {
-                id: row.get(0)?,
-                package_id: row.get(1)?,
-                name: row.get(2)?,
-                desktop_entry_path: row.get(3)?,
+                id: row.get("id")?,
+                package_id: row.get("package_id")?,
+                name: row.get("name")?,
+                desktop_entry_path: row.get("desktop_entry_path")?,
             })
         });
 
@@ -85,10 +85,10 @@ impl<'a> PackageDesktopEntryRepository<'a> {
         let rows = stmt
             .query_map([package_id], |row| {
                 Ok(PackageDesktopEntry {
-                    id: row.get(0)?,
-                    package_id: row.get(1)?,
-                    name: row.get(2)?,
-                    desktop_entry_path: row.get(3)?,
+                    id: row.get("id")?,
+                    package_id: row.get("package_id")?,
+                    name: row.get("name")?,
+                    desktop_entry_path: row.get("desktop_entry_path")?,
                 })
             })
             .to_db_result()?;
@@ -113,10 +113,10 @@ impl<'a> PackageDesktopEntryRepository<'a> {
 
         let result = stmt.query_row([path], |row| {
             Ok(PackageDesktopEntry {
-                id: row.get(0)?,
-                package_id: row.get(1)?,
-                name: row.get(2)?,
-                desktop_entry_path: row.get(3)?,
+                id: row.get("id")?,
+                package_id: row.get("package_id")?,
+                name: row.get("name")?,
+                desktop_entry_path: row.get("desktop_entry_path")?,
             })
         });
 

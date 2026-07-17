@@ -63,12 +63,12 @@ impl<'a> PackageBinaryRepository<'a> {
 
         let result = stmt.query_row([id], |row| {
             Ok(PackageBinary {
-                id: row.get(0)?,
-                package_id: row.get(1)?,
-                binary_name: row.get(2)?,
-                target_path: row.get(3)?,
-                symlink_path: row.get(4)?,
-                is_primary: row.get::<_, i32>(5)? != 0,
+                id: row.get("id")?,
+                package_id: row.get("package_id")?,
+                binary_name: row.get("binary_name")?,
+                target_path: row.get("target_path")?,
+                symlink_path: row.get("symlink_path")?,
+                is_primary: row.get::<_, i32>("is_primary")? != 0,
             })
         });
 
@@ -93,12 +93,12 @@ impl<'a> PackageBinaryRepository<'a> {
         let rows = stmt
             .query_map([package_id], |row| {
                 Ok(PackageBinary {
-                    id: row.get(0)?,
-                    package_id: row.get(1)?,
-                    binary_name: row.get(2)?,
-                    target_path: row.get(3)?,
-                    symlink_path: row.get(4)?,
-                    is_primary: row.get::<_, i32>(5)? != 0,
+                    id: row.get("id")?,
+                    package_id: row.get("package_id")?,
+                    binary_name: row.get("binary_name")?,
+                    target_path: row.get("target_path")?,
+                    symlink_path: row.get("symlink_path")?,
+                    is_primary: row.get::<_, i32>("is_primary")? != 0,
                 })
             })
             .to_db_result()?;
@@ -123,12 +123,12 @@ impl<'a> PackageBinaryRepository<'a> {
 
         let result = stmt.query_row([symlink_path], |row| {
             Ok(PackageBinary {
-                id: row.get(0)?,
-                package_id: row.get(1)?,
-                binary_name: row.get(2)?,
-                target_path: row.get(3)?,
-                symlink_path: row.get(4)?,
-                is_primary: row.get::<_, i32>(5)? != 0,
+                id: row.get("id")?,
+                package_id: row.get("package_id")?,
+                binary_name: row.get("binary_name")?,
+                target_path: row.get("target_path")?,
+                symlink_path: row.get("symlink_path")?,
+                is_primary: row.get::<_, i32>("is_primary")? != 0,
             })
         });
 
@@ -152,12 +152,12 @@ impl<'a> PackageBinaryRepository<'a> {
         let rows = stmt
             .query_map([binary_name], |row| {
                 Ok(PackageBinary {
-                    id: row.get(0)?,
-                    package_id: row.get(1)?,
-                    binary_name: row.get(2)?,
-                    target_path: row.get(3)?,
-                    symlink_path: row.get(4)?,
-                    is_primary: row.get::<_, i32>(5)? != 0,
+                    id: row.get("id")?,
+                    package_id: row.get("package_id")?,
+                    binary_name: row.get("binary_name")?,
+                    target_path: row.get("target_path")?,
+                    symlink_path: row.get("symlink_path")?,
+                    is_primary: row.get::<_, i32>("is_primary")? != 0,
                 })
             })
             .to_db_result()?;

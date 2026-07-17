@@ -18,6 +18,7 @@ fn action_label(action: &Action) -> &'static str {
         Action::InstallFlatpak => "install (flatpak)",
         Action::Update => "update",
         Action::Purge => "purge",
+        Action::Unknown(_) => "unknown",
     }
 }
 

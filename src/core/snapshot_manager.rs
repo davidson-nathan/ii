@@ -14,19 +14,22 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Snapshot type
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnapshotType {
     Auto,
     Manual,
     PreTransaction,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl SnapshotType {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             SnapshotType::Auto => "auto",
             SnapshotType::Manual => "manual",
             SnapshotType::PreTransaction => "pre_tx",
+            SnapshotType::Unknown(s) => s.as_str(),
         }
     }
 }
@@ -35,11 +38,13 @@ impl std::str::FromStr for SnapshotType {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "auto" => Ok(SnapshotType::Auto),
-            "manual" => Ok(SnapshotType::Manual),
-            "pre_tx" => Ok(SnapshotType::PreTransaction),
-            _ => Err(format!("Unknown snapshot type: {}", s)),
+        use crate::core::db::enum_registry;
+        match enum_registry::canonicalize(&enum_registry::SNAPSHOT_TYPE, s) {
+            Some("auto") => Ok(SnapshotType::Auto),
+            Some("manual") => Ok(SnapshotType::Manual),
+            Some("pre_tx") => Ok(SnapshotType::PreTransaction),
+            Some(other) => Ok(SnapshotType::Unknown(other.to_string())),
+            None => Ok(SnapshotType::Unknown(s.to_string())),
         }
     }
 }
@@ -171,11 +176,11 @@ impl<'a> SnapshotManager<'a> {
         let rows = stmt
             .query_map([], |row| {
                 Ok(PackageState {
-                    name: row.get(0)?,
-                    version: row.get(1)?,
-                    repo_name: row.get(2)?,
-                    install_mode: row.get(3)?,
-                    install_date: row.get(4)?,
+                    name: row.get("name")?,
+                    version: row.get("version")?,
+                    repo_name: row.get("repo_name")?,
+                    install_mode: row.get("install_mode")?,
+                    install_date: row.get("install_date")?,
                 })
             })
             .to_db_result()?;
@@ -251,24 +256,24 @@ impl<'a> SnapshotManager<'a> {
         ).to_db_result()?;
 
         let result = stmt.query_row([id], |row| {
-            let state_json: String = row.get(5)?;
+            let state_json: String = row.get("package_state")?;
             let package_state: Vec<PackageState> = serde_json::from_str(&state_json)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
 
             Ok(Snapshot {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                description: row.get(2)?,
+                id: row.get("id")?,
+                name: row.get("name")?,
+                description: row.get("description")?,
                 snapshot_type: row
-                    .get::<_, String>(3)?
+                    .get::<_, String>("snapshot_type")?
                     .parse::<SnapshotType>()
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                created_at: parse_datetime(row.get(4)?)?,
+                created_at: parse_datetime(row.get("created_at")?)?,
                 package_state,
-                file_backup_path: row.get(6)?,
-                storage_size: row.get(7)?,
-                is_automatic: row.get::<_, i32>(8)? != 0,
-                parent_snapshot_id: row.get(9)?,
+                file_backup_path: row.get("file_backup_path")?,
+                storage_size: row.get("storage_size")?,
+                is_automatic: row.get::<_, i32>("is_automatic")? != 0,
+                parent_snapshot_id: row.get("parent_snapshot_id")?,
             })
         });
 
@@ -290,24 +295,24 @@ impl<'a> SnapshotManager<'a> {
 
         let rows = stmt
             .query_map([limit as i64], |row| {
-                let state_json: String = row.get(5)?;
+                let state_json: String = row.get("package_state")?;
                 let package_state: Vec<PackageState> = serde_json::from_str(&state_json)
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
 
                 Ok(Snapshot {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    description: row.get(2)?,
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    description: row.get("description")?,
                     snapshot_type: row
-                        .get::<_, String>(3)?
+                        .get::<_, String>("snapshot_type")?
                         .parse::<SnapshotType>()
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                    created_at: parse_datetime(row.get(4)?)?,
+                    created_at: parse_datetime(row.get("created_at")?)?,
                     package_state,
-                    file_backup_path: row.get(6)?,
-                    storage_size: row.get(7)?,
-                    is_automatic: row.get::<_, i32>(8)? != 0,
-                    parent_snapshot_id: row.get(9)?,
+                    file_backup_path: row.get("file_backup_path")?,
+                    storage_size: row.get("storage_size")?,
+                    is_automatic: row.get::<_, i32>("is_automatic")? != 0,
+                    parent_snapshot_id: row.get("parent_snapshot_id")?,
                 })
             })
             .to_db_result()?;
