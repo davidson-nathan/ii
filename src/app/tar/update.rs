@@ -331,31 +331,34 @@ fn install_new_version(
 
     git_install::create_symlink(&executable, &launcher_path)?;
 
-    // ── Create desktop entry ─────────────────────────────────
-    // Only refresh if one already existed (user opted in during install).
-    // Never create one silently for the first time during an update.
-    let desktop_dir = if is_root {
-        std::path::PathBuf::from("/usr/share/applications")
-    } else {
-        dirs::data_dir()
-            .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
-            .join("applications")
-    };
-    std::fs::create_dir_all(&desktop_dir)?;
+    // ── Create / refresh desktop entry ───────────────────────
+    // Refresh if one already exists (user opted in during install).
+    // Otherwise offer creation for GUI packages (honors prompt_behavior).
+    use crate::app::common::desktop;
 
-    let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
+    let desktop_dir = desktop::managed_applications_dir(is_root)?;
+    std::fs::create_dir_all(&desktop_dir).map_err(IiError::IoError)?;
+    let desktop_path = desktop_dir.join(desktop::entry_filename(package_name, None));
+
+    // Also check legacy system path used by older installs
+    let legacy_path = std::path::PathBuf::from(desktop::SYSTEM_APPLICATIONS_DIR)
+        .join(desktop::entry_filename(package_name, None));
 
     if desktop_path.exists() {
-        // Desktop entry already existed — refresh it in-place (user opted in)
-        let _ = git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
+        desktop::write_desktop_entry(package_name, &desktop_path, &launcher_path, None)?;
+    } else if legacy_path.exists() {
+        desktop::write_desktop_entry(package_name, &legacy_path, &launcher_path, None)?;
     } else {
-        // No previous desktop entry — ask the user
-        let should_create =
-            crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
-        if should_create {
-            let _ =
-                git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
-        }
+        let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(package_name, None);
+        let _ = desktop::maybe_create_desktop_entry(
+            package_name,
+            None,
+            is_root,
+            &launcher_path,
+            None,
+            is_likely_gui,
+            prompt_behavior,
+        )?;
     }
 
     Ok(())
