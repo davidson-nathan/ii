@@ -184,6 +184,22 @@ pub async fn install_git_release_package_direct(
 
     out.success(format!("Installed {} {}", package_name, release.version));
 
+    // Scan extract tree for shipped systemd units (git: extract is not a PM install)
+    let is_root = crate::security::Security::is_root();
+    if let Ok(install_root) = git_install_root(is_root) {
+        let install_dir = if slot_name == "default" {
+            install_root.join(&package_name)
+        } else {
+            install_root.join(format!("{}-{}", package_name, slot_name))
+        };
+        crate::app::common::service_detect::notify_if_service_required_from_tree(
+            &package_name,
+            &install_dir,
+            prompt_behavior,
+            &out,
+        );
+    }
+
     Ok(())
 }
 

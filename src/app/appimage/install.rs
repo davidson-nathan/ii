@@ -178,6 +178,16 @@ impl AppImageHandler {
         };
         self.output.show_summary(&summary);
 
+        // Scan install tree (parent dir of the AppImage) for any shipped units
+        let out = crate::cli::output::Output::new();
+        let scan_dir = install_path.parent().unwrap_or(install_path.as_path());
+        crate::app::common::service_detect::notify_if_service_required_from_tree(
+            package_name,
+            scan_dir,
+            crate::cli::prompts::PromptBehavior::default(),
+            &out,
+        );
+
         Ok(AppImageInstallResult {
             package_name: package_name.to_string(),
             version: app_info.version,
