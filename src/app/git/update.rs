@@ -494,10 +494,7 @@ pub async fn update_git_package(
 
                 // Detect and prompt to fix chrome-sandbox permissions
                 use crate::app::common::sandbox_fix;
-                let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
-                    &install_dir,
-                    prompt_behavior,
-                );
+                let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
 
                 Ok(())
             }
