@@ -1165,10 +1165,13 @@ impl History {
         install_mode: &str,
         install_dir: Option<&str>,
         launcher_path: Option<&str>,
-        _desktop_entry_path: Option<&str>,
+        desktop_entry_path: Option<&str>,
         source: &str,
         slot: &str,
     ) -> Result<i64, IiError> {
+        use crate::core::dal::PackageDesktopEntryRepository;
+        use crate::core::models::PackageDesktopEntry;
+
         // Normalize source_type and source_name to prevent duplicate entries
         let (norm_source_type, norm_source_name) = normalize_source_values(source, repo_name);
 
@@ -1195,7 +1198,25 @@ impl History {
         ])
         .to_db_result()?;
 
-        Ok(self.db.last_insert_rowid())
+        // Resolve package id (ON CONFLICT update may not advance last_insert_rowid)
+        let pkg_id: i64 = self
+            .db
+            .query_row(
+                "SELECT id FROM packages WHERE name = ? AND source_type = ? AND source_name = ? AND slot = ?",
+                rusqlite::params![name, norm_source_type, norm_source_name, slot],
+                |row| row.get(0),
+            )
+            .to_db_result()?;
+
+        // Persist desktop entry path when provided (schema v5 package_desktop_entries)
+        if let Some(de_path) = desktop_entry_path {
+            let de_repo = PackageDesktopEntryRepository::new(&self.db);
+            de_repo.delete_by_package_id(pkg_id)?;
+            let entry = PackageDesktopEntry::new(pkg_id, name.to_string(), de_path.to_string());
+            de_repo.insert(&entry)?;
+        }
+
+        Ok(pkg_id)
     }
 
     /// Update package version after update.

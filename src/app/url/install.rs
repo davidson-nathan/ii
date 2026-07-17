@@ -430,52 +430,16 @@ pub async fn install(
     );
 
     // ── 11. Optionally create desktop entry ────────────────────────────
-    // Use slot in desktop filename for non-default slots (e.g., vscode@v1.110.0.desktop)
-    let desktop_filename = if slot_name == "default" {
-        format!("{}.desktop", package_name)
-    } else {
-        format!("{}@{}.desktop", package_name, slot_name)
-    };
-    // When a slot is used, show a human-readable label inside the desktop file
-    // e.g. "Name=code (v1.110.0)" so the app launcher distinguishes slots.
-    let desktop_display_name: Option<String> = if slot_name == "default" {
-        None
-    } else {
-        Some(format!("{} ({})", package_name, slot_name))
-    };
-    let desktop_entry_path = match create_desktop {
-        Some(true) => {
-            let desktop_dir = get_desktop_dir(is_root)?;
-            std::fs::create_dir_all(&desktop_dir)?;
-            let desktop_path = desktop_dir.join(&desktop_filename);
-            let _ = crate::app::cross::helpers::write_desktop_entry(
-                &package_name,
-                &desktop_path,
-                &launcher_path,
-                desktop_display_name.as_deref(),
-            );
-            Some(desktop_path)
-        }
-        Some(false) => None,
-        None => {
-            let should_create =
-                crate::app::cross::helpers::prompt_for_desktop_creation(&package_name, true)?;
-            if should_create {
-                let desktop_dir = get_desktop_dir(is_root)?;
-                std::fs::create_dir_all(&desktop_dir)?;
-                let desktop_path = desktop_dir.join(&desktop_filename);
-                let _ = crate::app::cross::helpers::write_desktop_entry(
-                    &package_name,
-                    &desktop_path,
-                    &launcher_path,
-                    desktop_display_name.as_deref(),
-                );
-                Some(desktop_path)
-            } else {
-                None
-            }
-        }
-    };
+    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&package_name, None);
+    let desktop_entry_path = crate::app::common::desktop::maybe_create_desktop_entry(
+        &package_name,
+        Some(&slot_name),
+        is_root,
+        &launcher_path,
+        create_desktop,
+        is_likely_gui || create_desktop == Some(true),
+        prompt_behavior,
+    )?;
 
     // ── 12. Record in history ──────────────────────────────────────────
     spinner = Spinner::start_with_options("Recording installation...", config.spinner_options());
@@ -517,22 +481,6 @@ pub async fn install(
     ));
 
     Ok(())
-}
-
-/// Get the desktop entries directory.
-fn get_desktop_dir(is_root: bool) -> Result<PathBuf> {
-    if is_root {
-        Ok(PathBuf::from("/usr/share/applications"))
-    } else {
-        dirs::data_dir()
-            .map(|p| p.join("applications"))
-            .ok_or_else(|| {
-                IiError::IoError(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "Cannot determine applications directory",
-                ))
-            })
-    }
 }
 
 /// Install a tarball with progress bar and path sanitization

@@ -678,19 +678,16 @@ pub fn is_likely_gui_app(package_name: &str, asset_name: Option<&str>) -> bool {
 }
 
 /// Prompt user for desktop entry creation preference.
+///
+/// Prefer [`crate::app::common::desktop::prompt_for_desktop_creation`] with an
+/// explicit [`PromptBehavior`] when available. This wrapper uses defaults for
+/// call sites that have not yet threaded prompt flags.
 pub fn prompt_for_desktop_creation(package_name: &str, is_likely_gui: bool) -> Result<bool> {
-    use crate::cli::prompts::Prompt;
-
-    if !is_likely_gui {
-        return Ok(false);
-    }
-
-    let prompt = Prompt::new(format!("Create desktop entry for '{}'?", package_name));
-
-    let choices = vec!["Yes".to_string(), "No".to_string()];
-    let selected = prompt.select(&choices, false, false)?;
-
-    Ok(selected == 0)
+    crate::app::common::desktop::prompt_for_desktop_creation(
+        package_name,
+        is_likely_gui,
+        PromptBehavior::default(),
+    )
 }
 
 /// Check if repository type matches a filter string.
@@ -753,6 +750,8 @@ pub fn write_launcher_script(
 
 /// Write a desktop entry for a GUI application.
 ///
+/// Delegates to [`crate::app::common::desktop::write_desktop_entry`].
+///
 /// `display_name` overrides the `Name=` field inside the desktop file.
 /// When `None`, `package_name` is used as-is. Pass `Some("name (slot)")`
 /// when installing into a non-default slot so the desktop launcher shows
@@ -763,19 +762,12 @@ pub fn write_desktop_entry(
     launcher_path: &Path,
     display_name: Option<&str>,
 ) -> Result<()> {
-    let name = display_name.unwrap_or(package_name);
-    let content = format!(
-        "[Desktop Entry]\n\
-         Type=Application\n\
-         Name={}\n\
-         Exec={} %F\n\
-         Terminal=false\n\
-         Categories=Utility;\n",
-        name,
-        launcher_path.display()
-    );
-
-    std::fs::write(desktop_path, content).map_err(crate::core::errors::IiError::IoError)
+    crate::app::common::desktop::write_desktop_entry(
+        package_name,
+        desktop_path,
+        launcher_path,
+        display_name,
+    )
 }
 
 /// Generate a PKGBUILD for cross-installation (Arch-specific).

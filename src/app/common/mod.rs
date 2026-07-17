@@ -5,6 +5,7 @@
 
 pub mod cleanup;
 pub mod conflict;
+pub mod desktop;
 pub mod output_capture;
 pub mod refresher;
 pub mod resolver;

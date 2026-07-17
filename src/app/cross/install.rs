@@ -217,17 +217,67 @@ pub async fn install_cross_package(
             pkg_info.name
         );
         // Use native package manager for compatible packages
-        return install_native_compatible(config_ref, repo_config, pkg_info).await;
+        install_native_compatible(config_ref, repo_config, pkg_info).await?;
+
+        let pkg_type = match &repo_config.repo_type {
+            RepoType::Deb { .. } => "deb",
+            RepoType::Rpm { .. } => "rpm",
+            RepoType::Zst { .. } => "zst",
+            _ => "deb",
+        };
+        let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
+        let desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
+            &pkg_info.name,
+            pkg_type,
+            None,
+            is_likely_gui,
+            PromptBehavior::default(),
+        )?;
+
+        let source = source_from_repo_type(&repo_config.repo_type);
+        let mut tracked = pkg_info.clone();
+        tracked.desktop_entry_path = desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().to_string());
+        let details = details_for_cross_install(&source, &tracked);
+
+        history.record_install_cross(
+            crate::core::history::Action::Install,
+            &pkg_info.name,
+            source,
+            Some("default"),
+            Some(&pkg_info.version),
+            Some(details),
+        )?;
+
+        history.record_package(
+            &repo_config.name,
+            &pkg_info.name,
+            &pkg_info.version,
+            "system",
+            pkg_info.install_dir.as_deref(),
+            pkg_info.launcher_path.as_deref(),
+            desktop_entry_path
+                .as_ref()
+                .map(|p| p.to_string_lossy())
+                .as_deref(),
+            pkg_type,
+            "default",
+        )?;
+
+        return Ok(());
     }
 
     // Route to appropriate cross-distro backend
-    match &repo_config.repo_type {
+    let pkg_type = match &repo_config.repo_type {
         RepoType::Deb { .. } => {
             use crate::backends::cross::deb;
             deb::install_deb_file(config_ref, &pkg_info.filename).await?;
+            "deb"
         }
         RepoType::Rpm { .. } => {
             crate::backends::cross::install_rpm_file(config_ref, &pkg_info.filename).await?;
+            "rpm"
         }
         RepoType::Tarball { .. } => {
             // Tarball packages are now handled independently via tar::install()
@@ -239,7 +289,48 @@ pub async fn install_cross_package(
             // Zst packages need their own handler
             return install_zst_package(config_ref, history, pkg_info).await;
         }
-    }
+    };
+
+    // Discover package-shipped desktop entries after native / converted install
+    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
+    let desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
+        &pkg_info.name,
+        pkg_type,
+        None,
+        is_likely_gui,
+        PromptBehavior::default(),
+    )?;
+
+    let source = source_from_repo_type(&repo_config.repo_type);
+    let mut tracked = pkg_info.clone();
+    tracked.desktop_entry_path = desktop_entry_path
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string());
+    let details = details_for_cross_install(&source, &tracked);
+
+    history.record_install_cross(
+        crate::core::history::Action::Install,
+        &pkg_info.name,
+        source,
+        Some("default"),
+        Some(&pkg_info.version),
+        Some(details),
+    )?;
+
+    history.record_package(
+        &repo_config.name,
+        &pkg_info.name,
+        &pkg_info.version,
+        "system",
+        pkg_info.install_dir.as_deref(),
+        pkg_info.launcher_path.as_deref(),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy())
+            .as_deref(),
+        pkg_type,
+        "default",
+    )?;
 
     Ok(())
 }
@@ -353,29 +444,23 @@ async fn install_git_package_direct(
 }
 
 /// Internal function to install a cross package with desktop entry creation.
+///
+/// DEB/RPM/ZST packages are installed via the native package manager. Desktop
+/// entries typically ship inside the package; we discover and track them after
+/// install. When none are found for a GUI app, we surface a clear note instead
+/// of inventing an unsafe `Exec=` line.
 pub async fn install_cross_package_direct_internal_with_desktop(
     config: &Config,
-    _history: &mut History,
+    history: &mut History,
     pkg_info: &PackageInfo,
     pkg_type: &str,
-    _options: DirectInstallOptions<'_>,
+    options: DirectInstallOptions<'_>,
 ) -> Result<()> {
     use crate::backends::cross::deb;
 
-    // Check if this is likely a GUI application
     let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
 
-    // Prompt for desktop creation
-    let _create_desktop = if is_likely_gui {
-        Some(crate::app::cross::helpers::prompt_for_desktop_creation(
-            &pkg_info.name,
-            is_likely_gui,
-        )?)
-    } else {
-        None
-    };
-
-    // Install based on package type
+    // Install based on package type first (PM may drop its own .desktop files)
     match pkg_type {
         "deb" => {
             deb::install_deb_file(config, &pkg_info.filename).await?;
@@ -383,10 +468,13 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         "rpm" => {
             crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
         }
-        "tar" | "zst" => {
-            // Tar and Zst packages should be installed via their respective prefixes
+        "zst" => {
+            // Zst via pacman -U when available; otherwise reject
+            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+        }
+        "tar" => {
             return Err(IiError::UnsupportedOperation(
-                "Tar/Zst packages should be installed via 'tar:' or 'zst:' prefix".to_string(),
+                "Tar packages should be installed via 'tar:' prefix".to_string(),
             ));
         }
         _ => {
@@ -396,6 +484,51 @@ pub async fn install_cross_package_direct_internal_with_desktop(
             )));
         }
     }
+
+    // Discover or note missing desktop entry after native install
+    let desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
+        &pkg_info.name,
+        pkg_type,
+        options.create_desktop,
+        is_likely_gui,
+        options.prompt_behavior,
+    )?;
+
+    // Record install with discovered desktop path when present
+    let source = source_from_pkg_type(pkg_type)?;
+    let details = details_for_cross_install(
+        &source,
+        &PackageInfo {
+            desktop_entry_path: desktop_entry_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string()),
+            ..pkg_info.clone()
+        },
+    );
+
+    history.record_install_cross(
+        crate::core::history::Action::Install,
+        &pkg_info.name,
+        source,
+        Some("default"),
+        Some(&pkg_info.version),
+        Some(details),
+    )?;
+
+    history.record_package(
+        &pkg_info.repo_name,
+        &pkg_info.name,
+        &pkg_info.version,
+        "system",
+        pkg_info.install_dir.as_deref(),
+        pkg_info.launcher_path.as_deref(),
+        desktop_entry_path
+            .as_ref()
+            .map(|p| p.to_string_lossy())
+            .as_deref(),
+        pkg_type,
+        "default",
+    )?;
 
     Ok(())
 }
