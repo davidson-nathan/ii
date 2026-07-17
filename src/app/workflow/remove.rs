@@ -503,7 +503,7 @@ pub async fn remove(
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(&[package_name.to_string()]).await {
+                match pm.remove(std::slice::from_ref(&package_name)).await {
                     Ok(_) => {
                         history
                             .record_remove_for_installed(&package_name, Some(&slot_info.slot))?;
@@ -632,7 +632,7 @@ pub async fn remove(
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(&[package_name.to_string()]).await {
+                match pm.remove(std::slice::from_ref(&package_name)).await {
                     Ok(_) => {
                         history.record_remove_for_installed(&package_name, Some(&slot_name))?;
                         tracing::info!(
@@ -747,7 +747,7 @@ pub async fn remove(
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(&[package_name.to_string()]).await {
+                match pm.remove(std::slice::from_ref(&package_name)).await {
                     Ok(_) => {
                         history.record_remove_for_installed(&package_name, Some("default"))?;
                         tracing::info!("Successfully removed {}", package_name);
