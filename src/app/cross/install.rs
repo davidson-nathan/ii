@@ -265,6 +265,14 @@ pub async fn install_cross_package(
             "default",
         )?;
 
+        let out = Output::new();
+        crate::app::common::service_detect::notify_if_service_required(
+            &pkg_info.name,
+            Some(pkg_type),
+            PromptBehavior::default(),
+            &out,
+        );
+
         return Ok(());
     }
 
@@ -331,6 +339,14 @@ pub async fn install_cross_package(
         pkg_type,
         "default",
     )?;
+
+    let out = Output::new();
+    crate::app::common::service_detect::notify_if_service_required(
+        &pkg_info.name,
+        Some(pkg_type),
+        PromptBehavior::default(),
+        &out,
+    );
 
     Ok(())
 }
@@ -529,6 +545,15 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         pkg_type,
         "default",
     )?;
+
+    // Service enable guidance only (never auto-start)
+    let out = Output::new();
+    crate::app::common::service_detect::notify_if_service_required(
+        &pkg_info.name,
+        Some(pkg_type),
+        options.prompt_behavior,
+        &out,
+    );
 
     Ok(())
 }

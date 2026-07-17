@@ -366,6 +366,13 @@ pub async fn install(
                     }
                 }
                 tracing::info!("Installed {} native package(s)", native_packages.len());
+                // Never auto-start services; only surface enable/start guidance when needed
+                crate::app::common::service_detect::notify_services_for_packages(
+                    &native_packages,
+                    None,
+                    prompt_behavior,
+                    &out,
+                );
             }
             Err(_) => {
                 // The native PM already displayed its error output.
@@ -527,6 +534,12 @@ pub async fn install(
                     match install_result {
                         Ok(_) => {
                             tracing::info!("Successfully installed cross package: {}", package);
+                            crate::app::common::service_detect::notify_if_service_required(
+                                package,
+                                Some(pkg_type),
+                                prompt_behavior,
+                                &out,
+                            );
                             continue;
                         }
                         Err(e) => {
@@ -881,6 +894,12 @@ pub async fn install(
                         )?;
                         tracing::info!("Successfully installed .deb file {}", package);
                         spinner.success(format!("Installed '{}'", package));
+                        crate::app::common::service_detect::notify_if_service_required(
+                            package,
+                            Some("deb"),
+                            prompt_behavior,
+                            &out,
+                        );
                     }
                     Err(e) => {
                         // Don't log error for user interrupts (Ctrl+C)
@@ -912,6 +931,12 @@ pub async fn install(
                         )?;
                         tracing::info!("Successfully installed .rpm file {}", package);
                         spinner.success(format!("Installed '{}'", package));
+                        crate::app::common::service_detect::notify_if_service_required(
+                            package,
+                            Some("rpm"),
+                            prompt_behavior,
+                            &out,
+                        );
                     }
                     Err(e) => {
                         // Don't log error for user interrupts (Ctrl+C)

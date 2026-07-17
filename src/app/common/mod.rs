@@ -10,6 +10,7 @@ pub mod output_capture;
 pub mod refresher;
 pub mod resolver;
 pub mod sandbox_fix;
+pub mod service_detect;
 pub mod slots;
 pub mod undo_handler;
 pub mod updater;

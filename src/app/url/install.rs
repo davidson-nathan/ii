@@ -480,6 +480,14 @@ pub async fn install(
         install_dir.display()
     ));
 
+    // Scan extract tree for shipped systemd units (url: is not a PM package)
+    crate::app::common::service_detect::notify_if_service_required_from_tree(
+        &package_name,
+        &install_dir,
+        prompt_behavior,
+        &out,
+    );
+
     Ok(())
 }
 

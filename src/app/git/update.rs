@@ -496,6 +496,15 @@ pub async fn update_git_package(
                 use crate::app::common::sandbox_fix;
                 let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
 
+                // Scan extract tree for shipped systemd units
+                let out = crate::cli::output::Output::new();
+                crate::app::common::service_detect::notify_if_service_required_from_tree(
+                    &installed_pkg.name,
+                    &install_dir,
+                    prompt_behavior,
+                    &out,
+                );
+
                 Ok(())
             }
         }
