@@ -1,40 +1,31 @@
-# Display & Themes
+# Display and Themes
 
-Control ii's visual output: themes, loading animations, spinners, and color detection.
+Themes, loading animations, spinners, and color detection.
 
 ## Themes
 
-| Theme | Config Value | Description |
+| Theme | Config value | Description |
 | --- | --- | --- |
 | Default | `default` | Auto-detected from terminal capabilities |
-| Dark | `dark` | Optimized for dark terminal backgrounds |
-| Light | `light` | Optimized for light terminal backgrounds |
-| Monochrome | `monochrome` or `mono` | No colors, text formatting only |
+| Dark | `dark` | Dark terminal backgrounds |
+| Light | `light` | Light terminal backgrounds |
+| Monochrome | `monochrome` or `mono` | No colors; text formatting only |
 
 **Resolution order** (highest wins):
 
-1. CLI flag: `ii --theme dark`
-2. Config file: `[theme] name = "dark"` in `ii.conf`
+1. CLI: `ii --theme dark`
+2. Config: `[theme] name = "dark"` in `ii.conf`
 3. Environment: `II_THEME=dark`
 4. Built-in default: `default`
 
 ```bash
-# CLI flag
 ii htop --theme dark
-
-# Environment variable
 II_THEME=dark ii htop
-
-# Config file: add to ii.conf:
-# [theme]
-# name = "dark"
 ```
 
-## Loading Animations
+## Loading animations
 
-Control the loading animation shown during long operations.
-
-| Animation | Config Value |
+| Animation | Config value |
 | --- | --- |
 | Braille spinner (default) | `moving_dots` |
 | Simple dots | `dots` |
@@ -47,78 +38,66 @@ Control the loading animation shown during long operations.
 | Snake | `snake` |
 | Random each run | `random` |
 
-**Configuration:**
-
 ```bash
-# CLI flag
 ii htop --animation moon
-
-# Config file: add to ii.conf:
-# loading_animation = "moon"
+# ii.conf: loading_animation = "moon"
 ```
 
-### Demo Mode
-
-Preview animations before committing to one:
+### Demo mode
 
 ```bash
-ii --demo                          # default animation
-ii --demo --animation pacman       # specific animation
-ii --demo --process install        # simulate install process
-ii --demo --process compute        # simulate computation
-ii --demo --name "Alice"           # custom greeting name
+ii --demo
+ii --demo --animation pacman
+ii --demo --process install
+ii --demo --process compute
+ii --demo --name "Alice"
 ```
 
-## Spinner Themes
+## Spinner themes
 
-Spinners appear during downloads, extractions, and other operations.
+Used during downloads, extractions, and similar work.
 
-| Theme | Config Value | Description |
+| Theme | Config value | Description |
 | --- | --- | --- |
 | Ocean | `ocean` | Blue tones (default) |
-| Ember | `ember` | Warm/fire tones |
+| Ember | `ember` | Warm tones |
 | Mono | `mono` | No colors |
 
 ```toml
 # ii.conf
 [spinner]
 theme = "ocean"                  # ocean | ember | mono
-min_message_interval_ms = 500    # 50-10000ms, controls update frequency
+min_message_interval_ms = 500    # 50-10000
 ```
 
-## Color Detection
-
-Color output is auto-detected from environment variables:
+## Color detection
 
 | Variable | Effect |
 | --- | --- |
-| `NO_COLOR` | Set to any value → disable all colors |
-| `TERM` | Terminal type for color detection (e.g., `xterm-256color`) |
-| `COLORTERM` | Set to `truecolor` or `24bit` → enable true color |
+| `NO_COLOR` | Any value disables colors |
+| `TERM` | Terminal type for detection (for example `xterm-256color`) |
+| `COLORTERM` | `truecolor` or `24bit` enables true color |
 
 ```bash
-# Disable colors
 NO_COLOR=1 ii htop
-
-# Use monochrome theme (same effect, explicit)
 ii htop --theme monochrome
 ```
 
-## CLI Flags
+## CLI flags
 
 | Flag | Effect |
 | --- | --- |
-| `--theme <name>` | Apply theme for this run |
-| `--animation <type>` | Set loading animation |
-| `--verbose`, `-v` | Enable verbose output |
-| `--demo` | Run animation demo |
-| `--process <type>` | Demo process type (fetch, install, compute) |
-| `--name <name>` | Custom demo greeting |
+| `--theme <name>` | Theme for this run |
+| `--animation <type>` | Loading animation |
+| `-v`, `--verbose` | Verbose output |
+| `--demo` | Animation demo |
+| `--process <type>` | Demo process type: fetch, install, compute |
+| `--name <name>` | Demo greeting name |
 
 ---
 
-<div align="center">
+| Previous | Next |
+| :--- | ---: |
+| [Configuration](configuration.md) | [Permissions](permissions.md) |
 
-**[← Configuration](configuration.md)** · **[Cross-Distro Installation →](guides/cross-install.md)**
-
-</div>
+Last reviewed: 2026-07-17

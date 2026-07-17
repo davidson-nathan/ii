@@ -1,155 +1,105 @@
 # Git Release Installation
 
-Install release assets directly from GitHub and GitLab repositories.
+Install release assets from GitHub and GitLab with platform-aware asset selection.
 
-## Overview
-
-ii downloads and installs release binaries with automatic platform detection:
-
-| Platform | URL Format |
+| Platform | URL format |
 | --- | --- |
 | GitHub | `git:https://github.com/OWNER/REPO` |
 | GitLab | `git:https://gitlab.com/GROUP/PROJECT` |
 
 ```bash
-# Latest release
 ii git:https://github.com/sharkdp/bat
-
-# Specific version
 ii git:https://github.com/sharkdp/bat --version v0.26.1
-
-# Pre-release
 ii git:https://github.com/OWNER/REPO --prerelease
 ```
 
-## Asset Selection
+## Asset selection
 
-ii automatically detects:
-- **Architecture:** x86_64, aarch64, armv7l, armhf, i686
-- **Libc:** gnu or musl
-- **Format:** tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, AppImage
+Auto-detected:
 
-Override detection with flags:
+- **Architecture**: x86_64, aarch64, armv7l, armhf, i686
+- **Libc**: gnu or musl
+- **Format**: tar.gz, tar.xz, tar.bz2, tar.zst, zip, rpm, deb, AppImage
 
 ```bash
-# Prefer specific format
 ii git:https://github.com/OWNER/REPO --format tar.gz
-
-# Select asset by name or index
 ii git:https://github.com/OWNER/REPO --asset "linux-amd64.tar.gz"
 ii git:https://github.com/OWNER/REPO --asset 3
-
-# Override architecture / libc
 ii git:https://github.com/OWNER/REPO --arch aarch64
 ii git:https://github.com/OWNER/REPO --libc musl
-ii git:https://github.com/OWNER/REPO --arch armv7l --libc gnu
 ```
 
-## Multi-Binary Packages
-
-Some releases contain multiple binaries (language runtimes, toolchains). Choose how to install:
+## Multi-binary packages
 
 ```bash
-# Auto-detect: primary binary only (default)
-ii git:https://github.com/nathansandev/tulipscript
-
-# Specific component
+ii git:https://github.com/nathansandev/tulipscript                 # primary binary
 ii git:https://github.com/nathansandev/tulipscript --component garden
-
-# Full toolchain: all binaries
 ii git:https://github.com/nathansandev/tulipscript --link-all
 ```
 
-| Method | Use Case |
+| Method | Use case |
 | --- | --- |
-| Auto-detect | End users installing an application |
-| `--component` | Installing one tool from a suite |
-| `--link-all` | Language developers needing all tools |
+| Default | Single app binary |
+| `--component` | One tool from a suite |
+| `--link-all` | Full toolchain |
 
 ## Slots
 
-Keep multiple versions side-by-side:
-
 ```bash
-# Install different versions in different slots
 ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 ii git:https://github.com/jesseduffield/lazygit --slot v0.61
-
-# Run specific versions
-ii run lazygit        # default (latest)
-ii run lazygit@v0.60  # older
-ii run lazygit@v0.61  # newer
+ii run lazygit
+ii run lazygit@v0.60
 ```
 
-> Slot support applies to tar/AppImage assets only. DEB/RPM assets go through the native package manager and don't support slots.
+Slots apply to tar/AppImage assets only. DEB/RPM assets go through the native PM and do not support slots.
 
-## Desktop Integration
+## Desktop integration
 
 ```bash
-ii git:https://github.com/OWNER/REPO --desktop   # Create app launcher entry
-ii git:https://github.com/OWNER/REPO --cli        # Skip app launcher entry
-ii git:https://github.com/OWNER/REPO              # Ask interactively (default)
+ii git:https://github.com/OWNER/REPO --desktop
+ii git:https://github.com/OWNER/REPO --cli
+ii git:https://github.com/OWNER/REPO              # interactive default
 ```
 
-## Installation Paths
+## Paths
 
-| Context | App Directory | Launcher |
+| Context | App directory | Launcher |
 | --- | --- | --- |
-| User (non-root) | `~/.local/share/ii/apps/<package>` | `~/.local/bin/<package>` |
-| Root/System | `/opt/ii/apps/<package>` | `/usr/local/bin/<package>` |
+| User | `~/.local/share/ii/apps/<package>` | `~/.local/bin/<package>` |
+| System | `/opt/ii/apps/<package>` | `/usr/local/bin/<package>` |
 
-## Caching
+## Caching and update
 
-Git metadata is cached at `<cache_dir>/git-metadata/`:
-
-```bash
-ii cleanup --git               # Clear git metadata cache
-ii cleanup --expired --git     # Clear expired only
-```
-
-Cache TTL is configurable: see [Configuration → Cache](../configuration.md).
-
-## Updating
+Git metadata: `<cache_dir>/git-metadata/`. TTLs: [configuration](../configuration.md).
 
 ```bash
-# Reinstall latest
-ii git:https://github.com/OWNER/REPO
+ii cleanup --git
+ii cleanup --expired --git
 
-# Update specific slot
+ii git:https://github.com/OWNER/REPO              # reinstall latest
 ii git:https://github.com/OWNER/REPO --slot nightly
-
-# Update all git packages
 ii update git:
 ```
 
-## Rate Limiting
-
-GitHub API has rate limits for unauthenticated requests. If you hit them:
+## Rate limits
 
 ```bash
 export GITHUB_TOKEN="your_token_here"
-```
-
-For private GitLab repositories:
-
-```bash
-export GITLAB_TOKEN="your_token_here"
+export GITLAB_TOKEN="your_token_here"   # private GitLab repos
 ```
 
 ## Troubleshooting
 
-**No suitable asset found:**
+**No suitable asset**
 
 ```bash
-# Preview available assets
 ii search git:https://github.com/OWNER/REPO
-
-# Manually specify
 ii git:https://github.com/OWNER/REPO --asset "asset-name.tar.gz"
 ii git:https://github.com/OWNER/REPO --format tar.xz
 ```
 
-**Wrong architecture detected:**
+**Wrong architecture**
 
 ```bash
 ii git:https://github.com/OWNER/REPO --arch aarch64
@@ -158,23 +108,16 @@ ii git:https://github.com/OWNER/REPO --arch aarch64
 ## Examples
 
 ```bash
-# bat: cat replacement
 ii git:https://github.com/sharkdp/bat
-
-# lazygit: terminal Git UI
 ii git:https://github.com/jesseduffield/lazygit
-
-# starship: cross-shell prompt
 ii git:https://github.com/starship/starship --libc musl
-
-# ripgrep: fast search
 ii git:https://github.com/BurntSushi/ripgrep --cli
 ```
 
 ---
 
-<div align="center">
+| Previous | Next |
+| :--- | ---: |
+| [URL installation](url-install.md) | [Tarball packages](tarball.md) |
 
-**[← URL Installation](url-install.md)** · **[Tarball Packages →](tarball.md)**
-
-</div>
+Last reviewed: 2026-07-17

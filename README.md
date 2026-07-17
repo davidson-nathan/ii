@@ -2,7 +2,7 @@
 
 # ii: Install It
 
-A unified package management interface for Linux.
+A universal package manager for Linux.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
@@ -15,23 +15,23 @@ A unified package management interface for Linux.
 - **Native package managers**: apt, pacman, dnf, zypper, apk (CLI backends)
 - **Cross-format packages**: DEB, RPM, ZST (fullest support on Arch; see support table)
 - **Universal installs**: tarball, AppImage, Flatpak
-- **Git releases**: Install directly from GitHub/GitLab
-- **URL installs**: Install any archive from a direct URL
-- **Version slots**: Multiple versions side-by-side
-- **Operation history**: Track all operations; undo/redo for install/remove
+- **Git releases**: Install from GitHub/GitLab release assets
+- **URL installs**: Install archives from a direct URL
+- **Version slots**: Multiple versions side by side
+- **Operation history**: Track operations; undo/redo for install/remove
 - **Parallel downloads**: Up to 16 concurrent downloads
 
 ## Why ii
 
-Practical benefits of a single install path, without treating `ii` as a replacement for careful packaging:
+One install path for many sources, without replacing careful packaging:
 
-- **Prefer official sources first**: Unprefixed installs go through the distro package manager (`apt`, `pacman`, `dnf`, `zypper`, `apk`). That keeps the default path on signed, distro-maintained packages and shrinks how often you need ad-hoc install scripts or random binaries.
+- **Official sources first**: Unprefixed installs go through the distro package manager (`apt`, `pacman`, `dnf`, `zypper`, `apk`). Defaults stay on signed, distro-maintained packages.
 - **One interface, many sources**: When the distro repo is not enough, the same CLI covers git releases, tarballs, AppImages, Flatpak, direct URLs, and (where supported) foreign package formats.
-- **History you can reverse**: Install and remove operations are recorded so undo/redo is available for those flows.
-- **Side-by-side versions**: Slots let you keep multiple versions of the same package without overwriting the default.
-- **Arch is the completeness lead**: Native lifecycle works across major distros; **cross-format** install (foreign DEB/RPM/ZST into the host) is currently complete on Arch. Debian/Ubuntu, Fedora/RHEL, and openSUSE are solid for native packages and universal sources; expanding native cross-repo backends there is active roadmap work.
+- **Reversible history**: Install and remove operations are recorded so undo/redo works for those flows.
+- **Side-by-side versions**: Slots keep multiple versions of the same package without overwriting the default.
+- **Arch is the completeness lead**: Native lifecycle works across major distros. **Cross-format** install (foreign DEB/RPM/ZST into the host) is currently complete on Arch. Debian/Ubuntu, Fedora/RHEL, and openSUSE are solid for native packages and universal sources; expanding native cross-repo backends is active roadmap work.
 
-Security note: preferring official repos reduces exposure relative to unvetted one-off downloads. It does not remove the need to trust the distro, Flatpak remotes, or any third-party repo you add.
+Preferring official repos reduces exposure relative to unvetted one-off downloads. You still must trust the distro, Flatpak remotes, and any third-party repo you add.
 
 ## Install
 
@@ -50,62 +50,62 @@ sudo make install
 
 ## Usage
 
-### Install Packages
+### Install
 
 ```bash
 ii htop                                     # Native package manager
-ii deb:firefox                              # Cross Install using added DEB repository
-ii rpm:google-chrome-stable                 # Cross Install using added RPM repository
-ii zst:package-name                         # Cross Install using addedArch ZST repository
-ii tar:vscode                               # Using tarball repository
+ii deb:firefox                              # DEB repository
+ii rpm:google-chrome-stable                 # RPM repository
+ii zst:package-name                         # Arch ZST repository
+ii tar:vscode                               # Tarball repository
 ii git:https://github.com/sharkdp/bat       # GitHub/GitLab release
 ii url:https://example.com/app.tar.gz       # Direct URL
 ii app:https://example.com/App.AppImage     # AppImage
 ii fpk:com.spotify.Client                   # Flatpak
 ```
 
-### Install Options
+### Install options
 
 ```bash
-ii git:<repo> --version v0.26.1             # specific version
-ii git:<repo> --component garden            # specific binary from multi-binary package
-ii git:<repo> --link-all                    # install all binaries
-ii url:<url> --name myapp                   # override package name
-ii <package> --desktop                      # create app launcher entry
-ii <package> --cli                          # skip app launcher entry
-ii <package> --slot nightly                 # install into named slot
+ii git:<repo> --version v0.26.1             # Specific version
+ii git:<repo> --component garden            # One binary from a multi-binary package
+ii git:<repo> --link-all                    # All binaries
+ii url:<url> --name myapp                   # Override package name
+ii <package> --desktop                      # Create app launcher entry
+ii <package> --cli                          # Skip app launcher entry
+ii <package> --slot nightly                 # Install into a named slot
 ```
 
-### Remove & Update
+### Remove and update
 
 ```bash
-ii remove <package>                         # remove package
-ii remove <package> --all-slots             # remove all versions
-ii update                                   # update all packages
-ii update <package>                         # update specific package
-ii update git:                              # update all git packages
-ii                                          # refresh + update everything
+ii remove <package>                         # Remove package
+ii remove <package> --all-slots             # Remove all versions
+ii update                                   # Update all packages
+ii update <package>                         # Update one package
+ii update git:                              # Update all git packages
+ii                                          # Refresh + update everything
 ```
 
-### Version Slots
+### Version slots
 
 ```bash
 ii git:<repo> --slot v0.60 --version v0.60.0
-ii run lazygit                              # run default version
-ii run lazygit@v0.60                        # run specific slot
+ii run lazygit                              # Default version
+ii run lazygit@v0.60                        # Specific slot
 ```
 
-### Search & History
+### Search and history
 
 ```bash
 ii search <query>
-ii list                                     # list all packages
-ii list git:                                # filter by source type
-ii list --updates                           # packages with updates
-ii list --slots                             # show version slots
-ii history                                  # operation history
-ii undo                                     # undo last operation
-ii redo                                     # redo last undone operation
+ii list                                     # All packages
+ii list git:                                # Filter by source type
+ii list --updates                           # Packages with updates
+ii list --slots                             # Show version slots
+ii history                                  # Operation history
+ii undo                                     # Undo last operation
+ii redo                                     # Redo last undone operation
 ```
 
 ### Repositories
@@ -116,23 +116,25 @@ ii repo add rpm fedora <url> --key-url <key>
 ii repo add tarball my-apps <url> --archive-type tar.gz
 ii repo list
 ii repo remove <name>
-ii repo sync                                # sync config → database
+ii repo sync                                # Sync config to database
 ```
 
-### Tar Tool Management
+### Tar tool management
 
 ```bash
-ii tar install go --version 1.21.5          # install tool version
+ii tar install go --version 1.21.5
 ii tar install nodejs --version 20.10.0 --slot lts
-ii tar list                                 # list installed tools
-ii tar run go --version                     # run tool
-ii tar default go 1.21                      # set default slot
-ii tar cleanup                              # remove orphaned artifacts
+ii tar list
+ii tar run go --version
+ii tar default go 1.21
+ii tar cleanup
 ```
 
-## Source Types
+## Source types
 
-| Prefix   | Example                     | Install from           |
+Canonical prefixes (empty prefix = refresh+update for that type):
+
+| Prefix   | Example                     | Source                 |
 | -------- | --------------------------- | ---------------------- |
 | *(none)* | `ii htop`                   | Native package manager |
 | `deb:`   | `ii deb:firefox`            | DEB repository         |
@@ -143,8 +145,11 @@ ii tar cleanup                              # remove orphaned artifacts
 | `url:`   | `ii url:<file-url>`         | Direct download URL    |
 | `app:`   | `ii app:<url>`              | AppImage               |
 | `fpk:`   | `ii fpk:com.spotify.Client` | Flatpak                |
+| `sys:`   | `ii sys:`                   | Native (update filter) |
 
-## Supported Distributions
+`url:` installs from a direct link; bare `url:` is not a bulk update selector.
+
+## Supported distributions
 
 | Distribution  | Native | Cross-format |  Git  | Tarball | AppImage | Flatpak |
 | ------------- | :----: | :----------: | :---: | :-----: | :------: | :-----: |
@@ -154,44 +159,44 @@ ii tar cleanup                              # remove orphaned artifacts
 | openSUSE      |   ✓    | partial\*    |   ✓   |    ✓    |    ✓     |    ✓    |
 | Alpine        |   ✓    |      ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
 
-\* **Cross-format** means installing foreign package formats (DEB/RPM/ZST from other ecosystems). On Arch this is implemented (including PKGBUILD conversion for DEB/RPM). On Debian/Ubuntu, Fedora/RHEL, and openSUSE, same-family packages work through the native manager; full foreign-format / cross-repo backends are still incomplete. Details: [backend status](dev/docs/backend-status.md), [features](dev/docs/features.md).
+\* **Cross-format**: foreign package formats (DEB/RPM/ZST from other ecosystems). Complete on Arch (including PKGBUILD conversion for DEB/RPM). On Debian/Ubuntu, Fedora/RHEL, and openSUSE, same-family packages work through the native manager; full foreign-format / cross-repo backends are incomplete. Details: [backend status](dev/docs/backend-status.md), [features](dev/docs/features.md).
 
 Production package operations use **CLI backends** (shell-out to the system package manager). Optional native library bindings exist but are experimental and not on the default execution path.
 
-## Problems to solve
+## Open limitations
 
-Open limitations framed as work in progress (not permanent product cons). See the [roadmap](dev/docs/roadmap.md) for priorities.
+Work in progress, not permanent product cons. Priorities: [roadmap](dev/docs/roadmap.md).
 
 | Area | Current state | Direction |
 | ---- | ------------- | --------- |
-| **Dependency / library conflicts** | Mixing native, cross-format, and third-party sources can still collide on shared libraries and paths. Conflict handling is mostly delegated to the underlying package manager. | Better conflict visibility, clearer rollback, and resolution guidance ([near-term error handling](dev/docs/roadmap.md#improved-error-handling)). |
-| **Cross-format packaging** | Complete on Arch. Other distros: same-family installs only; foreign formats lack a full native cross-repo path. | Native cross-repo backends for Debian, Ubuntu, and Fedora without conversion-only stubs ([cross-distribution expansion](dev/docs/roadmap.md#cross-distribution-expansion)). |
-| **Multi-distro depth** | Arch is the most complete backend. Alpine native support is partial. openSUSE cross-repo is under consideration. | Prioritize Debian/Ubuntu/Fedora cross-repo, then evaluate openSUSE and deeper Alpine integration. |
-| **Search & automation** | Exact search only; no built-in scheduled updates. | Fuzzy/multi-repo search and optional update scheduling are roadmap items. |
+| **Dependency / library conflicts** | Mixing native, cross-format, and third-party sources can collide on shared libraries and paths. Conflict handling is mostly delegated to the underlying package manager. | Better conflict visibility, clearer rollback, resolution guidance |
+| **Cross-format packaging** | Complete on Arch. Other distros: same-family installs only. | Native cross-repo backends for Debian, Ubuntu, and Fedora |
+| **Multi-distro depth** | Arch is most complete. Alpine native is partial. openSUSE cross-repo under consideration. | Debian/Ubuntu/Fedora cross-repo first, then openSUSE and deeper Alpine |
+| **Search and automation** | Exact search only; no built-in scheduled updates. | Fuzzy/multi-repo search and optional update scheduling |
 
-Claims above should match [backend status](dev/docs/backend-status.md) and [features](dev/docs/features.md). If they diverge, prefer those docs and file a docs fix.
+Claims should match [backend status](dev/docs/backend-status.md) and [features](dev/docs/features.md). If they diverge, prefer those docs and fix this README.
 
 ## Documentation
 
 **Reference**
 
-- [Command Reference](docs/commands.md): Complete CLI documentation
-- [Configuration](docs/configuration.md): Config files, env vars, directory structure
-- [Display & Themes](docs/display.md): Themes, animations, spinner config
-- [Permissions](docs/permissions.md): sudo requirements, user vs system mode
-- [Roadmap](dev/docs/roadmap.md): Near-term goals and open limitations
-- [Backend status](dev/docs/backend-status.md): CLI vs experimental native backends
-- [Features status](dev/docs/features.md): Implementation matrix by source and distro
+- [Command reference](docs/commands.md)
+- [Configuration](docs/configuration.md)
+- [Display and themes](docs/display.md)
+- [Permissions](docs/permissions.md)
+- [Roadmap](dev/docs/roadmap.md)
+- [Backend status](dev/docs/backend-status.md)
+- [Features status](dev/docs/features.md)
 
 **Guides**
 
-- [Cross-Distro Installation](docs/guides/cross-install.md): DEB/RPM/ZST packages
-- [Tarball Packages](docs/guides/tarball.md): Tarball repos & language toolchains
-- [Git Releases](docs/guides/git-releases.md): GitHub/GitLab release assets
-- [URL Installation](docs/guides/url-install.md): Direct download installs
-- [AppImage](docs/guides/appimage.md): AppImage package management
-- [Slots & Versioning](docs/guides/slots.md): Multiple versions side-by-side
-- [Repository Management](docs/guides/repo-management.md): Adding, syncing, managing repos
+- [Cross-distro installation](docs/guides/cross-install.md)
+- [Tarball packages](docs/guides/tarball.md)
+- [Git releases](docs/guides/git-releases.md)
+- [URL installation](docs/guides/url-install.md)
+- [AppImage](docs/guides/appimage.md)
+- [Slots and versioning](docs/guides/slots.md)
+- [Repository management](docs/guides/repo-management.md)
 
 ## License
 

@@ -1,69 +1,48 @@
 # Tarball Version Detection Strategy
 
-## Overview
+How ii discovers a version for tarball repository packages without always downloading the full archive.
 
-The tarball version detection system uses a three-approach fallback strategy to extract version information from various tarball providers.
+## Approach order
 
-## Strategy Order
+1. **URL redirect (fast)**  
+   HEAD request, follow redirects (up to 5), parse version from final path.  
+   Example: `.../download/v2.0.0/package.tar.gz` → `2.0.0`
 
-### Approach 1: URL-Based Extraction (Fastest)
+2. **Content-Disposition (fast)**  
+   Parse filename from headers for semver or long build numbers.  
+   Example: `filename="vscode-1.85.0.tar.gz"` → `1.85.0`
 
-Sends a HEAD request to the repository URL, follows HTTP redirects (up to 5), and extracts version from the final URL path.
+3. **HTML scrape (slow)**  
+   Fetch listing page (cap ~1MB, ~15s timeout), find archive links with version patterns.  
+   Formats: `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.zip`
 
-**Example:**
-```
-https://github.com/user/repo/releases/download/v2.0.0/package.tar.gz → 2.0.0
-```
+Returns error only if all three fail.
 
-### Approach 2: Header-Based Extraction
+## Version patterns
 
-Inspects the `Content-Disposition` header for filename information. Extracts semantic versions or build numbers.
-
-**Example:**
-```
-Content-Disposition: attachment; filename="code-stable-x64-1707999370.tar.gz" → 1707999370
-Content-Disposition: attachment; filename="vscode-1.85.0.tar.gz" → 1.85.0
-```
-
-### Approach 3: HTML Scraping (Most Thorough)
-
-Downloads the repository page (max 1MB, 15s timeout) and parses HTML to find links to tarball files with version patterns.
-
-**Supported formats:** `.tar.gz`, `.tar.bz2`, `.tar.xz`, `.zip`
-
-## Fallback Behavior
-
-The system tries approaches in sequence (URL → Headers → Scraping). Only returns an error if all three approaches fail.
-
-## Version Patterns
-
-- **Semantic versions:** `1.2.3`, `2.0.0-beta`, `3.1.0-rc1`
-- **Build numbers:** 10+ digit numbers (e.g., `1707999370`)
+- Semantic: `1.2.3`, `2.0.0-beta`, `3.1.0-rc1`
+- Build numbers: long digit runs (for example `1707999370`)
 
 ```regex
 r"-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+)?)"
 ```
 
-## Performance
+## Cost
 
-| Approach      | Speed  | Bandwidth | Reliability |
-| ------------- | ------ | --------- | ----------- |
-| URL-Based     | ⚡ Fast | Low       | Medium      |
-| Header-Based  | ⚡ Fast | Low       | High        |
-| HTML Scraping | 🐢 Slow | Medium    | High        |
+| Approach | Speed | Bandwidth | Reliability |
+| --- | --- | --- | --- |
+| URL redirect | Fast | Low | Medium |
+| Headers | Fast | Low | High |
+| HTML scrape | Slow | Medium | High |
 
 ## Usage
 
-Used by `ii cross refresh` to check for updates without downloading full tarballs. Version information is cached for 1 hour.
+Used when refreshing tarball repo metadata (for example `ii refresh tar:`). Results respect cache TTLs (`repo_metadata_ttl` / related cache settings in [configuration](../../docs/configuration.md)).
 
-```bash
-ii cross refresh
-```
+| Source example | Typical approach | Result shape |
+| --- | --- | --- |
+| GitHub release redirect | URL | `1.85.0` |
+| VS Code direct download | Header | build id or semver |
+| Directory listing | HTML | scraped semver |
 
-## Examples
-
-| Source            | Approach       | Result     |
-| ----------------- | -------------- | ---------- |
-| GitHub Releases   | URL redirect   | v1.85.0    |
-| VSCode direct     | Header parsing | 1707999370 |
-| GNU FTP directory | HTML scraping  | 9.0.2167   |
+Last reviewed: 2026-07-17

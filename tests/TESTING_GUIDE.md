@@ -1,20 +1,20 @@
-# Testing Guide for ii
+# Testing Guide
 
 ## Taxonomy
 
 | Kind | Where | Default run | Notes |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **Unit** | `src/**` `#[cfg(test)]` | Yes | Pure rules, parsers, isolated temp I/O |
-| **Contract** | `tests/contracts/` | Yes | Backend command construction, migrations, history |
-| **Workflow** | `tests/workflows/` | Yes | install/remove/undo/redo with fake executors |
-| **System** | `tests/system/` | No (`#[ignore]`) | Distrobox only; never host package managers |
+| **Contract** | `tests/contracts/`, contract-style `tests/*.rs` | Yes | Command construction, migrations, history |
+| **Workflow** | `tests/workflows/`, `tests/workflow_*.rs` | Yes | install/remove/undo/redo with fakes |
+| **System** | `tests/system/`, `tests/system_tests.rs` | No (`#[ignore]`) | Distrobox only; never host PMs |
 
-Classify any new test by the boundary it protects. Location should match the taxonomy.
+Classify new tests by the boundary they protect.
 
 ## Running tests
 
 ```bash
-# Default suite (unit + contract + workflow)
+# Default suite (unit + contract + workflow style)
 cargo test --features "cli,output-capture"
 cargo nextest run --profile default
 make test
@@ -22,55 +22,46 @@ make test
 # Library unit tests only
 cargo test --lib --features "cli,output-capture"
 
-# Named integration targets
+# Named targets (examples)
 cargo test --test backend_commands --features "cli,output-capture"
-cargo test --test install_remove --features "cli,output-capture"
+cargo test --test workflow_install_remove --features "cli,output-capture"
 
-# System tests (opt-in; disposable Distrobox containers required)
-cargo test --features "cli,output-capture" -- --ignored
+# System tests (opt-in Distrobox)
+II_SYSTEM_TEST_YES=1 make test-system
+# or: cargo test --features "cli,output-capture" -- --ignored
 ```
 
-## Safety policy (mandatory)
+## Safety (mandatory)
 
-- **Never** run native install/uninstall tests against the host package manager.
-- System tests must verify Distrobox target identity before any package command.
-- Every system `ii` invocation uses unique temporary config, cache, data, state, and database paths.
-- Allowlisted packages only; cleanup after success and failure.
-- Default CI must not invoke system tests or pull container images.
+- **Never** run native install/uninstall against the host package manager
+- System tests must verify Distrobox target identity before package commands
+- Every system `ii` invocation uses unique temporary config, cache, data, state, and database paths
+- Allowlisted packages only; cleanup after success and failure
+- Default CI must not invoke system tests or pull container images
 
-## Test philosophy
+## Philosophy
 
 **Test business logic, not framework wiring.**
 
-- Do test: parsing, validation, install-mode policy, command construction, history consistency, workflow success/failure.
-- Do not test: Clap field population alone, FFI numeric constant copies, documented no-ops, Default/getter boilerplate.
+- Do test: parsing, validation, install-mode policy, command construction, history consistency, workflow success/failure
+- Do not test: Clap field population alone, FFI numeric constant copies, documented no-ops, Default/getter boilerplate
 
 ## Layout
 
 ```text
 tests/
-├── contracts/
-│   ├── backend_commands.rs
-│   ├── migrations.rs
-│   └── transaction_history.rs
-├── workflows/
-│   ├── install_remove.rs
-│   ├── undo_redo.rs
-│   └── source_lifecycle.rs
-├── system/
-│   ├── common.rs
-│   ├── native_lifecycle.rs
-│   └── privilege.rs
+├── contracts/          # preferred for contract tests
+├── workflows/          # preferred for multi-step workflows
+├── system/             # preferred for Distrobox suites
+├── integration/        # legacy
+├── fixtures/           # multi-module fixtures (legacy path)
+├── *contract*.rs       # legacy top-level contracts (mid-migration)
+├── workflow_*.rs       # legacy top-level workflows
+├── system_tests.rs     # legacy system entry
 └── TESTING_GUIDE.md
 ```
 
-Legacy files under `tests/integration/` and top-level `tests/integration_*.rs` may remain until relocated into contracts/workflows/system.
-
-## Fixtures and helpers
-
-- Prefer `src/test_utils.rs` under `#[cfg(test)]` for shared temp DB and environment helpers.
-- Multi-module fixtures may live under `tests/fixtures/` while migration is incomplete.
-- No global environment mutation without automatic cleanup (RAII guard or drop).
+Prefer `src/test_utils.rs` (`#[cfg(test)]`) for shared helpers. No global env mutation without automatic cleanup.
 
 ## Writing workflow tests
 
@@ -86,7 +77,7 @@ fn install_records_history_on_success() {
 ## When to add tests
 
 | Change | Prefer |
-|---|---|
+| --- | --- |
 | Parser / pure policy | Unit next to source |
 | PM command vector or privilege flag | Contract |
 | Multi-step install/remove/undo | Workflow |
@@ -94,10 +85,9 @@ fn install_records_history_on_success() {
 
 ## Maintenance
 
-- Use table-driven cases for command families and policy boundaries.
-- Name tests after the rule under test, not the input permutation alone.
-- Document replacement mapping when removing redundant tests (`dev/docs/test-baseline.md`).
-
-**Current inventory (2026-07-17):** ~480 lib unit tests; ~7 contract; ~5 workflow; ~20 legacy integration; 7 ignored system tests. See `dev/docs/test-baseline.md`. Further consolidation toward 380-420 remains optional for a later pass.
+- Table-driven cases for command families and policy boundaries
+- Name tests after the rule under test
+- Inventory notes: `dev/docs/test-baseline.md`
+- System runbook: `dev/docs/distrobox-system-tests.md`
 
 Last reviewed: 2026-07-17

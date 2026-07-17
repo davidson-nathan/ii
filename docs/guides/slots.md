@@ -1,75 +1,64 @@
-# Slots & Version Management
+# Slots and Version Management
 
-Keep multiple versions of the same package installed side-by-side.
+Keep multiple versions of the same package side by side.
 
-## Install with Slot
+## Install
 
 ```bash
 ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 ii git:https://github.com/jesseduffield/lazygit --slot v0.61
-ii appi:https://example.com/app.AppImage --slot stable
+ii app:https://example.com/app.AppImage --slot stable
 ii url:https://example.com/app-1.0.tar.gz --slot v1
 ```
 
 Without `--slot`, ii uses the `default` slot.
 
-## Run with Slot
+## Run and remove
 
 ```bash
-ii run lazygit           # default slot
-ii run lazygit@v0.60     # specific slot
-ii run lazygit --slot v0.60  # equivalent
+ii run lazygit
+ii run lazygit@v0.60
+ii run lazygit --slot v0.60
+
+ii remove lazygit@v0.60
+ii remove lazygit --all-slots
 ```
 
-Both `@` syntax and `--slot` flag work.
+## Naming
 
-## Remove with Slot
-
-```bash
-ii remove lazygit@v0.60      # specific slot
-ii remove lazygit --all-slots  # all versions
-```
-
-## Naming Rules
-
-| Slot | Launcher Name | Example |
+| Slot | Launcher | Example |
 | --- | --- | --- |
 | `default` | `<package>` | `lazygit` |
 | Named | `<package>-<slot>` | `lazygit-v0.60` |
 
-Slot names must contain only alphanumeric characters, dashes, underscores, and dots. `default` is reserved.
+Slot names: alphanumeric, dashes, underscores, dots. `default` is reserved.
 
-## Source Support
+## Source support
 
-| Source | Slots Supported |
+| Source | Slots |
 | --- | --- |
-| Git releases (tar/AppImage assets) | ✅ |
-| URL installs | ✅ |
-| AppImage | ✅ |
-| Tarball packages | ✅ |
-| Native packages | ❌ |
-| Flatpak | ❌ |
-| Cross-distro (deb/rpm/zst) | ❌ |
-| Git releases (deb/rpm assets) | ❌ |
+| Git (tar/AppImage assets) | Yes |
+| URL | Yes |
+| AppImage | Yes |
+| Tarball packages | Yes |
+| Native | No |
+| Flatpak | No |
+| Cross-format (deb/rpm/zst) | No |
+| Git (deb/rpm assets) | No |
 
-> **Why no slots for cross-distro?** Cross-distro packages are installed via native package managers (apt, dnf, pacman) which don't support slots. Even on Arch where ii converts DEB/RPM to .pkg.tar.zst, the final installation uses `pacman -U`, which only allows one version per package.
+Cross-format packages install via native package managers, which allow one version per package name. Unsupported sources return a validation error if `--slot` is set.
 
-If a source doesn't support slots, ii returns a validation error.
-
-## Listing Slots
+## List
 
 ```bash
-# List all packages with slot info
 ii list --slots
-
-# List specific package
 ii list --name lazygit --slots
 ```
 
 ---
 
-<div align="center">
+| Previous | Next |
+| :--- | ---: |
+| [AppImage](appimage.md) | [Repository management](repo-management.md) |
 
-**[← AppImage](appimage.md)** · **[Repository Management →](repo-management.md)**
-
-</div>
+Last reviewed: 2026-07-17
