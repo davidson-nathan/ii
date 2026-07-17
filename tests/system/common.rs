@@ -155,7 +155,7 @@ pub fn test_slot(kind: &str) -> String {
 /// Interactive confirmation for Distrobox **native** tests (TTY or `II_SYSTEM_TEST_YES=1`).
 pub fn confirm_native_system_test_run() -> Result<(), String> {
     static ONCE: OnceLock<Result<(), String>> = OnceLock::new();
-    ONCE.get_or_init(|| confirm_native_system_test_run_inner())
+    ONCE.get_or_init(confirm_native_system_test_run_inner)
         .clone()
 }
 
