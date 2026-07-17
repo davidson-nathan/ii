@@ -185,6 +185,38 @@ script_path = "/path/to/post-install.sh"
 enabled = true
 ```
 
+### Service-dependent packages
+
+After install, ii inspects **files the package already shipped** (no ii-specific app config):
+
+**Native / cross-format (DEB, RPM, ZST)**
+
+1. List package files via the host package manager (`dpkg -L` / `rpm -ql` / `pacman -Ql`)
+2. Keep system unit paths under `*/systemd/system/*.service`
+3. Read each unit: keep long-running daemons that declare an `[Install]` section;
+   skip oneshots, templates (`@`), and units without `[Install]`
+
+**Extract-based installs (tar, git, url, AppImage)**
+
+Same unit rules; discovery walks the **extract/install tree** for shipped
+`.service` files (for example under `usr/lib/systemd/system/` in the archive).
+
+**Interactive enable (desktop-entry style)**
+
+If a suitable unit is found and is not already active, ii **asks**:
+
+```text
+:: Enable and start 'mullvad-daemon.service' for 'mullvad-vpn'? (requires sudo) [Y/n]
+```
+
+- **Yes** (default): runs `systemctl enable --now` (with `sudo` when not root).
+  Units that only exist under an extract tree are copied to `/etc/systemd/system/`
+  first so systemd can find them.
+- **No**: install finishes without enabling the service.
+- `-y` / `--no-confirm`: auto-accepts the enable prompt (same as other prompts).
+
+Enable failures are warnings; they do not roll back the package install.
+
 ### Hook Environment Variables
 
 | Variable | Description |

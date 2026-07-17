@@ -292,6 +292,14 @@ pub async fn install(
 
     out.success(format!("Installed {} {}", package_name, pkg_info.version));
 
+    // Scan extract tree for shipped systemd units (no PM inventory for tar:)
+    crate::app::common::service_detect::notify_if_service_required_from_tree(
+        package_name,
+        &install_dir,
+        prompt_behavior,
+        &out,
+    );
+
     tracing::info!("Tar package installation complete: {}", package_name);
     Ok(())
 }
