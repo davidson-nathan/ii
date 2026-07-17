@@ -118,21 +118,27 @@ ii remove <package> --all-slots
 
 ## Security
 
-- All downloads enforce HTTPS
+- All downloads require **HTTPS** by default (plain HTTP is rejected)
 - Path traversal attacks are prevented during extraction (archive paths are sanitized)
 - When running as root, downloads are performed by an unprivileged worker process
 - Existing installations are backed up before replacement and restored on failure
 
-## URL Format
+### Exception: trusted HTTP mirrors
 
-URLs must start with `http://` or `https://`:
+For air-gapped or local HTTP-only mirrors, set `II_ALLOW_HTTP=1` (or `true`/`yes`).
+Use only on trusted networks; this disables the default HTTPS-only policy for that process.
 
 ```bash
-# HTTPS (recommended)
-ii url:https://example.com/package.tar.gz
+II_ALLOW_HTTP=1 ii url:http://mirror.local/package.tar.gz
+```
 
-# HTTP (not recommended)
-ii url:http://example.com/package.tar.gz
+## URL Format
+
+URLs must use **HTTPS** (unless `II_ALLOW_HTTP` is set):
+
+```bash
+# HTTPS (required by default)
+ii url:https://example.com/package.tar.gz
 ```
 
 ---

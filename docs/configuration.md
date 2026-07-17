@@ -212,6 +212,26 @@ Configuration values are resolved in this order (highest wins):
 
 Levels: `error`, `warn`, `info`, `debug`, `trace`
 
+### Security / downloads
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `II_ALLOW_HTTP` | (unset) | When set to `1`, `true`, `yes`, or `on`, permit plain HTTP download URLs for trusted local or air-gapped mirrors. Default is HTTPS only. |
+| `II_INSTALL_SHA256` | (unset) | Used by `install.sh`: expected SHA-256 of the install script. When set, the script verifies itself before continuing. |
+
+Network package sources (URL, AppImage, tar, git releases, repo metadata, GPG keys) go through the shared downloader, which:
+
+1. Rejects non-HTTPS schemes by default
+2. Uses TLS 1.2+ via reqwest (`https_only` unless `II_ALLOW_HTTP` is set)
+3. Supports optional SHA-256 verification of downloaded files (`download_and_verify`)
+
+Repository configuration also accepts only HTTPS URLs (see above).
+
+**Install script and release integrity**
+
+- `install.sh` fetches release assets over HTTPS (TLS 1.2+) and verifies archives against the release `SHA256SUMS` file.
+- To verify `install.sh` itself: download it as a file, compare `sha256sum install.sh` to a trusted published hash, then run with `II_INSTALL_SHA256=<hash>` or after manual comparison.
+
 ```bash
 RUST_LOG=debug ii htop
 II_CACHE_DIR=/tmp/ii-cache ii htop

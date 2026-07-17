@@ -808,6 +808,8 @@ ii version
 | `II_CACHE_AUTO_CLEANUP` | Enable/disable auto cleanup | `true` |
 | `II_CACHE_AUTO_CLEANUP_THRESHOLD` | Auto cleanup threshold size | `500MB` |
 | `II_CACHE_MAX_CACHE_SIZE` | Maximum cache size | `2GB` |
+| `II_ALLOW_HTTP` | Allow plain HTTP downloads (trusted local/air-gapped mirrors only) | unset (HTTPS only) |
+| `II_INSTALL_SHA256` | Expected SHA-256 of `install.sh` when using the install script | unset |
 | `NO_COLOR` | Disable colored output | (unset) |
 | `TERM` | Terminal type for color detection | (auto) |
 | `COLORTERM` | Enable true color support | (auto) |
