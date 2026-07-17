@@ -20,8 +20,8 @@ pub struct RepoManager {
 impl RepoManager {
     /// Create a new repository manager
     pub fn new(config: Arc<Config>) -> Self {
-        let db_conn = rusqlite::Connection::open(&config.db_path)
-            .expect("Failed to open database connection");
+        let db_conn =
+            crate::core::db::open(&config.db_path).expect("Failed to open database connection");
         let repo_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
         Self { repo_service }
     }
@@ -398,7 +398,7 @@ mod tests {
     }
 
     fn init_test_db(db_path: &std::path::Path) {
-        let conn = rusqlite::Connection::open(db_path).unwrap();
+        let conn = crate::core::db::open(db_path).unwrap();
         crate::core::schema::SchemaManager::initialize(&conn).unwrap();
     }
 

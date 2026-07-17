@@ -9,8 +9,7 @@ use crate::core::source::PackageSource;
 use crate::core::DbResultExt;
 
 const DEFAULT_SLOT: &str = "default";
-const OPERATION_COLUMNS: &str =
-    "id, action, package, source_type, source_name, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command";
+use crate::core::db::columns::OPERATION_COLUMNS;
 
 /// Default empty `source_name` from a canonical `source_type`.
 ///
@@ -43,7 +42,7 @@ pub fn normalize_source_values(source_type: &str, source_name: &str) -> (String,
 }
 
 /// Action types for history tracking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     Install,
     Remove,
@@ -54,11 +53,13 @@ pub enum Action {
     InstallFlatpak,
     Update,
     Purge,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl Action {
     /// Convert action to a string representation for database storage.
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Action::Install => "install",
             Action::Remove => "remove",
@@ -69,6 +70,7 @@ impl Action {
             Action::InstallFlatpak => "install-flatpak",
             Action::Update => "update",
             Action::Purge => "purge",
+            Action::Unknown(s) => s.as_str(),
         }
     }
 
@@ -97,7 +99,7 @@ impl Action {
     /// Get the reverse action for undo planning.
     ///
     /// Returns an error for non-undoable actions like Update.
-    pub fn reverse(self) -> Result<Self, IiError> {
+    pub fn reverse(&self) -> Result<Self, IiError> {
         match self {
             Action::Install
             | Action::InstallSys
@@ -109,6 +111,10 @@ impl Action {
             Action::Update => Err(IiError::InvalidOperation(
                 "Update operations cannot be undone. They are recorded for history only, as reverting an update would require access to old version artifacts and could not safely reverse configuration or data migrations. Use system snapshots if you need to rollback to a previous state.".to_string()
             )),
+            Action::Unknown(s) => Err(IiError::InvalidOperation(format!(
+                "Unknown action '{}' cannot be undone",
+                s
+            ))),
         }
     }
 }
@@ -117,17 +123,19 @@ impl FromStr for Action {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "install" => Ok(Action::Install),
-            "remove" => Ok(Action::Remove),
-            "install-sys" => Ok(Action::InstallSys),
-            "install-cross" => Ok(Action::InstallCross),
-            "install-git" => Ok(Action::InstallGit),
-            "install-appimage" => Ok(Action::InstallAppImage),
-            "install-flatpak" => Ok(Action::InstallFlatpak),
-            "update" => Ok(Action::Update),
-            "purge" => Ok(Action::Purge),
-            _ => Err(format!("Unknown action: {}", s)),
+        use crate::core::db::enum_registry;
+        match enum_registry::canonicalize(&enum_registry::ACTION, s) {
+            Some("install") => Ok(Action::Install),
+            Some("remove") => Ok(Action::Remove),
+            Some("install-sys") => Ok(Action::InstallSys),
+            Some("install-cross") => Ok(Action::InstallCross),
+            Some("install-git") => Ok(Action::InstallGit),
+            Some("install-appimage") => Ok(Action::InstallAppImage),
+            Some("install-flatpak") => Ok(Action::InstallFlatpak),
+            Some("update") => Ok(Action::Update),
+            Some("purge") => Ok(Action::Purge),
+            Some(other) => Ok(Action::Unknown(other.to_string())),
+            None => Ok(Action::Unknown(s.to_string())),
         }
     }
 }
@@ -464,7 +472,7 @@ pub struct History {
 impl History {
     /// Create a new History instance.
     pub fn new(db_path: &Path) -> Result<Self, IiError> {
-        let db = Connection::open(db_path).to_db_result()?;
+        let db = crate::core::db::open(db_path)?;
         Ok(Self { db })
     }
 
@@ -1101,8 +1109,12 @@ impl History {
         }
         builder = builder.output(format!("redo of operation {}", operation.id));
 
-        let redo_id =
-            self.record_with_meta(operation.action, &operation.package, true, builder.build())?;
+        let redo_id = self.record_with_meta(
+            operation.action.clone(),
+            &operation.package,
+            true,
+            builder.build(),
+        )?;
         self.mark_redone(operation.id)?;
         Ok(redo_id)
     }
@@ -1282,19 +1294,19 @@ impl History {
         let rows = stmt
             .query_map([], |row| {
                 Ok(PackageInfo {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    version: row.get(2)?,
-                    repo_name: row.get(3)?,
-                    install_mode: row.get(4)?,
-                    install_date: row.get(5)?,
-                    last_checked: row.get(6)?,
-                    latest_available: row.get(7)?,
-                    install_dir: row.get(8)?,
-                    launcher_path: row.get(9)?,
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    version: row.get("version")?,
+                    repo_name: row.get("repo_name")?,
+                    install_mode: row.get("install_mode")?,
+                    install_date: row.get("install_date")?,
+                    last_checked: row.get("last_checked")?,
+                    latest_available: row.get("latest_available")?,
+                    install_dir: row.get("install_dir")?,
+                    launcher_path: row.get("launcher_path")?,
                     desktop_entry_path: None, // Loaded separately from package_desktop_entries
-                    source: row.get(10)?,     // source_type
-                    slot: row.get(11)?,
+                    source: row.get("source")?, // source_type
+                    slot: row.get("slot")?,
                 })
             })
             .to_db_result()?;
@@ -1330,19 +1342,19 @@ impl History {
         let rows = stmt
             .query_map([source_type], |row| {
                 Ok(PackageInfo {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    version: row.get(2)?,
-                    repo_name: row.get(3)?,
-                    install_mode: row.get(4)?,
-                    install_date: row.get(5)?,
-                    last_checked: row.get(6)?,
-                    latest_available: row.get(7)?,
-                    install_dir: row.get(8)?,
-                    launcher_path: row.get(9)?,
+                    id: row.get("id")?,
+                    name: row.get("name")?,
+                    version: row.get("version")?,
+                    repo_name: row.get("repo_name")?,
+                    install_mode: row.get("install_mode")?,
+                    install_date: row.get("install_date")?,
+                    last_checked: row.get("last_checked")?,
+                    latest_available: row.get("latest_available")?,
+                    install_dir: row.get("install_dir")?,
+                    launcher_path: row.get("launcher_path")?,
                     desktop_entry_path: None, // Loaded separately from package_desktop_entries
-                    source: row.get(10)?,     // source_type
-                    slot: row.get(11)?,
+                    source: row.get("source")?, // source_type
+                    slot: row.get("slot")?,
                 })
             })
             .to_db_result()?;
@@ -1371,19 +1383,19 @@ impl History {
 
         let result = stmt.query_row([name], |row| {
             Ok(PackageInfo {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                version: row.get(2)?,
-                repo_name: row.get(3)?,
-                install_mode: row.get(4)?,
-                install_date: row.get(5)?,
-                last_checked: row.get(6)?,
-                latest_available: row.get(7)?,
-                install_dir: row.get(8)?,
-                launcher_path: row.get(9)?,
-                desktop_entry_path: None, // Loaded separately
-                source: row.get(10)?,     // source_type
-                slot: row.get(11)?,
+                id: row.get("id")?,
+                name: row.get("name")?,
+                version: row.get("version")?,
+                repo_name: row.get("repo_name")?,
+                install_mode: row.get("install_mode")?,
+                install_date: row.get("install_date")?,
+                last_checked: row.get("last_checked")?,
+                latest_available: row.get("latest_available")?,
+                install_dir: row.get("install_dir")?,
+                launcher_path: row.get("launcher_path")?,
+                desktop_entry_path: None,   // Loaded separately
+                source: row.get("source")?, // source_type
+                slot: row.get("slot")?,
             })
         });
 
@@ -1407,28 +1419,28 @@ impl History {
 }
 
 fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
-    let action_str: String = row.get(1)?;
+    let action_str: String = row.get("action")?;
     let action = action_str.parse().map_err(|e: String| {
         rusqlite::Error::FromSqlConversionFailure(
-            1,
+            0,
             Type::Text,
             Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
         )
     })?;
 
-    let source_str: String = row.get(3)?;
+    let source_str: String = row.get("source_type")?;
     let source = source_str.parse().map_err(|e: String| {
         rusqlite::Error::FromSqlConversionFailure(
-            3,
+            0,
             Type::Text,
             Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
         )
     })?;
 
-    let timestamp_str: String = row.get(8)?;
+    let timestamp_str: String = row.get("timestamp")?;
     let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
         rusqlite::Error::FromSqlConversionFailure(
-            8,
+            0,
             Type::Text,
             Box::new(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1437,11 +1449,11 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         )
     })?;
 
-    let details_json: Option<String> = row.get(7)?;
+    let details_json: Option<String> = row.get("details")?;
     let details = match details_json {
         Some(raw) => Some(serde_json::from_str::<OperationDetails>(&raw).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(
-                7,
+                0,
                 Type::Text,
                 Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1452,10 +1464,10 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
         None => None,
     };
 
-    let undone_at = match row.get::<_, Option<String>>(12)? {
+    let undone_at = match row.get::<_, Option<String>>("undone_at")? {
         Some(value) => Some(value.parse().map_err(|e: chrono::ParseError| {
             rusqlite::Error::FromSqlConversionFailure(
-                12,
+                0,
                 Type::Text,
                 Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1467,20 +1479,20 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
     };
 
     Ok(Operation {
-        id: row.get(0)?,
+        id: row.get("id")?,
         action,
-        package: row.get(2)?,
+        package: row.get("package")?,
         source,
-        slot: row.get(5)?,
-        version: row.get(6)?,
+        slot: row.get("slot")?,
+        version: row.get("version")?,
         details,
         timestamp,
-        success: row.get::<_, i32>(9)? != 0,
-        output: row.get(10)?,
-        undone: row.get::<_, i32>(11)? != 0,
+        success: row.get::<_, i32>("success")? != 0,
+        output: row.get("output")?,
+        undone: row.get::<_, i32>("undone")? != 0,
         undone_at,
-        undone_by_id: row.get(13)?,
-        command: row.get(14)?,
+        undone_by_id: row.get("undone_by_id")?,
+        command: row.get("command")?,
     })
 }
 

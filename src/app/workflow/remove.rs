@@ -388,8 +388,7 @@ pub async fn remove(
         }
 
         // Handle slot-specific removal or --all-slots
-        let db_conn =
-            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let db_conn = crate::core::db::open(&config.db_path)?;
         let slot_manager = SlotManager::new(db_conn);
 
         if all_slots {

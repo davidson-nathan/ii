@@ -83,10 +83,8 @@ impl TarUndoHandler {
         };
 
         // Open database connections
-        let db_conn1 =
-            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
-        let db_conn2 =
-            rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+        let db_conn1 = crate::core::db::open(&config.db_path)?;
+        let db_conn2 = crate::core::db::open(&config.db_path)?;
 
         // Remove the slot
         let slot_manager = SlotManager::new(db_conn1);

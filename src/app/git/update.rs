@@ -742,8 +742,7 @@ impl GitUndoHandler {
     }
 
     fn repository_service(&self) -> Result<RepositoryService> {
-        let db_conn = rusqlite::Connection::open(&self.config.db_path)
-            .map_err(crate::core::errors::IiError::DatabaseError)?;
+        let db_conn = crate::core::db::open(&self.config.db_path)?;
         let db_arc = Arc::new(Mutex::new(db_conn));
         Ok(RepositoryService::new(Arc::clone(&db_arc)))
     }
@@ -811,6 +810,9 @@ impl GitUndoHandler {
                 }
                 Action::Update => Err(crate::core::errors::IiError::UnsupportedOperation(
                     "Undo/redo for git update operations is not supported yet".to_string(),
+                )),
+                Action::Unknown(ref s) => Err(crate::core::errors::IiError::UnsupportedOperation(
+                    format!("Cannot undo unknown action '{}'", s),
                 )),
             }
         })

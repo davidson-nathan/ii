@@ -94,15 +94,15 @@ impl<'a> UrlPackageDetailsRepository<'a> {
 
         let result = stmt.query_row([package_id], |row| {
             Ok(UrlPackageDetails {
-                package_id: row.get(0)?,
-                original_url: row.get(1)?,
-                final_url: row.get(2)?,
-                cached_file_path: row.get(3)?,
-                content_type: row.get(4)?,
-                checksum: row.get(5)?,
-                checksum_type: row.get(6)?,
-                download_etag: row.get(7)?,
-                download_last_modified: row.get(8)?,
+                package_id: row.get("package_id")?,
+                original_url: row.get("original_url")?,
+                final_url: row.get("final_url")?,
+                cached_file_path: row.get("cached_file_path")?,
+                content_type: row.get("content_type")?,
+                checksum: row.get("checksum")?,
+                checksum_type: row.get("checksum_type")?,
+                download_etag: row.get("download_etag")?,
+                download_last_modified: row.get("download_last_modified")?,
             })
         });
 
@@ -139,15 +139,15 @@ impl<'a> UrlPackageDetailsRepository<'a> {
         let rows = stmt
             .query_map([], |row| {
                 Ok(UrlPackageDetails {
-                    package_id: row.get(0)?,
-                    original_url: row.get(1)?,
-                    final_url: row.get(2)?,
-                    cached_file_path: row.get(3)?,
-                    content_type: row.get(4)?,
-                    checksum: row.get(5)?,
-                    checksum_type: row.get(6)?,
-                    download_etag: row.get(7)?,
-                    download_last_modified: row.get(8)?,
+                    package_id: row.get("package_id")?,
+                    original_url: row.get("original_url")?,
+                    final_url: row.get("final_url")?,
+                    cached_file_path: row.get("cached_file_path")?,
+                    content_type: row.get("content_type")?,
+                    checksum: row.get("checksum")?,
+                    checksum_type: row.get("checksum_type")?,
+                    download_etag: row.get("download_etag")?,
+                    download_last_modified: row.get("download_last_modified")?,
                 })
             })
             .to_db_result()?;

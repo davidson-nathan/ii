@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use rusqlite::{params, Connection};
+use rusqlite::params;
 use tempfile::tempdir;
 
 use crate::app::tar::cleanup::SlotCleanup;
@@ -71,7 +71,7 @@ async fn install_tar_package(app_state: &AppState, request: InstallRequest<'_>) 
     let no_default = request.no_default;
 
     let out = Output::new();
-    let db = Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?;
+    let db = crate::core::db::open(&app_state.config.db_path)?;
     let slot_name = slot
         .map(ToString::to_string)
         .unwrap_or_else(|| infer_slot_name(version));
@@ -170,9 +170,7 @@ async fn install_tar_package(app_state: &AppState, request: InstallRequest<'_>) 
     };
     manifest.save(&db)?;
 
-    let manager = SlotManager::new(
-        Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?,
-    );
+    let manager = SlotManager::new(crate::core::db::open(&app_state.config.db_path)?);
     manager
         .create_slot(
             package,
@@ -192,8 +190,7 @@ async fn install_tar_package(app_state: &AppState, request: InstallRequest<'_>) 
         .map_err(convert_tar_error)?
         .ok_or_else(|| IiError::Unknown("failed to load slot after install".to_string()))?;
 
-    let db_for_binaries =
-        Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?;
+    let db_for_binaries = crate::core::db::open(&app_state.config.db_path)?;
     db_for_binaries.execute("DELETE FROM tar_binaries WHERE slot_id = ?", [slot_info.id])?;
     for symlink_path in &manifest.binary_symlinks {
         let symlink_buf = PathBuf::from(symlink_path);
@@ -219,7 +216,7 @@ async fn install_tar_package(app_state: &AppState, request: InstallRequest<'_>) 
 
 fn list_tar_packages(app_state: &AppState, package: Option<&str>) -> Result<()> {
     let out = Output::new();
-    let db = Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?;
+    let db = crate::core::db::open(&app_state.config.db_path)?;
     let manifests = TarManifest::list_installed(&db, package)?;
     if manifests.is_empty() {
         out.print("No tar packages installed.");
@@ -241,9 +238,7 @@ fn list_tar_packages(app_state: &AppState, package: Option<&str>) -> Result<()> 
 }
 
 fn run_tar_package(app_state: &AppState, package: &str, args: &[String]) -> Result<()> {
-    let runner = SlotRunner::new(
-        Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?,
-    );
+    let runner = SlotRunner::new(crate::core::db::open(&app_state.config.db_path)?);
     let exit_code = runner.run(package, args).map_err(convert_tar_error)?;
     if exit_code != 0 {
         return Err(IiError::CommandFailed(format!(
@@ -256,9 +251,7 @@ fn run_tar_package(app_state: &AppState, package: &str, args: &[String]) -> Resu
 
 fn set_default_slot(app_state: &AppState, package: &str, slot: &str) -> Result<()> {
     let out = Output::new();
-    let manager = SlotManager::new(
-        Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?,
-    );
+    let manager = SlotManager::new(crate::core::db::open(&app_state.config.db_path)?);
     let slot_info = manager
         .get_slot(package, slot)
         .map_err(convert_tar_error)?
@@ -286,9 +279,7 @@ fn cleanup_tar_slots(
     slot: Option<String>,
 ) -> Result<()> {
     let out = Output::new();
-    let cleanup = SlotCleanup::new(
-        Connection::open(&app_state.config.db_path).map_err(IiError::DatabaseError)?,
-    );
+    let cleanup = SlotCleanup::new(crate::core::db::open(&app_state.config.db_path)?);
     match (package.as_deref(), slot.as_deref()) {
         (Some(package_name), Some(slot_name)) => {
             cleanup

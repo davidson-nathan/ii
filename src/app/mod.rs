@@ -11,7 +11,6 @@ use crate::config::Config;
 use crate::core::dal::sync::ConfigSync;
 use crate::core::errors::{IiError, Result};
 use crate::core::repository_service::RepositoryService;
-use crate::core::schema::SchemaManager;
 
 pub mod appimage;
 pub mod common;
@@ -87,8 +86,8 @@ impl std::fmt::Debug for AppState {
 /// This function performs the full initialization sequence:
 /// 1. Loads `ii.conf` runtime settings
 /// 2. Ensures all config directories exist
-/// 3. Opens/creates the database at `config.db_path`
-/// 4. Runs `SchemaManager::initialize(&db)` to set up tables
+/// 3. Opens/creates the database at `config.db_path` via the connection factory
+/// 4. Applies the current schema (inside the factory)
 /// 5. Runs `ConfigSync::sync_all(&config, &db)` to sync config files to DB
 /// 6. Returns `AppState` containing all initialized resources
 ///
@@ -146,12 +145,8 @@ pub fn initialize_app(mut config: Config) -> Result<AppState> {
         std::fs::create_dir_all(parent).map_err(IiError::IoError)?;
     }
 
-    let conn = Connection::open(db_path).map_err(IiError::DatabaseError)?;
-    tracing::debug!("Database connection established");
-
-    // Step 3: Initialize schema
-    SchemaManager::initialize(&conn)?;
-    tracing::info!("Database schema initialized");
+    let conn = crate::core::db::open(db_path)?;
+    tracing::debug!("Database connection established and schema applied");
 
     // Step 4: Sync config files to database
     let sync_report = ConfigSync::sync_all(&config, &conn)?;
@@ -186,13 +181,9 @@ pub fn initialize_app_in_memory(config: Config) -> Result<AppState> {
     tracing::info!("Initializing ii application with in-memory database");
     crate::core::cache::CacheManager::new(config.cache_runtime_config())?;
 
-    // Create in-memory database
-    let conn = Connection::open_in_memory().map_err(IiError::DatabaseError)?;
-    tracing::debug!("In-memory database connection established");
-
-    // Initialize schema
-    SchemaManager::initialize(&conn)?;
-    tracing::info!("Database schema initialized");
+    // Create in-memory database (factory applies pragmas + current schema)
+    let conn = crate::core::db::open_in_memory()?;
+    tracing::debug!("In-memory database connection established and schema applied");
 
     // Sync config (will be empty since we don't create files)
     let _sync_report = ConfigSync::sync_all(&config, &conn)?;

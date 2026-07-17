@@ -69,16 +69,16 @@ impl<'a> PackageFileRepository<'a> {
 
         let result = stmt.query_row([id], |row| {
             Ok(PackageFile {
-                id: row.get(0)?,
-                package_id: row.get(1)?,
-                file_path: row.get(2)?,
-                file_type: FileType::from_str(&row.get::<_, String>(3)?)
+                id: row.get("id")?,
+                package_id: row.get("package_id")?,
+                file_path: row.get("file_path")?,
+                file_type: FileType::from_str(&row.get::<_, String>("file_type")?)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                checksum: row.get(4)?,
-                checksum_type: row.get(5)?,
-                permissions: row.get(6)?,
-                size: row.get(7)?,
-                created_at: crate::core::dal::utils::parse_datetime(row.get(8)?)
+                checksum: row.get("checksum")?,
+                checksum_type: row.get("checksum_type")?,
+                permissions: row.get("permissions")?,
+                size: row.get("size")?,
+                created_at: crate::core::dal::utils::parse_datetime(row.get("created_at")?)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?,
             })
         });
@@ -105,16 +105,16 @@ impl<'a> PackageFileRepository<'a> {
         let rows = stmt
             .query_map([package_id], |row| {
                 Ok(PackageFile {
-                    id: row.get(0)?,
-                    package_id: row.get(1)?,
-                    file_path: row.get(2)?,
-                    file_type: FileType::from_str(&row.get::<_, String>(3)?)
+                    id: row.get("id")?,
+                    package_id: row.get("package_id")?,
+                    file_path: row.get("file_path")?,
+                    file_type: FileType::from_str(&row.get::<_, String>("file_type")?)
                         .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                    checksum: row.get(4)?,
-                    checksum_type: row.get(5)?,
-                    permissions: row.get(6)?,
-                    size: row.get(7)?,
-                    created_at: crate::core::dal::utils::parse_datetime(row.get(8)?)
+                    checksum: row.get("checksum")?,
+                    checksum_type: row.get("checksum_type")?,
+                    permissions: row.get("permissions")?,
+                    size: row.get("size")?,
+                    created_at: crate::core::dal::utils::parse_datetime(row.get("created_at")?)
                         .map_err(|_| rusqlite::Error::InvalidQuery)?,
                 })
             })
@@ -141,16 +141,16 @@ impl<'a> PackageFileRepository<'a> {
 
         let result = stmt.query_row([file_path], |row| {
             Ok(PackageFile {
-                id: row.get(0)?,
-                package_id: row.get(1)?,
-                file_path: row.get(2)?,
-                file_type: FileType::from_str(&row.get::<_, String>(3)?)
+                id: row.get("id")?,
+                package_id: row.get("package_id")?,
+                file_path: row.get("file_path")?,
+                file_type: FileType::from_str(&row.get::<_, String>("file_type")?)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?,
-                checksum: row.get(4)?,
-                checksum_type: row.get(5)?,
-                permissions: row.get(6)?,
-                size: row.get(7)?,
-                created_at: crate::core::dal::utils::parse_datetime(row.get(8)?)
+                checksum: row.get("checksum")?,
+                checksum_type: row.get("checksum_type")?,
+                permissions: row.get("permissions")?,
+                size: row.get("size")?,
+                created_at: crate::core::dal::utils::parse_datetime(row.get("created_at")?)
                     .map_err(|_| rusqlite::Error::InvalidQuery)?,
             })
         });

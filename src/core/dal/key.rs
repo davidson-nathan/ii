@@ -86,18 +86,18 @@ impl<'a> KeyManager<'a> {
 
         let result = stmt.query_row([fingerprint], |row| {
             Ok(Key {
-                id: row.get(0)?,
-                fingerprint: row.get(1)?,
-                key_id: row.get(2)?,
-                name: row.get(3)?,
-                email: row.get(4)?,
-                created_at: parse_datetime(row.get(5)?)?,
-                expires_at: parse_optional_datetime(row.get(6)?)?,
-                revoked_at: parse_optional_datetime(row.get(7)?)?,
-                key_data: row.get(8)?,
-                trust_level: row.get(9)?,
-                imported_at: parse_datetime(row.get(10)?)?,
-                last_used_at: parse_optional_datetime(row.get(11)?)?,
+                id: row.get("id")?,
+                fingerprint: row.get("fingerprint")?,
+                key_id: row.get("key_id")?,
+                name: row.get("name")?,
+                email: row.get("email")?,
+                created_at: parse_datetime(row.get("created_at")?)?,
+                expires_at: parse_optional_datetime(row.get("expires_at")?)?,
+                revoked_at: parse_optional_datetime(row.get("revoked_at")?)?,
+                key_data: row.get("key_data")?,
+                trust_level: row.get("trust_level")?,
+                imported_at: parse_datetime(row.get("imported_at")?)?,
+                last_used_at: parse_optional_datetime(row.get("last_used_at")?)?,
             })
         });
 
@@ -121,18 +121,18 @@ impl<'a> KeyManager<'a> {
 
         let result = stmt.query_row([id], |row| {
             Ok(Key {
-                id: row.get(0)?,
-                fingerprint: row.get(1)?,
-                key_id: row.get(2)?,
-                name: row.get(3)?,
-                email: row.get(4)?,
-                created_at: parse_datetime(row.get(5)?)?,
-                expires_at: parse_optional_datetime(row.get(6)?)?,
-                revoked_at: parse_optional_datetime(row.get(7)?)?,
-                key_data: row.get(8)?,
-                trust_level: row.get(9)?,
-                imported_at: parse_datetime(row.get(10)?)?,
-                last_used_at: parse_optional_datetime(row.get(11)?)?,
+                id: row.get("id")?,
+                fingerprint: row.get("fingerprint")?,
+                key_id: row.get("key_id")?,
+                name: row.get("name")?,
+                email: row.get("email")?,
+                created_at: parse_datetime(row.get("created_at")?)?,
+                expires_at: parse_optional_datetime(row.get("expires_at")?)?,
+                revoked_at: parse_optional_datetime(row.get("revoked_at")?)?,
+                key_data: row.get("key_data")?,
+                trust_level: row.get("trust_level")?,
+                imported_at: parse_datetime(row.get("imported_at")?)?,
+                last_used_at: parse_optional_datetime(row.get("last_used_at")?)?,
             })
         });
 
@@ -157,18 +157,18 @@ impl<'a> KeyManager<'a> {
         let rows = stmt
             .query_map([], |row| {
                 Ok(Key {
-                    id: row.get(0)?,
-                    fingerprint: row.get(1)?,
-                    key_id: row.get(2)?,
-                    name: row.get(3)?,
-                    email: row.get(4)?,
-                    created_at: parse_datetime(row.get(5)?)?,
-                    expires_at: parse_optional_datetime(row.get(6)?)?,
-                    revoked_at: parse_optional_datetime(row.get(7)?)?,
-                    key_data: row.get(8)?,
-                    trust_level: row.get(9)?,
-                    imported_at: parse_datetime(row.get(10)?)?,
-                    last_used_at: parse_optional_datetime(row.get(11)?)?,
+                    id: row.get("id")?,
+                    fingerprint: row.get("fingerprint")?,
+                    key_id: row.get("key_id")?,
+                    name: row.get("name")?,
+                    email: row.get("email")?,
+                    created_at: parse_datetime(row.get("created_at")?)?,
+                    expires_at: parse_optional_datetime(row.get("expires_at")?)?,
+                    revoked_at: parse_optional_datetime(row.get("revoked_at")?)?,
+                    key_data: row.get("key_data")?,
+                    trust_level: row.get("trust_level")?,
+                    imported_at: parse_datetime(row.get("imported_at")?)?,
+                    last_used_at: parse_optional_datetime(row.get("last_used_at")?)?,
                 })
             })
             .to_db_result()?;

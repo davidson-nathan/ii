@@ -1,5 +1,6 @@
 pub mod cache;
 pub mod dal;
+pub mod db;
 pub mod error_ext;
 pub mod errors;
 pub mod events;

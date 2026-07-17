@@ -16,7 +16,9 @@ TOML config in standard Linux directories. Filenames: `ii.conf` or `config.toml`
 └── build/
 
 ~/.local/share/ii/
-├── ii.db                # History database
+├── ii.db                # Package/history database (SQLite)
+├── ii.db-wal            # WAL journal (present while using the DB)
+├── ii.db-shm            # WAL shared-memory index
 └── journal/
 
 ~/.cache/ii/             # Downloads and metadata
@@ -34,7 +36,7 @@ TOML config in standard Linux directories. Filenames: `ii.conf` or `config.toml`
 | --- | --- | --- |
 | Config root | `~/.config/ii/` | `/etc/ii/` |
 | Repositories | `repos.d/` under config | same under `/etc/ii/` |
-| Database | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
+| Database | `~/.local/share/ii/ii.db` (+ optional `-wal`/`-shm`) | `/var/lib/ii/ii.db` (+ optional `-wal`/`-shm`) |
 | Cache | `~/.cache/ii/` | `/var/cache/ii/` |
 | Journal | `~/.local/share/ii/journal/` | `/var/lib/ii/journal/` |
 
