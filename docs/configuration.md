@@ -1,102 +1,80 @@
-# Configuration Guide
+# Configuration
 
-ii uses TOML configuration files stored in standard Linux directories.
+TOML config in standard Linux directories. Filenames: `ii.conf` or `config.toml`.
 
-## Directory Structure
+## Directory structure
 
-### User Mode (Default)
+### User mode (default)
 
 ```
 ~/.config/ii/
 ├── ii.conf              # Main configuration
-├── repos.d/             # Repository configurations (.conf)
+├── repos.d/             # Repository configs (.conf)
 ├── apps.d/              # App customizations (.conf)
-├── user.d/              # User package configurations
+├── user.d/              # User package configs
 ├── keyrings/            # GPG keys
-└── build/               # Build directory
+└── build/
 
 ~/.local/share/ii/
 ├── ii.db                # History database
-└── journal/             # Operation journal
-
-~/.cache/ii/
-└── (downloaded packages, metadata)
-```
-
-### System Mode (requires sudo)
-
-```
-/etc/ii/
-├── ii.conf
-├── repos.d/
-├── apps.d/
-├── system.d/
-├── keyrings/
-└── build/
-
-/var/lib/ii/
-├── ii.db
 └── journal/
 
-/var/cache/ii/
-└── (downloaded packages, metadata)
+~/.cache/ii/             # Downloads and metadata
 ```
 
-### Directory Summary
+### System mode (requires sudo)
 
-| Directory | User Mode | System Mode |
+```
+/etc/ii/                 # Same layout as ~/.config/ii
+/var/lib/ii/             # ii.db, journal
+/var/cache/ii/
+```
+
+| Role | User mode | System mode |
 | --- | --- | --- |
 | Config root | `~/.config/ii/` | `/etc/ii/` |
-| Repositories | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
-| App configs | `~/.config/ii/apps.d/` | `/etc/ii/apps.d/` |
-| Keyrings | `~/.config/ii/keyrings/` | `/etc/ii/keyrings/` |
+| Repositories | `repos.d/` under config | same under `/etc/ii/` |
 | Database | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
 | Cache | `~/.cache/ii/` | `/var/cache/ii/` |
 | Journal | `~/.local/share/ii/journal/` | `/var/lib/ii/journal/` |
 
-All config files use `.conf` extension in TOML format.
+Repo and app files use `.conf` extension and TOML syntax.
 
-## Main Config (`ii.conf`)
-
-ii accepts `ii.conf` or `config.toml` as filenames.
+## Main config (`ii.conf`)
 
 ```toml
-# Top-level settings
 loading_animation = "moving_dots"  # dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random
 dry_run = false
-worker_user = "nobody"             # User for privilege-dropped workers (when running as root)
-
-# Theme (alternative to [theme] table)
-# theme = "default"
+worker_user = "nobody"             # Privilege-dropped worker when running as root
 
 [theme]
 name = "default"                   # default | dark | light | monochrome
 
 [spinner]
 theme = "ocean"                    # ocean | ember | mono
-min_message_interval_ms = 500      # 50-10000ms
+min_message_interval_ms = 500      # 50-10000
 
 [git]
-format_preference = "tar.gz"       # Preferred format for git release assets
+format_preference = "tar.gz"
 
 [cache]
 directory = ""                     # Empty = XDG default
-download_ttl = "7d"                # e.g., 7d, 24h, 30m, 3600s
+download_ttl = "7d"                # 7d, 24h, 30m, 3600s
 git_metadata_ttl = "1h"
 repo_metadata_ttl = "6h"
 auto_cleanup = true
 auto_cleanup_threshold = "500MB"
 max_cache_size = "2GB"
 
-# Optional package/path blocklist. Empty or omitted = no restrictions.
+# Optional blocklist. Empty or omitted = no restrictions.
 [policy]
-banned_packages = []               # Exact names (case-insensitive) or globs: "steam", "*-nightly"
-banned_paths = []                  # Install path prefixes: "/opt/forbidden"
+banned_packages = []               # Exact names or globs: "steam", "*-nightly"
+banned_paths = []                  # Install path prefixes
 ```
 
 ### Package policy (`[policy]`)
 
-Operators can ban packages and install path prefixes. Checks run as **pre-flight** on install and update, **before** any system mutation. A banned package (including names with type prefixes like `deb:steam` or slots like `app@1.0`) hard-fails with a clear error. An empty policy has no user-visible overhead.
+Pre-flight checks on install and update, before any system mutation. Banned names (including type prefixes like `deb:steam` or slots like `app@1.0`) hard-fail. Empty policy has no overhead.
 
 ```toml
 [policy]
@@ -106,15 +84,14 @@ banned_paths = ["/opt/restricted", "/tmp/ii-banned"]
 
 | Field | Meaning |
 | --- | --- |
-| `banned_packages` | Package names that must not be installed or updated. Supports simple `*` globs. |
-| `banned_paths` | Path prefixes; any install target under a banned prefix is rejected. |
+| `banned_packages` | Names that must not install or update. Simple `*` globs supported. |
+| `banned_paths` | Path prefixes; install targets under them are rejected. |
 
+## Repository configuration
 
-## Repository Configuration
+Individual `.conf` files in `repos.d/`. **HTTPS URLs only**.
 
-Repositories are stored as individual `.conf` files in `repos.d/`. Only HTTPS URLs are accepted.
-
-### DEB Repository
+### DEB
 
 ```toml
 # repos.d/my-repo.conf
@@ -129,10 +106,9 @@ component = "main"
 key_url = "https://example.com/keys/deb.asc"  # optional
 ```
 
-### RPM Repository
+### RPM
 
 ```toml
-# repos.d/fedora-repo.conf
 name = "fedora-repo"
 url = "https://download.fedoraproject.org/pub/fedora/linux/releases"
 enabled = true
@@ -142,10 +118,9 @@ type = "rpm"
 key_url = "https://example.com/keys/rpm.asc"  # optional
 ```
 
-### Tarball Repository
+### Tarball
 
 ```toml
-# repos.d/my-apps.conf
 name = "my-apps"
 url = "https://example.com/tarballs"
 enabled = true
@@ -156,10 +131,9 @@ archive_type = "tar.gz"        # default: tar.gz
 install_path = "/opt/my-apps"  # default: /usr/local
 ```
 
-### ZST Repository
+### ZST
 
 ```toml
-# repos.d/arch-repo.conf
 name = "arch-repo"
 url = "https://example.com/arch/packages"
 enabled = true
@@ -169,9 +143,9 @@ type = "zst"
 arch = "x86_64"  # default: x86_64
 ```
 
-## App Configuration
+## App configuration
 
-Per-package customizations stored in `apps.d/`:
+Per-package files in `apps.d/`:
 
 ```toml
 # apps.d/vscode.conf
@@ -187,57 +161,53 @@ enabled = true
 
 ### Service-dependent packages
 
-After install, ii inspects **files the package already shipped** (no ii-specific app config):
+After install, ii inspects **files the package already shipped** (no extra app config required).
 
 **Native / cross-format (DEB, RPM, ZST)**
 
-1. List package files via the host package manager (`dpkg -L` / `rpm -ql` / `pacman -Ql`)
-2. Keep system unit paths under `*/systemd/system/*.service`
-3. Read each unit: keep long-running daemons that declare an `[Install]` section;
-   skip oneshots, templates (`@`), and units without `[Install]`
+1. List package files via the host PM (`dpkg -L` / `rpm -ql` / `pacman -Ql`)
+2. Keep units under `*/systemd/system/*.service`
+3. Keep long-running daemons with an `[Install]` section; skip oneshots, templates (`@`), and units without `[Install]`
 
-**Extract-based installs (tar, git, url, AppImage)**
+**Extract-based (tar, git, url, AppImage)**
 
-Same unit rules; discovery walks the **extract/install tree** for shipped
-`.service` files (for example under `usr/lib/systemd/system/` in the archive).
+Same unit rules; walk the extract tree for shipped `.service` files.
 
-**Interactive enable (desktop-entry style)**
+**Interactive enable**
 
-If a suitable unit is found and is not already active, ii **asks**:
+If a suitable unit is found and inactive, ii asks:
 
 ```text
 :: Enable and start 'mullvad-daemon.service' for 'mullvad-vpn'? (requires sudo) [Y/n]
 ```
 
-- **Yes** (default): runs `systemctl enable --now` (with `sudo` when not root).
-  Units that only exist under an extract tree are copied to `/etc/systemd/system/`
-  first so systemd can find them.
-- **No**: install finishes without enabling the service.
-- `-y` / `--no-confirm`: auto-accepts the enable prompt (same as other prompts).
+- **Yes** (default): `systemctl enable --now` (with `sudo` when not root). Units only in an extract tree are copied to `/etc/systemd/system/` first.
+- **No**: install finishes without enabling.
+- `-y` / `--no-confirm`: auto-accepts enable (same as other prompts).
 
-Enable failures are warnings; they do not roll back the package install.
+Enable failures are warnings; they do not roll back the install.
 
-### Hook Environment Variables
+### Hook environment
 
 | Variable | Description |
 | --- | --- |
-| `II_INSTALL_DIR` | Installation directory path |
-| `II_HOOK_TYPE` | Hook type (`pre` or `post`) |
+| `II_INSTALL_DIR` | Installation directory |
+| `II_HOOK_TYPE` | `pre` or `post` |
 
-Hooks run on both initial installation and subsequent updates.
+Hooks run on initial install and on updates.
 
-## Priority Order
+## Priority order
 
-Configuration values are resolved in this order (highest wins):
+Highest wins:
 
-1. **CLI flags**: `ii --theme dark --cache-dir /path`
-2. **Environment variables**: `II_THEME=dark`
-3. **Config file**: `ii.conf`
-4. **Built-in defaults**
+1. CLI flags (`ii --theme dark --cache-dir /path`)
+2. Environment variables (`II_THEME=dark`)
+3. Config file (`ii.conf`)
+4. Built-in defaults
 
-## Environment Variables
+## Environment variables
 
-### Cache Control
+### Cache
 
 | Variable | Default |
 | --- | --- |
@@ -249,41 +219,36 @@ Configuration values are resolved in this order (highest wins):
 | `II_CACHE_AUTO_CLEANUP_THRESHOLD` | `500MB` |
 | `II_CACHE_MAX_CACHE_SIZE` | `2GB` |
 
-### Display
+### Display and paths
 
 | Variable | Default |
 | --- | --- |
 | `II_THEME` | `default` |
 | `II_CONFIG_DIR` | `~/.config/ii/` |
 | `NO_COLOR` | (unset) |
-
-### Logging
-
-| Variable | Default |
-| --- | --- |
 | `RUST_LOG` | `info` |
 
-Levels: `error`, `warn`, `info`, `debug`, `trace`
+Log levels: `error`, `warn`, `info`, `debug`, `trace`.
 
 ### Security / downloads
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `II_ALLOW_HTTP` | (unset) | When set to `1`, `true`, `yes`, or `on`, permit plain HTTP download URLs for trusted local or air-gapped mirrors. Default is HTTPS only. |
-| `II_INSTALL_SHA256` | (unset) | Used by `install.sh`: expected SHA-256 of the install script. When set, the script verifies itself before continuing. |
+| `II_ALLOW_HTTP` | unset | Set `1`/`true`/`yes`/`on` to allow plain HTTP (trusted local or air-gapped mirrors only). Default is HTTPS only. |
+| `II_INSTALL_SHA256` | unset | Expected SHA-256 of `install.sh` for self-verify before continuing. |
 
-Network package sources (URL, AppImage, tar, git releases, repo metadata, GPG keys) go through the shared downloader, which:
+Network sources (URL, AppImage, tar, git releases, repo metadata, GPG keys) use the shared downloader:
 
-1. Rejects non-HTTPS schemes by default
-2. Uses TLS 1.2+ via reqwest (`https_only` unless `II_ALLOW_HTTP` is set)
-3. Supports optional SHA-256 verification of downloaded files (`download_and_verify`)
+1. Reject non-HTTPS schemes by default
+2. TLS 1.2+ via reqwest (`https_only` unless `II_ALLOW_HTTP`)
+3. Optional SHA-256 verification of downloaded files
 
-Repository configuration also accepts only HTTPS URLs (see above).
+Repository config accepts only HTTPS URLs.
 
-**Install script and release integrity**
+**Install script integrity**
 
-- `install.sh` fetches release assets over HTTPS (TLS 1.2+) and verifies archives against the release `SHA256SUMS` file.
-- To verify `install.sh` itself: download it as a file, compare `sha256sum install.sh` to a trusted published hash, then run with `II_INSTALL_SHA256=<hash>` or after manual comparison.
+- `install.sh` fetches release assets over HTTPS and verifies archives against release `SHA256SUMS`.
+- To verify the script itself: download it, compare `sha256sum install.sh` to a trusted hash, then run with `II_INSTALL_SHA256=<hash>` or after manual comparison.
 
 ```bash
 RUST_LOG=debug ii htop
@@ -293,11 +258,8 @@ II_CACHE_MAX_CACHE_SIZE=10GB ii htop
 
 ---
 
-<div align="center">
-
-**[↑ Commands Reference](commands.md)** · **[Display & Themes →](display.md)**
-
-</div>
+| Previous | Next |
+| :--- | ---: |
+| [Commands](commands.md) | [Display and themes](display.md) |
 
 Last reviewed: 2026-07-17
-

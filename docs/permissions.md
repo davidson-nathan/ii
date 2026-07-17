@@ -1,169 +1,112 @@
-# Permissions Guide
+# Permissions
 
-How ii handles permissions: which commands need `sudo`, which don't, and how modes differ.
+Which commands need `sudo`, user vs system mode, and install paths.
 
-## Quick Reference
+## Quick reference
 
 | Command | Without `sudo` | With `sudo` |
 | --- | --- | --- |
-| `ii <native-pkg>` | ❌ | Installs via native package manager |
-| `ii flatpak:<pkg>` | ✅ User Flatpak install | System Flatpak install |
-| `ii git:<url>` | ✅ `~/.local/bin/` | `/usr/local/bin/` |
-| `ii url:<url>` | ✅ `~/.local/bin/` | `/usr/local/bin/` |
-| `ii appi:<url>` | ✅ `~/.local/share/ii/appimage/` | `/opt/ii/appimage/` |
-| `ii deb:<pkg>` | ❌ (requires native PM) | Installs via native package manager |
-| `ii rpm:<pkg>` | ❌ (requires native PM) | Installs via native package manager |
-| `ii zst:<pkg>` | ❌ (requires native PM) | Installs via native package manager |
-| `ii tar:<pkg>` | ✅ User directories | System directories |
-| `ii remove <native>` | ❌ | Removes via native PM |
-| `ii remove <pkg>` | ✅ Removes ii-managed packages | Removes from system dirs |
-| `ii update` | ❌ (fails at native) | Updates all packages |
-| `ii update git:` | ✅ | Updates in system dirs |
-| `ii update tar:` | ✅ | Updates in system dirs |
-| `ii update deb:` / `rpm:` | ❌ (requires makepkg + pacman -U) | System directories |
-| `ii refresh` | ❌ (fails at native) | Refreshes all repos |
-| `ii refresh deb:` / `rpm:` | ✅ Downloads metadata only | Same as user mode |
-| `ii refresh tar:` | ✅ Downloads metadata only | Same as user mode |
-| `ii ru` | ❌ (fails at native) | Refreshes + updates all |
-| `ii ru git:` | ✅ | System directories |
-| `ii ru tar:` | ✅ | System directories |
-| `ii ru deb:` / `rpm:` | ❌ | Refreshes + updates |
-| `ii search <pkg>` | ✅ Read-only | Same |
-| `ii history` | ✅ `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
-| `ii cleanup` | ✅ `~/.cache/ii` | `/var/cache/ii` |
-| `ii undo` / `ii redo` | ⚠️ Depends on operation | Same |
-| `ii repo <action>` | ✅ `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
-| `ii tar <action>` | ✅ `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
-| `ii run <pkg>` | ✅ Runs from user paths | Same |
-| `ii build <path>` | ✅ No root needed | Same |
-| `ii` (no command) | ❌ (fails at native) | Refreshes + updates all |
+| `ii <native-pkg>` | No | Native package manager |
+| `ii fpk:<pkg>` | User Flatpak | System Flatpak |
+| `ii git:<url>` | `~/.local/bin/` | `/usr/local/bin/` |
+| `ii url:<url>` | `~/.local/bin/` | `/usr/local/bin/` |
+| `ii app:<url>` | `~/.local/share/ii/appimage/` | `/opt/ii/appimage/` |
+| `ii deb:` / `rpm:` / `zst:` | No (needs native PM) | Via native package manager |
+| `ii tar:<pkg>` | User directories | System directories |
+| `ii remove <native>` | No | Via native PM |
+| `ii remove <pkg>` | ii-managed packages | System directories |
+| `ii update` | Fails at native | Updates all |
+| `ii update git:` / `tar:` / `app:` / `fpk:` | Yes | System dirs when root |
+| `ii update deb:` / `rpm:` | No (makepkg + pacman -U on Arch) | System |
+| `ii refresh` | Fails at native | All repos |
+| `ii refresh deb:` / `rpm:` / `tar:` | Metadata download only | Same |
+| `ii ru` | Fails at native | Refresh + update all |
+| `ii search` / `ii list` | Read-only | Same |
+| `ii history` | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
+| `ii cleanup` | `~/.cache/ii` | `/var/cache/ii` |
+| `ii undo` / `ii redo` | Depends on original op | Same |
+| `ii repo <action>` | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
+| `ii tar <action>` | `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
+| `ii run` / `ii build` | Yes | Same |
+| `ii` (no args) | Fails at native | Refresh + update all |
 
-## Package Categories
+## Package categories
 
-### Native Packages (apt, pacman, dnf)
+| Category | Examples | Sudo | Notes |
+| --- | --- | --- | --- |
+| **Native** | apt, pacman, dnf | Always | ii shells out to the host PM |
+| **Flatpak** | `fpk:` | Optional | User vs system is Flatpak's model |
+| **ii-managed** | git, url, app, tar | No by default | Download, extract, link, history |
+| **Cross-format** | deb, rpm, zst | Always | Final install via native PM; no slots |
 
-Managed by the system package manager. **Always require `sudo`.** ii wraps the native commands directly.
+On Arch, DEB/RPM conversion uses an internal PKGBUILD, then `makepkg` + `pacman -U`. Still requires root.
 
-### Flatpak Packages
-
-Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. User vs system installation is Flatpak's concept, not ii's.
-
-### ii-Managed Packages (Git, URL, AppImage, Tarball)
-
-**Fully managed by ii**: download, extraction, symlinks, desktop entries, updates, removal. No external package manager involved. Works without `sudo` by default.
-
-### Cross-Distro Packages (DEB, RPM, ZST)
-
-**Installed via native package managers**: ii handles the conversion on Arch (internal PKGBUILD → `makepkg` → `pacman -U`), but the final installation always uses the system's native package manager. **Always requires `sudo`.** No slots support.
-
-## How ii Determines Mode
+## Mode selection
 
 | Condition | Mode |
 | --- | --- |
-| `--system` flag | System |
-| `--user` flag | User |
-| Running as root (`geteuid() == 0`) | System |
+| `--system` | System |
+| `--user` | User |
+| Running as root | System |
 | Otherwise | User (default) |
 
-## Mode Paths
+Native packages and DEB/RPM/ZST cross-format always need system-wide mode. User mode is for Flatpak, AppImage, tarball, git, URL, and build.
 
-| | User Mode | System Mode |
+## Paths
+
+| | User mode | System mode |
 | --- | --- | --- |
 | Config | `~/.config/ii` | `/etc/ii` |
 | Cache | `~/.cache/ii` | `/var/cache/ii` |
 | Data | `~/.local/share/ii` | `/var/lib/ii` |
 
-## Install Paths
+### Install locations
 
-### User Mode
-
-| Type | Binary | Data |
+| Type | User binary / data | System binary / data |
 | --- | --- | --- |
-| Git release / URL | `~/.local/bin/` | `~/.local/share/ii/apps/` |
-| Tarball packages | `~/.local/bin/` | `~/.local/share/ii/apps/` |
-| AppImage | `~/.local/bin/` | `~/.local/share/ii/appimage/` |
-| Tarball tools | `~/.local/bin/` | `~/.local/opt/ii-tar/` |
-| Flatpak | - | `~/.local/share/flatpak/` |
-| Cross-distro (deb/rpm/zst) | ❌ Requires sudo | ❌ Requires sudo |
+| Git / URL / tarball packages | `~/.local/bin/` · `~/.local/share/ii/apps/` | `/usr/local/bin/` · `/opt/ii/apps/` |
+| AppImage | `~/.local/bin/` · `~/.local/share/ii/appimage/` | `/usr/local/bin/` · `/opt/ii/appimage/` |
+| Tarball tools (`ii tar`) | `~/.local/bin/` · `~/.local/opt/ii-tar/` | `/usr/local/bin/` · `/usr/local/opt/ii-tar/` |
+| Flatpak | `~/.local/share/flatpak/` | `/var/lib/flatpak/` |
+| Cross-format | Requires sudo | Package-defined via native PM |
 
-### System Mode
+## Type filters
 
-| Type | Binary | Data |
-| --- | --- | --- |
-| Git release / URL | `/usr/local/bin/` | `/opt/ii/apps/` |
-| Tarball packages | `/usr/local/bin/` | `/opt/ii/apps/` |
-| Cross-distro (deb/rpm/zst) | Package-defined | Package-defined (via native PM) |
-| AppImage | `/usr/local/bin/` | `/opt/ii/appimage/` |
-| Tarball tools | `/usr/local/bin/` | `/usr/local/opt/ii-tar/` |
-| Flatpak | - | `/var/lib/flatpak/` |
+Canonical empty selectors expand to `ii ru <type>:`:
 
-## Type Filters
-
-| Filter | Aliases | Target |
-| --- | --- | --- |
-| `sys:` | `system:`, `native:`, `apt:`, `dnf:`, `pac:`, `pacman:`, `zypper:`, `apk:` | Native packages |
-| `deb:` | - | Cross-distro DEB |
-| `rpm:` | - | Cross-distro RPM |
-| `tar:` | `tarball:` | Cross-distro tarball |
-| `zst:` | - | Cross-distro ZST |
-| `git:` | - | Git releases |
-| `url:` | - | URL installs |
-| `appimage:` | `appi:` | AppImage |
-| `flatpak:` | `fp:` | Flatpak |
-
-## Shortcuts
-
-Empty type selectors expand to `ii ru <type:>`:
-
-| Shortcut | Expands To |
+| Filter | Meaning |
 | --- | --- |
-| `ii deb:` | `ii ru deb:` |
-| `ii rpm:` | `ii ru rpm:` |
-| `ii tar:` | `ii ru tar:` |
-| `ii zst:` | `ii ru zst:` |
-| `ii git:` | `ii ru git:` |
-| `ii appimage:` | `ii ru appimage:` |
-| `ii flatpak:` | `ii ru flatpak:` |
-| `ii sys:` | `ii ru sys:` |
-| `ii <package>` | `ii install <package>` |
+| `sys:` | Native packages |
+| `deb:` / `rpm:` / `zst:` | Cross-format |
+| `tar:` | Tarball repos |
+| `git:` | Git releases |
+| `app:` | AppImage |
+| `fpk:` | Flatpak |
 
-## Common Workflows
+`ii <package>` expands to `ii install <package>`.
+
+## Common workflows
 
 ```bash
-# Full refresh + update
-sudo ii ru
-
-# Install native package
-sudo ii install vim
-
-# Install user-local tool (no sudo)
+sudo ii ru                          # Full refresh + update
+sudo ii install vim                 # Native package
 ii git:https://github.com/sharkdp/bat
-
-# Install URL package (no sudo)
 ii url:https://example.com/tool-1.0.tar.gz
-
-# Update only git releases (no sudo)
-ii update git:
-
-# Refresh only DEB repos (no sudo)
-ii refresh deb:
-
-# Check what would change
+ii update git:                      # No sudo
+ii refresh deb:                     # Metadata only, no sudo
 ii update --dry-run
 ```
 
 ## Troubleshooting
 
-**Permission denied on native packages**: always use `sudo ii <command>`.
-
-**DEB/RPM update requires sudo on Arch**: the update uses `makepkg` + `pacman -U`.
-
-**Mixed mode packages**: check installation location with `ii history`.
+- **Permission denied on native packages**: use `sudo ii <command>`.
+- **DEB/RPM update on Arch**: needs `sudo` (`makepkg` + `pacman -U`).
+- **Mixed modes**: check install location with `ii history`.
 
 ---
 
-<div align="center">
+| Previous | Next |
+| :--- | ---: |
+| [Display and themes](display.md) | [Cross-distro installation](guides/cross-install.md) |
 
-**[← Display & Themes](display.md)** · **[↑ Documentation](../README.md)**
-
-</div>
+Last reviewed: 2026-07-17

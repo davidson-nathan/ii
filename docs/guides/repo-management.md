@@ -1,58 +1,53 @@
 # Repository Management
 
-ii provides distro-aware repository management that respects each distribution's philosophy.
+Distro-aware repo management. Cross-distro repos are always managed by ii.
 
-## Management Strategies
+## By distribution
 
-### Arch Linux / Manjaro / EndeavourOS
+### Arch / Manjaro / EndeavourOS
 
-**Strategy:** Official repos only (read-only). ii does not allow adding or removing Arch repos.
+Official repos only (read-only). ii does not add or remove Arch repos.
 
 ```bash
-# This will error on Arch:
+# Errors on Arch:
 ii repo add zst custom https://example.com
 # Error: "Arch Linux only supports official repos"
 ```
 
-Edit `/etc/pacman.conf` to disable repos. Use the AUR for user packages.
+Edit `/etc/pacman.conf` for official repos. Use AUR for user packages.
 
-### Debian / Ubuntu / Linux Mint / Pop!_OS
+### Debian / Ubuntu / Mint / Pop!_OS
 
-**Strategy:** APT wrapper (`add-apt-repository`).
+APT wrapper (`add-apt-repository`). Needs `software-properties-common`.
 
 ```bash
 sudo ii repo add deb mozilla https://packages.mozilla.org/apt \
   --dist mozilla --component main \
   --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg
-
 sudo ii repo remove mozilla
 ```
 
-Requires `software-properties-common`.
-
 ### Fedora / RHEL / CentOS / Rocky / Alma
 
-**Strategy:** DNF wrapper (`dnf config-manager`).
+DNF wrapper (`dnf config-manager`). Needs `dnf-plugins-core`.
 
 ```bash
 sudo ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
 sudo ii repo remove google-chrome
 ```
 
-Requires `dnf-plugins-core`.
-
 ### openSUSE / SLES
 
-**Strategy:** Zypper wrapper.
+Zypper wrapper:
 
 ```bash
 sudo ii repo add rpm my-repo https://example.com/opensuse/repo
 sudo ii repo remove my-repo
 ```
 
-## Cross-Distro Repositories
+## Cross-distro repositories
 
-Cross-distro repositories are fully managed by ii regardless of host distribution:
+Managed by ii on any host, stored under `~/.config/ii/repos.d/` (or `/etc/ii/repos.d/` in system mode):
 
 ```bash
 ii repo add deb my-app https://example.com/deb-repo --dist stable --component main
@@ -60,55 +55,27 @@ ii repo add rpm my-rpm-app https://example.com/rpm-repo
 ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64'
 ```
 
-Stored in `~/.config/ii/repos.d/`, managed independently from native repos.
-
 ## Commands
-
-### List Repositories
 
 ```bash
 ii repo list
-```
-
-### Search Packages
-
-```bash
 ii repo search <package>
-```
-
-### Remove Repository
-
-```bash
 ii repo remove <name>
+ii repo sync      # Apply config changes to database
+ii repo status    # Drift report only
 ```
 
-### Sync Config → Database
+## Principles
 
-```bash
-ii repo sync
-```
-
-Adds new repos, updates changed repos, removes orphaned repos.
-
-### Check Drift
-
-```bash
-ii repo status
-```
-
-Shows differences between config files and database without making changes.
-
-## Key Principles
-
-1. **User runs with sudo when needed**: ii does not use sudo internally
-2. **Arch repos are read-only**: Arch's philosophy is official repos + AUR
-3. **Native repos use native tools**: `add-apt-repository`, `dnf config-manager`, `zypper`
-4. **Cross-distro repos are ii-managed**: stored in `~/.config/ii/repos.d/`
+1. **Caller supplies sudo** when needed; ii does not invoke sudo itself
+2. **Arch official repos are read-only**
+3. **Native repos use native tools** (`add-apt-repository`, `dnf config-manager`, `zypper`)
+4. **Cross-distro repos are ii-managed** in `repos.d/`
 
 ---
 
-<div align="center">
+| Previous |
+| :--- |
+| [Slots](slots.md) |
 
-**[← Slots & Versioning](slots.md)** · **[Permissions →](../permissions.md)**
-
-</div>
+Last reviewed: 2026-07-17

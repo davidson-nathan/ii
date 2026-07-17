@@ -1,43 +1,41 @@
 # AppImage Packages
 
-Install and manage AppImage packages with tracked metadata, slot support, and desktop integration.
+Install and manage AppImages with tracked metadata, slots, and desktop integration.
+
+Canonical prefix: **`app:`**.
 
 ## Install
 
 ```bash
-ii appi:https://example.com/MyTool-x86_64.AppImage
-ii appi:https://example.com/MyTool-x86_64.AppImage --slot nightly
+ii app:https://example.com/MyTool-x86_64.AppImage
+ii app:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
-During installation, ii:
+During install, ii:
+
 1. Downloads the AppImage to managed storage
 2. Sets executable permissions
-3. Creates a launcher symlink in `PATH`
-4. Generates a `.desktop` entry
-5. Records metadata in the history database
-
-### Desktop Integration
+3. Creates a launcher symlink on `PATH`
+4. Generates a `.desktop` entry (unless skipped)
+5. Records metadata in history
 
 ```bash
-ii appi:https://example.com/App.AppImage --desktop   # Create app launcher entry
-ii appi:https://example.com/App.AppImage --cli        # Skip app launcher entry
+ii app:https://example.com/App.AppImage --desktop
+ii app:https://example.com/App.AppImage --cli
 ```
 
 ## Update
 
-AppImage packages support update checking via HTTP HEAD requests to the original source URL:
+Updates use HTTP HEAD against the original source URL:
 
 ```bash
-# Update all AppImage packages
-ii update appimage:
-
-# Or via shortcut
-ii appimage:
+ii update app:
+ii app:                 # shortcut: refresh+update AppImages
 ```
 
-ii compares the remote version (from filename) against the installed version and downloads the replacement if newer.
+ii compares the remote version (from filename) to the installed version and replaces if newer.
 
-> Updates require the original source URL to be an **HTTPS** URL (plain HTTP is rejected unless `II_ALLOW_HTTP` is set). Locally installed AppImages can't be auto-updated.
+Updates require the original source to be **HTTPS** (plain HTTP only with `II_ALLOW_HTTP`). Locally installed AppImages without a remote URL cannot auto-update.
 
 ## Remove
 
@@ -47,48 +45,44 @@ ii remove mytool@nightly
 ii remove mytool --all-slots
 ```
 
-Removal cleans up the launcher, desktop entry, and managed storage.
+Cleans launcher, desktop entry, and managed storage.
 
 ## Slots
 
-AppImage packages support slots for side-by-side versions:
-
 ```bash
-ii appi:https://example.com/App-1.0.AppImage --slot v1
-ii appi:https://example.com/App-2.0.AppImage --slot v2
-
+ii app:https://example.com/App-1.0.AppImage --slot v1
+ii app:https://example.com/App-2.0.AppImage --slot v2
 ii run app@v1
 ii run app@v2
 ```
 
-## Installation Paths
+## Paths
 
-| Context | AppImage Storage | Launcher |
+| Context | Storage | Launcher |
 | --- | --- | --- |
-| User (non-root) | `~/.local/share/ii/appimage/` | `~/.local/bin/<name>` |
-| Root/System | `/opt/ii/appimage/` | `/usr/local/bin/<name>` |
+| User | `~/.local/share/ii/appimage/` | `~/.local/bin/<name>` |
+| System | `/opt/ii/appimage/` | `/usr/local/bin/<name>` |
 
-## Version Detection
+## Version detection
 
-ii parses the AppImage filename to extract version info. Recognized patterns:
+Filename patterns:
 
 ```
 <name>-<version>-<arch>.AppImage
 <name>-<version>.AppImage
 ```
 
-Recognized architectures: `x86_64`, `amd64`, `aarch64`, `arm64`, `armv7l`, `i386`, `ppc64le`, `riscv64`.
+Architectures: `x86_64`, `amd64`, `aarch64`, `arm64`, `armv7l`, `i386`, `ppc64le`, `riscv64`.
 
 ## Notes
 
-- Slot support works for URL-sourced AppImages
-- Prefer user-local installs unless system-wide access is needed
-- Git release AppImage assets also support slots via `git:` URLs: see [Git Releases](git-releases.md)
+- Prefer user-local installs unless system-wide access is required
+- Git release AppImage assets also support slots via `git:` (see [Git releases](git-releases.md))
 
 ---
 
-<div align="center">
+| Previous | Next |
+| :--- | ---: |
+| [Tarball packages](tarball.md) | [Slots](slots.md) |
 
-**[← URL Installation](url-install.md)** · **[Slots & Versioning →](slots.md)**
-
-</div>
+Last reviewed: 2026-07-17
