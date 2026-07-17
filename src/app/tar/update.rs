@@ -361,5 +361,14 @@ fn install_new_version(
         )?;
     }
 
+    // Scan extract tree for shipped systemd units after update
+    let out = crate::cli::output::Output::new();
+    crate::app::common::service_detect::notify_if_service_required_from_tree(
+        package_name,
+        install_dir,
+        prompt_behavior,
+        &out,
+    );
+
     Ok(())
 }
