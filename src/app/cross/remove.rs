@@ -347,11 +347,9 @@ fn remove_managed_desktop_entry(package_name: &str, slot: &str, is_root: bool) -
 
     let mut removed = false;
     for path in candidates {
-        if path.exists() {
-            if std::fs::remove_file(&path).is_ok() {
-                tracing::info!("Removed desktop entry: {}", path.display());
-                removed = true;
-            }
+        if path.exists() && std::fs::remove_file(&path).is_ok() {
+            tracing::info!("Removed desktop entry: {}", path.display());
+            removed = true;
         }
     }
     removed

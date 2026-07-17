@@ -106,10 +106,8 @@ fn create_desktop_true_writes_under_managed_dir_user() {
         fs::File::create(&p).unwrap();
         // Keep launcher path alive via leak into process for this unit test only
         // (file must exist for some environments; write_desktop_entry does not require exec).
-        let kept = std::env::temp_dir().join(format!(
-            "ii-desktop-test-launcher-{}",
-            std::process::id()
-        ));
+        let kept =
+            std::env::temp_dir().join(format!("ii-desktop-test-launcher-{}", std::process::id()));
         let _ = fs::copy(&p, &kept);
         kept
     };
