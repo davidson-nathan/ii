@@ -20,8 +20,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        run: bash scripts/ci-install-rust.sh
 
       - name: Check Distrobox availability
         id: distrobox

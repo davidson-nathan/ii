@@ -319,7 +319,7 @@ pub async fn remove_cross_package_direct(
                         .with_sudo()
                         .with_animation(config.loading_animation());
 
-                    match pm.remove(&[package_name.to_string()]).await {
+                    match pm.remove(std::slice::from_ref(&package_name)).await {
                         Ok(_) => {
                             history
                                 .record_remove_for_installed(&package_name, Some(&pkg_info.slot))?;
