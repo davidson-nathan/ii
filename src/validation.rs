@@ -1,4 +1,5 @@
 use crate::core::errors::{IiError, Result};
+use crate::infra::download::validate_download_url;
 use lazy_static::lazy_static;
 use regex::Regex;
 
@@ -9,14 +10,19 @@ lazy_static! {
     /// Whitelist for version numbers: alphanumeric, -, _, ., +, ~, :
     static ref VERSION_REGEX: Regex = Regex::new(r"^[a-zA-Z0-9\-_+\.:~]+$").unwrap();
 
-    /// Basic validation for URLs (very permissive but ensures protocol)
-    static ref URL_REGEX: Regex = Regex::new(r"^(https?|ftp|git)://[^\s/$.?#].[^\s]*$").unwrap();
+    /// Basic shape check for HTTPS URLs (scheme enforcement lives in validate_download_url)
+    static ref URL_REGEX: Regex = Regex::new(r"^https://[^\s/$.?#].[^\s]*$").unwrap();
 }
 
 /// Security validator for external inputs
 pub struct InputValidator;
 
 impl InputValidator {
+    /// Validate a network download URL (HTTPS only by default; see `II_ALLOW_HTTP`).
+    pub fn validate_download_url(url: &str) -> Result<()> {
+        validate_download_url(url)
+    }
+
     /// Strictly validate a package name against a whitelist regex
     pub fn validate_package_name(name: &str) -> Result<()> {
         if name.is_empty() {
@@ -67,6 +73,7 @@ impl InputValidator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infra::download::validate_download_url_with_allow_http;
 
     #[test]
     fn test_valid_names() {
@@ -81,5 +88,22 @@ mod tests {
         assert!(InputValidator::validate_package_name("pkg/name").is_err()); // slash
         assert!(InputValidator::validate_package_name("pkg;rm").is_err()); // injection
         assert!(InputValidator::validate_package_name("..").is_err()); // traversal
+    }
+
+    #[test]
+    fn https_url_regex_accepts_https() {
+        assert!(URL_REGEX.is_match("https://example.com/pkg.tar.gz"));
+    }
+
+    #[test]
+    fn https_url_regex_rejects_http_and_ftp() {
+        assert!(!URL_REGEX.is_match("http://example.com/pkg.tar.gz"));
+        assert!(!URL_REGEX.is_match("ftp://example.com/pkg.tar.gz"));
+    }
+
+    #[test]
+    fn download_url_validator_rejects_http_by_default() {
+        let result = validate_download_url_with_allow_http("http://example.com/a", false);
+        assert!(result.is_err());
     }
 }

@@ -37,7 +37,7 @@ ii appimage:
 
 ii compares the remote version (from filename) against the installed version and downloads the replacement if newer.
 
-> Updates require the original source URL to be an HTTP(S) URL. Locally installed AppImages can't be auto-updated.
+> Updates require the original source URL to be an **HTTPS** URL (plain HTTP is rejected unless `II_ALLOW_HTTP` is set). Locally installed AppImages can't be auto-updated.
 
 ## Remove
 

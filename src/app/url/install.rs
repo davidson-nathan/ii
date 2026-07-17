@@ -11,6 +11,7 @@ use crate::core::cache::CacheManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History};
 use crate::core::source::PackageSource;
+use crate::infra::download::validate_download_url;
 use crate::infra::progress::Spinner;
 use crate::security::Security;
 use sha2::Digest;
@@ -41,12 +42,10 @@ pub fn parse_url_target(spec: &str) -> Result<(String, String)> {
     // Format: url:https://example.com/package.tar.gz
     let url = spec.trim_start_matches("url:");
 
-    if !url.starts_with("http://") && !url.starts_with("https://") {
-        return Err(IiError::ConfigParseError(format!(
-            "Invalid URL: must start with http:// or https://\nGot: {}",
-            url
-        )));
-    }
+    // HTTPS only by default; plain HTTP requires II_ALLOW_HTTP (local/air-gapped mirrors).
+    validate_download_url(url).map_err(|e| {
+        IiError::ConfigParseError(format!("Invalid URL for url: install: {}\nGot: {}", e, url))
+    })?;
 
     let package_name = extract_package_name(url);
 
@@ -644,4 +643,34 @@ fn install_appimage(archive: &Path, dest: &Path) -> Result<()> {
     fs::set_permissions(&dest_path, permissions).map_err(IiError::IoError)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infra::download::validate_download_url_with_allow_http;
+
+    #[test]
+    fn parse_url_target_accepts_https() {
+        let (url, name) =
+            parse_url_target("url:https://example.com/releases/mytool.tar.gz").unwrap();
+        assert_eq!(url, "https://example.com/releases/mytool.tar.gz");
+        assert_eq!(name, "mytool");
+    }
+
+    #[test]
+    fn parse_url_target_rejects_http_by_default() {
+        // parse_url_target uses env-based policy; assert the shared validator default path.
+        let err = validate_download_url_with_allow_http("http://example.com/pkg.tar.gz", false)
+            .unwrap_err();
+        assert!(err.to_string().contains("HTTPS"));
+    }
+
+    #[test]
+    fn extract_package_name_from_https_url() {
+        assert_eq!(
+            extract_package_name("https://cdn.example.com/download/stable/widget-1.0.tar.gz"),
+            "widget-1.0"
+        );
+    }
 }
