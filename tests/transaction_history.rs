@@ -33,11 +33,9 @@ fn successful_install_records_installed_package() {
         .unwrap();
     let status: String = history
         .db
-        .query_row(
-            "SELECT status FROM packages WHERE name='hello'",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT status FROM packages WHERE name='hello'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(status, "installed");
 }

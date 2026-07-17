@@ -17,4 +17,6 @@ pub mod transaction_manager;
 pub use error_ext::{CmdResultExt, DbResultExt, IoResultExt};
 
 // Re-export types from source module
-pub use source::{detect_package_source, parse_cross_package_prefix, validate_slot_name, PackageSource, SlotInfo};
+pub use source::{
+    detect_package_source, parse_cross_package_prefix, validate_slot_name, PackageSource, SlotInfo,
+};

@@ -43,11 +43,9 @@ fn native_install_then_remove_keeps_history_consistent() {
 
     let status: String = history
         .db
-        .query_row(
-            "SELECT status FROM packages WHERE name='hello'",
-            [],
-            |r| r.get(0),
-        )
+        .query_row("SELECT status FROM packages WHERE name='hello'", [], |r| {
+            r.get(0)
+        })
         .unwrap();
     assert_eq!(status, "installed");
 
@@ -77,7 +75,9 @@ fn failed_backend_does_not_leave_installed_status_when_not_recorded() {
         .unwrap();
     let err = rt.block_on(async {
         use ii::traits::CommandExecutor;
-        executor.execute("apt-get", &["install", "no-such-pkg"]).await
+        executor
+            .execute("apt-get", &["install", "no-such-pkg"])
+            .await
     });
     assert!(err.is_err());
     let count_after: i64 = history

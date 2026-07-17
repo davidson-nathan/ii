@@ -103,5 +103,4 @@ mod tests {
         let result = vercmp("1.0\0", "1.0");
         assert!(matches!(result, Err(Error::InvalidPackage(_))));
     }
-
 }

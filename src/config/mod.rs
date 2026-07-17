@@ -410,4 +410,3 @@ name = "light"
         std::env::remove_var("II_CACHE_AUTO_CLEANUP_THRESHOLD");
     }
 }
-

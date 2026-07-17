@@ -496,8 +496,7 @@ pub async fn remove(
                     continue;
                 }
 
-                let mut pm =
-                    PackageManagerExecutor::new(config)?
+                let mut pm = PackageManagerExecutor::new(config)?
                     .with_animation(config.loading_animation())
                     .with_auto_yes(assume_yes);
                 if config.dry_run() {
@@ -626,8 +625,7 @@ pub async fn remove(
                     continue;
                 }
 
-                let mut pm =
-                    PackageManagerExecutor::new(config)?
+                let mut pm = PackageManagerExecutor::new(config)?
                     .with_animation(config.loading_animation())
                     .with_auto_yes(assume_yes);
                 if config.dry_run() {
@@ -742,8 +740,7 @@ pub async fn remove(
                     "requires root (run with sudo)".to_string(),
                 ));
             } else {
-                let mut pm =
-                    PackageManagerExecutor::new(config)?
+                let mut pm = PackageManagerExecutor::new(config)?
                     .with_animation(config.loading_animation())
                     .with_auto_yes(assume_yes);
                 if config.dry_run() {

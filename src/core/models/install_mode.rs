@@ -218,14 +218,17 @@ impl InstallContext {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[derive(Debug)]
     enum Expect {
-        Ok { mode: InstallMode, path: &'static str, requires_root: bool },
+        Ok {
+            mode: InstallMode,
+            path: &'static str,
+            requires_root: bool,
+        },
         ErrPrivilege,
         ErrInvalidUserFlag,
         ErrConfig,
@@ -236,48 +239,157 @@ mod tests {
     fn install_context_policy_boundaries() {
         let cases: &[(PackageType, bool, bool, bool, Expect)] = &[
             // package, user_flag, system_flag, has_sudo, expect
-            (PackageType::Native, false, false, true, Expect::Ok {
-                mode: InstallMode::System, path: "/usr/bin", requires_root: true,
-            }),
-            (PackageType::Native, false, false, false, Expect::ErrPrivilege),
-            (PackageType::Native, true, false, true, Expect::ErrInvalidUserFlag),
+            (
+                PackageType::Native,
+                false,
+                false,
+                true,
+                Expect::Ok {
+                    mode: InstallMode::System,
+                    path: "/usr/bin",
+                    requires_root: true,
+                },
+            ),
+            (
+                PackageType::Native,
+                false,
+                false,
+                false,
+                Expect::ErrPrivilege,
+            ),
+            (
+                PackageType::Native,
+                true,
+                false,
+                true,
+                Expect::ErrInvalidUserFlag,
+            ),
             (PackageType::Native, true, true, true, Expect::ErrConfig),
-            (PackageType::Flatpak, false, true, false, Expect::ErrPrivilege),
-            (PackageType::Flatpak, false, true, true, Expect::Ok {
-                mode: InstallMode::System, path: "/var/lib/flatpak", requires_root: true,
-            }),
-            (PackageType::AppImage, false, true, false, Expect::ErrPrivilege),
-            (PackageType::Tarball, false, false, true, Expect::Ok {
-                mode: InstallMode::System, path: "/usr/local/bin", requires_root: true,
-            }),
-            (PackageType::Tarball, false, false, false, Expect::Ok {
-                mode: InstallMode::User, path: "~/.local/bin", requires_root: false,
-            }),
-            (PackageType::Tarball, true, false, true, Expect::Ok {
-                mode: InstallMode::User, path: "~/.local/bin", requires_root: false,
-            }),
+            (
+                PackageType::Flatpak,
+                false,
+                true,
+                false,
+                Expect::ErrPrivilege,
+            ),
+            (
+                PackageType::Flatpak,
+                false,
+                true,
+                true,
+                Expect::Ok {
+                    mode: InstallMode::System,
+                    path: "/var/lib/flatpak",
+                    requires_root: true,
+                },
+            ),
+            (
+                PackageType::AppImage,
+                false,
+                true,
+                false,
+                Expect::ErrPrivilege,
+            ),
+            (
+                PackageType::Tarball,
+                false,
+                false,
+                true,
+                Expect::Ok {
+                    mode: InstallMode::System,
+                    path: "/usr/local/bin",
+                    requires_root: true,
+                },
+            ),
+            (
+                PackageType::Tarball,
+                false,
+                false,
+                false,
+                Expect::Ok {
+                    mode: InstallMode::User,
+                    path: "~/.local/bin",
+                    requires_root: false,
+                },
+            ),
+            (
+                PackageType::Tarball,
+                true,
+                false,
+                true,
+                Expect::Ok {
+                    mode: InstallMode::User,
+                    path: "~/.local/bin",
+                    requires_root: false,
+                },
+            ),
             (PackageType::Tarball, false, true, false, Expect::ErrAny),
-            (PackageType::Build, false, false, true, Expect::Ok {
-                mode: InstallMode::System, path: "/usr/local/bin", requires_root: true,
-            }),
-            (PackageType::Build, false, false, false, Expect::Ok {
-                mode: InstallMode::User, path: "~/.local/bin", requires_root: false,
-            }),
-            (PackageType::CrossDistro, false, false, true, Expect::Ok {
-                mode: InstallMode::System, path: "/usr/bin", requires_root: true,
-            }),
-            (PackageType::CrossDistro, false, false, false, Expect::Ok {
-                mode: InstallMode::User, path: "~/.local", requires_root: true,
-            }),
-            (PackageType::CrossDistro, false, true, false, Expect::ErrPrivilege),
+            (
+                PackageType::Build,
+                false,
+                false,
+                true,
+                Expect::Ok {
+                    mode: InstallMode::System,
+                    path: "/usr/local/bin",
+                    requires_root: true,
+                },
+            ),
+            (
+                PackageType::Build,
+                false,
+                false,
+                false,
+                Expect::Ok {
+                    mode: InstallMode::User,
+                    path: "~/.local/bin",
+                    requires_root: false,
+                },
+            ),
+            (
+                PackageType::CrossDistro,
+                false,
+                false,
+                true,
+                Expect::Ok {
+                    mode: InstallMode::System,
+                    path: "/usr/bin",
+                    requires_root: true,
+                },
+            ),
+            (
+                PackageType::CrossDistro,
+                false,
+                false,
+                false,
+                Expect::Ok {
+                    mode: InstallMode::User,
+                    path: "~/.local",
+                    requires_root: true,
+                },
+            ),
+            (
+                PackageType::CrossDistro,
+                false,
+                true,
+                false,
+                Expect::ErrPrivilege,
+            ),
         ];
 
         for (pkg, user, system, sudo, expect) in cases {
             let result = InstallContext::determine(pkg, *user, *system, *sudo);
             match expect {
-                Expect::Ok { mode, path, requires_root } => {
+                Expect::Ok {
+                    mode,
+                    path,
+                    requires_root,
+                } => {
                     let ctx = result.unwrap_or_else(|e| {
-                        panic!("expected Ok for {:?}/user={}/sys={}/sudo={}: {}", pkg, user, system, sudo, e)
+                        panic!(
+                            "expected Ok for {:?}/user={}/sys={}/sudo={}: {}",
+                            pkg, user, system, sudo, e
+                        )
                     });
                     assert_eq!(&ctx.mode, mode, "{:?}", pkg);
                     assert_eq!(ctx.install_path, *path, "{:?}", pkg);
@@ -289,7 +401,10 @@ mod tests {
                 }
                 Expect::ErrInvalidUserFlag => {
                     assert!(result.is_err());
-                    assert!(matches!(result.unwrap_err(), IiError::InvalidUserFlagForNative(_)));
+                    assert!(matches!(
+                        result.unwrap_err(),
+                        IiError::InvalidUserFlagForNative(_)
+                    ));
                 }
                 Expect::ErrConfig => {
                     assert!(result.is_err());
