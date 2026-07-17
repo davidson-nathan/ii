@@ -218,160 +218,92 @@ impl InstallContext {
     }
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_native_package_with_sudo() {
-        let context = InstallContext::determine(&PackageType::Native, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/usr/bin");
-        assert!(context.requires_root());
+    #[derive(Debug)]
+    enum Expect {
+        Ok { mode: InstallMode, path: &'static str, requires_root: bool },
+        ErrPrivilege,
+        ErrInvalidUserFlag,
+        ErrConfig,
+        ErrAny,
     }
 
     #[test]
-    fn test_native_package_without_sudo() {
-        let result = InstallContext::determine(&PackageType::Native, false, false, false);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            IiError::PrivilegeError(_) => {}
-            _ => panic!("Expected PrivilegeError error"),
+    fn install_context_policy_boundaries() {
+        let cases: &[(PackageType, bool, bool, bool, Expect)] = &[
+            // package, user_flag, system_flag, has_sudo, expect
+            (PackageType::Native, false, false, true, Expect::Ok {
+                mode: InstallMode::System, path: "/usr/bin", requires_root: true,
+            }),
+            (PackageType::Native, false, false, false, Expect::ErrPrivilege),
+            (PackageType::Native, true, false, true, Expect::ErrInvalidUserFlag),
+            (PackageType::Native, true, true, true, Expect::ErrConfig),
+            (PackageType::Flatpak, false, true, false, Expect::ErrPrivilege),
+            (PackageType::Flatpak, false, true, true, Expect::Ok {
+                mode: InstallMode::System, path: "/var/lib/flatpak", requires_root: true,
+            }),
+            (PackageType::AppImage, false, true, false, Expect::ErrPrivilege),
+            (PackageType::Tarball, false, false, true, Expect::Ok {
+                mode: InstallMode::System, path: "/usr/local/bin", requires_root: true,
+            }),
+            (PackageType::Tarball, false, false, false, Expect::Ok {
+                mode: InstallMode::User, path: "~/.local/bin", requires_root: false,
+            }),
+            (PackageType::Tarball, true, false, true, Expect::Ok {
+                mode: InstallMode::User, path: "~/.local/bin", requires_root: false,
+            }),
+            (PackageType::Tarball, false, true, false, Expect::ErrAny),
+            (PackageType::Build, false, false, true, Expect::Ok {
+                mode: InstallMode::System, path: "/usr/local/bin", requires_root: true,
+            }),
+            (PackageType::Build, false, false, false, Expect::Ok {
+                mode: InstallMode::User, path: "~/.local/bin", requires_root: false,
+            }),
+            (PackageType::CrossDistro, false, false, true, Expect::Ok {
+                mode: InstallMode::System, path: "/usr/bin", requires_root: true,
+            }),
+            (PackageType::CrossDistro, false, false, false, Expect::Ok {
+                mode: InstallMode::User, path: "~/.local", requires_root: true,
+            }),
+            (PackageType::CrossDistro, false, true, false, Expect::ErrPrivilege),
+        ];
+
+        for (pkg, user, system, sudo, expect) in cases {
+            let result = InstallContext::determine(pkg, *user, *system, *sudo);
+            match expect {
+                Expect::Ok { mode, path, requires_root } => {
+                    let ctx = result.unwrap_or_else(|e| {
+                        panic!("expected Ok for {:?}/user={}/sys={}/sudo={}: {}", pkg, user, system, sudo, e)
+                    });
+                    assert_eq!(&ctx.mode, mode, "{:?}", pkg);
+                    assert_eq!(ctx.install_path, *path, "{:?}", pkg);
+                    assert_eq!(ctx.requires_root(), *requires_root, "{:?}", pkg);
+                }
+                Expect::ErrPrivilege => {
+                    assert!(result.is_err());
+                    assert!(matches!(result.unwrap_err(), IiError::PrivilegeError(_)));
+                }
+                Expect::ErrInvalidUserFlag => {
+                    assert!(result.is_err());
+                    assert!(matches!(result.unwrap_err(), IiError::InvalidUserFlagForNative(_)));
+                }
+                Expect::ErrConfig => {
+                    assert!(result.is_err());
+                    assert!(matches!(result.unwrap_err(), IiError::ConfigParseError(_)));
+                }
+                Expect::ErrAny => {
+                    assert!(result.is_err(), "expected error for {:?}", pkg);
+                }
+            }
         }
     }
 
     #[test]
-    fn test_native_package_with_user_flag() {
-        let result = InstallContext::determine(&PackageType::Native, true, false, true);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            IiError::InvalidUserFlagForNative(_) => {}
-            _ => panic!("Expected InvalidUserFlagForNative error"),
-        }
-    }
-
-    #[test]
-    fn test_flatpak_with_system_flag() {
-        // Now errors if not root
-        let result = InstallContext::determine(&PackageType::Flatpak, false, true, false);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            IiError::PrivilegeError(_) => {}
-            _ => panic!("Expected PrivilegeError error"),
-        }
-    }
-
-    #[test]
-    fn test_flatpak_with_system_flag_and_sudo() {
-        // Succeeds if root
-        let context = InstallContext::determine(&PackageType::Flatpak, false, true, true).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/var/lib/flatpak");
-        assert!(context.should_warn().is_some());
-    }
-
-    #[test]
-    fn test_appimage_with_system_flag() {
-        // Now errors if not root
-        let result = InstallContext::determine(&PackageType::AppImage, false, true, false);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            IiError::PrivilegeError(_) => {}
-            _ => panic!("Expected PrivilegeError error"),
-        }
-    }
-
-    #[test]
-    fn test_tarball_with_sudo() {
-        let context = InstallContext::determine(&PackageType::Tarball, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/usr/local/bin");
-        assert!(context.requires_root());
-    }
-
-    #[test]
-    fn test_tarball_without_sudo() {
-        let context =
-            InstallContext::determine(&PackageType::Tarball, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local/bin");
-        assert!(!context.requires_root());
-    }
-
-    #[test]
-    fn test_tarball_with_user_flag() {
-        let context = InstallContext::determine(&PackageType::Tarball, true, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local/bin");
-        assert!(!context.requires_root());
-    }
-
-    #[test]
-    fn test_tarball_with_system_flag_fail_no_sudo() {
-        // Should catch the warning or error if system flag is used without sudo capabilities,
-        // although determining context might SUCCEED if we assume user can escalate later,
-        // BUT our new logic blocks System mode if !has_sudo.
-        let result = InstallContext::determine(&PackageType::Tarball, false, true, false);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_build_with_sudo() {
-        let context = InstallContext::determine(&PackageType::Build, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/usr/local/bin");
-        assert!(context.requires_root());
-    }
-
-    #[test]
-    fn test_build_without_sudo() {
-        let context = InstallContext::determine(&PackageType::Build, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local/bin");
-        assert!(!context.requires_root());
-    }
-
-    #[test]
-    fn test_cross_distro_with_sudo() {
-        let context =
-            InstallContext::determine(&PackageType::CrossDistro, false, false, true).unwrap();
-        assert_eq!(context.mode, InstallMode::System);
-        assert_eq!(context.install_path, "/usr/bin");
-        assert!(context.requires_root());
-    }
-
-    #[test]
-    fn test_cross_distro_without_sudo() {
-        // Now this should SUCCEED and default to User mode
-        let context =
-            InstallContext::determine(&PackageType::CrossDistro, false, false, false).unwrap();
-        assert_eq!(context.mode, InstallMode::User);
-        assert_eq!(context.install_path, "~/.local");
-    }
-
-    #[test]
-    fn test_cross_distro_system_without_sudo() {
-        // This should ERROR because we explicitly asked for --system without root
-        let result = InstallContext::determine(&PackageType::CrossDistro, false, true, false);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            IiError::PrivilegeError(_) => {}
-            _ => panic!("Expected PrivilegeError"),
-        }
-    }
-
-    #[test]
-    fn test_conflicting_flags() {
-        let result = InstallContext::determine(&PackageType::Native, true, true, true);
-        assert!(result.is_err());
-        match result.unwrap_err() {
-            IiError::ConfigParseError(_) => {}
-            _ => panic!("Expected ConfigParseError"),
-        }
-    }
-
-    #[test]
-    fn test_should_warn() {
+    fn should_warn_and_description_cover_policy_edges() {
         let flatpak_system =
             InstallContext::determine(&PackageType::Flatpak, false, true, true).unwrap();
         assert!(flatpak_system.should_warn().is_some());
@@ -387,10 +319,7 @@ mod tests {
         let native_system =
             InstallContext::determine(&PackageType::Native, false, false, true).unwrap();
         assert!(native_system.should_warn().is_none());
-    }
 
-    #[test]
-    fn test_description() {
         let context =
             InstallContext::determine(&PackageType::Flatpak, false, false, false).unwrap();
         let desc = context.description();

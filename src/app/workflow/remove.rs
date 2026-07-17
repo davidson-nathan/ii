@@ -197,6 +197,7 @@ pub async fn remove(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
+    let assume_yes = prompt_behavior.auto_yes || prompt_behavior.no_confirm;
 
     let out = Output::new();
     let is_root = is_running_as_root();
@@ -262,6 +263,7 @@ pub async fn remove(
             ];
             if non_native_sources.iter().any(|s| source_str.contains(*s)) {
                 non_native_packages.push(package.to_string());
+                i += 1;
                 continue;
             }
         }
@@ -272,6 +274,7 @@ pub async fn remove(
             }
             _ => non_native_packages.push(package.to_string()),
         }
+        i += 1;
     }
 
     let has_non_native = !non_native_packages.is_empty();
@@ -309,8 +312,9 @@ pub async fn remove(
             return Ok(());
         }
 
-        let mut pm =
-            PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+        let mut pm = PackageManagerExecutor::new(config)?
+            .with_animation(config.loading_animation())
+            .with_auto_yes(assume_yes);
         if config.dry_run() {
             pm = pm.with_dry_run();
         }
@@ -493,7 +497,9 @@ pub async fn remove(
                 }
 
                 let mut pm =
-                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+                    PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_auto_yes(assume_yes);
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -621,7 +627,9 @@ pub async fn remove(
                 }
 
                 let mut pm =
-                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+                    PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_auto_yes(assume_yes);
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
@@ -735,7 +743,9 @@ pub async fn remove(
                 ));
             } else {
                 let mut pm =
-                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+                    PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_auto_yes(assume_yes);
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }

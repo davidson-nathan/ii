@@ -174,6 +174,8 @@ pub async fn install(
     let git_options = options.git;
     let prompt_behavior = options.prompt;
     let is_root = is_running_as_root();
+    // Propagate ii -y / --no-confirm into native PM flags (dnf -y, pacman --noconfirm, …)
+    let pm = pm.with_auto_yes(prompt_behavior.auto_yes || prompt_behavior.no_confirm);
 
     tracing::info!("Installing packages: {:?}", packages);
     if crate::infra::debug::is_enabled() {

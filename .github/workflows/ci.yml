@@ -46,6 +46,7 @@ jobs:
 
       - name: Run tests
         run: cargo test --features "cli,output-capture"
+        # System tests (Distrobox) are intentionally excluded; see system-tests.yml
 
   # Build check - ensure project compiles
   build:

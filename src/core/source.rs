@@ -175,6 +175,61 @@ pub fn validate_slot_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+
+/// Parse package specification to extract prefix and package name
+///
+/// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", "zst", "git", "url", or None.
+pub fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
+    if let Some(rest) = spec.strip_prefix("tar:") {
+        (Some("tar"), rest)
+    } else if let Some(rest) = spec.strip_prefix("deb:") {
+        (Some("deb"), rest)
+    } else if let Some(rest) = spec.strip_prefix("rpm:") {
+        (Some("rpm"), rest)
+    } else if let Some(rest) = spec.strip_prefix("zst:") {
+        (Some("zst"), rest)
+    } else if let Some(rest) = spec.strip_prefix("git:") {
+        (Some("git"), rest)
+    } else if let Some(rest) = spec.strip_prefix("url:") {
+        (Some("url"), rest)
+    } else if let Some(rest) = spec.strip_prefix("tarball:") {
+        (Some("tar"), rest)
+    } else {
+        (None, spec)
+    }
+}
+
+/// Determine the package source based on package type and prefix
+pub fn detect_package_source(
+    prefix: Option<&str>,
+    package_type: &crate::core::models::package::PackageType,
+) -> PackageSource {
+    use crate::core::models::package::PackageType;
+
+    if let Some(pkg_type) = prefix {
+        match pkg_type {
+            "tar" | "tarball" => PackageSource::Tar,
+            "deb" => PackageSource::CrossDeb,
+            "rpm" => PackageSource::CrossRpm,
+            "zst" => PackageSource::CrossZst,
+            "git" => PackageSource::GitHub,
+            "url" => PackageSource::Url,
+            _ => PackageSource::Native,
+        }
+    } else {
+        match package_type {
+            PackageType::Native => PackageSource::Native,
+            PackageType::Flatpak => PackageSource::Flatpak,
+            PackageType::AppImage => PackageSource::AppImage,
+            PackageType::CrossDistro => PackageSource::CrossDeb,
+            PackageType::Build => PackageSource::CrossDeb,
+            PackageType::Tarball => PackageSource::Tar,
+            PackageType::DebFile => PackageSource::CrossDeb,
+            PackageType::RpmFile => PackageSource::CrossRpm,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,4 +310,92 @@ mod tests {
         assert!("crosszst".parse::<PackageSource>().is_err());
         assert!("tarball".parse::<PackageSource>().is_err());
     }
+
+    #[test]
+    fn parse_cross_package_prefix_detects_all_supported_prefixes() {
+        assert_eq!(
+            parse_cross_package_prefix("tar:vscode"),
+            (Some("tar"), "vscode")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("deb:curl"),
+            (Some("deb"), "curl")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("rpm:nginx"),
+            (Some("rpm"), "nginx")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("git:https://github.com/sharkdp/bat"),
+            (Some("git"), "https://github.com/sharkdp/bat")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("tarball:zed"),
+            (Some("tar"), "zed")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("url:https://example.com/a.tar.gz"),
+            (Some("url"), "https://example.com/a.tar.gz")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("zst:pkg"),
+            (Some("zst"), "pkg")
+        );
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_leaves_plain_package_names_unchanged() {
+        assert_eq!(parse_cross_package_prefix("vim"), (None, "vim"));
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_tarball_alias() {
+        assert_eq!(
+            parse_cross_package_prefix("tarball:vscode"),
+            (Some("tar"), "vscode")
+        );
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_empty_package_name() {
+        assert_eq!(parse_cross_package_prefix("deb:"), (Some("deb"), ""));
+    }
+
+    #[test]
+    fn parse_cross_package_prefix_special_chars_in_name() {
+        assert_eq!(
+            parse_cross_package_prefix("deb:package-name"),
+            (Some("deb"), "package-name")
+        );
+        assert_eq!(
+            parse_cross_package_prefix("rpm:package_name"),
+            (Some("rpm"), "package_name")
+        );
+    }
+
+    #[test]
+    fn detect_package_source_from_prefix_and_package_type() {
+        use crate::core::models::package::PackageType;
+        assert_eq!(
+            detect_package_source(Some("tar"), &PackageType::Native),
+            PackageSource::Tar
+        );
+        assert_eq!(
+            detect_package_source(Some("deb"), &PackageType::Native),
+            PackageSource::CrossDeb
+        );
+        assert_eq!(
+            detect_package_source(Some("unknown"), &PackageType::Native),
+            PackageSource::Native
+        );
+        assert_eq!(
+            detect_package_source(None, &PackageType::Flatpak),
+            PackageSource::Flatpak
+        );
+        assert_eq!(
+            detect_package_source(None, &PackageType::Native),
+            PackageSource::Native
+        );
+    }
+
 }

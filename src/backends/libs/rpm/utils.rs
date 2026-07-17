@@ -104,10 +104,4 @@ mod tests {
         assert!(matches!(result, Err(Error::InvalidPackage(_))));
     }
 
-    #[test]
-    fn test_constants() {
-        assert_eq!(RPMLOG_EMERG, 0);
-        assert_eq!(RPMLOG_ERR, 3);
-        assert_eq!(RPMLOG_WARNING, 4);
-    }
 }

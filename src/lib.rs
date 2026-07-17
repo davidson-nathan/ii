@@ -2,21 +2,13 @@
 //!
 //! A unified package management interface for Linux.
 
-// pub mod archive_inspector; // moved to infra
 pub mod builder;
 pub mod cli;
 
 pub mod config;
-// pub mod cross_refresher; // moved to app/refresher
-// pub mod cross_updater; // moved to app/updater
-// pub mod distro; // moved to backends/native/detect
-// pub mod package_manager; // moved to backends/native
-// pub mod repo; // moved to backends/cross
-// pub mod loading; // moved to cli/render/progress
 pub mod sandbox;
 pub mod security;
 pub mod traits;
-// pub mod transaction; // moved to core
 pub mod validation;
 pub mod worker;
 
