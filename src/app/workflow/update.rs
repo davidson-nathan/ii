@@ -419,13 +419,21 @@ async fn update_kind(
 
         match kind {
             UpdateKind::Git => {
-                crate::app::git::update_git_package(config, history, &pkg, false, false).await?;
+                crate::app::git::update_git_package(
+                    config,
+                    history,
+                    &pkg,
+                    false,
+                    false,
+                    prompt_behavior,
+                )
+                .await?;
             }
             UpdateKind::AppImage => {
                 update_appimage_package(config, history, &pkg).await?;
             }
             UpdateKind::Tar => {
-                crate::app::tar::update_tar_package(config, history, &pkg).await?;
+                crate::app::tar::update_tar_package(config, history, &pkg, prompt_behavior).await?;
             }
             UpdateKind::CrossDeb | UpdateKind::CrossRpm | UpdateKind::CrossZst => {
                 update_cross_package(config, history, &pkg).await?;

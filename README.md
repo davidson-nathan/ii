@@ -12,13 +12,26 @@ A unified package management interface for Linux.
 
 ## Features
 
-- **Cross-distribution installs** — Debian, Fedora, Arch (DEB, RPM, ZST)
+- **Native package managers** — apt, pacman, dnf, zypper, apk (CLI backends)
+- **Cross-format packages** — DEB, RPM, ZST (fullest support on Arch; see support table)
 - **Universal installs** — tarball, AppImage, Flatpak
 - **Git releases** — Install directly from GitHub/GitLab
 - **URL installs** — Install any archive from a direct URL
 - **Version slots** — Multiple versions side-by-side
 - **Operation history** — Track all operations; undo/redo for install/remove
 - **Parallel downloads** — Up to 16 concurrent downloads
+
+## Why ii
+
+Practical benefits of a single install path, without treating `ii` as a replacement for careful packaging:
+
+- **Prefer official sources first** — Unprefixed installs go through the distro package manager (`apt`, `pacman`, `dnf`, `zypper`, `apk`). That keeps the default path on signed, distro-maintained packages and shrinks how often you need ad-hoc install scripts or random binaries.
+- **One interface, many sources** — When the distro repo is not enough, the same CLI covers git releases, tarballs, AppImages, Flatpak, direct URLs, and (where supported) foreign package formats.
+- **History you can reverse** — Install and remove operations are recorded so undo/redo is available for those flows.
+- **Side-by-side versions** — Slots let you keep multiple versions of the same package without overwriting the default.
+- **Arch is the completeness lead** — Native lifecycle works across major distros; **cross-format** install (foreign DEB/RPM/ZST into the host) is currently complete on Arch. Debian/Ubuntu, Fedora/RHEL, and openSUSE are solid for native packages and universal sources; expanding native cross-repo backends there is active roadmap work.
+
+Security note: preferring official repos reduces exposure relative to unvetted one-off downloads. It does not remove the need to trust the distro, Flatpak remotes, or any third-party repo you add.
 
 ## Install
 
@@ -133,12 +146,30 @@ ii tar cleanup                              # remove orphaned artifacts
 
 ## Supported Distributions
 
-| Distribution  | Native | Cross-Install |  Git  | Tarball | AppImage | Flatpak |
-| ------------- | :----: | :-----------: | :---: | :-----: | :------: | :-----: |
-| Ubuntu/Debian |   ✓    |       ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
-| Fedora/RHEL   |   ✓    |       ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
-| Arch Linux    |   ✓    |       ✓       |   ✓   |    ✓    |    ✓     |    ✓    |
-| openSUSE      |   ✓    |       ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
+| Distribution  | Native | Cross-format |  Git  | Tarball | AppImage | Flatpak |
+| ------------- | :----: | :----------: | :---: | :-----: | :------: | :-----: |
+| Ubuntu/Debian |   ✓    | partial\*    |   ✓   |    ✓    |    ✓     |    ✓    |
+| Fedora/RHEL   |   ✓    | partial\*    |   ✓   |    ✓    |    ✓     |    ✓    |
+| Arch Linux    |   ✓    |      ✓       |   ✓   |    ✓    |    ✓     |    ✓    |
+| openSUSE      |   ✓    | partial\*    |   ✓   |    ✓    |    ✓     |    ✓    |
+| Alpine        |   ✓    |      ✗       |   ✓   |    ✓    |    ✓     |    ✓    |
+
+\* **Cross-format** means installing foreign package formats (DEB/RPM/ZST from other ecosystems). On Arch this is implemented (including PKGBUILD conversion for DEB/RPM). On Debian/Ubuntu, Fedora/RHEL, and openSUSE, same-family packages work through the native manager; full foreign-format / cross-repo backends are still incomplete. Details: [backend status](dev/docs/backend-status.md), [features](dev/docs/features.md).
+
+Production package operations use **CLI backends** (shell-out to the system package manager). Optional native library bindings exist but are experimental and not on the default execution path.
+
+## Problems to solve
+
+Open limitations framed as work in progress (not permanent product cons). See the [roadmap](dev/docs/roadmap.md) for priorities.
+
+| Area | Current state | Direction |
+| ---- | ------------- | --------- |
+| **Dependency / library conflicts** | Mixing native, cross-format, and third-party sources can still collide on shared libraries and paths. Conflict handling is mostly delegated to the underlying package manager. | Better conflict visibility, clearer rollback, and resolution guidance ([near-term error handling](dev/docs/roadmap.md#improved-error-handling)). |
+| **Cross-format packaging** | Complete on Arch. Other distros: same-family installs only; foreign formats lack a full native cross-repo path. | Native cross-repo backends for Debian, Ubuntu, and Fedora without conversion-only stubs ([cross-distribution expansion](dev/docs/roadmap.md#cross-distribution-expansion)). |
+| **Multi-distro depth** | Arch is the most complete backend. Alpine native support is partial. openSUSE cross-repo is under consideration. | Prioritize Debian/Ubuntu/Fedora cross-repo, then evaluate openSUSE and deeper Alpine integration. |
+| **Search & automation** | Exact search only; no built-in scheduled updates. | Fuzzy/multi-repo search and optional update scheduling are roadmap items. |
+
+Claims above should match [backend status](dev/docs/backend-status.md) and [features](dev/docs/features.md). If they diverge, prefer those docs and file a docs fix.
 
 ## Documentation
 
@@ -148,6 +179,9 @@ ii tar cleanup                              # remove orphaned artifacts
 - [Configuration](docs/configuration.md) — Config files, env vars, directory structure
 - [Display & Themes](docs/display.md) — Themes, animations, spinner config
 - [Permissions](docs/permissions.md) — sudo requirements, user vs system mode
+- [Roadmap](dev/docs/roadmap.md) — Near-term goals and open limitations
+- [Backend status](dev/docs/backend-status.md) — CLI vs experimental native backends
+- [Features status](dev/docs/features.md) — Implementation matrix by source and distro
 
 **Guides**
 

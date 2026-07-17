@@ -1238,6 +1238,7 @@ pub async fn update_git_tarball(
     repo_url: &str,
     asset_name: &str,
     asset_format: &str,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
 ) -> Result<()> {
     use crate::security::Security;
 
@@ -1257,10 +1258,7 @@ pub async fn update_git_tarball(
 
     // Detect and prompt to fix chrome-sandbox permissions
     use crate::app::common::sandbox_fix;
-    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
-        &install_dir,
-        crate::cli::prompts::PromptBehavior::default(),
-    );
+    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
 
     // Find the best executable
     let executable = find_executable(&install_dir, package_name, None).ok_or_else(|| {

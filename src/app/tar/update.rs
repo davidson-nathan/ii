@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
+use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
@@ -69,6 +70,7 @@ pub async fn update_tar_package(
     config: &Config,
     history: &mut History,
     installed_pkg: &crate::core::history::PackageInfo,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();
     let package_name = &installed_pkg.name;
@@ -126,7 +128,7 @@ pub async fn update_tar_package(
     ));
 
     // ── 4. Perform the tarball update ────────────────────────────────
-    perform_tarball_update(config, &latest).await?;
+    perform_tarball_update(config, &latest, prompt_behavior).await?;
 
     // ── 5. Update history database ───────────────────────────────────
     history.update_package_version(package_name, &installed_pkg.slot, &latest.version)?;
@@ -153,8 +155,9 @@ pub async fn reinstall_tar_package(
     package_name: &str,
     slot: &str,
     pkg_info: &PackageInfo,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    perform_tarball_update(config, pkg_info).await?;
+    perform_tarball_update(config, pkg_info, prompt_behavior).await?;
     history.update_package_version(package_name, slot, &pkg_info.version)?;
     Ok(())
 }
@@ -167,7 +170,11 @@ pub async fn reinstall_tar_package(
 ///
 /// This is the "engine" that does the heavy lifting. It is intentionally
 /// kept as a private function so the public API surface stays small.
-async fn perform_tarball_update(config: &Config, pkg_info: &PackageInfo) -> Result<()> {
+async fn perform_tarball_update(
+    config: &Config,
+    pkg_info: &PackageInfo,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     let is_root = crate::security::Security::is_root();
 
     // ── Resolve paths ────────────────────────────────────────────────
@@ -238,6 +245,7 @@ async fn perform_tarball_update(config: &Config, pkg_info: &PackageInfo) -> Resu
         &pkg_info.name,
         is_root,
         backup_dir.as_ref(),
+        prompt_behavior,
     );
 
     // ================================================================
@@ -285,6 +293,7 @@ fn install_new_version(
     package_name: &str,
     is_root: bool,
     backup_dir: Option<&std::path::PathBuf>,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     use crate::app::git::install as git_install;
 
@@ -292,44 +301,11 @@ fn install_new_version(
     std::fs::rename(temp_extract_dir, install_dir).map_err(IiError::IoError)?;
 
     // ── Detect and prompt to fix chrome-sandbox (Electron / Chromium apps) ──
-    // Default is YES because without this fix, Electron apps crash.
-    use crate::app::common::sandbox_fix;
-    if let Some(sandbox_path) = sandbox_fix::find_sandbox_binary(install_dir) {
-        match sandbox_fix::check_sandbox_permissions(&sandbox_path) {
-            Ok(true) => {
-                // Permissions need fixing — show interactive prompt
-                use crate::cli::prompts::Prompt;
-                let prompt_msg = if crate::security::Security::is_root() {
-                    "Fix chrome-sandbox permissions? (chmod 4755)".to_string()
-                } else {
-                    "Fix chrome-sandbox permissions? (requires sudo)".to_string()
-                };
-                let prompt = Prompt::new(prompt_msg).default_yes();
-
-                let prompt_behavior = crate::cli::prompts::PromptBehavior::default();
-                let should_fix =
-                    prompt.ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
-                if should_fix {
-                    match sandbox_fix::fix_sandbox_permissions(&sandbox_path) {
-                        Ok(()) => {
-                            // Silently fixed
-                        }
-                        Err(e) => {
-                            eprintln!("warning: could not fix sandbox: {}", e);
-                        }
-                    }
-                } else {
-                    eprintln!("warning: Sandbox not fixed — app may crash");
-                }
-            }
-            Ok(false) => {
-                // Permissions already correct
-            }
-            Err(e) => {
-                eprintln!("warning: could not check sandbox: {}", e);
-            }
-        }
-    }
+    // Only prompts when the binary exists and permissions are incorrect.
+    let _ = crate::app::common::sandbox_fix::detect_and_prompt_sandbox_fix(
+        install_dir,
+        prompt_behavior,
+    );
 
     // ── Find executable ──────────────────────────────────────
     let executable =
