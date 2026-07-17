@@ -99,30 +99,13 @@ pub async fn remove_cross_package_direct(
             let actual_name = &info.name;
             let actual_slot = &info.slot;
 
-            // Desktop filename uses slot syntax for non-default slots
-            let desktop_filename = if actual_slot == "default" {
-                format!("{}.desktop", actual_name)
-            } else {
-                format!("{}@{}.desktop", actual_name, actual_slot)
-            };
-            let desktop_dir = if is_root {
-                PathBuf::from("/usr/share/applications")
-            } else {
-                dirs::data_dir()
-                    .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-                    .join("applications")
-            };
-            let desktop_entry_path = desktop_dir.join(&desktop_filename);
-
             // Remove launcher
             if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
                 let _ = std::fs::remove_file(&launcher_path);
             }
 
-            // Remove desktop entry
-            if desktop_entry_path.exists() {
-                let _ = std::fs::remove_file(&desktop_entry_path);
-            }
+            // Remove desktop entry (managed + legacy system paths)
+            remove_managed_desktop_entry(actual_name, actual_slot, is_root);
 
             // Remove install directory
             if install_dir.exists() {
@@ -146,21 +129,6 @@ pub async fn remove_cross_package_direct(
             tracing::debug!("Package not in DB, trying filesystem fallback");
             let mut removed_something = false;
 
-            // Desktop filename uses slot syntax for non-default slots
-            let desktop_filename = if slot_name == "default" {
-                format!("{}.desktop", package_name)
-            } else {
-                format!("{}@{}.desktop", package_name, slot_name)
-            };
-            let desktop_dir = if is_root {
-                PathBuf::from("/usr/share/applications")
-            } else {
-                dirs::data_dir()
-                    .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-                    .join("applications")
-            };
-            let desktop_entry_path = desktop_dir.join(&desktop_filename);
-
             // Remove launcher if exists
             if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
                 std::fs::remove_file(&launcher_path)
@@ -168,10 +136,8 @@ pub async fn remove_cross_package_direct(
                 removed_something = true;
             }
 
-            // Remove desktop entry if exists
-            if desktop_entry_path.exists() {
-                std::fs::remove_file(&desktop_entry_path)
-                    .map_err(crate::core::errors::IiError::IoError)?;
+            // Remove desktop entry if exists (managed + legacy system paths)
+            if remove_managed_desktop_entry(&package_name, &slot_name, is_root) {
                 removed_something = true;
             }
 
@@ -247,18 +213,6 @@ pub async fn remove_cross_package_direct(
                             PathBuf::from(user_bin).join(actual_name)
                         });
 
-                    let desktop_entry_path = pkg_info
-                        .desktop_entry_path
-                        .as_ref()
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| {
-                            let user_desktop = format!(
-                                "{}/.local/share/applications",
-                                std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
-                            );
-                            PathBuf::from(user_desktop).join(format!("{}.desktop", actual_name))
-                        });
-
                     // Check if we need sudo for system directories
                     let needs_sudo = !install_dir.to_string_lossy().starts_with("/home")
                         && !install_dir.to_string_lossy().starts_with("~/");
@@ -280,10 +234,19 @@ pub async fn remove_cross_package_direct(
                         tracing::info!("Removed launcher: {}", launcher_path.display());
                     }
 
-                    // Remove the desktop entry
-                    if desktop_entry_path.exists() {
-                        std::fs::remove_file(&desktop_entry_path).to_io_result()?;
-                        tracing::info!("Removed desktop entry: {}", desktop_entry_path.display());
+                    // Remove desktop entry: prefer recorded path, then managed + legacy dirs
+                    if let Some(ref path) = pkg_info.desktop_entry_path {
+                        let desktop_entry_path = PathBuf::from(path);
+                        if desktop_entry_path.exists() {
+                            std::fs::remove_file(&desktop_entry_path).to_io_result()?;
+                            tracing::info!(
+                                "Removed desktop entry: {}",
+                                desktop_entry_path.display()
+                            );
+                        }
+                    } else {
+                        let is_root = crate::security::Security::is_root();
+                        remove_managed_desktop_entry(actual_name, &pkg_info.slot, is_root);
                     }
 
                     // Remove the installation directory
@@ -359,4 +322,37 @@ pub async fn remove_cross_package_direct(
             "Package not found in installed packages".to_string(),
         )),
     }
+}
+
+/// Remove an ii-managed `.desktop` entry from managed and legacy application dirs.
+///
+/// Returns `true` if at least one file was removed.
+fn remove_managed_desktop_entry(package_name: &str, slot: &str, is_root: bool) -> bool {
+    use crate::app::common::desktop;
+
+    let filename = desktop::entry_filename(
+        package_name,
+        if slot == "default" { None } else { Some(slot) },
+    );
+
+    let mut candidates = Vec::new();
+    if let Ok(managed) = desktop::managed_applications_dir(is_root) {
+        candidates.push(managed.join(&filename));
+    }
+    candidates.push(PathBuf::from(desktop::SYSTEM_APPLICATIONS_DIR).join(&filename));
+    candidates.push(PathBuf::from(desktop::LOCAL_SYSTEM_APPLICATIONS_DIR).join(&filename));
+    if let Some(user) = dirs::data_dir().map(|p| p.join("applications").join(&filename)) {
+        candidates.push(user);
+    }
+
+    let mut removed = false;
+    for path in candidates {
+        if path.exists() {
+            if std::fs::remove_file(&path).is_ok() {
+                tracing::info!("Removed desktop entry: {}", path.display());
+                removed = true;
+            }
+        }
+    }
+    removed
 }

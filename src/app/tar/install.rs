@@ -236,52 +236,16 @@ pub async fn install(
     git_install::create_symlink(&executable, &launcher_path)?;
 
     // ── 10. Create desktop entry (optional, for GUI apps) ──────────────────
-    let desktop_entry_path = match create_desktop {
-        Some(true) => {
-            // User explicitly requested desktop file creation
-            let desktop_dir = if is_root {
-                PathBuf::from("/usr/share/applications")
-            } else {
-                dirs::data_dir()
-                    .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-                    .join("applications")
-            };
-            std::fs::create_dir_all(&desktop_dir)?;
-            let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-            let _ =
-                git_install::write_desktop_entry(package_name, &desktop_path, &launcher_path, None);
-            Some(desktop_path)
-        }
-        Some(false) => {
-            // User explicitly requested no desktop file
-            None
-        }
-        None => {
-            // Ask user interactively
-            let should_create =
-                crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
-            if should_create {
-                let desktop_dir = if is_root {
-                    PathBuf::from("/usr/share/applications")
-                } else {
-                    dirs::data_dir()
-                        .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-                        .join("applications")
-                };
-                std::fs::create_dir_all(&desktop_dir)?;
-                let desktop_path = desktop_dir.join(format!("{}.desktop", package_name));
-                let _ = git_install::write_desktop_entry(
-                    package_name,
-                    &desktop_path,
-                    &launcher_path,
-                    None,
-                );
-                Some(desktop_path)
-            } else {
-                None
-            }
-        }
-    };
+    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(package_name, None);
+    let desktop_entry_path = crate::app::common::desktop::maybe_create_desktop_entry(
+        package_name,
+        Some(slot_name),
+        is_root,
+        &launcher_path,
+        create_desktop,
+        is_likely_gui || create_desktop == Some(true),
+        prompt_behavior,
+    )?;
 
     // ── 11. Clean up backup (on success) ─────────────────────────────────
     if had_existing && backup_dir.exists() {
