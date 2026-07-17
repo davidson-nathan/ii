@@ -15,6 +15,9 @@ use url::Url;
 impl AppImageHandler {
     pub async fn download(&self, source: &str) -> Result<PathBuf> {
         if is_url(source) {
+            // Reject plain HTTP (and other schemes) early; same policy as core Downloader.
+            crate::infra::download::validate_download_url(source)?;
+
             let downloads_dir = self.downloads_cache_dir();
             fs::create_dir_all(&downloads_dir).to_io_result()?;
             let filename = source_filename(source)?;

@@ -45,3 +45,5 @@ tmp
 .shiji/*
 .codex
 .crush
+# Local disposable ii test databases
+dev/tmp-ii.db

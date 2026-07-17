@@ -197,6 +197,7 @@ pub async fn remove(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     tracing::info!("Removing packages: {:?}", packages);
+    let assume_yes = prompt_behavior.auto_yes || prompt_behavior.no_confirm;
 
     let out = Output::new();
     let is_root = is_running_as_root();
@@ -262,6 +263,7 @@ pub async fn remove(
             ];
             if non_native_sources.iter().any(|s| source_str.contains(*s)) {
                 non_native_packages.push(package.to_string());
+                i += 1;
                 continue;
             }
         }
@@ -272,6 +274,7 @@ pub async fn remove(
             }
             _ => non_native_packages.push(package.to_string()),
         }
+        i += 1;
     }
 
     let has_non_native = !non_native_packages.is_empty();
@@ -309,8 +312,9 @@ pub async fn remove(
             return Ok(());
         }
 
-        let mut pm =
-            PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+        let mut pm = PackageManagerExecutor::new(config)?
+            .with_animation(config.loading_animation())
+            .with_auto_yes(assume_yes);
         if config.dry_run() {
             pm = pm.with_dry_run();
         }
@@ -492,13 +496,14 @@ pub async fn remove(
                     continue;
                 }
 
-                let mut pm =
-                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_auto_yes(assume_yes);
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(&[package_name.to_string()]).await {
+                match pm.remove(std::slice::from_ref(&package_name)).await {
                     Ok(_) => {
                         history
                             .record_remove_for_installed(&package_name, Some(&slot_info.slot))?;
@@ -620,13 +625,14 @@ pub async fn remove(
                     continue;
                 }
 
-                let mut pm =
-                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_auto_yes(assume_yes);
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(&[package_name.to_string()]).await {
+                match pm.remove(std::slice::from_ref(&package_name)).await {
                     Ok(_) => {
                         history.record_remove_for_installed(&package_name, Some(&slot_name))?;
                         tracing::info!(
@@ -734,13 +740,14 @@ pub async fn remove(
                     "requires root (run with sudo)".to_string(),
                 ));
             } else {
-                let mut pm =
-                    PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+                let mut pm = PackageManagerExecutor::new(config)?
+                    .with_animation(config.loading_animation())
+                    .with_auto_yes(assume_yes);
                 if config.dry_run() {
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(&[package_name.to_string()]).await {
+                match pm.remove(std::slice::from_ref(&package_name)).await {
                     Ok(_) => {
                         history.record_remove_for_installed(&package_name, Some("default"))?;
                         tracing::info!("Successfully removed {}", package_name);

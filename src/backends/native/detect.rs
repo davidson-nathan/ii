@@ -226,29 +226,132 @@ impl Distro {
     }
 }
 
+/// Known Arch-family keyring package names.
+///
+/// When any of these appear in pending upgrades (`pacman -Qu`), they must be
+/// applied alone first so the GPG trust chain is current before other packages
+/// are validated (ArchWiki package signing guidance).
+pub const ARCH_KEYRING_PACKAGES: &[&str] = &[
+    "archlinux-keyring",
+    "manjaro-keyring",
+    "endeavouros-keyring",
+    "cachyos-keyring",
+];
+
 impl PackageManager {
+    /// Whether `name` is a known Arch-family keyring package.
+    pub fn is_arch_keyring_package(name: &str) -> bool {
+        ARCH_KEYRING_PACKAGES.contains(&name)
+    }
+
+    /// Filter a list of package names to only known Arch-family keyrings.
+    pub fn filter_keyring_packages(packages: &[String]) -> Vec<String> {
+        packages
+            .iter()
+            .filter(|p| Self::is_arch_keyring_package(p))
+            .cloned()
+            .collect()
+    }
+
+    /// Parse package names from `pacman -Qu` output.
+    ///
+    /// Lines look like: `archlinux-keyring 20240101-1 -> 20240201-1`
+    pub fn parse_pacman_upgrade_names(output: &str) -> Vec<String> {
+        output
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.is_empty() {
+                    return None;
+                }
+                line.split_whitespace().next().map(|s| s.to_string())
+            })
+            .collect()
+    }
+
+    /// Command to list packages with pending upgrades (`pacman -Qu`).
+    pub fn list_upgrades_command(&self) -> Option<Vec<String>> {
+        match self {
+            PackageManager::Pacman => Some(vec!["pacman".to_string(), "-Qu".to_string()]),
+            _ => None,
+        }
+    }
+
+    /// Command to sync package databases only (`pacman -Sy`).
+    ///
+    /// Used before querying pending upgrades so `-Qu` reflects remote state.
+    pub fn sync_databases_command(&self) -> Option<Vec<String>> {
+        match self {
+            PackageManager::Pacman => Some(vec!["pacman".to_string(), "-Sy".to_string()]),
+            _ => None,
+        }
+    }
+
+    /// Install/upgrade only the given keyring packages (DB already synced).
+    ///
+    /// Uses `pacman -S --needed` so already-current keyrings are skipped.
+    pub fn keyring_only_install_command(
+        &self,
+        keyrings: &[&str],
+        assume_yes: bool,
+    ) -> Option<Vec<String>> {
+        if !matches!(self, PackageManager::Pacman) || keyrings.is_empty() {
+            return None;
+        }
+        let mut cmd = vec![
+            "pacman".to_string(),
+            "-S".to_string(),
+            "--needed".to_string(),
+        ];
+        if assume_yes {
+            cmd.push("--noconfirm".to_string());
+        }
+        cmd.extend(keyrings.iter().map(|s| (*s).to_string()));
+        Some(cmd)
+    }
+
     /// Generate the command to install packages.
-    /// Confirmation flags (-y/--noconfirm) are intentionally omitted so the
-    /// native package manager presents its own interactive prompts.
-    pub fn install_command(&self, packages: &[&str]) -> Vec<String> {
+    ///
+    /// When `assume_yes` is true (ii `-y` / `--yes` / `--no-confirm`), inserts the
+    /// package manager's non-interactive flag. For dnf/apt/zypper the flag is a
+    /// **global** option (`dnf -y install …`) so dnf5 and friends always accept it.
+    pub fn install_command(&self, packages: &[&str], assume_yes: bool) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec!["apt-get".to_string(), "install".to_string()];
+                // Global -y: apt-get -y install …
+                let mut cmd = vec!["apt-get".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("install".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Dnf => {
-                let mut cmd = vec!["dnf".to_string(), "install".to_string()];
+                // Global -y is required for reliable dnf5 non-interactive use:
+                // `dnf -y remove …` (not only `dnf remove -y …`).
+                let mut cmd = vec!["dnf".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("install".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Pacman => {
                 let mut cmd = vec!["pacman".to_string(), "-S".to_string()];
+                if assume_yes {
+                    cmd.push("--noconfirm".to_string());
+                }
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec!["zypper".to_string(), "install".to_string()];
+                let mut cmd = vec!["zypper".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("install".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -261,27 +364,42 @@ impl PackageManager {
     }
 
     /// Generate the command to remove packages.
-    /// Confirmation flags (-y/--noconfirm) are intentionally omitted so the
-    /// native package manager presents its own interactive prompts.
-    pub fn remove_command(&self, packages: &[&str]) -> Vec<String> {
+    ///
+    /// When `assume_yes` is true, inserts non-interactive flags (same placement as install).
+    pub fn remove_command(&self, packages: &[&str], assume_yes: bool) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec!["apt-get".to_string(), "remove".to_string()];
+                let mut cmd = vec!["apt-get".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("remove".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Dnf => {
-                let mut cmd = vec!["dnf".to_string(), "remove".to_string()];
+                let mut cmd = vec!["dnf".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("remove".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Pacman => {
                 let mut cmd = vec!["pacman".to_string(), "-R".to_string()];
+                if assume_yes {
+                    cmd.push("--noconfirm".to_string());
+                }
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec!["zypper".to_string(), "remove".to_string()];
+                let mut cmd = vec!["zypper".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("remove".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -360,30 +478,41 @@ impl PackageManager {
     }
 
     /// Generate the command to purge packages (remove including configuration files).
-    /// Confirmation flags are omitted so the package manager prompts interactively.
-    pub fn purge_command(&self, packages: &[&str]) -> Vec<String> {
+    pub fn purge_command(&self, packages: &[&str], assume_yes: bool) -> Vec<String> {
         match self {
             PackageManager::Apt => {
-                let mut cmd = vec!["apt-get".to_string(), "purge".to_string()];
+                let mut cmd = vec!["apt-get".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("purge".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Dnf => {
-                let mut cmd = vec!["dnf".to_string(), "remove".to_string()];
+                let mut cmd = vec!["dnf".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("remove".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Pacman => {
                 let mut cmd = vec!["pacman".to_string(), "-Rns".to_string()];
+                if assume_yes {
+                    cmd.push("--noconfirm".to_string());
+                }
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
             PackageManager::Zypper => {
-                let mut cmd = vec![
-                    "zypper".to_string(),
-                    "remove".to_string(),
-                    "--clean-deps".to_string(),
-                ];
+                let mut cmd = vec!["zypper".to_string()];
+                if assume_yes {
+                    cmd.push("-y".to_string());
+                }
+                cmd.push("remove".to_string());
+                cmd.push("--clean-deps".to_string());
                 cmd.extend(packages.iter().map(|s| s.to_string()));
                 cmd
             }
@@ -437,17 +566,27 @@ mod tests {
 
     #[test]
     fn test_package_manager_commands() {
-        // Test Apt commands
         let apt = PackageManager::Apt;
         assert_eq!(
-            apt.install_command(&["vim", "curl"]),
+            apt.install_command(&["vim", "curl"], false),
             vec!["apt-get", "install", "vim", "curl"]
         );
         assert_eq!(
-            apt.remove_command(&["vim"]),
+            apt.install_command(&["vim"], true),
+            vec!["apt-get", "-y", "install", "vim"]
+        );
+        assert_eq!(
+            apt.remove_command(&["vim"], false),
             vec!["apt-get", "remove", "vim"]
         );
-        assert_eq!(apt.purge_command(&["vim"]), vec!["apt-get", "purge", "vim"]);
+        assert_eq!(
+            apt.remove_command(&["vim"], true),
+            vec!["apt-get", "-y", "remove", "vim"]
+        );
+        assert_eq!(
+            apt.purge_command(&["vim"], false),
+            vec!["apt-get", "purge", "vim"]
+        );
         assert_eq!(apt.refresh_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.update_command(), vec!["apt-get", "update"]);
         assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade"]);
@@ -457,32 +596,48 @@ mod tests {
         );
         assert!(!apt.update_includes_upgrade());
 
-        // Test Dnf commands
         let dnf = PackageManager::Dnf;
         assert_eq!(
-            dnf.install_command(&["vim", "curl"]),
+            dnf.install_command(&["vim", "curl"], false),
             vec!["dnf", "install", "vim", "curl"]
         );
-        assert_eq!(dnf.remove_command(&["vim"]), vec!["dnf", "remove", "vim"]);
-        assert_eq!(dnf.purge_command(&["vim"]), vec!["dnf", "remove", "vim"]);
+        assert_eq!(
+            dnf.install_command(&["vim", "htop"], true),
+            vec!["dnf", "-y", "install", "vim", "htop"]
+        );
+        assert_eq!(
+            dnf.remove_command(&["vim"], false),
+            vec!["dnf", "remove", "vim"]
+        );
+        assert_eq!(
+            dnf.remove_command(&["vim", "htop"], true),
+            vec!["dnf", "-y", "remove", "vim", "htop"]
+        );
+        assert_eq!(
+            dnf.purge_command(&["vim"], true),
+            vec!["dnf", "-y", "remove", "vim"]
+        );
         assert_eq!(dnf.refresh_command(), vec!["dnf", "makecache"]);
         assert_eq!(dnf.update_command(), vec!["dnf", "update"]);
         assert_eq!(dnf.upgrade_command(), vec!["dnf", "upgrade"]);
         assert_eq!(dnf.check_installed_command("vim"), vec!["rpm", "-q", "vim"]);
         assert!(dnf.update_includes_upgrade());
 
-        // Test Zypper commands
         let zypper = PackageManager::Zypper;
         assert_eq!(
-            zypper.install_command(&["vim", "curl"]),
+            zypper.install_command(&["vim", "curl"], false),
             vec!["zypper", "install", "vim", "curl"]
         );
         assert_eq!(
-            zypper.remove_command(&["vim"]),
+            zypper.install_command(&["vim"], true),
+            vec!["zypper", "-y", "install", "vim"]
+        );
+        assert_eq!(
+            zypper.remove_command(&["vim"], false),
             vec!["zypper", "remove", "vim"]
         );
         assert_eq!(
-            zypper.purge_command(&["vim"]),
+            zypper.purge_command(&["vim"], false),
             vec!["zypper", "remove", "--clean-deps", "vim"]
         );
         assert_eq!(zypper.refresh_command(), vec!["zypper", "refresh"]);
@@ -494,17 +649,32 @@ mod tests {
         );
         assert!(!zypper.update_includes_upgrade());
 
-        // Test Pacman commands
         let pacman = PackageManager::Pacman;
-        assert_eq!(pacman.remove_command(&["vim"]), vec!["pacman", "-R", "vim"]);
+        assert_eq!(
+            pacman.remove_command(&["vim"], false),
+            vec!["pacman", "-R", "vim"]
+        );
+        assert_eq!(
+            pacman.install_command(&["vim"], true),
+            vec!["pacman", "-S", "--noconfirm", "vim"]
+        );
+        assert_eq!(
+            pacman.remove_command(&["vim"], true),
+            vec!["pacman", "-R", "--noconfirm", "vim"]
+        );
         assert!(pacman.update_includes_upgrade());
 
-        // Test Apk commands
         let apk = PackageManager::Apk;
-        assert_eq!(apk.install_command(&["vim"]), vec!["apk", "add", "vim"]);
-        assert_eq!(apk.remove_command(&["vim"]), vec!["apk", "del", "vim"]);
         assert_eq!(
-            apk.purge_command(&["vim"]),
+            apk.install_command(&["vim"], false),
+            vec!["apk", "add", "vim"]
+        );
+        assert_eq!(
+            apk.remove_command(&["vim"], false),
+            vec!["apk", "del", "vim"]
+        );
+        assert_eq!(
+            apk.purge_command(&["vim"], false),
             vec!["apk", "del", "--purge", "vim"]
         );
         assert_eq!(apk.refresh_command(), vec!["apk", "update"]);
@@ -548,5 +718,78 @@ mod tests {
 
         // Test Alpine maps to Apk
         assert_eq!(Distro::Alpine.package_manager(), PackageManager::Apk);
+    }
+
+    #[test]
+    fn test_parse_pacman_upgrade_names() {
+        let output = "\
+linux 6.1.1-1 -> 6.1.2-1
+archlinux-keyring 20240101-1 -> 20240201-1
+htop 3.2.0-1 -> 3.3.0-1
+";
+        let names = PackageManager::parse_pacman_upgrade_names(output);
+        assert_eq!(names, vec!["linux", "archlinux-keyring", "htop"]);
+    }
+
+    #[test]
+    fn test_filter_keyring_packages() {
+        let pending = vec![
+            "vim".to_string(),
+            "archlinux-keyring".to_string(),
+            "htop".to_string(),
+            "manjaro-keyring".to_string(),
+        ];
+        assert_eq!(
+            PackageManager::filter_keyring_packages(&pending),
+            vec!["archlinux-keyring", "manjaro-keyring"]
+        );
+        assert!(
+            PackageManager::filter_keyring_packages(&["vim".to_string(), "htop".to_string()])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn test_keyring_only_install_command() {
+        let cmd = PackageManager::Pacman
+            .keyring_only_install_command(&["archlinux-keyring"], false)
+            .expect("pacman keyring install");
+        assert_eq!(cmd, vec!["pacman", "-S", "--needed", "archlinux-keyring"]);
+
+        let cmd_yes = PackageManager::Pacman
+            .keyring_only_install_command(&["archlinux-keyring", "manjaro-keyring"], true)
+            .expect("pacman keyring install with noconfirm");
+        assert_eq!(
+            cmd_yes,
+            vec![
+                "pacman",
+                "-S",
+                "--needed",
+                "--noconfirm",
+                "archlinux-keyring",
+                "manjaro-keyring"
+            ]
+        );
+
+        assert!(PackageManager::Apt
+            .keyring_only_install_command(&["archlinux-keyring"], false)
+            .is_none());
+        assert!(PackageManager::Pacman
+            .keyring_only_install_command(&[], false)
+            .is_none());
+    }
+
+    #[test]
+    fn test_list_upgrades_and_sync_commands() {
+        assert_eq!(
+            PackageManager::Pacman.list_upgrades_command(),
+            Some(vec!["pacman".to_string(), "-Qu".to_string()])
+        );
+        assert_eq!(
+            PackageManager::Pacman.sync_databases_command(),
+            Some(vec!["pacman".to_string(), "-Sy".to_string()])
+        );
+        assert!(PackageManager::Apt.list_upgrades_command().is_none());
+        assert!(PackageManager::Apt.sync_databases_command().is_none());
     }
 }

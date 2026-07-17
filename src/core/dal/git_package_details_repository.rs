@@ -227,7 +227,7 @@ mod tests {
             "opencode".to_string(),
             "0.1.0".to_string(),
             SourceType::Github,
-            "github".to_string(),
+            "git-github".to_string(),
             "/opt/opencode".to_string(),
         );
         let pkg_id = package_repo.insert(&package).unwrap();
@@ -259,7 +259,7 @@ mod tests {
             "opencode".to_string(),
             "0.1.0".to_string(),
             SourceType::Github,
-            "github".to_string(),
+            "git-github".to_string(),
             "/opt/opencode".to_string(),
         );
         let pkg_id = package_repo.insert(&package).unwrap();

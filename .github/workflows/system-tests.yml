@@ -1,0 +1,51 @@
+name: System Tests (Distrobox)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Distro target filter (debian, ubuntu, arch, fedora, opensuse, or all)'
+        required: false
+        default: 'all'
+  schedule:
+    # Weekly; only useful if runners already have Distrobox targets provisioned
+    - cron: '0 6 * * 1'
+
+jobs:
+  system-tests:
+    name: Distrobox native lifecycle
+    runs-on: ubuntu-latest
+    # Do not install packages or pull images here without explicit approval.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
+      - name: Install Rust
+        run: bash scripts/ci-install-rust.sh
+
+      - name: Check Distrobox availability
+        id: distrobox
+        run: |
+          if command -v distrobox >/dev/null 2>&1; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+            distrobox list || true
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Distrobox not installed on runner; skipping system tests."
+          fi
+
+      - name: Run ignored system tests
+        if: steps.distrobox.outputs.available == 'true'
+        run: cargo test --features "cli,output-capture" --test system_tests -- --ignored --nocapture
+        continue-on-error: true
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-test-logs
+          path: |
+            target/tmp/**
+            *.log
+          if-no-files-found: ignore

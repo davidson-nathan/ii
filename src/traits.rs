@@ -208,6 +208,106 @@ impl CommandExecutor for MockFailingCommandExecutor {
     }
 }
 
+/// Command executor that records invocations for contract tests.
+///
+/// Returns success and empty stdout by default. Does not run host commands.
+/// Use [`RecordingCommandExecutor::push_capture`] / [`with_captures`] to
+/// script `execute_capture` responses (FIFO).
+#[derive(Default)]
+pub struct RecordingCommandExecutor {
+    pub calls: std::sync::Mutex<Vec<(String, Vec<String>)>>,
+    capture_queue: std::sync::Mutex<std::collections::VecDeque<String>>,
+}
+
+impl RecordingCommandExecutor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Create a recorder with pre-queued capture stdout responses (FIFO).
+    pub fn with_captures(outputs: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let queue = outputs.into_iter().map(Into::into).collect();
+        Self {
+            calls: std::sync::Mutex::new(Vec::new()),
+            capture_queue: std::sync::Mutex::new(queue),
+        }
+    }
+
+    /// Push a capture response for the next `execute_capture` call.
+    pub fn push_capture(&self, output: impl Into<String>) {
+        self.capture_queue
+            .lock()
+            .expect("lock capture queue")
+            .push_back(output.into());
+    }
+
+    pub fn calls(&self) -> Vec<(String, Vec<String>)> {
+        self.calls.lock().expect("lock recording executor").clone()
+    }
+
+    pub fn assert_received(&self, command: &str, args: &[&str]) {
+        let expected_args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let calls = self.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|(c, a)| c == command && a == &expected_args),
+            "expected call {} {:?}, got {:?}",
+            command,
+            args,
+            calls
+        );
+    }
+}
+
+impl CommandExecutor for RecordingCommandExecutor {
+    fn execute(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        let command = command.to_string();
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .expect("lock recording executor")
+                .push((command, args));
+            Ok(())
+        })
+    }
+
+    fn execute_capture(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + '_>> {
+        let command = command.to_string();
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .expect("lock recording executor")
+                .push((command, args));
+            let output = self
+                .capture_queue
+                .lock()
+                .expect("lock capture queue")
+                .pop_front()
+                .unwrap_or_default();
+            Ok(output)
+        })
+    }
+
+    fn execute_silent(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        self.execute(command, args)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

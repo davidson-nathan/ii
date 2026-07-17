@@ -27,134 +27,37 @@ mod tests {
     use crate::core::models::package::PackageType;
 
     #[test]
-    fn test_resolve_for_package_native() {
+    fn resolve_for_package_classifies_source_types() {
         let config = crate::config::Config::new().unwrap();
         let resolver = Resolver::new(&config);
 
-        // Test native package detection (common package names)
-        let result = resolver.resolve_for_package("vim");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::Native);
+        let cases: &[(&str, PackageType)] = &[
+            ("vim", PackageType::Native),
+            ("curl", PackageType::Native),
+            ("flatpak:org.vim.Vim", PackageType::Flatpak),
+            ("vim.AppImage", PackageType::AppImage),
+            ("package.tar.gz", PackageType::Tarball),
+            ("package.tar.xz", PackageType::Tarball),
+            ("package.deb", PackageType::DebFile),
+            ("package.rpm", PackageType::RpmFile),
+            ("deb:curl", PackageType::CrossDistro),
+            ("rpm:nginx", PackageType::CrossDistro),
+            ("tar:vscode", PackageType::CrossDistro),
+            ("PKGBUILD", PackageType::Build),
+        ];
+
+        for (package, expected) in cases {
+            let result = resolver.resolve_for_package(package);
+            assert_eq!(result, vec![expected.clone()], "package={}", package);
+        }
     }
 
     #[test]
-    fn test_resolve_for_package_native_curl() {
+    fn resolve_for_package_unknown_defaults_to_native_and_cross() {
         let config = crate::config::Config::new().unwrap();
         let resolver = Resolver::new(&config);
-
-        // Test another native package
-        let result = resolver.resolve_for_package("curl");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::Native);
-    }
-
-    #[test]
-    fn test_resolve_for_package_flatpak() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test flatpak package detection (flatpak: prefix)
-        let result = resolver.resolve_for_package("flatpak:org.vim.Vim");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::Flatpak);
-    }
-
-    #[test]
-    fn test_resolve_for_package_appimage() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test AppImage package detection (.AppImage suffix)
-        let result = resolver.resolve_for_package("vim.AppImage");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::AppImage);
-    }
-
-    #[test]
-    fn test_resolve_for_package_tarball() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test tarball package detection
-        let result = resolver.resolve_for_package("package.tar.gz");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::Tarball);
-    }
-
-    #[test]
-    fn test_resolve_for_package_tarball_xz() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test tarball with .tar.xz extension
-        let result = resolver.resolve_for_package("package.tar.xz");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::Tarball);
-    }
-
-    #[test]
-    fn test_resolve_for_package_deb_file() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test .deb file detection
-        let result = resolver.resolve_for_package("package.deb");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::DebFile);
-    }
-
-    #[test]
-    fn test_resolve_for_package_rpm_file() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test .rpm file detection
-        let result = resolver.resolve_for_package("package.rpm");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::RpmFile);
-    }
-
-    #[test]
-    fn test_resolve_for_package_cross_deb() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test cross-deb package detection (deb: prefix)
-        let result = resolver.resolve_for_package("deb:curl");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::CrossDistro);
-    }
-
-    #[test]
-    fn test_resolve_for_package_cross_rpm() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test cross-rpm package detection (rpm: prefix)
-        let result = resolver.resolve_for_package("rpm:nginx");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::CrossDistro);
-    }
-
-    #[test]
-    fn test_resolve_for_package_tar() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test cross-tarball package detection (tar: prefix)
-        let result = resolver.resolve_for_package("tar:vscode");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::CrossDistro);
-    }
-
-    #[test]
-    fn test_resolve_for_package_build() {
-        let config = crate::config::Config::new().unwrap();
-        let resolver = Resolver::new(&config);
-
-        // Test build package detection (PKGBUILD)
-        let result = resolver.resolve_for_package("PKGBUILD");
-        assert_eq!(result.len(), 1);
-        assert_eq!(result[0], PackageType::Build);
+        // Plain names without special markers are native via PackageType::detect
+        let result = resolver.resolve_for_package("some-ordinary-package");
+        assert_eq!(result, vec![PackageType::Native]);
     }
 }

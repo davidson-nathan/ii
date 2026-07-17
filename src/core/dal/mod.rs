@@ -50,4 +50,4 @@ pub use crate::core::models::{Key, Repository, RepositoryKey};
 // ============================================================================
 // Schema
 // ============================================================================
-pub use crate::core::schema::{SchemaManager, SCHEMA_VERSION};
+pub use crate::core::schema::SchemaManager;

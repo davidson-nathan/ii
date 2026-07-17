@@ -1,9 +1,10 @@
-//! Database schema v5 for the ii package manager
+//! Current database schema for ii
 //!
-//! This is the normalized schema that replaces the fragmented package tracking
-//! from v4 (installed_packages, git_packages, tar_packages, tar_slots, tar_binaries).
+//! Defines all SQLite tables used by the package manager. Schema is applied
+//! once via `SchemaManager::initialize` on a fresh or existing connection
+//! (`CREATE TABLE IF NOT EXISTS`). There is no migration runner.
 //!
-//! Key changes:
+//! Key tables:
 //! - Single `packages` table as the canonical source of truth
 //! - Normalized detail tables (git_package_details, tar_package_details, url_package_details)
 //! - Unified package_binaries table for all package types
@@ -15,29 +16,16 @@ use rusqlite::Connection;
 use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
-/// Schema version for v5
-pub const SCHEMA_VERSION: i64 = 5;
-
-/// Schema manager for database v5 initialization
+/// Schema manager for database initialization
 pub struct SchemaManager;
 
 impl SchemaManager {
-    /// Initialize the database with schema v5
+    /// Initialize the database with the current schema
     pub fn initialize(db: &Connection) -> Result<(), IiError> {
         // Enable foreign keys
         db.execute("PRAGMA foreign_keys = ON", []).to_db_result()?;
 
-        // Create schema version table if not exists
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS schema_version (
-                version INTEGER PRIMARY KEY NOT NULL,
-                applied_at TEXT NOT NULL
-            )",
-            [],
-        )
-        .to_db_result()?;
-
-        // Create all v5 tables
+        // Create all tables
         Self::create_keys_table(db)?;
         Self::create_repositories_table(db)?;
         Self::create_repository_keys_table(db)?;
@@ -56,68 +44,6 @@ impl SchemaManager {
         Self::create_system_snapshots_table(db)?;
         Self::create_app_configs_table(db)?;
         Self::create_operations_table(db)?;
-
-        Ok(())
-    }
-
-    /// Run pending database migrations
-    pub fn run_migrations(db: &Connection) -> Result<(), IiError> {
-        // Check current version
-        let current_version: i64 = db
-            .query_row(
-                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap_or(0);
-
-        // Run migration 002 if not applied
-        if current_version < 2 {
-            tracing::info!("Running migration 002: Normalize source types");
-
-            let migration_sql = include_str!("../../migrations/002_normalize_source_types.sql");
-            db.execute_batch(migration_sql).to_db_result()?;
-
-            // Mark as applied
-            db.execute(
-                "INSERT INTO schema_version (version, applied_at) VALUES (2, datetime('now'))",
-                [],
-            )
-            .to_db_result()?;
-
-            tracing::info!("Migration 002 completed successfully");
-        }
-
-        // Run migration 003 if not applied
-        if current_version < 3 {
-            tracing::info!("Running migration 003: Add package_id to cache_entries");
-
-            // The column check and index creation are now handled by create_cache_entries_table
-            // via the ensure_column_exists helper. This migration just needs to ensure the
-            // column exists and mark the version.
-            Self::ensure_column_exists(
-                db,
-                "cache_entries",
-                "package_id",
-                "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-            )?;
-
-            // Create the index if it doesn't exist
-            db.execute(
-                "CREATE INDEX IF NOT EXISTS idx_cache_entries_package_id ON cache_entries(package_id)",
-                [],
-            )
-            .to_db_result()?;
-
-            // Always mark as applied
-            db.execute(
-                "INSERT INTO schema_version (version, applied_at) VALUES (3, datetime('now'))",
-                [],
-            )
-            .to_db_result()?;
-
-            tracing::info!("Migration 003 completed successfully");
-        }
 
         Ok(())
     }
@@ -248,7 +174,7 @@ impl SchemaManager {
                 name TEXT NOT NULL,
                 version TEXT NOT NULL,
                 source_type TEXT NOT NULL CHECK (
-                    source_type IN ('native', 'git', 'github', 'gitlab', 'git-github', 'git-gitlab', 'tar', 'url', 'local', 'manual', 'appimage', 'flatpak', 'cross-deb', 'cross-rpm', 'cross-zst')
+                    source_type IN ('native', 'git-github', 'git-gitlab', 'tar', 'url', 'local', 'manual', 'appimage', 'flatpak', 'cross-deb', 'cross-rpm', 'cross-zst')
                 ),
                 source_name TEXT NOT NULL,
                 repository_id INTEGER,
@@ -602,9 +528,6 @@ impl SchemaManager {
 
     /// Create cache_entries table
     fn create_cache_entries_table(db: &Connection) -> Result<(), IiError> {
-        // Start a transaction for atomic table creation and column upgrades
-        let transaction = db.unchecked_transaction().to_db_result()?;
-
         db.execute(
             "CREATE TABLE IF NOT EXISTS cache_entries (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -635,16 +558,6 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
-        // Ensure package_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "cache_entries",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_cache_entries_package_id ON cache_entries(package_id)",
             [],
@@ -666,7 +579,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        transaction.commit().to_db_result()?;
         Ok(())
     }
 
@@ -706,9 +618,6 @@ impl SchemaManager {
 
     /// Create transaction_items table
     fn create_transaction_items_table(db: &Connection) -> Result<(), IiError> {
-        // Start a transaction for atomic table creation and column upgrades
-        let transaction = db.unchecked_transaction().to_db_result()?;
-
         db.execute(
             "CREATE TABLE IF NOT EXISTS transaction_items (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -740,15 +649,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Ensure transaction_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "transaction_items",
-            "transaction_id",
-            "INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE",
-        )?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_transaction_items_transaction ON transaction_items(transaction_id)",
             [],
@@ -759,16 +659,6 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
-        // Ensure package_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "transaction_items",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_transaction_items_package_id ON transaction_items(package_id)",
             [],
@@ -780,15 +670,11 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        transaction.commit().to_db_result()?;
         Ok(())
     }
 
     /// Create file_manifests table
     fn create_file_manifests_table(db: &Connection) -> Result<(), IiError> {
-        // Start a transaction for atomic table creation and column upgrades
-        let transaction = db.unchecked_transaction().to_db_result()?;
-
         db.execute(
             "CREATE TABLE IF NOT EXISTS file_manifests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -815,15 +701,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        // Ensure transaction_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "file_manifests",
-            "transaction_id",
-            "INTEGER NOT NULL REFERENCES transactions(id) ON DELETE CASCADE",
-        )?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_file_manifests_transaction ON file_manifests(transaction_id)",
             [],
@@ -834,16 +711,6 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
-        // Ensure package_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "file_manifests",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_file_manifests_package_id ON file_manifests(package_id)",
             [],
@@ -855,7 +722,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        transaction.commit().to_db_result()?;
         Ok(())
     }
 
@@ -929,9 +795,6 @@ impl SchemaManager {
 
     /// Create operations table
     fn create_operations_table(db: &Connection) -> Result<(), IiError> {
-        // Start a transaction for atomic table creation and column upgrades
-        let transaction = db.unchecked_transaction().to_db_result()?;
-
         db.execute(
             "CREATE TABLE IF NOT EXISTS operations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -972,71 +835,6 @@ impl SchemaManager {
             [],
         )
         .to_db_result()?;
-
-        // Ensure source_type column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "operations",
-            "source_type",
-            "TEXT NOT NULL DEFAULT 'native'",
-        )?;
-
-        // Ensure source_name column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "operations",
-            "source_name",
-            "TEXT NOT NULL DEFAULT 'native'",
-        )?;
-
-        // Ensure slot column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "slot", "TEXT NOT NULL DEFAULT 'default'")?;
-
-        // Ensure version column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "version", "TEXT")?;
-
-        // Ensure details column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "details", "TEXT")?;
-
-        // Ensure undone column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "undone", "INTEGER NOT NULL DEFAULT 0")?;
-
-        // Ensure undone_at column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "undone_at", "TEXT")?;
-
-        // Ensure undone_by_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "undone_by_id", "INTEGER")?;
-
-        // Ensure command column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(db, "operations", "command", "TEXT")?;
-
-        // Ensure transaction_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "operations",
-            "transaction_id",
-            "INTEGER REFERENCES transactions(id) ON DELETE SET NULL",
-        )?;
-
-        // Ensure package_id column exists (may be missing on old databases)
-        // For new databases, the column is already in the CREATE TABLE statement above
-        Self::ensure_column_exists(
-            db,
-            "operations",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )?;
-
         db.execute(
             "CREATE INDEX IF NOT EXISTS idx_operations_package_id ON operations(package_id)",
             [],
@@ -1063,41 +861,6 @@ impl SchemaManager {
         )
         .to_db_result()?;
 
-        transaction.commit().to_db_result()?;
-        Ok(())
-    }
-
-    /// Ensure a column exists in a table. If it doesn't, add it via ALTER TABLE.
-    /// This handles the case where old databases have tables without columns
-    /// that were added in newer schema versions.
-    fn ensure_column_exists(
-        db: &Connection,
-        table: &str,
-        column: &str,
-        column_def: &str,
-    ) -> Result<(), IiError> {
-        let has_column: bool = db
-            .query_row(
-                &format!(
-                    "SELECT COUNT(*) FROM pragma_table_info('{}') WHERE name='{}'",
-                    table, column
-                ),
-                [],
-                |row| row.get::<_, i64>(0),
-            )
-            .unwrap_or(0)
-            > 0;
-
-        if !has_column {
-            tracing::info!("Adding missing column '{}' to table '{}'", column, table);
-            db.execute_batch(&format!(
-                "ALTER TABLE {} ADD COLUMN {} {};",
-                table, column, column_def
-            ))
-            .to_db_result()?;
-            tracing::info!("Column '{}' added to table '{}'", column, table);
-        }
-
         Ok(())
     }
 }
@@ -1120,12 +883,12 @@ mod tests {
     }
 
     #[test]
-    fn test_v5_schema_initialization() {
+    fn test_schema_initialization() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
 
-        // Verify new tables exist
+        // Verify core tables exist
         assert!(has_table(&db, "packages"));
         assert!(has_table(&db, "git_package_details"));
         assert!(has_table(&db, "tar_package_details"));
@@ -1134,16 +897,12 @@ mod tests {
         assert!(has_table(&db, "package_desktop_entries"));
         assert!(has_table(&db, "package_files"));
 
-        // Verify old tables don't exist
-        assert!(!has_table(&db, "installed_packages"));
-        assert!(!has_table(&db, "git_packages"));
-        assert!(!has_table(&db, "tar_packages"));
-        assert!(!has_table(&db, "tar_slots"));
-        assert!(!has_table(&db, "tar_binaries"));
+        // No migration bookkeeping table
+        assert!(!has_table(&db, "schema_version"));
     }
 
     #[test]
-    fn test_v5_foreign_keys_enabled() {
+    fn test_schema_foreign_keys_enabled() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
@@ -1155,7 +914,7 @@ mod tests {
     }
 
     #[test]
-    fn test_v5_packages_unique_constraint() {
+    fn test_packages_unique_constraint() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
         SchemaManager::initialize(&db).unwrap();
@@ -1179,244 +938,42 @@ mod tests {
     }
 
     #[test]
-    fn test_migration_003_with_fresh_database() {
+    fn test_packages_accepts_git_github_source_type() {
         let temp = NamedTempFile::new().unwrap();
         let db = Connection::open(temp.path()).unwrap();
-
-        // Simulate fresh database initialization (as happens in system mode)
         SchemaManager::initialize(&db).unwrap();
 
-        // Verify that package_id column exists after initialization
-        let has_column: bool = db
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('cache_entries') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0).map(|c| c > 0),
-            )
-            .unwrap();
-        assert!(
-            has_column,
-            "package_id column should exist after initialization"
-        );
-
-        // Verify that the index exists after initialization
-        let has_index: bool = db
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_cache_entries_package_id'",
-                [],
-                |row| row.get::<_, i64>(0).map(|c| c > 0),
-            )
-            .unwrap();
-        assert!(
-            has_index,
-            "idx_cache_entries_package_id index should exist after initialization"
-        );
-
-        // Now run migrations (this should not fail even though column and index already exist)
-        SchemaManager::run_migrations(&db).unwrap();
-
-        // Verify schema version was updated
-        let version: i64 = db
-            .query_row(
-                "SELECT COALESCE(MAX(version), 0) FROM schema_version",
-                [],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(version, 3, "Schema version should be 3 after migration 003");
-
-        // Verify that we can still insert and query with package_id
         db.execute(
             "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            rusqlite::params!["test-pkg", "1.0.0", "git-github", "git-github", "user", "default", "/home/test", "installed"],
+            rusqlite::params![
+                "bat",
+                "0.24.0",
+                "git-github",
+                "git-github",
+                "user",
+                "default",
+                "/opt/bat",
+                "installed"
+            ],
         )
         .unwrap();
 
-        let pkg_id: i64 = db.last_insert_rowid();
-
-        db.execute(
-            "INSERT INTO cache_entries (package_id, package_name, version, file_path, file_size, checksum)
-             VALUES (?, ?, ?, ?, ?, ?)",
-            rusqlite::params![pkg_id, "test-pkg", "1.0.0", "/tmp/test.tar.gz", 1024, "abc123"],
-        )
-        .unwrap();
-
-        // Verify we can query by package_id
-        let entry_name: String = db
-            .query_row(
-                "SELECT package_name FROM cache_entries WHERE package_id = ?",
-                rusqlite::params![pkg_id],
-                |row| row.get(0),
-            )
-            .unwrap();
-
-        assert_eq!(entry_name, "test-pkg");
-    }
-
-    #[test]
-    fn test_ensure_column_exists_adds_missing_package_id() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-
-        // Create minimal tables to test the ensure_column_exists helper
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS packages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS cache_entries (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                package_name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS transaction_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS file_manifests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                file_path TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS operations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                action TEXT NOT NULL
-            );",
-        )
-        .unwrap();
-
-        // Verify columns are missing
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('cache_entries') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            0,
-            "cache_entries should NOT have package_id initially"
+        // Bare legacy aliases must fail the CHECK constraint
+        let result = db.execute(
+            "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            rusqlite::params![
+                "old",
+                "1.0",
+                "github",
+                "github",
+                "user",
+                "default",
+                "/opt/old",
+                "installed"
+            ],
         );
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('transaction_items') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            ).unwrap(),
-            0,
-            "transaction_items should NOT have package_id initially"
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('file_manifests') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            0,
-            "file_manifests should NOT have package_id initially"
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('operations') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            0,
-            "operations should NOT have package_id initially"
-        );
-
-        // Test ensure_column_exists for each table
-        SchemaManager::ensure_column_exists(
-            &db,
-            "cache_entries",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )
-        .unwrap();
-
-        SchemaManager::ensure_column_exists(
-            &db,
-            "transaction_items",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )
-        .unwrap();
-
-        SchemaManager::ensure_column_exists(
-            &db,
-            "file_manifests",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )
-        .unwrap();
-
-        SchemaManager::ensure_column_exists(
-            &db,
-            "operations",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )
-        .unwrap();
-
-        // Verify all columns now exist
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('cache_entries') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            1,
-            "cache_entries should have package_id after ensure_column_exists"
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('transaction_items') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            ).unwrap(),
-            1,
-            "transaction_items should have package_id after ensure_column_exists"
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('file_manifests') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            1,
-            "file_manifests should have package_id after ensure_column_exists"
-        );
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('operations') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            1,
-            "operations should have package_id after ensure_column_exists"
-        );
-
-        // Verify ensure_column_exists is idempotent (calling twice should not fail)
-        SchemaManager::ensure_column_exists(
-            &db,
-            "cache_entries",
-            "package_id",
-            "INTEGER REFERENCES packages(id) ON DELETE SET NULL",
-        )
-        .unwrap();
-
-        assert_eq!(
-            db.query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('cache_entries') WHERE name='package_id'",
-                [],
-                |row| row.get::<_, i64>(0)
-            )
-            .unwrap(),
-            1,
-            "cache_entries should still have package_id after second ensure_column_exists"
-        );
+        assert!(result.is_err());
     }
 }

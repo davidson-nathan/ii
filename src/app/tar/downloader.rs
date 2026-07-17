@@ -1,8 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use url::Url;
-
 use crate::app::tar::{TarInstallError, TarInstallResult};
 use crate::infra::download::Downloader;
 use crate::infra::rate_limit::RateLimiter;
@@ -23,14 +21,13 @@ impl TarDownloader {
     }
 
     pub fn validate_https(url: &str) -> TarInstallResult<()> {
-        let parsed = Url::parse(url)
-            .map_err(|e| TarInstallError::InvalidMetadata(format!("invalid URL: {}", e)))?;
-        if parsed.scheme() != "https" {
-            return Err(TarInstallError::InvalidMetadata(
-                "only HTTPS URLs are allowed for tar installs".to_string(),
-            ));
-        }
-        Ok(())
+        // Share core download policy (HTTPS default; II_ALLOW_HTTP for trusted HTTP mirrors).
+        crate::infra::download::validate_download_url(url).map_err(|e| {
+            TarInstallError::InvalidMetadata(format!(
+                "only HTTPS URLs are allowed for tar installs: {}",
+                e
+            ))
+        })
     }
 
     pub async fn download(
@@ -70,6 +67,7 @@ impl TarDownloader {
 #[cfg(test)]
 mod tests {
     use super::TarDownloader;
+    use crate::infra::download::validate_download_url_with_allow_http;
 
     #[test]
     fn https_url_is_accepted() {
@@ -77,8 +75,9 @@ mod tests {
     }
 
     #[test]
-    fn http_url_is_rejected() {
-        let result = TarDownloader::validate_https("http://example.com/tool.tar.gz");
+    fn http_url_is_rejected_by_default_policy() {
+        // Avoid depending on process env: assert the shared policy with allow_http=false.
+        let result = validate_download_url_with_allow_http("http://example.com/tool.tar.gz", false);
         assert!(result.is_err());
     }
 

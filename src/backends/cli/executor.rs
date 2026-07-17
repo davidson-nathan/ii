@@ -56,6 +56,8 @@ fn strip_appimage_prefix(package: &str) -> &str {
 pub struct PackageManagerExecutor {
     pm: PackageManager,
     sudo: bool,
+    /// When true, pass -y/--noconfirm to the native package manager (ii `-y`).
+    auto_yes: bool,
     animation: LoadingAnimation,
     dry_run: bool,
     silent: bool,
@@ -71,6 +73,7 @@ impl Clone for PackageManagerExecutor {
         Self {
             pm: self.pm.clone(),
             sudo: self.sudo,
+            auto_yes: self.auto_yes,
             animation: self.animation,
             dry_run: self.dry_run,
             silent: self.silent,
@@ -120,6 +123,7 @@ impl PackageManagerExecutor {
         Ok(Self {
             pm,
             sudo: false,
+            auto_yes: false,
             animation: LoadingAnimation::Random,
             dry_run: false,
             silent: false,
@@ -145,6 +149,7 @@ impl PackageManagerExecutor {
         Self {
             pm,
             sudo,
+            auto_yes: false,
             animation,
             dry_run,
             silent: false,
@@ -352,6 +357,12 @@ impl PackageManagerExecutor {
         self
     }
 
+    /// Pass non-interactive flags to the native package manager (`-y` / `--noconfirm`).
+    pub fn with_auto_yes(mut self, auto_yes: bool) -> Self {
+        self.auto_yes = auto_yes;
+        self
+    }
+
     /// Enable silent mode (suppress stdout/stderr)
     pub fn with_silent(mut self) -> Self {
         self.silent = true;
@@ -459,6 +470,12 @@ impl PackageManagerExecutor {
             Self::validate_package_arg(arg)?;
         }
 
+        // When ii `-y` / `--no-confirm` is set, run the PM non-interactively:
+        // null stdin + env so dnf5/apt cannot block on a hidden "Is this ok?" prompt.
+        if self.auto_yes && !self.silent {
+            return self.execute_noninteractive(&cmd_args).await;
+        }
+
         if self.sudo {
             // Check if sudo is available
             if !self.command_exists("sudo").await {
@@ -489,28 +506,7 @@ impl PackageManagerExecutor {
 
             // Check if the error is due to missing privileges
             if let Err(e) = &result {
-                let error_msg = e.to_string().to_lowercase();
-                // Common permission error patterns - improved detection
-                if error_msg.contains("permission")
-                    || error_msg.contains("denied")
-                    || error_msg.contains("you cannot perform this operation")
-                    || error_msg.contains("insufficient permissions")
-                    || error_msg.contains("must be root")
-                    || error_msg.contains("must be privileged")
-                    || error_msg.contains("need root")
-                    || error_msg.contains("need root")
-                    || error_msg.contains("need to be root")
-                    || error_msg.contains("access denied")
-                    || error_msg.contains("are you root")
-                    || error_msg.contains("acquire the dpkg frontend lock")
-                    || error_msg.contains("could not get lock")
-                    || error_msg.contains("unable to lock")
-                    || error_msg.contains("being held by another process")
-                    || error_msg.contains("e: could not open lock")
-                    || error_msg.contains("failed to lock")
-                    || error_msg.contains("permission denied")
-                    || error_msg.contains("authentication required")
-                {
+                if Self::is_privilege_error(e) {
                     return Err(IiError::PrivilegeError(
                         "This operation requires root privileges to refresh package caches."
                             .to_string(),
@@ -520,6 +516,84 @@ impl PackageManagerExecutor {
 
             result
         }
+    }
+
+    fn is_privilege_error(e: &IiError) -> bool {
+        let error_msg = e.to_string().to_lowercase();
+        error_msg.contains("permission")
+            || error_msg.contains("denied")
+            || error_msg.contains("you cannot perform this operation")
+            || error_msg.contains("insufficient permissions")
+            || error_msg.contains("must be root")
+            || error_msg.contains("must be privileged")
+            || error_msg.contains("need root")
+            || error_msg.contains("need to be root")
+            || error_msg.contains("access denied")
+            || error_msg.contains("are you root")
+            || error_msg.contains("acquire the dpkg frontend lock")
+            || error_msg.contains("could not get lock")
+            || error_msg.contains("unable to lock")
+            || error_msg.contains("being held by another process")
+            || error_msg.contains("e: could not open lock")
+            || error_msg.contains("failed to lock")
+            || error_msg.contains("authentication required")
+    }
+
+    /// Run a package-manager command with no interactive input path.
+    ///
+    /// Used when `auto_yes` is set so a missing or ignored `-y` cannot leave
+    /// dnf/apt blocked on a prompt with no visible output (common under
+    /// distrobox `--no-tty` + null stdin).
+    async fn execute_noninteractive(&self, cmd_args: &[&str]) -> Result<()> {
+        use std::process::Stdio;
+        use tokio::process::Command;
+
+        tracing::info!("PM noninteractive: {}", cmd_args.join(" "));
+
+        let mut command = if self.sudo {
+            if !self.command_exists("sudo").await {
+                return Err(IiError::SudoExecutionFailed(
+                    "sudo command not found".to_string(),
+                ));
+            }
+            let mut c = Command::new("sudo");
+            c.args(cmd_args);
+            c
+        } else {
+            let mut c = Command::new(cmd_args[0]);
+            if cmd_args.len() > 1 {
+                c.args(&cmd_args[1..]);
+            }
+            c
+        };
+
+        // Force non-interactive PM behavior even if flags were ignored.
+        command
+            .env("DEBIAN_FRONTEND", "noninteractive")
+            .env("DNF5_FORCE_INTERACTIVE", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+
+        let status = command
+            .status()
+            .await
+            .map_err(crate::core::errors::IiError::IoError)?;
+
+        if !status.success() {
+            if status.code() == Some(130) {
+                return Err(IiError::AbortedByUser);
+            }
+            let err = IiError::CommandFailed(format!("{} exited with {}", cmd_args[0], status));
+            if Self::is_privilege_error(&err) {
+                return Err(IiError::PrivilegeError(
+                    "This operation requires root privileges to refresh package caches."
+                        .to_string(),
+                ));
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Check if a command exists
@@ -543,13 +617,20 @@ impl PackageManagerExecutor {
 
     /// Install packages via the native package manager.
     /// The package manager runs directly so its own output and prompts are visible.
+    ///
+    /// On pacman, runs a precheck (`pacman -Qu`) and upgrades any pending Arch-family
+    /// keyring packages alone first when needed, then installs exactly what the user
+    /// requested.
     pub async fn install(&self, packages: &[String]) -> Result<()> {
         for pkg in packages {
             validate_package_name(pkg)?;
         }
 
+        // Use local sync DB only (no forced -Sy) to avoid partial-upgrade side effects.
+        self.ensure_arch_keyring_if_needed(false).await?;
+
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.install_command(&args);
+        let args = self.pm.install_command(&args, self.auto_yes);
         self.execute_command(&args).await
     }
 
@@ -563,7 +644,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.install_command(&args);
+        let args = self.pm.install_command(&args, self.auto_yes);
 
         if self.dry_run {
             tracing::info!("[DRY RUN] Would install packages: {}", packages.join(", "));
@@ -642,7 +723,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.remove_command(&args);
+        let args = self.pm.remove_command(&args, self.auto_yes);
         self.execute_command(&args).await
     }
 
@@ -655,7 +736,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.purge_command(&args);
+        let args = self.pm.purge_command(&args, self.auto_yes);
         self.execute_command(&args).await
     }
 
@@ -668,9 +749,92 @@ impl PackageManagerExecutor {
     }
 
     /// Update all packages via the native package manager.
+    ///
+    /// On pacman:
+    /// 1. Sync DBs (`pacman -Sy`)
+    /// 2. Precheck pending upgrades (`pacman -Qu`)
+    /// 3. If any Arch-family keyring needs upgrade, apply those alone first
+    /// 4. Upgrade the rest (`pacman -Su`)
+    ///
+    /// Otherwise runs the package manager's normal update command.
     pub async fn update(&self) -> Result<()> {
+        if matches!(self.pm, PackageManager::Pacman) {
+            self.ensure_arch_keyring_if_needed(true).await?;
+            // DB already synced in the precheck; upgrade without re-syncing.
+            let args = self.pm.upgrade_command();
+            return self.execute_command(&args).await;
+        }
+
         let args = self.pm.update_command();
         self.execute_command(&args).await
+    }
+
+    /// Precheck pending upgrades and, only if needed, upgrade Arch keyring
+    /// packages alone before the user-facing install/update.
+    ///
+    /// When `sync_first` is true (full system update), syncs databases first so
+    /// `pacman -Qu` reflects remote state. Install uses `sync_first = false` to
+    /// avoid turning every install into a partial sync.
+    async fn ensure_arch_keyring_if_needed(&self, sync_first: bool) -> Result<()> {
+        if !matches!(self.pm, PackageManager::Pacman) {
+            return Ok(());
+        }
+
+        if self.dry_run {
+            tracing::info!(
+                "[DRY RUN] Would precheck Arch keyring upgrades (sync_first={})",
+                sync_first
+            );
+            return Ok(());
+        }
+
+        if sync_first {
+            if let Some(sync_cmd) = self.pm.sync_databases_command() {
+                tracing::debug!("Syncing pacman databases before keyring precheck");
+                self.execute_command(&sync_cmd).await?;
+            }
+        }
+
+        let pending = self.query_pacman_upgrades().await?;
+        let keyrings = PackageManager::filter_keyring_packages(&pending);
+        if keyrings.is_empty() {
+            tracing::debug!("No pending Arch keyring upgrades");
+            return Ok(());
+        }
+
+        tracing::info!(
+            "Arch keyring package(s) need upgrade; applying first: {}",
+            keyrings.join(", ")
+        );
+        let keyring_refs: Vec<&str> = keyrings.iter().map(String::as_str).collect();
+        let cmd = self
+            .pm
+            .keyring_only_install_command(&keyring_refs, self.auto_yes)
+            .expect("pacman keyring command");
+        self.execute_command(&cmd).await
+    }
+
+    /// Query package names with pending upgrades via `pacman -Qu`.
+    ///
+    /// Treats query failure / non-zero exit as "no pending upgrades" so a
+    /// transient `-Qu` status cannot block the user operation.
+    async fn query_pacman_upgrades(&self) -> Result<Vec<String>> {
+        let Some(cmd) = self.pm.list_upgrades_command() else {
+            return Ok(Vec::new());
+        };
+        let args_str: Vec<&str> = cmd.iter().map(|s| s.as_str()).collect();
+        match self
+            .executor
+            .execute_capture(args_str[0], &args_str[1..])
+            .await
+        {
+            Ok(output) => Ok(PackageManager::parse_pacman_upgrade_names(&output)),
+            Err(e) => {
+                // `pacman -Qu` may exit non-zero when nothing is outdated.
+                tracing::debug!("pacman -Qu returned error (treating as no upgrades): {}", e);
+                Ok(Vec::new())
+            }
+        }
     }
 
     /// Upgrade all packages via the native package manager.

@@ -592,7 +592,7 @@ async fn update_appimage_package(
         .await?;
 
     if let Some(update) = update {
-        history.update_package_version(&pkg.name, &update.latest_version)?;
+        history.update_package_version(&pkg.name, &pkg.slot, &update.latest_version)?;
         history.record_update(
             &pkg.name,
             Some(&format!(
@@ -756,7 +756,7 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     };
     replace_binary_atomically(&target_binary, &extracted_binary)?;
 
-    history.update_package_version("ii", &latest.version)?;
+    history.update_package_version("ii", "default", &latest.version)?;
     let install_path = target_binary
         .parent()
         .map(|path| path.to_string_lossy().to_string())
