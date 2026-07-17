@@ -516,7 +516,8 @@ fn test_cross_remove_parsing() {
 
 #[test]
 fn test_list_command_family_filters() {
-    let cases: &[(&[&str], Option<&str>, Option<&str>, bool, bool)] = &[
+    type ListFilterCase<'a> = (&'a [&'a str], Option<&'a str>, Option<&'a str>, bool, bool);
+    let cases: &[ListFilterCase] = &[
         (&["ii", "list"], None, None, false, false),
         (&["ii", "list", "git:"], Some("git:"), None, false, false),
         (
