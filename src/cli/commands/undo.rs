@@ -23,6 +23,9 @@ fn reverse_action_description(action: &Action) -> &'static str {
         Action::Update => {
             unreachable!("Update operations should not reach reverse_action_description")
         }
+        Action::Unknown(_) => {
+            unreachable!("Unknown actions should not reach reverse_action_description")
+        }
     }
 }
 
@@ -38,6 +41,7 @@ fn action_label(action: &Action) -> &'static str {
         Action::InstallFlatpak => "install (flatpak)",
         Action::Update => "update",
         Action::Purge => "purge",
+        Action::Unknown(_) => "unknown",
     }
 }
 
@@ -108,6 +112,9 @@ pub async fn cmd_undo(
         // Update operations are not undoable and should never reach here
         Action::Update => {
             unreachable!("Update operations should be rejected by get_undo_operation()")
+        }
+        Action::Unknown(_) => {
+            unreachable!("Unknown actions should be rejected by get_undo_operation()")
         }
     };
     out.print(format!("  Equivalent: {}", reverse_cmd));

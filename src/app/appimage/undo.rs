@@ -87,6 +87,10 @@ impl UndoHandler for AppImageUndoHandler {
                 Action::Update => Err(IiError::UnsupportedOperation(
                     "Undo/redo for AppImage update operations is not supported yet".to_string(),
                 )),
+                Action::Unknown(ref s) => Err(IiError::UnsupportedOperation(format!(
+                    "Cannot undo unknown action '{}'",
+                    s
+                ))),
             }
         })
     }

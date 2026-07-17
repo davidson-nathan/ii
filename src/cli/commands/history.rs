@@ -19,6 +19,7 @@ fn action_display_label(action: &Action) -> &'static str {
         Action::InstallFlatpak => "install (flatpak)",
         Action::Update => "update",
         Action::Purge => "purge",
+        Action::Unknown(_) => "unknown",
     }
 }
 
@@ -217,6 +218,7 @@ pub fn cmd_history(
                 Action::InstallFlatpak => format!("ii install flatpak:{}", op.package),
                 Action::Update => "ii update".to_string(),
                 Action::Purge => format!("ii purge {}", op.package),
+                Action::Unknown(ref s) => format!("ii {}", s),
             }
         };
 

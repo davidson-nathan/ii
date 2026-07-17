@@ -83,11 +83,29 @@ fn install_records_history_on_success() {
 | Multi-step install/remove/undo | Workflow |
 | Real apt/pacman/dnf/zypper lifecycle | System (ignored, Distrobox) |
 
+## Database contracts
+
+Schema and forward-compatibility contracts live at the top level of `tests/` (Cargo discovers `tests/*.rs`):
+
+| Test binary | Protects |
+| --- | --- |
+| `schema_init_contract` | Current schema apply, `SCHEMA_VERSION` stamp, pragmas |
+| `migrations_contract` | Idempotent init / reopen (legacy name; no multi-gen runner) |
+| `extra_column_roundtrip_contract` | `extra` JSON + reserved columns round-trip |
+| `enum_forward_compat_contract` | Unknown enum values read as `Unknown(String)` |
+
+Pre-release: there is **no** upgrade path from older alpha DBs. Delete and recreate `ii.db` if needed. See `dev/docs/database.md`.
+
+**How to add a DB field without a table change:** extend the typed `*Extra` struct and serde mapping.
+
+**How to add an enum variant:** register in `enum_registry.rs` and the Rust enum.
+
 ## Maintenance
 
 - Table-driven cases for command families and policy boundaries
 - Name tests after the rule under test
 - Inventory notes: `dev/docs/test-baseline.md`
 - System runbook: `dev/docs/distrobox-system-tests.md`
+- Database policy: `dev/docs/database.md`
 
 Last reviewed: 2026-07-17

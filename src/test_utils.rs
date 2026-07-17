@@ -33,8 +33,7 @@ pub fn temp_test_dir() -> tempfile::TempDir {
 pub fn temp_initialized_db() -> (tempfile::TempDir, rusqlite::Connection) {
     let dir = temp_test_dir();
     let path = dir.path().join("test.db");
-    let conn = rusqlite::Connection::open(&path).expect("open test db");
-    crate::core::schema::SchemaManager::initialize(&conn).expect("initialize schema");
+    let conn = crate::core::db::open(&path).expect("open test db");
     (dir, conn)
 }
 

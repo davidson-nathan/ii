@@ -28,5 +28,7 @@ fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHa
 /// Redo an undone operation by dispatching to the appropriate package handler.
 pub async fn redo(config: &Config, history: &mut History, operation: &Operation) -> Result<()> {
     let handler = get_handler(&operation.source, config);
-    handler.apply(history, operation, operation.action).await
+    handler
+        .apply(history, operation, operation.action.clone())
+        .await
 }

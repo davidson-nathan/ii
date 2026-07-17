@@ -1,4 +1,4 @@
-//! Schema / migration contract tests (temporary SQLite only).
+//! Schema initialization contract tests (temporary SQLite only).
 
 use ii::core::history::History;
 use rusqlite::Connection;

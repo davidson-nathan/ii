@@ -6,7 +6,8 @@ pub mod package_info;
 
 // Re-export v5 models
 pub use package_data::{
-    FileType, GitPackageDetails, InstallMode, Key, Package, PackageBinary, PackageDesktopEntry,
-    PackageFile, PackageStatus, PackageWithDetails, Repository, RepositoryKey, SourceType,
-    TarPackageDetails, UrlPackageDetails,
+    parse_extra, serialize_extra, FileType, GitPackageDetails, InstallMode, Key, OperationExtra,
+    Package, PackageBinary, PackageDesktopEntry, PackageExtra, PackageFile, PackageStatus,
+    PackageWithDetails, Repository, RepositoryExtra, RepositoryKey, SourceType, TarPackageDetails,
+    UrlPackageDetails,
 };

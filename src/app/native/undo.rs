@@ -6,7 +6,7 @@ use std::pin::Pin;
 use crate::app::common::undo_handler::UndoHandler;
 use crate::backends::native::PackageManagerExecutor;
 use crate::config::Config;
-use crate::core::errors::Result;
+use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History, Operation};
 
 /// Native package undo handler.
@@ -54,6 +54,10 @@ impl UndoHandler for NativeUndoHandler {
                     pm.remove(std::slice::from_ref(&operation.package)).await
                 }
                 Action::Update => pm.install(std::slice::from_ref(&operation.package)).await,
+                Action::Unknown(ref s) => Err(IiError::UnsupportedOperation(format!(
+                    "Cannot undo unknown action '{}'",
+                    s
+                ))),
             }
         })
     }
