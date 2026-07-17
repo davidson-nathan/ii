@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use tempfile::TempDir;
+use url::Url;
 
 use crate::core::errors::{IiError, Result};
 use crate::infra::cursor::Cursor;
@@ -17,6 +18,65 @@ use std::sync::Arc;
 /// Default timeout values for downloads
 pub const DEFAULT_DOWNLOAD_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
+
+/// Environment variable that permits plain HTTP downloads (trusted local/air-gapped mirrors only).
+pub const ALLOW_HTTP_ENV: &str = "II_ALLOW_HTTP";
+
+/// Whether plain HTTP is permitted for network downloads.
+///
+/// Default is false (HTTPS only). Set `II_ALLOW_HTTP` to `1`, `true`, or `yes` to allow HTTP
+/// for trusted local or air-gapped mirrors. This is an intentional security exception.
+pub fn insecure_http_allowed() -> bool {
+    match std::env::var(ALLOW_HTTP_ENV) {
+        Ok(value) => {
+            let normalized = value.trim().to_ascii_lowercase();
+            matches!(normalized.as_str(), "1" | "true" | "yes" | "on")
+        }
+        Err(_) => false,
+    }
+}
+
+/// Validate that a download URL uses an allowed scheme.
+///
+/// By default only `https` is accepted. Plain `http` is rejected unless
+/// [`insecure_http_allowed`] is true. Other schemes (`file`, `ftp`, etc.) are always rejected.
+pub fn validate_download_url(url: &str) -> Result<()> {
+    validate_download_url_with_allow_http(url, insecure_http_allowed())
+}
+
+/// Validate a download URL with an explicit HTTP policy (for tests and call sites).
+pub fn validate_download_url_with_allow_http(url: &str, allow_http: bool) -> Result<()> {
+    let parsed = Url::parse(url).map_err(|e| IiError::SecurityError {
+        reason: format!("Invalid download URL: {}", e),
+        context: url.to_string(),
+    })?;
+
+    match parsed.scheme() {
+        "https" => Ok(()),
+        "http" if allow_http => {
+            tracing::warn!(
+                "Allowing insecure HTTP download ({} is set): {}",
+                ALLOW_HTTP_ENV,
+                url
+            );
+            Ok(())
+        }
+        "http" => Err(IiError::SecurityError {
+            reason: "Only HTTPS download URLs are allowed by default".to_string(),
+            context: format!(
+                "url={}, set {}=1 to permit plain HTTP for trusted local mirrors",
+                url, ALLOW_HTTP_ENV
+            ),
+        }),
+        other => Err(IiError::SecurityError {
+            reason: format!(
+                "Unsupported URL scheme '{}'; only HTTPS is allowed for downloads",
+                other
+            ),
+            context: url.to_string(),
+        }),
+    }
+}
 
 /// Downloader for files with progress and verification
 #[derive(Debug, Clone)]
@@ -47,11 +107,18 @@ impl Downloader {
     /// Initialize the async HTTP client
     fn get_client(&mut self) -> Result<reqwest::Client> {
         if self.client.is_none() {
-            let client = reqwest::Client::builder()
+            let mut builder = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(self.download_timeout_secs))
                 .connect_timeout(std::time::Duration::from_secs(self.connect_timeout_secs))
-                .min_tls_version(reqwest::tls::Version::TLS_1_2)
-                .https_only(true)
+                .min_tls_version(reqwest::tls::Version::TLS_1_2);
+
+            // Default: refuse cleartext HTTP at the client layer as well as in URL validation.
+            // When II_ALLOW_HTTP is set, permit HTTP for trusted local/air-gapped mirrors.
+            if !insecure_http_allowed() {
+                builder = builder.https_only(true);
+            }
+
+            let client = builder
                 .build()
                 .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
             self.client = Some(client);
@@ -100,6 +167,7 @@ impl Downloader {
 
     /// Download a file to a string (async)
     pub async fn download_to_string(&mut self, url: &str) -> Result<String> {
+        validate_download_url(url)?;
         tracing::info!("Fetching: {}", url);
 
         let client = self.get_client()?;
@@ -140,6 +208,7 @@ impl Downloader {
         show_progress: bool,
         expected_sha256: Option<&str>,
     ) -> Result<()> {
+        validate_download_url(url)?;
         tracing::info!("Downloading: {} -> {}", url, dest.display());
 
         let client = self.get_client()?;
@@ -458,5 +527,46 @@ mod tests {
 
         // Cleanup
         std::fs::remove_dir_all(&temp_dir).unwrap();
+    }
+
+    #[test]
+    fn https_url_is_accepted() {
+        assert!(
+            validate_download_url_with_allow_http("https://example.com/pkg.tar.gz", false).is_ok()
+        );
+    }
+
+    #[test]
+    fn http_url_is_rejected_by_default() {
+        let result = validate_download_url_with_allow_http("http://example.com/pkg.tar.gz", false);
+        assert!(result.is_err());
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains("HTTPS"));
+        assert!(message.contains(ALLOW_HTTP_ENV));
+    }
+
+    #[test]
+    fn http_url_is_allowed_when_override_enabled() {
+        assert!(
+            validate_download_url_with_allow_http("http://mirror.local/pkg.tar.gz", true).is_ok()
+        );
+    }
+
+    #[test]
+    fn non_http_schemes_are_rejected() {
+        for url in [
+            "ftp://example.com/pkg.tar.gz",
+            "file:///tmp/pkg.tar.gz",
+            "git://github.com/owner/repo",
+        ] {
+            let result = validate_download_url_with_allow_http(url, true);
+            assert!(result.is_err(), "expected rejection for {}", url);
+        }
+    }
+
+    #[test]
+    fn invalid_url_is_rejected() {
+        let result = validate_download_url_with_allow_http("not-a-url", false);
+        assert!(result.is_err());
     }
 }

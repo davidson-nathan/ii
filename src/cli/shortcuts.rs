@@ -39,6 +39,23 @@ where
         return args;
     }
 
+    // Special case: bare type prefix followed by a package name.
+    //
+    // `ii git: opencode` is shorthand for `ii install git:opencode`. The
+    // expander must peek at the following positional (skipping global
+    // options) to distinguish this from `ii git:` (which routes to `ru`).
+    // If the following positional is a known subcommand, a global flag, or
+    // `--`, fall through to the original `ru <type>:` expansion.
+    if is_empty_type_selector(token) {
+        if let Some((pkg_index, _)) = next_package_run(&args, index) {
+            let first_pkg = args[pkg_index].to_string_lossy().into_owned();
+            args[pkg_index] = OsString::from(format!("{token}{first_pkg}"));
+            args.remove(index);
+            args.insert(index, OsString::from(ShortcutCommand::Install.as_str()));
+            return args;
+        }
+    }
+
     let shortcut = classify_shortcut(token);
     args.insert(index, OsString::from(shortcut.as_str()));
     args
@@ -70,6 +87,56 @@ fn first_command_like_arg(args: &[OsString]) -> Option<usize> {
         return Some(index);
     }
     None
+}
+
+/// Scans positional arguments after `prefix_index` to find the run of
+/// package-name tokens. Stops at the first known subcommand, global flag,
+/// `--` separator, or end of input.
+///
+/// Returns `Some((start, end_inclusive))` if at least one package token
+/// follows `prefix_index`. Returns `None` if no positional follows, or the
+/// first following positional is a subcommand, flag, or `--`.
+fn next_package_run(args: &[OsString], prefix_index: usize) -> Option<(usize, usize)> {
+    let mut index = prefix_index + 1;
+    let start = index;
+    let mut found_any = false;
+    while index < args.len() {
+        let arg = args[index].to_string_lossy();
+        if arg == "--" {
+            return if found_any {
+                Some((start, index - 1))
+            } else {
+                None
+            };
+        }
+        if arg.starts_with('-') {
+            if found_any {
+                return Some((start, index - 1));
+            }
+            // Leading flag before any package: skip the flag and its value
+            // if it takes one, then keep scanning.
+            index += if global_option_takes_value(args[index].as_os_str()) {
+                2
+            } else {
+                1
+            };
+            continue;
+        }
+        if is_known_command(&arg) {
+            return if found_any {
+                Some((start, index - 1))
+            } else {
+                None
+            };
+        }
+        found_any = true;
+        index += 1;
+    }
+    if found_any {
+        Some((start, index - 1))
+    } else {
+        None
+    }
 }
 
 fn global_option_takes_value(arg: &OsStr) -> bool {
@@ -276,5 +343,145 @@ mod tests {
         assert_eq!(expand(&["ii", "tar:"]), vec!["ii", "ru", "tar:"]);
         assert_eq!(expand(&["ii", "app:"]), vec!["ii", "ru", "app:"]);
         assert_eq!(expand(&["ii", "fpk:"]), vec!["ii", "ru", "fpk:"]);
+    }
+
+    // ---- Spaced form: bare type prefix followed by a package name ----
+
+    #[test]
+    fn spaced_git_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "git:", "opencode"]),
+            vec!["ii", "install", "git:opencode"]
+        );
+    }
+
+    #[test]
+    fn spaced_deb_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "deb:", "curl"]),
+            vec!["ii", "install", "deb:curl"]
+        );
+    }
+
+    #[test]
+    fn spaced_rpm_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "rpm:", "nginx"]),
+            vec!["ii", "install", "rpm:nginx"]
+        );
+    }
+
+    #[test]
+    fn spaced_tar_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "tar:", "tool"]),
+            vec!["ii", "install", "tar:tool"]
+        );
+    }
+
+    #[test]
+    fn spaced_zst_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "zst:", "tool"]),
+            vec!["ii", "install", "zst:tool"]
+        );
+    }
+
+    #[test]
+    fn spaced_app_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "app:", "https://example.com/App.AppImage"]),
+            vec!["ii", "install", "app:https://example.com/App.AppImage"]
+        );
+    }
+
+    #[test]
+    fn spaced_fpk_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "fpk:", "com.spotify.Client"]),
+            vec!["ii", "install", "fpk:com.spotify.Client"]
+        );
+    }
+
+    #[test]
+    fn spaced_sys_prefix_joins_to_install() {
+        assert_eq!(
+            expand(&["ii", "sys:", "htop"]),
+            vec!["ii", "install", "sys:htop"]
+        );
+    }
+
+    #[test]
+    fn spaced_right_prefix_tar_joins_to_install() {
+        // ":tar pkg" must be treated as the "tar:" prefix followed by a name.
+        assert_eq!(
+            expand(&["ii", ":tar", "pkg"]),
+            vec!["ii", "install", ":tarpkg"]
+        );
+    }
+
+    #[test]
+    fn spaced_multi_package_joins_only_first_token() {
+        // The first following positional is joined with the prefix; the
+        // remaining positionals stay as separate install arguments.
+        assert_eq!(
+            expand(&["ii", "git:", "opencode", "fd"]),
+            vec!["ii", "install", "git:opencode", "fd"]
+        );
+    }
+
+    #[test]
+    fn spaced_deb_multi_package_joins_only_first_token() {
+        assert_eq!(
+            expand(&["ii", "deb:", "pkg1", "pkg2"]),
+            vec!["ii", "install", "deb:pkg1", "pkg2"]
+        );
+    }
+
+    #[test]
+    fn spaced_prefix_with_trailing_global_flag() {
+        // Global option after the package must be preserved.
+        assert_eq!(
+            expand(&["ii", "git:", "opencode", "--slot", "nightly"]),
+            vec!["ii", "install", "git:opencode", "--slot", "nightly"]
+        );
+    }
+
+    #[test]
+    fn spaced_prefix_with_leading_global_flag() {
+        // Global option before the bare prefix must be preserved.
+        assert_eq!(
+            expand(&["ii", "--theme", "dark", "git:", "opencode"]),
+            vec!["ii", "--theme", "dark", "install", "git:opencode"]
+        );
+    }
+
+    #[test]
+    fn spaced_prefix_followed_by_subcommand_falls_back_to_ru() {
+        // `ii git: list` is unusual but should not be coerced into install.
+        // Falls back to `ru git: list` (clap will reject the extra positional).
+        assert_eq!(
+            expand(&["ii", "git:", "list"]),
+            vec!["ii", "ru", "git:", "list"]
+        );
+    }
+
+    #[test]
+    fn spaced_prefix_followed_only_by_flag_falls_back_to_ru() {
+        // `ii git: --slot nightly` should not be interpreted as
+        // `install git:--slot nightly`.
+        assert_eq!(
+            expand(&["ii", "git:", "--slot", "nightly"]),
+            vec!["ii", "ru", "git:", "--slot", "nightly"]
+        );
+    }
+
+    #[test]
+    fn spaced_prefix_followed_by_double_dash_falls_back_to_ru() {
+        // `ii git: -- opencode` should fall back to `ru git:`.
+        assert_eq!(
+            expand(&["ii", "git:", "--", "opencode"]),
+            vec!["ii", "ru", "git:", "--", "opencode"]
+        );
     }
 }

@@ -54,21 +54,11 @@ impl FromStr for PackageStatus {
 
 /// Source type enumeration - how the package was obtained
 ///
-/// # Normalization Strategy
+/// Database storage uses canonical forms:
+/// - GitHub releases: `"git-github"`
+/// - GitLab releases: `"git-gitlab"`
 ///
-/// To disambiguate between git repositories and release downloads:
-/// - "github" (user input, CLI) → "git-github" (database storage)
-/// - "gitlab" (user input, CLI) → "git-gitlab" (database storage)
-///
-/// This normalization happens via:
-/// 1. Database migration 002 (source_type normalization)
-/// 2. `normalize_source_values()` in history.rs
-/// 3. `FromStr` accepts both forms for backward compatibility
-///
-/// # Database Schema
-///
-/// The `source_type` column stores the normalized form ("git-github").
-/// Query data using the normalized form, or use `SourceType::as_str()`.
+/// Use `SourceType::as_str()` when writing `packages.source_type`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceType {
     /// Installed via native package manager (apt, pacman, etc.)
@@ -127,11 +117,8 @@ impl FromStr for SourceType {
         match s.to_lowercase().as_str() {
             "native" => Ok(SourceType::Native),
             "git" => Ok(SourceType::Git),
-            // Accept both "github" and "git-github" for backward compatibility
-            // Database normalizes to "git-github" via migration 002
-            "github" | "git-github" => Ok(SourceType::Github),
-            // Accept both "gitlab" and "git-gitlab" for backward compatibility
-            "gitlab" | "git-gitlab" => Ok(SourceType::Gitlab),
+            "git-github" => Ok(SourceType::Github),
+            "git-gitlab" => Ok(SourceType::Gitlab),
             "tar" => Ok(SourceType::Tar),
             "url" => Ok(SourceType::Url),
             "local" => Ok(SourceType::Local),
@@ -642,15 +629,21 @@ mod tests {
     #[test]
     fn test_source_type_conversion() {
         assert_eq!(SourceType::from_str("native").unwrap(), SourceType::Native);
-        assert_eq!(SourceType::from_str("github").unwrap(), SourceType::Github);
         assert_eq!(
             SourceType::from_str("git-github").unwrap(),
             SourceType::Github
         );
+        assert_eq!(
+            SourceType::from_str("git-gitlab").unwrap(),
+            SourceType::Gitlab
+        );
         assert_eq!(SourceType::from_str("tar").unwrap(), SourceType::Tar);
         assert_eq!(SourceType::Native.as_str(), "native");
-        // Database normalizes github to "git-github" for consistency
         assert_eq!(SourceType::Github.as_str(), "git-github");
+        assert_eq!(SourceType::Gitlab.as_str(), "git-gitlab");
+        // Bare legacy aliases are rejected
+        assert!(SourceType::from_str("github").is_err());
+        assert!(SourceType::from_str("gitlab").is_err());
     }
 
     #[test]

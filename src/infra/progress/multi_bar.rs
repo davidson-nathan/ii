@@ -165,7 +165,7 @@ impl MultiProgressManager {
     /// Finish all progress bars
     pub fn finish_all(&self) {
         let bars = self.bars.lock().unwrap();
-        for (_id, bar) in bars.iter() {
+        for bar in bars.values() {
             if !bar.is_finished() {
                 bar.finish();
             }

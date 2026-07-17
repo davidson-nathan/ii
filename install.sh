@@ -293,6 +293,44 @@ check_bash_version() {
     fi
 }
 
+# Optional integrity check for this install script.
+# Set II_INSTALL_SHA256 to the expected SHA-256 of install.sh (hex, no prefix).
+# Only works when the script is executed as a regular file (not piped to bash).
+# Usage: verify_script_integrity
+verify_script_integrity() {
+    local expected="${II_INSTALL_SHA256:-}"
+    if [[ -z "$expected" ]]; then
+        return 0
+    fi
+
+    expected="${expected#sha256:}"
+    expected=$(echo "$expected" | tr '[:upper:]' '[:lower:]')
+
+    local script_path="${BASH_SOURCE[0]:-}"
+    if [[ -z "$script_path" ]] || [[ ! -f "$script_path" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" \
+            "II_INSTALL_SHA256 is set but this script is not a regular file." \
+            "Download install.sh, verify its checksum, then run it from disk."
+    fi
+
+    if ! command_exists sha256sum; then
+        die "$EXIT_DEPENDENCY_MISSING" \
+            "sha256sum is required to verify install script integrity."
+    fi
+
+    local actual
+    actual=$(sha256sum "$script_path" | awk '{print $1}' | tr '[:upper:]' '[:lower:]')
+
+    if [[ "$actual" != "$expected" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" \
+            "Install script integrity check failed." \
+            "Expected: $expected" \
+            "Actual:   $actual"
+    fi
+
+    print_success "Install script integrity verified"
+}
+
 # Initialize temporary directory
 init_temp_dir() {
     TMP_BASE=$(mktemp -d /tmp/ii-install.XXXXXX)
@@ -893,6 +931,22 @@ ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
     BUILD_FEATURES           Override build features when using --build
                              (default: cli)
     NO_COLOR                 Disable colored output (set to 'true')
+    II_INSTALL_SHA256        Expected SHA-256 of this script (hex). When set,
+                             the script verifies its own checksum before
+                             continuing (requires running from a file, not a pipe).
+
+${COLOR_BOLD}INTEGRITY${COLOR_RESET}
+    All network fetches use HTTPS with TLS 1.2+ (curl --proto '=https').
+    Pre-built release archives are verified against the release SHA256SUMS file
+    before extraction.
+
+    Recommended verification flow for install.sh:
+      1. Download: curl -fsSL -o install.sh \\
+           https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/install.sh
+      2. Compare sha256sum install.sh with a trusted published hash
+         (release notes, signed tag, or II_INSTALL_SHA256).
+      3. Run: II_INSTALL_SHA256=<hash> bash install.sh
+         or: chmod +x install.sh && ./install.sh
 
 ${COLOR_BOLD}EXAMPLES${COLOR_RESET}
     ${COLOR_CYAN}# Install latest release (uses default CLI backend)${COLOR_RESET}
@@ -957,6 +1011,8 @@ show_version() {
 main() {
     # Initialize
     check_bash_version
+    # Verify script integrity before traps/temp dir so a bad hash cannot trigger rollback.
+    verify_script_integrity
     setup_signal_handlers
     init_temp_dir
     

@@ -16,10 +16,10 @@ fn test_native_install_creates_record() -> Result<(), Box<dyn std::error::Error>
     let temp_dir = TempDir::new()?;
     let db_path = temp_dir.path().join("test.db");
     let db = Connection::open(&db_path)?;
-    
-    ii::core::schema::run_migrations(&db)?;
+
+    ii::core::schema::SchemaManager::initialize(&db)?;
     let history = History::new_with_db(db);
-    
+
     // Record a native package (simulating install)
     history.record_package(
         "native",
@@ -28,7 +28,7 @@ fn test_native_install_creates_record() -> Result<(), Box<dyn std::error::Error>
         "apt",
         Some("/usr/bin/hello"),
     )?;
-    
+
     // Verify record exists with correct source_type
     let source_type: String = history.db.query_row(
         "SELECT source_type FROM packages WHERE name = 'hello'",
@@ -36,7 +36,7 @@ fn test_native_install_creates_record() -> Result<(), Box<dyn std::error::Error>
         |row| row.get(0),
     )?;
     assert_eq!(source_type, "native", "source_type must be 'native'");
-    
+
     // Verify status is installed
     let status: String = history.db.query_row(
         "SELECT status FROM packages WHERE name = 'hello'",
@@ -44,7 +44,7 @@ fn test_native_install_creates_record() -> Result<(), Box<dyn std::error::Error>
         |row| row.get(0),
     )?;
     assert_eq!(status, "installed");
-    
+
     Ok(())
 }
 
@@ -55,10 +55,10 @@ fn test_remove_preserves_audit_trail() -> Result<(), Box<dyn std::error::Error>>
     let temp_dir = TempDir::new()?;
     let db_path = temp_dir.path().join("test.db");
     let db = Connection::open(&db_path)?;
-    
-    ii::core::schema::run_migrations(&db)?;
+
+    ii::core::schema::SchemaManager::initialize(&db)?;
     let history = History::new_with_db(db);
-    
+
     // Install package
     history.record_package(
         "native",
@@ -67,10 +67,10 @@ fn test_remove_preserves_audit_trail() -> Result<(), Box<dyn std::error::Error>>
         "apt",
         Some("/usr/bin/hello"),
     )?;
-    
+
     // Mark as removed
     history.update_package_status("hello", None, "removed")?;
-    
+
     // Verify record still exists
     let count: i64 = history.db.query_row(
         "SELECT COUNT(*) FROM packages WHERE name = 'hello'",
@@ -78,7 +78,7 @@ fn test_remove_preserves_audit_trail() -> Result<(), Box<dyn std::error::Error>>
         |row| row.get(0),
     )?;
     assert_eq!(count, 1, "Record must still exist after removal");
-    
+
     // Verify status is removed
     let status: String = history.db.query_row(
         "SELECT status FROM packages WHERE name = 'hello'",
@@ -86,7 +86,7 @@ fn test_remove_preserves_audit_trail() -> Result<(), Box<dyn std::error::Error>>
         |row| row.get(0),
     )?;
     assert_eq!(status, "removed", "Status must be 'removed'");
-    
+
     Ok(())
 }
 
@@ -97,15 +97,15 @@ fn test_remove_nonexistent_fails() -> Result<(), Box<dyn std::error::Error>> {
     let temp_dir = TempDir::new()?;
     let db_path = temp_dir.path().join("test.db");
     let db = Connection::open(&db_path)?;
-    
-    ii::core::schema::run_migrations(&db)?;
+
+    ii::core::schema::SchemaManager::initialize(&db)?;
     let history = History::new_with_db(db);
-    
+
     // Try to remove non-existent package
     let result = history.update_package_status("nonexistent-pkg-xyz", None, "removed");
-    
+
     // Should return error, not silently succeed
     assert!(result.is_err(), "Removing non-existent package must fail");
-    
+
     Ok(())
 }
