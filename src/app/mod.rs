@@ -153,11 +153,7 @@ pub fn initialize_app(mut config: Config) -> Result<AppState> {
     SchemaManager::initialize(&conn)?;
     tracing::info!("Database schema initialized");
 
-    // Step 4: Run pending migrations
-    SchemaManager::run_migrations(&conn)?;
-    tracing::info!("Database migrations completed");
-
-    // Step 5: Sync config files to database
+    // Step 4: Sync config files to database
     let sync_report = ConfigSync::sync_all(&config, &conn)?;
     if !sync_report.is_empty() {
         tracing::info!(

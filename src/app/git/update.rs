@@ -326,7 +326,11 @@ pub async fn update_git_package(
             let _ = std::fs::remove_dir_all(&backup_dir);
         }
 
-        history.update_package_version(&installed_pkg.name, &release.version)?;
+        history.update_package_version(
+            &installed_pkg.name,
+            &installed_pkg.slot,
+            &release.version,
+        )?;
 
         let source_tag = match target.platform {
             crate::app::git::types::GitPlatform::GitHub => "git-github",
@@ -567,7 +571,11 @@ pub async fn update_git_package(
             }
 
             // Update database records
-            history.update_package_version(&installed_pkg.name, &release.version)?;
+            history.update_package_version(
+                &installed_pkg.name,
+                &installed_pkg.slot,
+                &release.version,
+            )?;
 
             let source_tag = match target.platform {
                 crate::app::git::types::GitPlatform::GitHub => "git-github",

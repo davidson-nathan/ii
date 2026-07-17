@@ -910,6 +910,85 @@ mod tests {
     }
 
     #[test]
+    fn test_shortcut_spaced_git_prefix_parsing() {
+        // `ii git: opencode` must round-trip to install git:opencode.
+        let args = crate::cli::shortcuts::expand_args(["ii", "git:", "opencode"]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["git:opencode"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_spaced_multi_package_parsing() {
+        // `ii git: opencode other-pkg` must round-trip to a multi-package
+        // install where only the first package gets the prefix joined on.
+        let args = crate::cli::shortcuts::expand_args(["ii", "git:", "opencode", "other-pkg"]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["git:opencode", "other-pkg"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_spaced_deb_prefix_parsing() {
+        let args = crate::cli::shortcuts::expand_args(["ii", "deb:", "pkg1", "pkg2"]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["deb:pkg1", "pkg2"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_spaced_right_prefix_parsing() {
+        // `:tar pkg` must round-trip to install :tarpkg.
+        let args = crate::cli::shortcuts::expand_args(["ii", ":tar", "pkg"]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec![":tarpkg"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_spaced_prefix_keeps_trailing_global_option() {
+        let args =
+            crate::cli::shortcuts::expand_args(["ii", "git:", "opencode", "--slot", "nightly"]);
+        let cli = Cli::parse_from(args);
+        assert_eq!(cli.slot.as_deref(), Some("nightly"));
+        match cli.command.unwrap() {
+            Commands::Install { packages, .. } => {
+                assert_eq!(packages, vec!["git:opencode"]);
+            }
+            _ => panic!("Expected Install command"),
+        }
+    }
+
+    #[test]
+    fn test_shortcut_bare_git_prefix_still_expands_to_ru() {
+        // `ii git:` (no following positional) must still expand to `ru git:`.
+        let args = crate::cli::shortcuts::expand_args(["ii", "git:"]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Ru { type_filter } => {
+                assert_eq!(type_filter.as_deref(), Some("git:"));
+            }
+            _ => panic!("Expected Ru command"),
+        }
+    }
+
+    #[test]
     fn test_repo_add_parsing() {
         let cli = Cli::parse_from([
             "ii",
