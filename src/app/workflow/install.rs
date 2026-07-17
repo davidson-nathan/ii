@@ -290,7 +290,7 @@ pub async fn install(
                     history,
                     &package_name,
                     slot_name,
-                    &["git-github", "git-gitlab", "github", "gitlab", "git"],
+                    &["git-github", "git-gitlab"],
                 )? {
                     match resolve_git_release_version(&target, &git_options).await {
                         Ok(target_version) => {

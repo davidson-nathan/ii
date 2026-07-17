@@ -103,14 +103,14 @@ impl std::str::FromStr for PackageSource {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
-            // Accept both new canonical 3-letter prefixes and legacy values for database compatibility
+            // Short CLI prefixes and current long forms written by install paths
             "sys" | "native" => Ok(PackageSource::Native),
-            "deb" | "cross-deb" | "crossdeb" => Ok(PackageSource::CrossDeb),
-            "rpm" | "cross-rpm" | "crossrpm" => Ok(PackageSource::CrossRpm),
-            "zst" | "cross-zst" | "crosszst" => Ok(PackageSource::CrossZst),
-            "tar" | "tarball" => Ok(PackageSource::Tar),
-            "github" | "git-github" => Ok(PackageSource::GitHub),
-            "gitlab" | "git-gitlab" => Ok(PackageSource::GitLab),
+            "deb" | "cross-deb" => Ok(PackageSource::CrossDeb),
+            "rpm" | "cross-rpm" => Ok(PackageSource::CrossRpm),
+            "zst" | "cross-zst" => Ok(PackageSource::CrossZst),
+            "tar" => Ok(PackageSource::Tar),
+            "git-github" => Ok(PackageSource::GitHub),
+            "git-gitlab" => Ok(PackageSource::GitLab),
             "app" | "appimage" => Ok(PackageSource::AppImage),
             "fpk" | "flatpak" => Ok(PackageSource::Flatpak),
             "url" => Ok(PackageSource::Url),
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn test_from_str_accepts_canonical_prefixes() {
-        // Test that canonical 3-letter prefixes are accepted
+        // Short CLI prefixes
         assert_eq!("sys".parse::<PackageSource>(), Ok(PackageSource::Native));
         assert_eq!("deb".parse::<PackageSource>(), Ok(PackageSource::CrossDeb));
         assert_eq!("rpm".parse::<PackageSource>(), Ok(PackageSource::CrossRpm));
@@ -214,31 +214,8 @@ mod tests {
         assert_eq!("fpk".parse::<PackageSource>(), Ok(PackageSource::Flatpak));
         assert_eq!("url".parse::<PackageSource>(), Ok(PackageSource::Url));
 
-        // Git sources accept both github and git-github formats
-        assert_eq!("github".parse::<PackageSource>(), Ok(PackageSource::GitHub));
-        assert_eq!(
-            "git-github".parse::<PackageSource>(),
-            Ok(PackageSource::GitHub)
-        );
-        assert_eq!("gitlab".parse::<PackageSource>(), Ok(PackageSource::GitLab));
-        assert_eq!(
-            "git-gitlab".parse::<PackageSource>(),
-            Ok(PackageSource::GitLab)
-        );
-    }
-
-    #[test]
-    fn test_from_str_accepts_legacy_values_for_database_compatibility() {
-        // Test that legacy database values are still accepted for backwards compatibility
+        // Long forms currently written by install paths
         assert_eq!("native".parse::<PackageSource>(), Ok(PackageSource::Native));
-        assert_eq!(
-            "appimage".parse::<PackageSource>(),
-            Ok(PackageSource::AppImage)
-        );
-        assert_eq!(
-            "flatpak".parse::<PackageSource>(),
-            Ok(PackageSource::Flatpak)
-        );
         assert_eq!(
             "cross-deb".parse::<PackageSource>(),
             Ok(PackageSource::CrossDeb)
@@ -252,28 +229,30 @@ mod tests {
             Ok(PackageSource::CrossZst)
         );
         assert_eq!(
-            "crossdeb".parse::<PackageSource>(),
-            Ok(PackageSource::CrossDeb)
+            "git-github".parse::<PackageSource>(),
+            Ok(PackageSource::GitHub)
         );
         assert_eq!(
-            "crossrpm".parse::<PackageSource>(),
-            Ok(PackageSource::CrossRpm)
+            "git-gitlab".parse::<PackageSource>(),
+            Ok(PackageSource::GitLab)
         );
         assert_eq!(
-            "crosszst".parse::<PackageSource>(),
-            Ok(PackageSource::CrossZst)
-        );
-        assert_eq!("tarball".parse::<PackageSource>(), Ok(PackageSource::Tar));
-
-        // Test case insensitivity for legacy values
-        assert_eq!("NATIVE".parse::<PackageSource>(), Ok(PackageSource::Native));
-        assert_eq!(
-            "APPIMAGE".parse::<PackageSource>(),
+            "appimage".parse::<PackageSource>(),
             Ok(PackageSource::AppImage)
         );
         assert_eq!(
-            "FLATPAK".parse::<PackageSource>(),
+            "flatpak".parse::<PackageSource>(),
             Ok(PackageSource::Flatpak)
         );
+    }
+
+    #[test]
+    fn test_from_str_rejects_pure_legacy_aliases() {
+        assert!("github".parse::<PackageSource>().is_err());
+        assert!("gitlab".parse::<PackageSource>().is_err());
+        assert!("crossdeb".parse::<PackageSource>().is_err());
+        assert!("crossrpm".parse::<PackageSource>().is_err());
+        assert!("crosszst".parse::<PackageSource>().is_err());
+        assert!("tarball".parse::<PackageSource>().is_err());
     }
 }

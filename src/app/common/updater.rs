@@ -157,8 +157,13 @@ impl CrossUpdater {
         // Perform the update
         match self.perform_update(&update_info).await {
             Ok(_) => {
-                // Update database
-                history.update_package_version(package_name, &update_info.latest_version)?;
+                // Update database (scoped to the slot the caller has in scope
+                // via `history.get_package` above).
+                history.update_package_version(
+                    package_name,
+                    &installed.slot,
+                    &update_info.latest_version,
+                )?;
 
                 Ok(UpdateResult {
                     name: package_name.to_string(),
@@ -551,10 +556,16 @@ impl CrossUpdater {
         package_name: &str,
         pkg_info: &PackageInfo,
     ) -> Result<UpdateResult> {
+        // Look up the installed row so we can scope the version write to
+        // a specific slot instead of polluting every slot of this name.
+        let installed = history.get_package(package_name)?;
+        let installed_slot = installed
+            .as_ref()
+            .map(|p| p.slot.clone())
+            .unwrap_or_else(|| "default".to_string());
         let update_info = UpdateInfo {
             name: package_name.to_string(),
-            current_version: history
-                .get_package(package_name)?
+            current_version: installed
                 .map(|p| p.version)
                 .unwrap_or_else(|| "unknown".to_string()),
             latest_version: pkg_info.version.clone(),
@@ -565,7 +576,11 @@ impl CrossUpdater {
 
         match self.perform_update(&update_info).await {
             Ok(_) => {
-                history.update_package_version(package_name, &update_info.latest_version)?;
+                history.update_package_version(
+                    package_name,
+                    &installed_slot,
+                    &update_info.latest_version,
+                )?;
                 Ok(UpdateResult {
                     name: package_name.to_string(),
                     success: true,

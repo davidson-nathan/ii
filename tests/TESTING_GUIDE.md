@@ -59,7 +59,7 @@ Covers: package detection, CLI parsing, formatting, database access, caching, ve
 fn test_install_workflow() -> Result<(), Box<dyn std::error::Error>> {
     let temp_dir = TempDir::new()?;
     let conn = Connection::open(temp_dir.path().join("test.db"))?;
-    ii::core::schema::run_migrations(&conn)?;
+    ii::core::schema::SchemaManager::initialize(&conn)?;
 
     let result = ii::app::install_package(&config, "vim").await?;
 

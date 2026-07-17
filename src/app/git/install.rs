@@ -1290,7 +1290,7 @@ pub async fn update_git_tarball(
         Some(asset_name.to_string()),
     );
 
-    history.update_package_version(package_name, version)?;
+    history.update_package_version(package_name, slot, version)?;
 
     history.upsert_git_package_metadata(
         package_name,
@@ -1366,7 +1366,7 @@ pub async fn update_git_appimage(
         Some(asset_name.to_string()),
     );
 
-    history.update_package_version(package_name, version)?;
+    history.update_package_version(package_name, slot, version)?;
 
     history.upsert_git_package_metadata(
         package_name,

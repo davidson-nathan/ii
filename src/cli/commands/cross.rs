@@ -363,6 +363,7 @@ pub async fn cmd_cross_update_single(
                                 &app_state.config,
                                 history,
                                 pkg_name,
+                                &installed_pkg.slot,
                                 &pkg_info,
                             )
                             .await

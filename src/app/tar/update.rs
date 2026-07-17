@@ -129,7 +129,7 @@ pub async fn update_tar_package(
     perform_tarball_update(config, &latest).await?;
 
     // ── 5. Update history database ───────────────────────────────────
-    history.update_package_version(package_name, &latest.version)?;
+    history.update_package_version(package_name, &installed_pkg.slot, &latest.version)?;
     history.record_update(
         package_name,
         Some(&format!("{} -> {}", installed_pkg.version, latest.version)),
@@ -143,15 +143,19 @@ pub async fn update_tar_package(
 /// Reinstall a tar package (same version, forced re-extraction).
 ///
 /// Used by the `--overwrite` flag. Downloads and re-extracts the package
-/// without requiring a version change.
+/// without requiring a version change. The `slot` argument scopes the
+/// version write to the specific installed slot so re-installing one
+/// slot does not corrupt the version recorded for any other slot
+/// sharing the same package name.
 pub async fn reinstall_tar_package(
     config: &Config,
     history: &mut History,
     package_name: &str,
+    slot: &str,
     pkg_info: &PackageInfo,
 ) -> Result<()> {
     perform_tarball_update(config, pkg_info).await?;
-    history.update_package_version(package_name, &pkg_info.version)?;
+    history.update_package_version(package_name, slot, &pkg_info.version)?;
     Ok(())
 }
 

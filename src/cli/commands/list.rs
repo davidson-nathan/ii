@@ -135,8 +135,8 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
     let filter_type = filter_lower.strip_suffix(':').unwrap_or(&filter_lower);
 
     match filter_type {
-        "git" | "github" | "gitlab" => Ok(PackageSource::GitHub), // GitHub as representative
-        "tar" | "tarball" => Ok(PackageSource::Tar),
+        "git" | "git-github" | "git-gitlab" => Ok(PackageSource::GitHub), // GitHub as representative
+        "tar" => Ok(PackageSource::Tar),
         "zst" => Ok(PackageSource::CrossZst),
         "deb" => Ok(PackageSource::CrossDeb),
         "rpm" => Ok(PackageSource::CrossRpm),
@@ -205,7 +205,7 @@ fn display_packages(out: &Output, packages: &[crate::core::history::PackageInfo]
 /// Get a short type label for a package source
 fn get_type_label(source: &str) -> &'static str {
     match source {
-        "git-github" | "git-gitlab" | "github" | "gitlab" => "git",
+        "git-github" | "git-gitlab" => "git",
         "tar" => "tar",
         "cross-zst" => "zst",
         "cross-deb" | "Cross-DEB" => "deb",
@@ -425,11 +425,9 @@ mod tests {
         // Test cross-rpm packages
         assert_eq!(get_type_label("cross-rpm"), "rpm");
         assert_eq!(get_type_label("Cross-RPM"), "rpm");
-        // Test git packages (both old and new formats)
+        // Test git packages
         assert_eq!(get_type_label("git-github"), "git");
         assert_eq!(get_type_label("git-gitlab"), "git");
-        assert_eq!(get_type_label("github"), "git");
-        assert_eq!(get_type_label("gitlab"), "git");
         // Test other package types
         assert_eq!(get_type_label("appimage"), "appimage");
         assert_eq!(get_type_label("flatpak"), "flatpak");

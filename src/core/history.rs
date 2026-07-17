@@ -12,30 +12,17 @@ const DEFAULT_SLOT: &str = "default";
 const OPERATION_COLUMNS: &str =
     "id, action, package, source_type, source_name, slot, version, details, timestamp, success, output, undone, undone_at, undone_by_id, command";
 
-/// Normalize source_type and source_name values to prevent duplicate package entries.
+/// Default empty `source_name` from a canonical `source_type`.
 ///
-/// This function ensures consistent values are stored in the database by:
-/// 1. Converting legacy "github"/"gitlab" to "git-github"/"git-gitlab"
-/// 2. Replacing empty source_name with the source_type value
-/// 3. Preserving non-empty source_name values
+/// Callers must already pass a current write-form `source_type`. Empty
+/// `source_name` is filled from known types; non-empty names are preserved.
 ///
-/// Returns: (normalized_source_type, normalized_source_name)
+/// Returns: (source_type lowercase, resolved source_name)
 pub fn normalize_source_values(source_type: &str, source_name: &str) -> (String, String) {
-    let st = source_type.to_lowercase();
-    let sn_empty = source_name.is_empty();
+    let norm_type = source_type.to_lowercase();
 
-    // Normalize source_type first
-    let norm_type = match st.as_str() {
-        "github" | "git" => "git-github",
-        "gitlab" => "git-gitlab",
-        "git-github" | "git-gitlab" => st.as_str(),
-        _ => st.as_str(),
-    };
-
-    // Determine source_name based on type and emptiness
-    let norm_name: String = if sn_empty {
-        // Use source_type as fallback for empty source_name
-        match norm_type {
+    let norm_name: String = if source_name.is_empty() {
+        match norm_type.as_str() {
             "git-github" => "git-github".to_string(),
             "git-gitlab" => "git-gitlab".to_string(),
             "tar" => "tar".to_string(),
@@ -46,13 +33,13 @@ pub fn normalize_source_values(source_type: &str, source_name: &str) -> (String,
             "cross-deb" => "cross-deb".to_string(),
             "cross-rpm" => "cross-rpm".to_string(),
             "cross-zst" => "cross-zst".to_string(),
-            _ => norm_type.to_string(),
+            _ => norm_type.clone(),
         }
     } else {
         source_name.to_string()
     };
 
-    (norm_type.to_string(), norm_name)
+    (norm_type, norm_name)
 }
 
 /// Action types for history tracking.
@@ -133,11 +120,11 @@ impl FromStr for Action {
         match s.to_lowercase().as_str() {
             "install" => Ok(Action::Install),
             "remove" => Ok(Action::Remove),
-            "install-sys" | "installsys" => Ok(Action::InstallSys),
-            "install-cross" | "installcross" => Ok(Action::InstallCross),
-            "install-git" | "installgit" => Ok(Action::InstallGit),
-            "install-appimage" | "installappimage" => Ok(Action::InstallAppImage),
-            "install-flatpak" | "installflatpak" => Ok(Action::InstallFlatpak),
+            "install-sys" => Ok(Action::InstallSys),
+            "install-cross" => Ok(Action::InstallCross),
+            "install-git" => Ok(Action::InstallGit),
+            "install-appimage" => Ok(Action::InstallAppImage),
+            "install-flatpak" => Ok(Action::InstallFlatpak),
             "update" => Ok(Action::Update),
             "purge" => Ok(Action::Purge),
             _ => Err(format!("Unknown action: {}", s)),
@@ -636,21 +623,15 @@ impl History {
             slot
         };
 
-        // Parse source_type string to SourceType enum
-        // Use the raw source_type string directly to maintain consistency
+        // Callers pass canonical source_type (git-github / git-gitlab)
         let source_type_str = match source_type {
-            "git-github" => "git-github",
-            "git-gitlab" => "git-gitlab",
-            "github" => "git-github",
-            "gitlab" => "git-gitlab",
-            "git" => "git",
-            _ => source_type,
+            "git-github" | "git-gitlab" => source_type,
+            other => other,
         };
 
         let source_type_enum = match source_type_str {
             "git-github" => SourceType::Github,
             "git-gitlab" => SourceType::Gitlab,
-            "git" => SourceType::Git,
             _ => SourceType::Manual,
         };
 
@@ -1218,11 +1199,21 @@ impl History {
     }
 
     /// Update package version after update.
-    pub fn update_package_version(&self, name: &str, new_version: &str) -> Result<(), IiError> {
+    ///
+    /// Scoped to a single `(name, slot)` row. The slot is required because
+    /// the same name can be installed in multiple slots, and updating one
+    /// slot must not silently rewrite the `version` of any other slot
+    /// sharing the name.
+    pub fn update_package_version(
+        &self,
+        name: &str,
+        slot: &str,
+        new_version: &str,
+    ) -> Result<(), IiError> {
         self.db
             .execute(
-                "UPDATE packages SET version = ?, updated_at = ?, last_checked_at = ? WHERE name = ? AND status = 'installed'",
-                rusqlite::params![new_version, Utc::now().to_rfc3339(), Utc::now().to_rfc3339(), name],
+                "UPDATE packages SET version = ?, updated_at = ?, last_checked_at = ? WHERE name = ? AND slot = ? AND status = 'installed'",
+                rusqlite::params![new_version, Utc::now().to_rfc3339(), Utc::now().to_rfc3339(), name, slot],
             )
             .to_db_result()?;
         Ok(())
@@ -1994,7 +1985,7 @@ mod tests {
         assert!(pkg.has_update());
 
         // Update version
-        history.update_package_version("vscode", "1.96.0")?;
+        history.update_package_version("vscode", "default", "1.96.0")?;
         let pkg = history.get_package("vscode")?.unwrap();
         assert_eq!(pkg.version, "1.96.0");
         assert!(!pkg.has_update());
@@ -2007,6 +1998,120 @@ mod tests {
         // Remove package
         history.remove_package("vscode")?;
         assert!(history.get_package("vscode")?.is_none());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_update_package_version_is_scoped_to_slot() -> Result<(), Box<dyn std::error::Error>> {
+        // Regression test for the multi-slot version pollution bug:
+        // `ii up git:opencode` against a user with 5 opencode slots used to
+        // call `update_package_version("opencode", "1.18.3")` which had no
+        // slot filter in its WHERE clause, so every opencode row was
+        // rewritten to 1.18.3 even though only one slot's binary was
+        // actually downloaded. The fix scopes the UPDATE to a single slot.
+        let dir = tempdir()?;
+        let history = setup_test_history(&dir)?;
+
+        // Three rows for the same package name, three distinct slots.
+        insert_test_package(
+            &history,
+            "opencode",
+            "1.17.13",
+            "git-github",
+            "anomalyco/opencode",
+            "user",
+            "/opt/ii/apps/opencode",
+            "default",
+        )?;
+        insert_test_package(
+            &history,
+            "opencode",
+            "1.17.13",
+            "git-github",
+            "anomalyco/opencode",
+            "user",
+            "/opt/ii/apps/opencode-musl",
+            "musl",
+        )?;
+        insert_test_package(
+            &history,
+            "opencode",
+            "1.17.13",
+            "git-github",
+            "anomalyco/opencode",
+            "user",
+            "/opt/ii/apps/opencode-oc-desktop",
+            "oc-desktop",
+        )?;
+
+        // Updating the "default" slot must NOT touch the other two rows.
+        history.update_package_version("opencode", "default", "1.18.3")?;
+
+        let default_row = history
+            .get_package("opencode")?
+            .expect("default slot row should still exist");
+        assert_eq!(
+            default_row.slot, "default",
+            "get_package should return the default slot first"
+        );
+        assert_eq!(default_row.version, "1.18.3");
+
+        // Walk the full list to confirm the other slots are untouched.
+        let all = history.list_packages()?;
+        let by_slot: std::collections::HashMap<String, String> = all
+            .iter()
+            .filter(|p| p.name == "opencode")
+            .map(|p| (p.slot.clone(), p.version.clone()))
+            .collect();
+
+        assert_eq!(
+            by_slot.get("default").map(String::as_str),
+            Some("1.18.3"),
+            "default slot should be at the new version"
+        );
+        assert_eq!(
+            by_slot.get("musl").map(String::as_str),
+            Some("1.17.13"),
+            "musl slot must be untouched (was polluted by the pre-fix code)"
+        );
+        assert_eq!(
+            by_slot.get("oc-desktop").map(String::as_str),
+            Some("1.17.13"),
+            "oc-desktop slot must be untouched (was polluted by the pre-fix code)"
+        );
+
+        // A subsequent call for the "musl" slot should update only that row.
+        history.update_package_version("opencode", "musl", "1.18.3")?;
+        let all = history.list_packages()?;
+        let by_slot: std::collections::HashMap<String, String> = all
+            .iter()
+            .filter(|p| p.name == "opencode")
+            .map(|p| (p.slot.clone(), p.version.clone()))
+            .collect();
+        assert_eq!(by_slot.get("default").map(String::as_str), Some("1.18.3"));
+        assert_eq!(by_slot.get("musl").map(String::as_str), Some("1.18.3"));
+        assert_eq!(
+            by_slot.get("oc-desktop").map(String::as_str),
+            Some("1.17.13"),
+            "oc-desktop slot must still be untouched after a separate update"
+        );
+
+        // Updating a slot that does not exist must not error and must not
+        // affect any existing row.
+        history.update_package_version("opencode", "nonexistent", "9.9.9")?;
+        let all = history.list_packages()?;
+        let by_slot: std::collections::HashMap<String, String> = all
+            .iter()
+            .filter(|p| p.name == "opencode")
+            .map(|p| (p.slot.clone(), p.version.clone()))
+            .collect();
+        assert_eq!(by_slot.get("default").map(String::as_str), Some("1.18.3"));
+        assert_eq!(by_slot.get("musl").map(String::as_str), Some("1.18.3"));
+        assert_eq!(
+            by_slot.get("oc-desktop").map(String::as_str),
+            Some("1.17.13")
+        );
 
         Ok(())
     }
