@@ -83,7 +83,7 @@ Recognized architectures: `x86_64`, `amd64`, `aarch64`, `arm64`, `armv7l`, `i386
 
 - Slot support works for URL-sourced AppImages
 - Prefer user-local installs unless system-wide access is needed
-- Git release AppImage assets also support slots via `git:` URLs — see [Git Releases](git-releases.md)
+- Git release AppImage assets also support slots via `git:` URLs: see [Git Releases](git-releases.md)
 
 ---
 

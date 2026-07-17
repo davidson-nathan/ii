@@ -74,6 +74,7 @@ mod tests {
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
             git_format_preference: None,
+            policy: crate::config::PackagePolicy::default(),
         }
     }
 }

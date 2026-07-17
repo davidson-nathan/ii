@@ -100,10 +100,10 @@ Shows differences between config files and database without making changes.
 
 ## Key Principles
 
-1. **User runs with sudo when needed** — ii does not use sudo internally
-2. **Arch repos are read-only** — Arch's philosophy is official repos + AUR
-3. **Native repos use native tools** — `add-apt-repository`, `dnf config-manager`, `zypper`
-4. **Cross-distro repos are ii-managed** — stored in `~/.config/ii/repos.d/`
+1. **User runs with sudo when needed**: ii does not use sudo internally
+2. **Arch repos are read-only**: Arch's philosophy is official repos + AUR
+3. **Native repos use native tools**: `add-apt-repository`, `dnf config-manager`, `zypper`
+4. **Cross-distro repos are ii-managed**: stored in `~/.config/ii/repos.d/`
 
 ---
 

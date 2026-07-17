@@ -201,10 +201,10 @@ ci-clippy:
 		printf "$(GREEN)  ✓ No clippy warnings$(NC)\n" || \
 		(printf "$(YELLOW)  ✗ Clippy warnings found. Fix before committing.$(NC)\n" && exit 1)
 
-# CI: Run all CI checks (formatting + clippy) — matches GitHub CI quality-checks job
+# CI: Run all CI checks (formatting + clippy): matches GitHub CI quality-checks job
 ci: ci-fmt ci-clippy
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
-	@printf "$(GREEN)  ✓ All CI checks passed — safe to commit!$(NC)\n"
+	@printf "$(GREEN)  ✓ All CI checks passed: safe to commit!$(NC)\n"
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
 
 # Check code (fmt-check + lint + test)

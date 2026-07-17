@@ -9,7 +9,12 @@ This document provides essential information for AI agents working in the ii cod
 - Use provided build tools (Makefile, scripts, etc.) for standard workflows.
 - Always verify changes work before considering them complete.
 - When uncertain, ask for clarification rather than making assumptions.
-- Never use em dashes. Use commas, colons, or parentheses instead.
+- **Never use em dashes or en dashes** (Unicode U+2014, U+2013; HTML entities `mdash` / `8212`). Forbidden in code, comments, docs, READMEs, plans, issues, commit messages, PR text, and user-facing strings. Titles and headings are the worst place to put them: never do it.
+  - Prefer **colons** for label/definition pairs (`**Feature**: description`, `# Title: Subtitle`).
+  - Prefer **commas** or **periods** for sentence breaks.
+  - Prefer **parentheses** for asides (`(optional detail)`).
+  - Prefer ASCII **hyphen-minus** (`-`) for ranges (`50-10000`) and list/table placeholders.
+  - If you find an existing em/en dash while editing, replace it in the same change.
 
 ## CRITICAL: No Autonomous Installs, Downloads, or Dependencies
 
@@ -21,7 +26,7 @@ You are FORBIDDEN from:
 
 **If something external is needed**: STOP and ask. Create a blocker in `dev/blockers/` if unresolved. Violation = immediate halt.
 
-## CRITICAL: Secrets & Environment Variables — ABSOLUTELY FORBIDDEN
+## CRITICAL: Secrets and Environment Variables (Absolutely Forbidden)
 
 ⚠️ **This is the most important rule in this file. Violation exposes sensitive credentials.**
 
@@ -29,11 +34,11 @@ You MUST treat all secrets, credentials, tokens, and environment variables as st
 
 ### What you must NEVER read or expose
 
-1. **Environment variables** — Never read (`env`, `echo $VAR`, `printenv`, `os.Getenv`) any variable, especially those containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, or whose value looks like a credential (long random string, JWT, base64 blob). Also never read `PATH`, `HOME`, `SHELL`, `USER`, `PWD`.
+1. **Environment variables**: Never read (`env`, `echo $VAR`, `printenv`, `os.Getenv`) any variable, especially those containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `AUTH`, or whose value looks like a credential (long random string, JWT, base64 blob). Also never read `PATH`, `HOME`, `SHELL`, `USER`, `PWD`.
 
-2. **Secret/credential files** — Never read: `.env*`, `keys/`, `secrets/`, `*.pem`, `*.key`, `*.cert`, `*credentials*`, `*secret*`, `*token*`, `service-account*`, `~/.ssh/`, `~/.aws/`, `~/.gcp/`.
+2. **Secret/credential files**: Never read: `.env*`, `keys/`, `secrets/`, `*.pem`, `*.key`, `*.cert`, `*credentials*`, `*secret*`, `*token*`, `service-account*`, `~/.ssh/`, `~/.aws/`, `~/.gcp/`.
 
-3. **Config files with embedded credentials** — Do not read config files whose contents may contain secrets unless the task explicitly requires analyzing config structure and you have confirmed no credentials are embedded. Use targeted extraction instead of reading the full file.
+3. **Config files with embedded credentials**: Do not read config files whose contents may contain secrets unless the task explicitly requires analyzing config structure and you have confirmed no credentials are embedded. Use targeted extraction instead of reading the full file.
 
 ### What to do instead
 
@@ -159,7 +164,7 @@ ii/
 └── Makefile
 ```
 
-### Development Workflow (fixed — do NOT rename or restructure)
+### Development Workflow (fixed: do NOT rename or restructure)
 
 ```
 dev/
@@ -197,7 +202,7 @@ dev/
 ### Documentation Standards
 
 - Use Mermaid for complex diagrams, ASCII for simple ones
-- Maximum information density — no filler words
+- Maximum information density: no filler words
 
 ## Git Workflow (Read-Only)
 

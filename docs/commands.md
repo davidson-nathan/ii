@@ -335,7 +335,7 @@ Package source types are selected with `type:` prefixes. A prefix with a package
 | --- | --- | --- |
 | Native system packages | `ii htop` | `ii sys:` |
 | Git releases | `ii git:https://github.com/sharkdp/bat` | `ii git:` |
-| URL (direct download) | `ii url:https://example.com/app.tar.gz` | — |
+| URL (direct download) | `ii url:https://example.com/app.tar.gz` | - |
 | Tarball repositories | `ii tar:vscode` | `ii tar:` |
 | DEB repositories | `ii deb:firefox` | `ii deb:` |
 | RPM repositories | `ii rpm:google-chrome-stable` | `ii rpm:` |
@@ -708,14 +708,14 @@ ii list git: --name firefox --updates
 
 **Type Filters:**
 
-- `sys:` — Native system packages
-- `git:` — Git-installed packages (GitHub, GitLab)
-- `deb:` — DEB packages
-- `rpm:` — RPM packages
-- `tar:` — Tarball packages
-- `zst:` — Arch ZST packages
-- `app:` — AppImage packages
-- `fpk:` — Flatpak packages
+- `sys:`: Native system packages
+- `git:`: Git-installed packages (GitHub, GitLab)
+- `deb:`: DEB packages
+- `rpm:`: RPM packages
+- `tar:`: Tarball packages
+- `zst:`: Arch ZST packages
+- `app:`: AppImage packages
+- `fpk:`: Flatpak packages
 
 ### run
 

@@ -74,7 +74,7 @@ name = "default"                   # default | dark | light | monochrome
 
 [spinner]
 theme = "ocean"                    # ocean | ember | mono
-min_message_interval_ms = 500      # 50–10000ms
+min_message_interval_ms = 500      # 50-10000ms
 
 [git]
 format_preference = "tar.gz"       # Preferred format for git release assets
@@ -87,7 +87,28 @@ repo_metadata_ttl = "6h"
 auto_cleanup = true
 auto_cleanup_threshold = "500MB"
 max_cache_size = "2GB"
+
+# Optional package/path blocklist. Empty or omitted = no restrictions.
+[policy]
+banned_packages = []               # Exact names (case-insensitive) or globs: "steam", "*-nightly"
+banned_paths = []                  # Install path prefixes: "/opt/forbidden"
 ```
+
+### Package policy (`[policy]`)
+
+Operators can ban packages and install path prefixes. Checks run as **pre-flight** on install and update, **before** any system mutation. A banned package (including names with type prefixes like `deb:steam` or slots like `app@1.0`) hard-fails with a clear error. An empty policy has no user-visible overhead.
+
+```toml
+[policy]
+banned_packages = ["steam", "telegram-desktop", "*-nightly"]
+banned_paths = ["/opt/restricted", "/tmp/ii-banned"]
+```
+
+| Field | Meaning |
+| --- | --- |
+| `banned_packages` | Package names that must not be installed or updated. Supports simple `*` globs. |
+| `banned_paths` | Path prefixes; any install target under a banned prefix is rejected. |
+
 
 ## Repository Configuration
 
@@ -177,9 +198,9 @@ Hooks run on both initial installation and subsequent updates.
 
 Configuration values are resolved in this order (highest wins):
 
-1. **CLI flags** — `ii --theme dark --cache-dir /path`
-2. **Environment variables** — `II_THEME=dark`
-3. **Config file** — `ii.conf`
+1. **CLI flags**: `ii --theme dark --cache-dir /path`
+2. **Environment variables**: `II_THEME=dark`
+3. **Config file**: `ii.conf`
 4. **Built-in defaults**
 
 ## Environment Variables
@@ -245,3 +266,6 @@ II_CACHE_MAX_CACHE_SIZE=10GB ii htop
 **[↑ Commands Reference](commands.md)** · **[Display & Themes →](display.md)**
 
 </div>
+
+Last reviewed: 2026-07-17
+

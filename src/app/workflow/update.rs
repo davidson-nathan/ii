@@ -160,6 +160,16 @@ pub async fn update(
     packages: Vec<String>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    // Pre-flight package policy: refuse to update banned packages
+    if !config.policy.is_empty() && !packages.is_empty() {
+        let specs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+        if let Err(e) = config.policy.check_plan(&specs, &[]) {
+            let out = Output::new();
+            out.error(e.to_string());
+            return Err(e);
+        }
+    }
+
     if !packages.is_empty() {
         return update_selected_packages(config, history, packages, prompt_behavior).await;
     }
@@ -176,7 +186,7 @@ async fn update_native_system(
     let out = Output::new();
 
     if !is_root {
-        out.error("Cannot update native packages — root privileges required.");
+        out.error("Cannot update native packages: root privileges required.");
         out.info("Run with sudo:  sudo ii refresh");
         return Ok(());
     }
@@ -415,6 +425,12 @@ async fn update_kind(
         // Skip if we've already updated this package
         if !updated_packages.insert(package_key) {
             continue;
+        }
+
+        // Policy: refuse to update banned packages (hard-fail before mutation)
+        if let Err(e) = config.policy.check_package(&pkg.name) {
+            out.error(e.to_string());
+            return Err(e);
         }
 
         match kind {

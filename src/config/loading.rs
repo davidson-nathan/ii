@@ -95,6 +95,10 @@ impl Config {
             }
         }
 
+        if let Some(policy_table) = table.get("policy").and_then(|v| v.as_table()) {
+            self.policy = super::policy::PackagePolicy::from_toml_table(policy_table)?;
+        }
+
         if let Some(cache) = table.get("cache").and_then(|v| v.as_table()) {
             if let Some(directory) = cache.get("directory").and_then(|v| v.as_str()) {
                 let value = directory.trim();
@@ -206,6 +210,35 @@ impl Config {
             Value::String(format_size(self.cache.max_cache_size)),
         );
         table.insert("cache".to_string(), Value::Table(cache));
+
+        if !self.policy.is_empty() {
+            let mut policy = toml::map::Map::new();
+            if !self.policy.banned_packages.is_empty() {
+                policy.insert(
+                    "banned_packages".to_string(),
+                    Value::Array(
+                        self.policy
+                            .banned_packages
+                            .iter()
+                            .map(|s| Value::String(s.clone()))
+                            .collect(),
+                    ),
+                );
+            }
+            if !self.policy.banned_paths.is_empty() {
+                policy.insert(
+                    "banned_paths".to_string(),
+                    Value::Array(
+                        self.policy
+                            .banned_paths
+                            .iter()
+                            .filter_map(|p| p.to_str().map(|s| Value::String(s.to_string())))
+                            .collect(),
+                    ),
+                );
+            }
+            table.insert("policy".to_string(), Value::Table(policy));
+        }
 
         let content = toml::to_string_pretty(&Value::Table(table))
             .map_err(|e| IiError::ConfigSaveError(e.to_string()))?;

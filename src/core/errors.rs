@@ -61,6 +61,12 @@ pub enum IiError {
     #[error("Validation error: {0}")]
     ValidationError(String),
 
+    /// Package or path blocked by operator policy (blocklist).
+    ///
+    /// Raised during install/update pre-flight before any system mutation.
+    #[error("Blocked by package policy: {0}")]
+    PolicyViolation(String),
+
     #[error("Invalid size value: {0}")]
     InvalidSize(String),
 
