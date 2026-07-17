@@ -42,6 +42,7 @@ pub async fn update_git_package(
     installed_pkg: &crate::core::history::PackageInfo,
     reselect: bool,
     _overwrite: bool,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();
     let spinner_opts = crate::app::cross::cross_spinner_options(config);
@@ -495,7 +496,7 @@ pub async fn update_git_package(
                 use crate::app::common::sandbox_fix;
                 let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
                     &install_dir,
-                    crate::cli::prompts::PromptBehavior::default(),
+                    prompt_behavior,
                 );
 
                 Ok(())

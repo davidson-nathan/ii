@@ -198,44 +198,11 @@ pub async fn install(
 
     // ── 7. Fix sandbox permissions ───────────────────────────────────────
     // Detect chrome-sandbox in Electron/Chromium apps and prompt to fix.
-    // Default is YES because without this fix, Electron apps crash.
-    use crate::app::common::sandbox_fix;
-    if let Some(sandbox_path) = sandbox_fix::find_sandbox_binary(&install_dir) {
-        match sandbox_fix::check_sandbox_permissions(&sandbox_path) {
-            Ok(true) => {
-                // Permissions need fixing — show interactive prompt
-                use crate::cli::prompts::Prompt;
-                let is_root = Security::is_root();
-                let prompt_msg = if is_root {
-                    "Fix chrome-sandbox permissions? (chmod 4755)".to_string()
-                } else {
-                    "Fix chrome-sandbox permissions? (requires sudo)".to_string()
-                };
-                let prompt = Prompt::new(prompt_msg).default_yes();
-
-                let should_fix =
-                    prompt.ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
-                if should_fix {
-                    match sandbox_fix::fix_sandbox_permissions(&sandbox_path) {
-                        Ok(()) => {
-                            // Silently fixed
-                        }
-                        Err(e) => {
-                            out.warning(format!("Could not fix sandbox: {}", e));
-                        }
-                    }
-                } else {
-                    out.warning("Sandbox not fixed — app may crash on startup");
-                }
-            }
-            Ok(false) => {
-                // Permissions already correct
-            }
-            Err(e) => {
-                out.warning(format!("Could not check sandbox: {}", e));
-            }
-        }
-    }
+    // Only prompts when the binary exists and permissions are incorrect.
+    let _ = crate::app::common::sandbox_fix::detect_and_prompt_sandbox_fix(
+        &install_dir,
+        prompt_behavior,
+    );
 
     // ── 8. Find executable ────────────────────────────────────────────────
     let executable =
