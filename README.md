@@ -1,6 +1,6 @@
 <div align="center">
 
-# ii — Install It
+# ii: Install It
 
 A unified package management interface for Linux.
 
@@ -12,24 +12,24 @@ A unified package management interface for Linux.
 
 ## Features
 
-- **Native package managers** — apt, pacman, dnf, zypper, apk (CLI backends)
-- **Cross-format packages** — DEB, RPM, ZST (fullest support on Arch; see support table)
-- **Universal installs** — tarball, AppImage, Flatpak
-- **Git releases** — Install directly from GitHub/GitLab
-- **URL installs** — Install any archive from a direct URL
-- **Version slots** — Multiple versions side-by-side
-- **Operation history** — Track all operations; undo/redo for install/remove
-- **Parallel downloads** — Up to 16 concurrent downloads
+- **Native package managers**: apt, pacman, dnf, zypper, apk (CLI backends)
+- **Cross-format packages**: DEB, RPM, ZST (fullest support on Arch; see support table)
+- **Universal installs**: tarball, AppImage, Flatpak
+- **Git releases**: Install directly from GitHub/GitLab
+- **URL installs**: Install any archive from a direct URL
+- **Version slots**: Multiple versions side-by-side
+- **Operation history**: Track all operations; undo/redo for install/remove
+- **Parallel downloads**: Up to 16 concurrent downloads
 
 ## Why ii
 
 Practical benefits of a single install path, without treating `ii` as a replacement for careful packaging:
 
-- **Prefer official sources first** — Unprefixed installs go through the distro package manager (`apt`, `pacman`, `dnf`, `zypper`, `apk`). That keeps the default path on signed, distro-maintained packages and shrinks how often you need ad-hoc install scripts or random binaries.
-- **One interface, many sources** — When the distro repo is not enough, the same CLI covers git releases, tarballs, AppImages, Flatpak, direct URLs, and (where supported) foreign package formats.
-- **History you can reverse** — Install and remove operations are recorded so undo/redo is available for those flows.
-- **Side-by-side versions** — Slots let you keep multiple versions of the same package without overwriting the default.
-- **Arch is the completeness lead** — Native lifecycle works across major distros; **cross-format** install (foreign DEB/RPM/ZST into the host) is currently complete on Arch. Debian/Ubuntu, Fedora/RHEL, and openSUSE are solid for native packages and universal sources; expanding native cross-repo backends there is active roadmap work.
+- **Prefer official sources first**: Unprefixed installs go through the distro package manager (`apt`, `pacman`, `dnf`, `zypper`, `apk`). That keeps the default path on signed, distro-maintained packages and shrinks how often you need ad-hoc install scripts or random binaries.
+- **One interface, many sources**: When the distro repo is not enough, the same CLI covers git releases, tarballs, AppImages, Flatpak, direct URLs, and (where supported) foreign package formats.
+- **History you can reverse**: Install and remove operations are recorded so undo/redo is available for those flows.
+- **Side-by-side versions**: Slots let you keep multiple versions of the same package without overwriting the default.
+- **Arch is the completeness lead**: Native lifecycle works across major distros; **cross-format** install (foreign DEB/RPM/ZST into the host) is currently complete on Arch. Debian/Ubuntu, Fedora/RHEL, and openSUSE are solid for native packages and universal sources; expanding native cross-repo backends there is active roadmap work.
 
 Security note: preferring official repos reduces exposure relative to unvetted one-off downloads. It does not remove the need to trust the distro, Flatpak remotes, or any third-party repo you add.
 
@@ -175,23 +175,23 @@ Claims above should match [backend status](dev/docs/backend-status.md) and [feat
 
 **Reference**
 
-- [Command Reference](docs/commands.md) — Complete CLI documentation
-- [Configuration](docs/configuration.md) — Config files, env vars, directory structure
-- [Display & Themes](docs/display.md) — Themes, animations, spinner config
-- [Permissions](docs/permissions.md) — sudo requirements, user vs system mode
-- [Roadmap](dev/docs/roadmap.md) — Near-term goals and open limitations
-- [Backend status](dev/docs/backend-status.md) — CLI vs experimental native backends
-- [Features status](dev/docs/features.md) — Implementation matrix by source and distro
+- [Command Reference](docs/commands.md): Complete CLI documentation
+- [Configuration](docs/configuration.md): Config files, env vars, directory structure
+- [Display & Themes](docs/display.md): Themes, animations, spinner config
+- [Permissions](docs/permissions.md): sudo requirements, user vs system mode
+- [Roadmap](dev/docs/roadmap.md): Near-term goals and open limitations
+- [Backend status](dev/docs/backend-status.md): CLI vs experimental native backends
+- [Features status](dev/docs/features.md): Implementation matrix by source and distro
 
 **Guides**
 
-- [Cross-Distro Installation](docs/guides/cross-install.md) — DEB/RPM/ZST packages
-- [Tarball Packages](docs/guides/tarball.md) — Tarball repos & language toolchains
-- [Git Releases](docs/guides/git-releases.md) — GitHub/GitLab release assets
-- [URL Installation](docs/guides/url-install.md) — Direct download installs
-- [AppImage](docs/guides/appimage.md) — AppImage package management
-- [Slots & Versioning](docs/guides/slots.md) — Multiple versions side-by-side
-- [Repository Management](docs/guides/repo-management.md) — Adding, syncing, managing repos
+- [Cross-Distro Installation](docs/guides/cross-install.md): DEB/RPM/ZST packages
+- [Tarball Packages](docs/guides/tarball.md): Tarball repos & language toolchains
+- [Git Releases](docs/guides/git-releases.md): GitHub/GitLab release assets
+- [URL Installation](docs/guides/url-install.md): Direct download installs
+- [AppImage](docs/guides/appimage.md): AppImage package management
+- [Slots & Versioning](docs/guides/slots.md): Multiple versions side-by-side
+- [Repository Management](docs/guides/repo-management.md): Adding, syncing, managing repos
 
 ## License
 

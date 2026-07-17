@@ -14,8 +14,8 @@ Configuration manager supporting user-local and system-wide modes.
 
 ```rust
 pub enum ConfigMode {
-    System,  // /etc/ii, /var/lib/ii — requires root
-    User,    // ~/.config/ii, ~/.local/share/ii — no sudo
+    System,  // /etc/ii, /var/lib/ii: requires root
+    User,    // ~/.config/ii, ~/.local/share/ii: no sudo
 }
 
 pub struct Config {

@@ -332,7 +332,7 @@ impl CrossUpdater {
             let launcher_path = bin_dir.join(&update_info.name);
             git_install::create_symlink(&executable, &launcher_path)?;
 
-            // Create desktop entry — only if one already existed (user opted in
+            // Create desktop entry: only if one already existed (user opted in
             // during install) or ask the user interactively.  Never create one
             // silently for the first time during an update.
             let desktop_dir = if is_root {
@@ -347,7 +347,7 @@ impl CrossUpdater {
             let desktop_path = desktop_dir.join(format!("{}.desktop", update_info.name));
 
             if desktop_path.exists() {
-                // Desktop entry already existed — refresh it in-place (user opted in)
+                // Desktop entry already existed: refresh it in-place (user opted in)
                 let _ = git_install::write_desktop_entry(
                     &update_info.name,
                     &desktop_path,
@@ -355,7 +355,7 @@ impl CrossUpdater {
                     None,
                 );
             } else {
-                // No previous desktop entry — ask the user
+                // No previous desktop entry: ask the user
                 let should_create = crate::app::cross::helpers::prompt_for_desktop_creation(
                     &update_info.name,
                     true,
@@ -515,7 +515,7 @@ impl CrossUpdater {
         }
         std::fs::copy(&download_path, &src_file)?;
 
-        // Generate PKGBUILD — pass src_dir so the source references the local file
+        // Generate PKGBUILD: pass src_dir so the source references the local file
         let pkgbuild_content =
             crate::app::cross::generate_pkgbuild_for_cross(&update_info.package_info, &src_dir)?;
 

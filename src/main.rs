@@ -380,7 +380,7 @@ fn main() -> Result<()> {
         }
         Some(Commands::Ri { packages }) => {
             let mut pm = PackageManagerExecutor::new(config)?
-                // NOTE: .with_sudo() intentionally not called — see Install command comment above
+                // NOTE: .with_sudo() intentionally not called: see Install command comment above
                 .with_animation(config.loading_animation());
             if config.dry_run() {
                 pm = pm.with_dry_run();

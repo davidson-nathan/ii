@@ -743,7 +743,7 @@ impl PackageManagerExecutor {
     /// Update package lists
     pub async fn refresh(&self) -> Result<()> {
         let args = self.pm.refresh_command();
-        // No loading spinner — the workflow layer shows the section header.
+        // No loading spinner: the workflow layer shows the section header.
         // Uses streaming execute_command for real-time output.
         self.execute_command(&args).await
     }

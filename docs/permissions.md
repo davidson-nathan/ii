@@ -1,6 +1,6 @@
 # Permissions Guide
 
-How ii handles permissions — which commands need `sudo`, which don't, and how modes differ.
+How ii handles permissions: which commands need `sudo`, which don't, and how modes differ.
 
 ## Quick Reference
 
@@ -50,11 +50,11 @@ Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. 
 
 ### ii-Managed Packages (Git, URL, AppImage, Tarball)
 
-**Fully managed by ii** — download, extraction, symlinks, desktop entries, updates, removal. No external package manager involved. Works without `sudo` by default.
+**Fully managed by ii**: download, extraction, symlinks, desktop entries, updates, removal. No external package manager involved. Works without `sudo` by default.
 
 ### Cross-Distro Packages (DEB, RPM, ZST)
 
-**Installed via native package managers** — ii handles the conversion on Arch (internal PKGBUILD → `makepkg` → `pacman -U`), but the final installation always uses the system's native package manager. **Always requires `sudo`.** No slots support.
+**Installed via native package managers**: ii handles the conversion on Arch (internal PKGBUILD → `makepkg` → `pacman -U`), but the final installation always uses the system's native package manager. **Always requires `sudo`.** No slots support.
 
 ## How ii Determines Mode
 
@@ -83,7 +83,7 @@ Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. 
 | Tarball packages | `~/.local/bin/` | `~/.local/share/ii/apps/` |
 | AppImage | `~/.local/bin/` | `~/.local/share/ii/appimage/` |
 | Tarball tools | `~/.local/bin/` | `~/.local/opt/ii-tar/` |
-| Flatpak | — | `~/.local/share/flatpak/` |
+| Flatpak | - | `~/.local/share/flatpak/` |
 | Cross-distro (deb/rpm/zst) | ❌ Requires sudo | ❌ Requires sudo |
 
 ### System Mode
@@ -95,19 +95,19 @@ Managed by **Flatpak's own** package system. ii delegates to the `flatpak` CLI. 
 | Cross-distro (deb/rpm/zst) | Package-defined | Package-defined (via native PM) |
 | AppImage | `/usr/local/bin/` | `/opt/ii/appimage/` |
 | Tarball tools | `/usr/local/bin/` | `/usr/local/opt/ii-tar/` |
-| Flatpak | — | `/var/lib/flatpak/` |
+| Flatpak | - | `/var/lib/flatpak/` |
 
 ## Type Filters
 
 | Filter | Aliases | Target |
 | --- | --- | --- |
 | `sys:` | `system:`, `native:`, `apt:`, `dnf:`, `pac:`, `pacman:`, `zypper:`, `apk:` | Native packages |
-| `deb:` | — | Cross-distro DEB |
-| `rpm:` | — | Cross-distro RPM |
+| `deb:` | - | Cross-distro DEB |
+| `rpm:` | - | Cross-distro RPM |
 | `tar:` | `tarball:` | Cross-distro tarball |
-| `zst:` | — | Cross-distro ZST |
-| `git:` | — | Git releases |
-| `url:` | — | URL installs |
+| `zst:` | - | Cross-distro ZST |
+| `git:` | - | Git releases |
+| `url:` | - | URL installs |
 | `appimage:` | `appi:` | AppImage |
 | `flatpak:` | `fp:` | Flatpak |
 
@@ -154,11 +154,11 @@ ii update --dry-run
 
 ## Troubleshooting
 
-**Permission denied on native packages** — always use `sudo ii <command>`.
+**Permission denied on native packages**: always use `sudo ii <command>`.
 
-**DEB/RPM update requires sudo on Arch** — the update uses `makepkg` + `pacman -U`.
+**DEB/RPM update requires sudo on Arch**: the update uses `makepkg` + `pacman -U`.
 
-**Mixed mode packages** — check installation location with `ii history`.
+**Mixed mode packages**: check installation location with `ii history`.
 
 ---
 

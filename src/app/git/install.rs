@@ -341,7 +341,7 @@ async fn install_git_tarball(
 }
 
 // ---------------------------------------------------------------------------
-// DEB-based git install (extract only — no package manager, preserves slots)
+// DEB-based git install (extract only: no package manager, preserves slots)
 // ---------------------------------------------------------------------------
 
 async fn install_git_deb(
@@ -467,7 +467,7 @@ async fn install_git_deb(
 }
 
 // ---------------------------------------------------------------------------
-// RPM-based git install (extract only — no package manager, preserves slots)
+// RPM-based git install (extract only: no package manager, preserves slots)
 // ---------------------------------------------------------------------------
 
 async fn install_git_rpm(

@@ -29,7 +29,7 @@ ii repo add tarball <name> <url> --archive-type <type>
 | `<url>` | HTTPS URL | URL to the tarball |
 | `--archive-type` | Yes | `tar.gz`, `tar.xz`, `tar.bz2` |
 
-**Example — VS Code:**
+**Example: VS Code:**
 
 ```bash
 ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' --archive-type tar.gz
@@ -123,10 +123,10 @@ ii tar cleanup go --slot 1.21 # Remove specific slot
 ### Supported Tools
 
 ii has built-in registries for:
-- **Go** — downloads from `go.dev/dl/`
-- **Node.js** — downloads from `nodejs.org/dist/`
-- **Rust** — downloads from `static.rust-lang.org/dist/`
-- **Python** — downloads from `python.org/ftp/python/`
+- **Go**: downloads from `go.dev/dl/`
+- **Node.js**: downloads from `nodejs.org/dist/`
+- **Rust**: downloads from `static.rust-lang.org/dist/`
+- **Python**: downloads from `python.org/ftp/python/`
 
 ### Go Workflow Example
 

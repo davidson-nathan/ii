@@ -80,6 +80,7 @@ pub fn temp_config(base: &Path) -> crate::config::Config {
         worker_user: "nobody".to_string(),
         max_cache_versions: 3,
         git_format_preference: None,
+        policy: crate::config::PackagePolicy::default(),
     }
 }
 

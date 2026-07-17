@@ -254,9 +254,9 @@ The `PackageManagerExecutor` in `src/backends/native/mod.rs` detects the distrib
 
 The `src/backends/native/detect.rs` module provides:
 
-- **`Distro::detect()`** — Identifies the Linux distribution by parsing `/etc/os-release`
-- **`Distro::package_manager()`** — Maps detected distribution to its package manager
-- **`Distro::detect_simple()`** — Fallback detection returning the `ID` field
+- **`Distro::detect()`**: Identifies the Linux distribution by parsing `/etc/os-release`
+- **`Distro::package_manager()`**: Maps detected distribution to its package manager
+- **`Distro::detect_simple()`**: Fallback detection returning the `ID` field
 
 Supported package managers: apt (Debian/Ubuntu), dnf (Fedora/RHEL), pacman (Arch), zypper (openSUSE), apk (Alpine).
 
@@ -264,11 +264,11 @@ Supported package managers: apt (Debian/Ubuntu), dnf (Fedora/RHEL), pacman (Arch
 
 The `src/app/cross/` module handles installing packages from foreign formats:
 
-- **DEB packages** — Parsed, downloaded, and converted via PKGBUILD on Arch
-- **RPM packages** — Parsed, downloaded, and converted via PKGBUILD on Arch
-- **Tarball packages** — Direct download and extraction with manifest tracking
-- **Git releases** — Asset selection from GitHub/GitLab release APIs
-- **AppImage packages** — Download, permission setup, and desktop integration
+- **DEB packages**: Parsed, downloaded, and converted via PKGBUILD on Arch
+- **RPM packages**: Parsed, downloaded, and converted via PKGBUILD on Arch
+- **Tarball packages**: Direct download and extraction with manifest tracking
+- **Git releases**: Asset selection from GitHub/GitLab release APIs
+- **AppImage packages**: Download, permission setup, and desktop integration
 
 ### Repository Management
 
@@ -291,10 +291,10 @@ The `src/core/history.rs` module provides SQLite-based operation tracking:
 
 The `src/app/workflow/` module serves as the central orchestrator:
 
-1. **Package resolution** — Determines package type (native, cross-distro, git, tarball, AppImage)
-2. **Conflict detection** — Checks for existing installations and slot conflicts
-3. **Transaction execution** — Coordinates backend operations with database tracking
-4. **Post-install hooks** — Runs user-configured scripts and desktop integration
+1. **Package resolution**: Determines package type (native, cross-distro, git, tarball, AppImage)
+2. **Conflict detection**: Checks for existing installations and slot conflicts
+3. **Transaction execution**: Coordinates backend operations with database tracking
+4. **Post-install hooks**: Runs user-configured scripts and desktop integration
 
 ## Privilege Separation Model
 
@@ -359,7 +359,7 @@ let sandbox = Sandbox::new("makepkg")
 ```
 
 The sandbox uses (in order of preference):
-- **bwrap** (primary): `bwrap --uid <uid> --gid <gid>` — full namespace isolation
+- **bwrap** (primary): `bwrap --uid <uid> --gid <gid>`: full namespace isolation
 - **setpriv** (fallback for unshare/direct): `setpriv --reuid <uid> --regid <gid>`
 - **Secure failure**: If no tool is available, the operation fails rather than running as root
 

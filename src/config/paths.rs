@@ -10,6 +10,7 @@ use crate::core::errors::{IiError, Result};
 use crate::infra::loading_animations::LoadingAnimation;
 use crate::infra::progress::SpinnerTheme;
 
+use super::policy::PackagePolicy;
 use super::types::{Config, ConfigMode, RepoConfig};
 
 impl Config {
@@ -78,6 +79,7 @@ impl Config {
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
             git_format_preference: None,
+            policy: PackagePolicy::default(),
         };
 
         Ok(config)
