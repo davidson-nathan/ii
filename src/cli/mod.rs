@@ -62,7 +62,7 @@ pub struct Cli {
     /// Force user-local mode (no sudo required)
     ///
     /// This flag forces user-local installation for supported package types.
-    /// No root privileges are needed — packages are installed to user directories.
+    /// No root privileges are needed: packages are installed to user directories.
     ///
     /// Note: Not valid for native packages (apt/pacman/dnf) which require root.
     /// Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro, Git.
@@ -211,9 +211,9 @@ pub enum Commands {
         /// Supported types: sys, git, deb, rpm, zst, tar, app, fpk
         ///
         /// Examples:
-        ///   ii refresh sys:     — Refresh only native package manager cache
-        ///   ii refresh deb:     — Refresh only DEB repositories
-        ///   ii refresh tar:     — Refresh only tarball repositories
+        ///   ii refresh sys:    : Refresh only native package manager cache
+        ///   ii refresh deb:    : Refresh only DEB repositories
+        ///   ii refresh tar:    : Refresh only tarball repositories
         type_filter: Option<String>,
     },
 
@@ -226,11 +226,11 @@ pub enum Commands {
     /// refreshes only that type's repos and updates only that type.
     ///
     /// Examples:
-    ///   ii ru          — Refresh all repos, then update all packages
-    ///   ii ru sys:     — Refresh native cache, then update sys packages
-    ///   ii ru deb:     — Refresh DEB repos, then update DEB packages
-    ///   ii ru tar:     — Refresh tar repos, then update tar packages
-    ///   ii ru git:     — Update git packages (no repo refresh needed)
+    ///   ii ru         : Refresh all repos, then update all packages
+    ///   ii ru sys:    : Refresh native cache, then update sys packages
+    ///   ii ru deb:    : Refresh DEB repos, then update DEB packages
+    ///   ii ru tar:    : Refresh tar repos, then update tar packages
+    ///   ii ru git:    : Update git packages (no repo refresh needed)
     Ru {
         /// Optional type filter (e.g., sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:)
         type_filter: Option<String>,
@@ -325,14 +325,14 @@ pub enum Commands {
         /// Supported: sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:
         ///
         /// Examples:
-        ///   ii list           — List all packages
-        ///   ii list sys:      — List only native/system packages
-        ///   ii list git:      — List only git-installed packages
-        ///   ii list deb:      — List only DEB packages
-        ///   ii list rpm:      — List only RPM packages
-        ///   ii list tar:      — List only tarball packages
-        ///   ii list app:      — List only AppImage packages
-        ///   ii list fpk:      — List only Flatpak packages
+        ///   ii list          : List all packages
+        ///   ii list sys:     : List only native/system packages
+        ///   ii list git:     : List only git-installed packages
+        ///   ii list deb:     : List only DEB packages
+        ///   ii list rpm:     : List only RPM packages
+        ///   ii list tar:     : List only tarball packages
+        ///   ii list app:     : List only AppImage packages
+        ///   ii list fpk:     : List only Flatpak packages
         type_filter: Option<String>,
 
         /// Filter by package name (case-insensitive substring match)

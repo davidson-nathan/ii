@@ -226,7 +226,7 @@ impl ErrorReporter {
                 .with_suggestion("Install sudo: apt install sudo | pacman -S sudo".to_string())
                 .with_internal(error.to_string()),
 
-            IiError::DownloadFailed(_msg) => UserError::new("Refresh failed — download error", "")
+            IiError::DownloadFailed(_msg) => UserError::new("Refresh failed: download error", "")
                 .with_suggestion("Check internet connection".to_string())
                 .with_internal(error.to_string()),
 
@@ -238,7 +238,7 @@ impl ErrorReporter {
                         .with_internal(error.to_string());
                 }
 
-                UserError::new("Refresh failed — file system error", "")
+                UserError::new("Refresh failed: file system error", "")
                     .with_suggestion("Check file permissions".to_string())
                     .with_internal(error.to_string())
             }
@@ -248,7 +248,7 @@ impl ErrorReporter {
                 .with_internal(error.to_string()),
 
             IiError::MetadataDownloadFailed(_msg) => {
-                UserError::new("Refresh failed — metadata download error", "")
+                UserError::new("Refresh failed: metadata download error", "")
                     .with_suggestion("Check internet connection".to_string())
                     .with_internal(error.to_string())
             }

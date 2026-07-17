@@ -1,6 +1,6 @@
 # URL Installation
 
-Install any package from a direct download URL — no repository needed.
+Install any package from a direct download URL: no repository needed.
 
 ## Overview
 

@@ -1,10 +1,18 @@
+use crate::config::{Config, PackagePolicy};
+use crate::core::errors::Result;
 use crate::core::models::package::PackageType;
+use std::path::Path;
 
-pub struct Resolver;
+/// Package source resolver with optional policy enforcement.
+pub struct Resolver {
+    policy: PackagePolicy,
+}
 
 impl Resolver {
-    pub fn new(_: &crate::config::Config) -> Self {
-        Self
+    pub fn new(config: &Config) -> Self {
+        Self {
+            policy: config.policy.clone(),
+        }
     }
 
     /// Resolve which backends are relevant for a given package query
@@ -19,6 +27,30 @@ impl Resolver {
         // If unknown, default to Native and Cross?
         vec![PackageType::Native, PackageType::CrossDistro]
     }
+
+    /// Pre-flight policy check for a package (and optional install path).
+    ///
+    /// Call before any install/update mutation. Empty policy is a no-op.
+    pub fn ensure_allowed(&self, package: &str, install_path: Option<&Path>) -> Result<()> {
+        self.policy.check_package(package)?;
+        if let Some(path) = install_path {
+            self.policy.check_path(path)?;
+        }
+        Ok(())
+    }
+
+    /// Pre-flight check for a full package plan (requested + transitive deps).
+    ///
+    /// Each entry is `(package_name, required_by)` where `required_by` is set
+    /// for transitive dependencies so error messages can explain the pull.
+    pub fn ensure_plan_allowed(&self, packages: &[(String, Option<String>)]) -> Result<()> {
+        self.policy.check_packages_with_context(packages)
+    }
+
+    /// Access the active policy (for tests and callers that need details).
+    pub fn policy(&self) -> &PackagePolicy {
+        &self.policy
+    }
 }
 
 #[cfg(test)]
@@ -28,7 +60,8 @@ mod tests {
 
     #[test]
     fn resolve_for_package_classifies_source_types() {
-        let config = crate::config::Config::new().unwrap();
+        let mut config = crate::config::Config::new().unwrap();
+        config.policy = PackagePolicy::default();
         let resolver = Resolver::new(&config);
 
         let cases: &[(&str, PackageType)] = &[
@@ -59,5 +92,36 @@ mod tests {
         // Plain names without special markers are native via PackageType::detect
         let result = resolver.resolve_for_package("some-ordinary-package");
         assert_eq!(result, vec![PackageType::Native]);
+    }
+
+    #[test]
+    fn ensure_allowed_enforces_policy() {
+        let mut config = crate::config::Config::new().unwrap();
+        config.policy = PackagePolicy {
+            banned_packages: vec!["blocked".to_string()],
+            banned_paths: vec![std::path::PathBuf::from("/opt/nope")],
+        };
+        let resolver = Resolver::new(&config);
+        assert!(resolver.ensure_allowed("vim", None).is_ok());
+        assert!(resolver.ensure_allowed("blocked", None).is_err());
+        assert!(resolver
+            .ensure_allowed("ok", Some(std::path::Path::new("/opt/nope/app")))
+            .is_err());
+    }
+
+    #[test]
+    fn ensure_plan_allowed_reports_transitive() {
+        let mut config = crate::config::Config::new().unwrap();
+        config.policy = PackagePolicy {
+            banned_packages: vec!["libbad".to_string()],
+            banned_paths: vec![],
+        };
+        let resolver = Resolver::new(&config);
+        let plan = vec![
+            ("top".to_string(), None),
+            ("libbad".to_string(), Some("top".to_string())),
+        ];
+        let err = resolver.ensure_plan_allowed(&plan).unwrap_err();
+        assert!(err.to_string().contains("required by 'top'"));
     }
 }

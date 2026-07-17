@@ -56,7 +56,7 @@ pub fn list_installed_tar_packages(
 /// Update a single tar-installed package.
 ///
 /// This is the primary entry point called from the workflow update handler.
-/// It mirrors the structure of `git::update_git_package` — a self-contained
+/// It mirrors the structure of `git::update_git_package`: a self-contained
 /// function that handles the full lifecycle:
 ///
 /// 1. Read installed package metadata from history
@@ -190,7 +190,7 @@ async fn perform_tarball_update(
     let temp_extract_dir = install_dir.with_extension("tmp");
 
     // ================================================================
-    // STEP 1 — Download
+    // STEP 1: Download
     // ================================================================
     let downloads_dir = crate::core::cache::CacheManager::new(config.cache_runtime_config())
         .map(|m| m.downloads_path())
@@ -208,7 +208,7 @@ async fn perform_tarball_update(
     }
 
     // ================================================================
-    // STEP 2 — Extract to temporary location
+    // STEP 2: Extract to temporary location
     // ================================================================
     if temp_extract_dir.exists() {
         std::fs::remove_dir_all(&temp_extract_dir)?;
@@ -223,7 +223,7 @@ async fn perform_tarball_update(
     })?;
 
     // ================================================================
-    // STEP 3 — Backup current version
+    // STEP 3: Backup current version
     // ================================================================
     let backup_dir = if install_dir.exists() {
         let backup = install_dir.with_extension("old");
@@ -237,7 +237,7 @@ async fn perform_tarball_update(
     };
 
     // ================================================================
-    // STEP 4 — Install new version (atomic rename)
+    // STEP 4: Install new version (atomic rename)
     // ================================================================
     let install_result = install_new_version(
         &temp_extract_dir,
@@ -249,7 +249,7 @@ async fn perform_tarball_update(
     );
 
     // ================================================================
-    // STEP 5 — Handle result
+    // STEP 5: Handle result
     // ================================================================
     match install_result {
         Ok(()) => {

@@ -177,6 +177,16 @@ pub async fn install(
     // Propagate ii -y / --no-confirm into native PM flags (dnf -y, pacman --noconfirm, …)
     let pm = pm.with_auto_yes(prompt_behavior.auto_yes || prompt_behavior.no_confirm);
 
+    // Pre-flight package policy (blocklist): fail before any mutation
+    if !config.policy.is_empty() {
+        let specs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
+        if let Err(e) = config.policy.check_plan(&specs, &[]) {
+            let out = Output::new();
+            out.error(e.to_string());
+            return Err(e);
+        }
+    }
+
     tracing::info!("Installing packages: {:?}", packages);
     if crate::infra::debug::is_enabled() {
         crate::infra::debug::log(
@@ -341,7 +351,7 @@ pub async fn install(
     if !native_packages.is_empty() {
         if !is_root {
             out.error(format!(
-                "Cannot install {} — native packages require root privileges.",
+                "Cannot install {}: native packages require root privileges.",
                 native_packages.join(", ")
             ));
             out.info("Run with sudo:  sudo ii <packages...>");
@@ -359,7 +369,7 @@ pub async fn install(
             }
             Err(_) => {
                 // The native PM already displayed its error output.
-                // Nothing more to add — return immediately.
+                // Nothing more to add: return immediately.
                 return Ok(());
             }
         }
@@ -930,7 +940,7 @@ pub async fn install(
         ));
     }
 
-    // Success summary — only shown for non-native installs where ii managed the UX.
+    // Success summary: only shown for non-native installs where ii managed the UX.
     // For native-only installs the PM already presented its own output.
     if has_non_native {
         tracing::info!("Successfully installed {} package(s)", packages.len());

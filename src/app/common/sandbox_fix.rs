@@ -221,7 +221,7 @@ pub fn fix_sandbox_permissions(sandbox_path: &Path) -> Result<()> {
 /// 1. Find chrome-sandbox binary
 /// 2. If found, check if permissions are incorrect
 /// 3. If incorrect, show interactive prompt (default YES, since without fix the app crashes)
-/// 4. If user confirms, fix permissions (with sudo if needed — will prompt for password)
+/// 4. If user confirms, fix permissions (with sudo if needed; will prompt for password)
 ///
 /// # Arguments
 /// * `install_dir` - The installation directory to scan
@@ -260,7 +260,7 @@ pub fn detect_and_prompt_sandbox_fix(
         return Ok(());
     }
 
-    // Step 3: Show interactive prompt (default YES — without fix, app crashes)
+    // Step 3: Show interactive prompt (default YES, because without this fix the app crashes)
     let is_root = Security::is_root();
     let prompt_msg = if is_root {
         format!(
@@ -272,7 +272,7 @@ pub fn detect_and_prompt_sandbox_fix(
         )
     } else {
         format!(
-            "Fix chrome-sandbox permissions? (sudo chown root + chmod 4755) for '{}' — requires sudo password",
+            "Fix chrome-sandbox permissions? (sudo chown root + chmod 4755) for '{}' (requires sudo password)",
             sandbox_path
                 .file_name()
                 .unwrap_or_default()

@@ -11,7 +11,7 @@ use indicatif::ProgressBar;
 
 /// Progress bar style template for tar operations.
 const PROGRESS_STYLE: &str = "{spinner:.green} [{bar:40}] {percent}% {msg}";
-/// Progress bar characters: filled, edge, empty — edge animates by cycling.
+/// Progress bar characters: filled, edge, empty: edge animates by cycling.
 const PROGRESS_CHARS: &str = "█▓▒░";
 
 pub(crate) fn tar_spinner_options() -> SpinnerOptions {

@@ -11,6 +11,8 @@ use crate::core::errors::{IiError, Result};
 use crate::infra::loading_animations::LoadingAnimation;
 use crate::infra::progress::{SpinnerOptions, SpinnerTheme};
 
+use super::policy::PackagePolicy;
+
 /// Configuration mode: system-wide or user-local
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigMode {
@@ -52,6 +54,8 @@ pub struct Config {
     pub max_cache_versions: usize,
     /// Preferred git release asset format (e.g. "tar.gz", "deb", "rpm")
     pub git_format_preference: Option<String>,
+    /// Package and path blocklist policy (empty = no restrictions)
+    pub policy: PackagePolicy,
 }
 
 impl Config {
@@ -126,6 +130,7 @@ impl Default for Config {
             worker_user: "nobody".to_string(),
             max_cache_versions: 3,
             git_format_preference: None,
+            policy: PackagePolicy::default(),
         })
     }
 }
