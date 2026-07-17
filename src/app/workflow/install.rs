@@ -199,13 +199,12 @@ pub async fn install(
     }
 
     // Create repository service with a new connection to the same database
-    let db_conn = rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+    let db_conn = crate::core::db::open(&config.db_path)?;
     let db_arc = Arc::new(Mutex::new(db_conn));
     let repository_service = RepositoryService::new(Arc::clone(&db_arc));
 
     // Create slot manager for slot handling (use separate connection)
-    let slot_db_conn =
-        rusqlite::Connection::open(&config.db_path).map_err(IiError::DatabaseError)?;
+    let slot_db_conn = crate::core::db::open(&config.db_path)?;
     let slot_manager = SlotManager::new(slot_db_conn);
 
     let distro = Distro::detect()?;

@@ -100,17 +100,17 @@ impl<'a> GitPackageDetailsRepository<'a> {
 
         let result = stmt.query_row([package_id], |row| {
             Ok(GitPackageDetails {
-                package_id: row.get(0)?,
-                repository_url: row.get(1)?,
-                repository_owner: row.get(2)?,
-                repository_name: row.get(3)?,
-                branch: row.get(4)?,
-                tag: row.get(5)?,
-                commit_hash: row.get(6)?,
-                asset_name: row.get(7)?,
-                asset_format: row.get(8)?,
-                checksum: row.get(9)?,
-                checksum_type: row.get(10)?,
+                package_id: row.get("package_id")?,
+                repository_url: row.get("repository_url")?,
+                repository_owner: row.get("repository_owner")?,
+                repository_name: row.get("repository_name")?,
+                branch: row.get("branch")?,
+                tag: row.get("tag")?,
+                commit_hash: row.get("commit_hash")?,
+                asset_name: row.get("asset_name")?,
+                asset_format: row.get("asset_format")?,
+                checksum: row.get("checksum")?,
+                checksum_type: row.get("checksum_type")?,
             })
         });
 
@@ -147,17 +147,17 @@ impl<'a> GitPackageDetailsRepository<'a> {
         let rows = stmt
             .query_map([], |row| {
                 Ok(GitPackageDetails {
-                    package_id: row.get(0)?,
-                    repository_url: row.get(1)?,
-                    repository_owner: row.get(2)?,
-                    repository_name: row.get(3)?,
-                    branch: row.get(4)?,
-                    tag: row.get(5)?,
-                    commit_hash: row.get(6)?,
-                    asset_name: row.get(7)?,
-                    asset_format: row.get(8)?,
-                    checksum: row.get(9)?,
-                    checksum_type: row.get(10)?,
+                    package_id: row.get("package_id")?,
+                    repository_url: row.get("repository_url")?,
+                    repository_owner: row.get("repository_owner")?,
+                    repository_name: row.get("repository_name")?,
+                    branch: row.get("branch")?,
+                    tag: row.get("tag")?,
+                    commit_hash: row.get("commit_hash")?,
+                    asset_name: row.get("asset_name")?,
+                    asset_format: row.get("asset_format")?,
+                    checksum: row.get("checksum")?,
+                    checksum_type: row.get("checksum_type")?,
                 })
             })
             .to_db_result()?;
@@ -185,17 +185,17 @@ impl<'a> GitPackageDetailsRepository<'a> {
         let rows = stmt
             .query_map([url], |row| {
                 Ok(GitPackageDetails {
-                    package_id: row.get(0)?,
-                    repository_url: row.get(1)?,
-                    repository_owner: row.get(2)?,
-                    repository_name: row.get(3)?,
-                    branch: row.get(4)?,
-                    tag: row.get(5)?,
-                    commit_hash: row.get(6)?,
-                    asset_name: row.get(7)?,
-                    asset_format: row.get(8)?,
-                    checksum: row.get(9)?,
-                    checksum_type: row.get(10)?,
+                    package_id: row.get("package_id")?,
+                    repository_url: row.get("repository_url")?,
+                    repository_owner: row.get("repository_owner")?,
+                    repository_name: row.get("repository_name")?,
+                    branch: row.get("branch")?,
+                    tag: row.get("tag")?,
+                    commit_hash: row.get("commit_hash")?,
+                    asset_name: row.get("asset_name")?,
+                    asset_format: row.get("asset_format")?,
+                    checksum: row.get("checksum")?,
+                    checksum_type: row.get("checksum_type")?,
                 })
             })
             .to_db_result()?;

@@ -5,7 +5,61 @@
 //! data was spread across multiple tables (installed_packages, git_packages, etc.).
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use std::str::FromStr;
+
+use crate::core::db::enum_registry::{self, EnumSpec};
+
+/// Deserialize an optional JSON `extra` column into a typed Extra struct.
+pub fn parse_extra<T: Default + for<'de> Deserialize<'de>>(raw: Option<String>) -> T {
+    raw.and_then(|s| {
+        if s.is_empty() || s == "null" {
+            None
+        } else {
+            serde_json::from_str(&s).ok()
+        }
+    })
+    .unwrap_or_default()
+}
+
+/// Serialize a typed Extra struct to a JSON string for storage.
+///
+/// Returns `None` when the value is empty (default), so the column stays NULL.
+pub fn serialize_extra<T: Serialize + Default + PartialEq>(extra: &T) -> Option<String> {
+    if extra == &T::default() {
+        return None;
+    }
+    serde_json::to_string(extra).ok()
+}
+
+/// Forward-compatible JSON extension for packages.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageExtra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_flags: Option<String>,
+}
+
+/// Forward-compatible JSON extension for repositories.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepositoryExtra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
+/// Forward-compatible JSON extension for operations.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationExtra {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
 
 /// Package status enumeration
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,25 +70,37 @@ pub enum PackageStatus {
     Removed,
     /// Package is installed but broken (missing files, etc.)
     Broken,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl std::fmt::Display for PackageStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            PackageStatus::Installed => write!(f, "installed"),
-            PackageStatus::Removed => write!(f, "removed"),
-            PackageStatus::Broken => write!(f, "broken"),
-        }
+        write!(f, "{}", self.as_str_cow())
     }
 }
 
 impl PackageStatus {
     /// Convert to database string representation
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             PackageStatus::Installed => "installed",
             PackageStatus::Removed => "removed",
             PackageStatus::Broken => "broken",
+            PackageStatus::Unknown(s) => s.as_str(),
+        }
+    }
+
+    fn as_str_cow(&self) -> &str {
+        self.as_str()
+    }
+
+    fn from_canonical(c: &str) -> Self {
+        match c {
+            "installed" => PackageStatus::Installed,
+            "removed" => PackageStatus::Removed,
+            "broken" => PackageStatus::Broken,
+            other => PackageStatus::Unknown(other.to_string()),
         }
     }
 }
@@ -43,11 +109,9 @@ impl FromStr for PackageStatus {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "installed" => Ok(PackageStatus::Installed),
-            "removed" => Ok(PackageStatus::Removed),
-            "broken" => Ok(PackageStatus::Broken),
-            _ => Err(format!("Unknown package status: {}", s)),
+        match enum_registry::canonicalize(&enum_registry::PACKAGE_STATUS, s) {
+            Some(c) => Ok(Self::from_canonical(c)),
+            None => Ok(PackageStatus::Unknown(s.to_string())),
         }
     }
 }
@@ -77,26 +141,29 @@ pub enum SourceType {
     Local,
     /// Manually installed (not tracked by any package manager)
     Manual,
+    /// AppImage package
+    AppImage,
+    /// Flatpak package
+    Flatpak,
+    /// Cross-distro DEB
+    CrossDeb,
+    /// Cross-distro RPM
+    CrossRpm,
+    /// Cross-distro ZST (Arch package)
+    CrossZst,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl std::fmt::Display for SourceType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            SourceType::Native => write!(f, "native"),
-            SourceType::Git => write!(f, "git"),
-            SourceType::Github => write!(f, "git-github"),
-            SourceType::Gitlab => write!(f, "git-gitlab"),
-            SourceType::Tar => write!(f, "tar"),
-            SourceType::Url => write!(f, "url"),
-            SourceType::Local => write!(f, "local"),
-            SourceType::Manual => write!(f, "manual"),
-        }
+        write!(f, "{}", self.as_str())
     }
 }
 
 impl SourceType {
     /// Convert to database string representation
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             SourceType::Native => "native",
             SourceType::Git => "git",
@@ -106,7 +173,38 @@ impl SourceType {
             SourceType::Url => "url",
             SourceType::Local => "local",
             SourceType::Manual => "manual",
+            SourceType::AppImage => "appimage",
+            SourceType::Flatpak => "flatpak",
+            SourceType::CrossDeb => "cross-deb",
+            SourceType::CrossRpm => "cross-rpm",
+            SourceType::CrossZst => "cross-zst",
+            SourceType::Unknown(s) => s.as_str(),
         }
+    }
+
+    fn from_canonical(c: &str) -> Self {
+        match c {
+            "native" => SourceType::Native,
+            "git" => SourceType::Git,
+            "git-github" => SourceType::Github,
+            "git-gitlab" => SourceType::Gitlab,
+            "tar" => SourceType::Tar,
+            "url" => SourceType::Url,
+            "local" => SourceType::Local,
+            "manual" => SourceType::Manual,
+            "appimage" => SourceType::AppImage,
+            "flatpak" => SourceType::Flatpak,
+            "cross-deb" => SourceType::CrossDeb,
+            "cross-rpm" => SourceType::CrossRpm,
+            "cross-zst" => SourceType::CrossZst,
+            other => SourceType::Unknown(other.to_string()),
+        }
+    }
+
+    /// Parse for write validation: unknown values error instead of Unknown.
+    pub fn parse_for_write(s: &str) -> Result<Self, String> {
+        let c = enum_registry::require_canonical(&enum_registry::SOURCE_TYPE, s, "source_type")?;
+        Ok(Self::from_canonical(&c))
     }
 }
 
@@ -114,16 +212,9 @@ impl FromStr for SourceType {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "native" => Ok(SourceType::Native),
-            "git" => Ok(SourceType::Git),
-            "git-github" => Ok(SourceType::Github),
-            "git-gitlab" => Ok(SourceType::Gitlab),
-            "tar" => Ok(SourceType::Tar),
-            "url" => Ok(SourceType::Url),
-            "local" => Ok(SourceType::Local),
-            "manual" => Ok(SourceType::Manual),
-            _ => Err(format!("Unknown source type: {}", s)),
+        match enum_registry::canonicalize(&enum_registry::SOURCE_TYPE, s) {
+            Some(c) => Ok(Self::from_canonical(c)),
+            None => Ok(SourceType::Unknown(s.to_string())),
         }
     }
 }
@@ -143,24 +234,23 @@ pub enum InstallMode {
     Local,
     /// Manual installation
     Manual,
+    /// User-local installation
+    User,
+    /// System installation mode
+    System,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl std::fmt::Display for InstallMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            InstallMode::Native => write!(f, "native"),
-            InstallMode::Git => write!(f, "git"),
-            InstallMode::Archive => write!(f, "archive"),
-            InstallMode::Url => write!(f, "url"),
-            InstallMode::Local => write!(f, "local"),
-            InstallMode::Manual => write!(f, "manual"),
-        }
+        write!(f, "{}", self.as_str())
     }
 }
 
 impl InstallMode {
     /// Convert to database string
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             InstallMode::Native => "native",
             InstallMode::Git => "git",
@@ -168,6 +258,23 @@ impl InstallMode {
             InstallMode::Url => "url",
             InstallMode::Local => "local",
             InstallMode::Manual => "manual",
+            InstallMode::User => "user",
+            InstallMode::System => "system",
+            InstallMode::Unknown(s) => s.as_str(),
+        }
+    }
+
+    fn from_canonical(c: &str) -> Self {
+        match c {
+            "native" => InstallMode::Native,
+            "git" => InstallMode::Git,
+            "archive" => InstallMode::Archive,
+            "url" => InstallMode::Url,
+            "local" => InstallMode::Local,
+            "manual" => InstallMode::Manual,
+            "user" => InstallMode::User,
+            "system" => InstallMode::System,
+            other => InstallMode::Unknown(other.to_string()),
         }
     }
 }
@@ -176,14 +283,9 @@ impl FromStr for InstallMode {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "native" => Ok(InstallMode::Native),
-            "git" => Ok(InstallMode::Git),
-            "archive" => Ok(InstallMode::Archive),
-            "url" => Ok(InstallMode::Url),
-            "local" => Ok(InstallMode::Local),
-            "manual" => Ok(InstallMode::Manual),
-            _ => Err(format!("Unknown install mode: {}", s)),
+        match enum_registry::canonicalize(&enum_registry::INSTALL_MODE, s) {
+            Some(c) => Ok(Self::from_canonical(c)),
+            None => Ok(InstallMode::Unknown(s.to_string())),
         }
     }
 }
@@ -207,25 +309,18 @@ pub enum FileType {
     Manual,
     /// Other/unknown file type
     Other,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl std::fmt::Display for FileType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            FileType::Binary => write!(f, "binary"),
-            FileType::Library => write!(f, "library"),
-            FileType::DesktopEntry => write!(f, "desktop-entry"),
-            FileType::Config => write!(f, "config"),
-            FileType::Data => write!(f, "data"),
-            FileType::Cache => write!(f, "cache"),
-            FileType::Manual => write!(f, "manual"),
-            FileType::Other => write!(f, "other"),
-        }
+        write!(f, "{}", self.as_str())
     }
 }
 
 impl FileType {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             FileType::Binary => "binary",
             FileType::Library => "library",
@@ -235,6 +330,21 @@ impl FileType {
             FileType::Cache => "cache",
             FileType::Manual => "manual",
             FileType::Other => "other",
+            FileType::Unknown(s) => s.as_str(),
+        }
+    }
+
+    fn from_canonical(c: &str) -> Self {
+        match c {
+            "binary" => FileType::Binary,
+            "library" => FileType::Library,
+            "desktop-entry" => FileType::DesktopEntry,
+            "config" => FileType::Config,
+            "data" => FileType::Data,
+            "cache" => FileType::Cache,
+            "manual" => FileType::Manual,
+            "other" => FileType::Other,
+            other => FileType::Unknown(other.to_string()),
         }
     }
 }
@@ -243,18 +353,16 @@ impl FromStr for FileType {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "binary" => Ok(FileType::Binary),
-            "library" => Ok(FileType::Library),
-            "desktop-entry" => Ok(FileType::DesktopEntry),
-            "config" => Ok(FileType::Config),
-            "data" => Ok(FileType::Data),
-            "cache" => Ok(FileType::Cache),
-            "manual" => Ok(FileType::Manual),
-            "other" => Ok(FileType::Other),
-            _ => Err(format!("Unknown file type: {}", s)),
+        match enum_registry::canonicalize(&enum_registry::FILE_TYPE, s) {
+            Some(c) => Ok(Self::from_canonical(c)),
+            None => Ok(FileType::Unknown(s.to_string())),
         }
     }
+}
+
+/// Validate a value against a registry for write paths.
+pub fn validate_enum_write(spec: &EnumSpec, value: &str, field: &str) -> Result<String, String> {
+    enum_registry::require_canonical(spec, value, field)
 }
 
 /// The canonical Package struct - single source of truth for all packages
@@ -294,6 +402,14 @@ pub struct Package {
     pub is_self: bool,
     /// Current package status
     pub status: PackageStatus,
+    /// CPU architecture (reserved column)
+    pub arch: Option<String>,
+    /// SPDX or free-form license (reserved column)
+    pub license: Option<String>,
+    /// Cosign/GPG signing identity (reserved column)
+    pub signed_by: Option<String>,
+    /// Forward-compatible JSON extension fields
+    pub extra: PackageExtra,
 }
 
 impl Package {
@@ -324,6 +440,10 @@ impl Package {
             is_default: false,
             is_self: false,
             status: PackageStatus::Installed,
+            arch: None,
+            license: None,
+            signed_by: None,
+            extra: PackageExtra::default(),
         }
     }
 
@@ -594,6 +714,14 @@ pub struct Repository {
     pub config_path: Option<String>,
     pub last_synced_at: Option<DateTime<Utc>>,
     pub sync_status: String,
+    /// DEB distro codename or equivalent (reserved column)
+    pub distro: Option<String>,
+    /// DEB suite/component (reserved column)
+    pub suite: Option<String>,
+    /// Allow unsigned repository metadata (reserved column)
+    pub allow_unsigned: bool,
+    /// Forward-compatible JSON extension fields
+    pub extra: RepositoryExtra,
 }
 
 /// GPG key information
@@ -641,9 +769,14 @@ mod tests {
         assert_eq!(SourceType::Native.as_str(), "native");
         assert_eq!(SourceType::Github.as_str(), "git-github");
         assert_eq!(SourceType::Gitlab.as_str(), "git-gitlab");
-        // Bare legacy aliases are rejected
-        assert!(SourceType::from_str("github").is_err());
-        assert!(SourceType::from_str("gitlab").is_err());
+        // Legacy aliases normalize via the registry
+        assert_eq!(SourceType::from_str("github").unwrap(), SourceType::Github);
+        assert_eq!(SourceType::from_str("gitlab").unwrap(), SourceType::Gitlab);
+        // Unknown values are preserved for forward compatibility
+        assert_eq!(
+            SourceType::from_str("future-distro").unwrap(),
+            SourceType::Unknown("future-distro".to_string())
+        );
     }
 
     #[test]

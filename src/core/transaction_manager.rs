@@ -10,19 +10,22 @@ use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
 /// Transaction status
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransactionStatus {
     Pending,
     Committed,
     RolledBack,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl TransactionStatus {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             TransactionStatus::Pending => "pending",
             TransactionStatus::Committed => "committed",
             TransactionStatus::RolledBack => "rolled_back",
+            TransactionStatus::Unknown(s) => s.as_str(),
         }
     }
 }
@@ -31,32 +34,55 @@ impl std::str::FromStr for TransactionStatus {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "pending" => Ok(TransactionStatus::Pending),
-            "committed" => Ok(TransactionStatus::Committed),
-            "rolled_back" => Ok(TransactionStatus::RolledBack),
-            _ => Err(format!("Unknown transaction status: {}", s)),
+        use crate::core::db::enum_registry;
+        match enum_registry::canonicalize(&enum_registry::TRANSACTION_STATUS, s) {
+            Some("pending") => Ok(TransactionStatus::Pending),
+            Some("committed") => Ok(TransactionStatus::Committed),
+            Some("rolled_back") => Ok(TransactionStatus::RolledBack),
+            // Map other known registry values that are not first-class variants
+            Some(other) => Ok(TransactionStatus::Unknown(other.to_string())),
+            None => Ok(TransactionStatus::Unknown(s.to_string())),
         }
     }
 }
 
 /// Transaction action type
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransactionAction {
     Install,
     Remove,
     Update,
     Purge,
+    /// Value written by a newer ii; preserved for forward compatibility
+    Unknown(String),
 }
 
 impl TransactionAction {
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             TransactionAction::Install => "install",
             TransactionAction::Remove => "remove",
             TransactionAction::Update => "update",
             TransactionAction::Purge => "purge",
+            TransactionAction::Unknown(s) => s.as_str(),
         }
+    }
+
+    fn validate_for_write(&self) -> Result<(), IiError> {
+        if let TransactionAction::Unknown(value) = self {
+            return Err(IiError::ValidationError(format!(
+                "Unknown transaction action: {}",
+                value
+            )));
+        }
+
+        crate::core::db::enum_registry::require_canonical(
+            &crate::core::db::enum_registry::ACTION,
+            self.as_str(),
+            "transaction action",
+        )
+        .map(|_| ())
+        .map_err(IiError::ValidationError)
     }
 }
 
@@ -64,24 +90,31 @@ impl std::str::FromStr for TransactionAction {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "install" => Ok(TransactionAction::Install),
-            "remove" => Ok(TransactionAction::Remove),
-            "update" => Ok(TransactionAction::Update),
-            "purge" => Ok(TransactionAction::Purge),
-            _ => Err(format!("Unknown transaction action: {}", s)),
+        use crate::core::db::enum_registry;
+
+        match enum_registry::canonicalize(&enum_registry::ACTION, s) {
+            Some("install") => Ok(TransactionAction::Install),
+            Some("remove") => Ok(TransactionAction::Remove),
+            Some("update") => Ok(TransactionAction::Update),
+            Some("purge") => Ok(TransactionAction::Purge),
+            Some(other) => Ok(TransactionAction::Unknown(other.to_string())),
+            None => Ok(TransactionAction::Unknown(s.to_string())),
         }
     }
 }
 
 impl TransactionAction {
     /// Get the reverse action for undo
-    pub fn reverse(&self) -> Self {
+    pub fn reverse(&self) -> Result<Self, IiError> {
         match self {
-            TransactionAction::Install => TransactionAction::Remove,
-            TransactionAction::Remove => TransactionAction::Install,
-            TransactionAction::Update => TransactionAction::Update,
-            TransactionAction::Purge => TransactionAction::Install,
+            TransactionAction::Install => Ok(TransactionAction::Remove),
+            TransactionAction::Remove => Ok(TransactionAction::Install),
+            TransactionAction::Update => Ok(TransactionAction::Update),
+            TransactionAction::Purge => Ok(TransactionAction::Install),
+            TransactionAction::Unknown(value) => Err(IiError::InvalidOperation(format!(
+                "Unknown transaction action '{}' cannot be undone",
+                value
+            ))),
         }
     }
 }
@@ -201,6 +234,7 @@ impl<'a> TransactionManager<'a> {
         old_version: Option<&str>,
         new_version: Option<&str>,
     ) -> Result<i64, IiError> {
+        action.validate_for_write()?;
         let mut stmt = self.db.prepare(
             "INSERT INTO transaction_items (transaction_id, action, package_name, repository_id, old_version, new_version)
              VALUES (?, ?, ?, ?, ?, ?)"
@@ -253,15 +287,15 @@ impl<'a> TransactionManager<'a> {
 
         let result = stmt.query_row([id], |row| {
             Ok(Transaction {
-                id: row.get(0)?,
+                id: row.get("id")?,
                 status: row
-                    .get::<_, String>(1)?
+                    .get::<_, String>("status")?
                     .parse::<TransactionStatus>()
                     .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                started_at: parse_datetime(row.get(2)?)?,
-                completed_at: parse_optional_datetime(row.get(3)?)?,
-                error_message: row.get(4)?,
-                snapshot_id: row.get(5)?,
+                started_at: parse_datetime(row.get("started_at")?)?,
+                completed_at: parse_optional_datetime(row.get("completed_at")?)?,
+                error_message: row.get("error_message")?,
+                snapshot_id: row.get("snapshot_id")?,
             })
         });
 
@@ -285,18 +319,18 @@ impl<'a> TransactionManager<'a> {
         let rows = stmt
             .query_map([transaction_id], |row| {
                 Ok(TransactionItem {
-                    id: row.get(0)?,
-                    transaction_id: row.get(1)?,
+                    id: row.get("id")?,
+                    transaction_id: row.get("transaction_id")?,
                     action: row
-                        .get::<_, String>(2)?
+                        .get::<_, String>("action")?
                         .parse::<TransactionAction>()
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                    package_name: row.get(3)?,
-                    repository_id: row.get(4)?,
-                    old_version: row.get(5)?,
-                    new_version: row.get(6)?,
-                    success: row.get::<_, i32>(7)? != 0,
-                    error_message: row.get(8)?,
+                    package_name: row.get("package_name")?,
+                    repository_id: row.get("repository_id")?,
+                    old_version: row.get("old_version")?,
+                    new_version: row.get("new_version")?,
+                    success: row.get::<_, i32>("success")? != 0,
+                    error_message: row.get("error_message")?,
                 })
             })
             .to_db_result()?;
@@ -323,15 +357,15 @@ impl<'a> TransactionManager<'a> {
         let rows = stmt
             .query_map([limit as i64], |row| {
                 Ok(Transaction {
-                    id: row.get(0)?,
+                    id: row.get("id")?,
                     status: row
-                        .get::<_, String>(1)?
+                        .get::<_, String>("status")?
                         .parse::<TransactionStatus>()
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?,
-                    started_at: parse_datetime(row.get(2)?)?,
-                    completed_at: parse_optional_datetime(row.get(3)?)?,
-                    error_message: row.get(4)?,
-                    snapshot_id: row.get(5)?,
+                    started_at: parse_datetime(row.get("started_at")?)?,
+                    completed_at: parse_optional_datetime(row.get("completed_at")?)?,
+                    error_message: row.get("error_message")?,
+                    snapshot_id: row.get("snapshot_id")?,
                 })
             })
             .to_db_result()?;
@@ -390,17 +424,16 @@ impl<'a> TransactionManager<'a> {
         }
 
         let items = self.get_transaction_items(transaction_id)?;
-        let undo_items: Vec<UndoItem> = items
-            .into_iter()
-            .filter(|item| item.success)
-            .map(|item| UndoItem {
-                action: item.action.reverse(),
+        let mut undo_items = Vec::new();
+        for item in items.into_iter().filter(|item| item.success) {
+            undo_items.push(UndoItem {
+                action: item.action.reverse()?,
                 package_name: item.package_name,
                 repository_id: item.repository_id,
                 old_version: item.new_version.clone(),
                 new_version: item.old_version.clone(),
-            })
-            .collect();
+            });
+        }
 
         Ok(UndoPlan {
             transaction_id,
@@ -445,14 +478,17 @@ fn parse_optional_datetime(s: Option<String>) -> Result<Option<DateTime<Utc>>, r
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::schema::SchemaManager;
     use tempfile::NamedTempFile;
+
+    fn open_test_db() -> (NamedTempFile, Connection) {
+        let temp = NamedTempFile::new().unwrap();
+        let db = crate::core::db::open(temp.path()).unwrap();
+        (temp, db)
+    }
 
     #[test]
     fn test_transaction_lifecycle() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
+        let (_temp, db) = open_test_db();
 
         let tx_mgr = TransactionManager::new(&db);
 
@@ -487,9 +523,7 @@ mod tests {
 
     #[test]
     fn test_undo_plan() {
-        let temp = NamedTempFile::new().unwrap();
-        let db = Connection::open(temp.path()).unwrap();
-        SchemaManager::initialize(&db).unwrap();
+        let (_temp, db) = open_test_db();
 
         let tx_mgr = TransactionManager::new(&db);
 
@@ -512,5 +546,75 @@ mod tests {
         let plan = tx_mgr.undo_transaction(tx_id).unwrap();
         assert_eq!(plan.undo_items.len(), 1);
         assert_eq!(plan.undo_items[0].action, TransactionAction::Remove);
+    }
+
+    #[test]
+    fn transaction_items_read_unknown_actions() {
+        let (_temp, db) = open_test_db();
+        let tx_mgr = TransactionManager::new(&db);
+        let tx_id = tx_mgr.begin_transaction(None).unwrap();
+
+        db.execute(
+            "INSERT INTO transaction_items (transaction_id, action, package_name) VALUES (?, ?, ?)",
+            rusqlite::params![tx_id, "future-action", "future-package"],
+        )
+        .unwrap();
+
+        let items = tx_mgr.get_transaction_items(tx_id).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].action,
+            TransactionAction::Unknown("future-action".to_string())
+        );
+    }
+
+    #[test]
+    fn transaction_items_reject_unknown_actions_on_write() {
+        let (_temp, db) = open_test_db();
+        let tx_mgr = TransactionManager::new(&db);
+        let tx_id = tx_mgr.begin_transaction(None).unwrap();
+
+        let err = tx_mgr
+            .add_transaction_item(
+                tx_id,
+                TransactionAction::Unknown("future-action".to_string()),
+                "future-package",
+                None,
+                None,
+                None,
+            )
+            .unwrap_err();
+
+        assert!(matches!(err, IiError::ValidationError(_)));
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM transaction_items WHERE transaction_id = ?",
+                [tx_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn undo_rejects_unknown_transaction_actions() {
+        let (_temp, db) = open_test_db();
+        let tx_mgr = TransactionManager::new(&db);
+        let tx_id = tx_mgr.begin_transaction(None).unwrap();
+
+        db.execute(
+            "INSERT INTO transaction_items (transaction_id, action, package_name, success) VALUES (?, ?, ?, 1)",
+            rusqlite::params![tx_id, "future-action", "future-package"],
+        )
+        .unwrap();
+        tx_mgr.commit_transaction(tx_id).unwrap();
+
+        let err = tx_mgr.undo_transaction(tx_id).unwrap_err();
+        match err {
+            IiError::InvalidOperation(message) => {
+                assert!(message.contains("future-action"));
+            }
+            other => panic!("expected InvalidOperation, got {:?}", other),
+        }
     }
 }

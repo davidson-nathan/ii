@@ -1,31 +1,42 @@
-//! Current database schema for ii
+//! Current database schema for ii.
 //!
-//! Defines all SQLite tables used by the package manager. Schema is applied
-//! once via `SchemaManager::initialize` on a fresh or existing connection
-//! (`CREATE TABLE IF NOT EXISTS`). There is no migration runner.
+//! There is a single schema generation (pre-release). Prefer
+//! [`crate::core::db::open`], which configures the connection and applies this
+//! schema. Pre-release databases are not upgraded in place: delete and recreate
+//! if the on-disk shape is older than this module.
 //!
-//! Key tables:
-//! - Single `packages` table as the canonical source of truth
-//! - Normalized detail tables (git_package_details, tar_package_details, url_package_details)
-//! - Unified package_binaries table for all package types
-//! - Unified package_desktop_entries table for all package types
-//! - package_files table for file ownership tracking
+//! After public release, a migration runner can be introduced using
+//! [`SCHEMA_VERSION`] / `PRAGMA user_version` as the starting point.
 
 use rusqlite::Connection;
 
 use crate::core::errors::IiError;
 use crate::core::DbResultExt;
 
+/// Current on-disk schema generation stamped into `PRAGMA user_version`.
+///
+/// Bump only when a post-release migration is introduced. Pre-release changes
+/// edit this module in place and do not keep upgrade paths from earlier shapes.
+pub const SCHEMA_VERSION: u32 = 1;
+
 /// Schema manager for database initialization
 pub struct SchemaManager;
 
 impl SchemaManager {
-    /// Initialize the database with the current schema
+    /// Initialize the database: apply pragmas and create the current schema.
+    ///
+    /// Prefer [`crate::core::db::open`] for new code. This method remains for
+    /// tests and call sites that already hold a connection.
     pub fn initialize(db: &Connection) -> Result<(), IiError> {
-        // Enable foreign keys
-        db.execute("PRAGMA foreign_keys = ON", []).to_db_result()?;
+        crate::core::db::configure(db)?;
+        Self::apply(db)?;
+        Ok(())
+    }
 
-        // Create all tables
+    /// Create all current tables/indexes and stamp [`SCHEMA_VERSION`].
+    ///
+    /// Idempotent via `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`.
+    pub fn apply(db: &Connection) -> Result<(), IiError> {
         Self::create_keys_table(db)?;
         Self::create_repositories_table(db)?;
         Self::create_repository_keys_table(db)?;
@@ -44,7 +55,8 @@ impl SchemaManager {
         Self::create_system_snapshots_table(db)?;
         Self::create_app_configs_table(db)?;
         Self::create_operations_table(db)?;
-
+        db.execute_batch(&format!("PRAGMA user_version = {}", SCHEMA_VERSION))
+            .to_db_result()?;
         Ok(())
     }
 
@@ -64,6 +76,7 @@ impl SchemaManager {
                 trust_level INTEGER NOT NULL DEFAULT 0,
                 imported_at TEXT NOT NULL,
                 last_used_at TEXT,
+                extra TEXT,
                 UNIQUE(fingerprint, key_id)
             )",
             [],
@@ -96,9 +109,7 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 url TEXT NOT NULL,
-                repo_type TEXT NOT NULL CHECK (
-                    repo_type IN ('native', 'git', 'github', 'gitlab', 'tar', 'tarball', 'url', 'local', 'deb', 'rpm', 'zst')
-                ),
+                repo_type TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
                 priority INTEGER NOT NULL DEFAULT 100,
                 gpg_key_id INTEGER,
@@ -107,9 +118,11 @@ impl SchemaManager {
                 last_refresh_status TEXT,
                 config_path TEXT,
                 last_synced_at TEXT,
-                sync_status TEXT NOT NULL DEFAULT 'synced' CHECK (
-                    sync_status IN ('synced', 'pending', 'failed', 'disabled', 'orphaned', 'drifted')
-                ),
+                sync_status TEXT NOT NULL DEFAULT 'synced',
+                distro TEXT,
+                suite TEXT,
+                allow_unsigned INTEGER NOT NULL DEFAULT 0 CHECK (allow_unsigned IN (0, 1)),
+                extra TEXT,
                 FOREIGN KEY(gpg_key_id)
                     REFERENCES keys(id)
                     ON DELETE SET NULL
@@ -173,14 +186,10 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 version TEXT NOT NULL,
-                source_type TEXT NOT NULL CHECK (
-                    source_type IN ('native', 'git-github', 'git-gitlab', 'tar', 'url', 'local', 'manual', 'appimage', 'flatpak', 'cross-deb', 'cross-rpm', 'cross-zst')
-                ),
+                source_type TEXT NOT NULL,
                 source_name TEXT NOT NULL,
                 repository_id INTEGER,
-                install_mode TEXT NOT NULL CHECK (
-                    install_mode IN ('native', 'git', 'archive', 'url', 'local', 'manual', 'user', 'system')
-                ),
+                install_mode TEXT NOT NULL,
                 slot TEXT NOT NULL DEFAULT 'default',
                 install_path TEXT NOT NULL,
                 launcher_path TEXT,
@@ -190,9 +199,11 @@ impl SchemaManager {
                 latest_available TEXT,
                 is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
                 is_self INTEGER NOT NULL DEFAULT 0 CHECK (is_self IN (0, 1)),
-                status TEXT NOT NULL DEFAULT 'installed' CHECK (
-                    status IN ('installed', 'removed', 'broken')
-                ),
+                status TEXT NOT NULL DEFAULT 'installed',
+                arch TEXT,
+                license TEXT,
+                signed_by TEXT,
+                extra TEXT,
                 FOREIGN KEY(repository_id)
                     REFERENCES repositories(id)
                     ON DELETE SET NULL,
@@ -266,6 +277,7 @@ impl SchemaManager {
                 asset_format TEXT,
                 checksum TEXT,
                 checksum_type TEXT DEFAULT 'sha256',
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE CASCADE
@@ -309,6 +321,7 @@ impl SchemaManager {
                 checksum TEXT NOT NULL,
                 checksum_type TEXT NOT NULL DEFAULT 'sha256',
                 extracted_root TEXT,
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE CASCADE
@@ -344,6 +357,7 @@ impl SchemaManager {
                 checksum_type TEXT DEFAULT 'sha256',
                 download_etag TEXT,
                 download_last_modified TEXT,
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE CASCADE
@@ -381,6 +395,7 @@ impl SchemaManager {
                 target_path TEXT NOT NULL,
                 symlink_path TEXT NOT NULL,
                 is_primary INTEGER NOT NULL DEFAULT 0 CHECK (is_primary IN (0, 1)),
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE CASCADE,
@@ -422,6 +437,7 @@ impl SchemaManager {
                 package_id INTEGER NOT NULL,
                 name TEXT NOT NULL,
                 desktop_entry_path TEXT NOT NULL,
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE CASCADE,
@@ -457,14 +473,13 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 package_id INTEGER NOT NULL,
                 file_path TEXT NOT NULL,
-                file_type TEXT NOT NULL CHECK (
-                    file_type IN ('binary', 'library', 'desktop-entry', 'config', 'data', 'cache', 'manual', 'other')
-                ),
+                file_type TEXT NOT NULL,
                 checksum TEXT,
                 checksum_type TEXT DEFAULT 'sha256',
                 permissions TEXT,
                 size INTEGER,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE CASCADE,
@@ -542,6 +557,7 @@ impl SchemaManager {
                 downloaded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 last_accessed_at TEXT,
                 access_count INTEGER NOT NULL DEFAULT 0,
+                extra TEXT,
                 FOREIGN KEY(package_id)
                     REFERENCES packages(id)
                     ON DELETE SET NULL,
@@ -587,13 +603,12 @@ impl SchemaManager {
         db.execute(
             "CREATE TABLE IF NOT EXISTS transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                status TEXT NOT NULL CHECK (
-                    status IN ('pending', 'running', 'completed', 'failed', 'rolled-back', 'committed', 'rolled_back')
-                ),
+                status TEXT NOT NULL,
                 started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 completed_at TEXT,
                 error_message TEXT,
                 snapshot_id INTEGER,
+                extra TEXT,
                 FOREIGN KEY(snapshot_id)
                     REFERENCES system_snapshots(id)
                     ON DELETE SET NULL
@@ -623,9 +638,7 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 transaction_id INTEGER NOT NULL,
                 package_id INTEGER,
-                action TEXT NOT NULL CHECK (
-                    action IN ('install', 'update', 'remove', 'repair', 'verify', 'rollback')
-                ),
+                action TEXT NOT NULL,
                 package_name TEXT NOT NULL,
                 source_type TEXT,
                 source_name TEXT,
@@ -635,6 +648,7 @@ impl SchemaManager {
                 new_version TEXT,
                 success INTEGER NOT NULL DEFAULT 0 CHECK (success IN (0, 1)),
                 error_message TEXT,
+                extra TEXT,
                 FOREIGN KEY(transaction_id)
                     REFERENCES transactions(id)
                     ON DELETE CASCADE,
@@ -682,14 +696,13 @@ impl SchemaManager {
                 package_id INTEGER,
                 package_name TEXT NOT NULL,
                 file_path TEXT NOT NULL,
-                file_type TEXT NOT NULL CHECK (
-                    file_type IN ('binary', 'library', 'desktop-entry', 'config', 'data', 'cache', 'manual', 'other')
-                ),
+                file_type TEXT NOT NULL,
                 checksum TEXT,
                 checksum_type TEXT DEFAULT 'sha256',
                 permissions TEXT,
                 size INTEGER,
                 backup_path TEXT,
+                extra TEXT,
                 FOREIGN KEY(transaction_id)
                     REFERENCES transactions(id)
                     ON DELETE CASCADE,
@@ -732,15 +745,14 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 description TEXT,
-                snapshot_type TEXT NOT NULL CHECK (
-                    snapshot_type IN ('manual', 'automatic', 'pre-transaction', 'post-transaction', 'auto', 'pre_tx')
-                ),
+                snapshot_type TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 package_state TEXT NOT NULL,
                 file_backup_path TEXT,
                 storage_size INTEGER,
                 is_automatic INTEGER NOT NULL DEFAULT 0 CHECK (is_automatic IN (0, 1)),
                 parent_snapshot_id INTEGER,
+                extra TEXT,
                 FOREIGN KEY(parent_snapshot_id)
                     REFERENCES system_snapshots(id)
                     ON DELETE SET NULL
@@ -778,6 +790,7 @@ impl SchemaManager {
                 config_value TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                extra TEXT,
                 UNIQUE(package_name, config_key)
             )",
             [],
@@ -800,9 +813,7 @@ impl SchemaManager {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 transaction_id INTEGER,
                 package_id INTEGER,
-                action TEXT NOT NULL CHECK (
-                    action IN ('install', 'update', 'remove', 'repair', 'verify', 'check', 'rollback', 'config', 'install-sys', 'install-cross', 'install-git', 'install-appimage', 'install-flatpak', 'purge')
-                ),
+                action TEXT NOT NULL,
                 package TEXT NOT NULL,
                 source_type TEXT NOT NULL DEFAULT 'native',
                 source_name TEXT NOT NULL DEFAULT 'native',
@@ -816,6 +827,7 @@ impl SchemaManager {
                 undone_at TEXT,
                 undone_by_id INTEGER,
                 command TEXT,
+                extra TEXT,
                 FOREIGN KEY(transaction_id)
                     REFERENCES transactions(id)
                     ON DELETE SET NULL,
@@ -897,8 +909,14 @@ mod tests {
         assert!(has_table(&db, "package_desktop_entries"));
         assert!(has_table(&db, "package_files"));
 
-        // No migration bookkeeping table
+        // No multi-generation migration bookkeeping pre-release
+        assert!(!has_table(&db, "_ii_migrations"));
         assert!(!has_table(&db, "schema_version"));
+
+        let v: u32 = db
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, SCHEMA_VERSION);
     }
 
     #[test]
@@ -959,8 +977,9 @@ mod tests {
         )
         .unwrap();
 
-        // Bare legacy aliases must fail the CHECK constraint
-        let result = db.execute(
+        // Enum CHECK is not in schema: SQL may store unknown values.
+        // EnumRegistry validates on the write path; raw SQL is permissive.
+        db.execute(
             "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path, status)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             rusqlite::params![
@@ -973,7 +992,38 @@ mod tests {
                 "/opt/old",
                 "installed"
             ],
-        );
-        assert!(result.is_err());
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn test_current_schema_has_extra_and_reserved_columns() {
+        let temp = NamedTempFile::new().unwrap();
+        let db = Connection::open(temp.path()).unwrap();
+        SchemaManager::initialize(&db).unwrap();
+
+        for (table, col) in [
+            ("packages", "extra"),
+            ("packages", "arch"),
+            ("packages", "license"),
+            ("packages", "signed_by"),
+            ("repositories", "extra"),
+            ("repositories", "distro"),
+            ("repositories", "suite"),
+            ("repositories", "allow_unsigned"),
+            ("operations", "extra"),
+        ] {
+            let count: i64 = db
+                .query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM pragma_table_info('{}') WHERE name = '{}'",
+                        table, col
+                    ),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 1, "missing {}.{}", table, col);
+        }
     }
 }
