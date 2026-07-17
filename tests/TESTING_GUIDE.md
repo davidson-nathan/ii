@@ -1,84 +1,103 @@
 # Testing Guide for ii
 
-## Running Tests
+## Taxonomy
+
+| Kind | Where | Default run | Notes |
+|---|---|---|---|
+| **Unit** | `src/**` `#[cfg(test)]` | Yes | Pure rules, parsers, isolated temp I/O |
+| **Contract** | `tests/contracts/` | Yes | Backend command construction, migrations, history |
+| **Workflow** | `tests/workflows/` | Yes | install/remove/undo/redo with fake executors |
+| **System** | `tests/system/` | No (`#[ignore]`) | Distrobox only; never host package managers |
+
+Classify any new test by the boundary it protects. Location should match the taxonomy.
+
+## Running tests
 
 ```bash
-# Run all tests
-cargo test
+# Default suite (unit + contract + workflow)
+cargo test --features "cli,output-capture"
+cargo nextest run --profile default
+make test
 
-# Run with nextest (faster, better output)
-cargo nextest run
+# Library unit tests only
+cargo test --lib --features "cli,output-capture"
 
-# Run only unit/integration tests
-cargo test --lib
-cargo test --test integration_*
+# Named integration targets
+cargo test --test backend_commands --features "cli,output-capture"
+cargo test --test install_remove --features "cli,output-capture"
+
+# System tests (opt-in; disposable Distrobox containers required)
+cargo test --features "cli,output-capture" -- --ignored
 ```
 
-## Test Philosophy
+## Safety policy (mandatory)
 
-**Test business logic, not Rust traits.** Focus on application behavior, not compiler validation.
+- **Never** run native install/uninstall tests against the host package manager.
+- System tests must verify Distrobox target identity before any package command.
+- Every system `ii` invocation uses unique temporary config, cache, data, state, and database paths.
+- Allowlisted packages only; cleanup after success and failure.
+- Default CI must not invoke system tests or pull container images.
 
-❌ **Don't test:** Default trait, basic constructors, getters/setters, standard library traits
-✅ **Do test:** Parsing, validation, business logic, database ops, error handling, integration workflows
+## Test philosophy
 
-## Test Structure
+**Test business logic, not framework wiring.**
 
-### Unit Tests (~450 in `src/`)
+- Do test: parsing, validation, install-mode policy, command construction, history consistency, workflow success/failure.
+- Do not test: Clap field population alone, FFI numeric constant copies, documented no-ops, Default/getter boilerplate.
 
-Test business logic alongside production code:
+## Layout
 
-```rust
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn test_parse_git_url() {
-        let result = parse_package_type("git:https://github.com/user/repo");
-        assert_eq!(result.unwrap(), PackageType::Git);
-    }
-}
+```text
+tests/
+├── contracts/
+│   ├── backend_commands.rs
+│   ├── migrations.rs
+│   └── transaction_history.rs
+├── workflows/
+│   ├── install_remove.rs
+│   ├── undo_redo.rs
+│   └── source_lifecycle.rs
+├── system/
+│   ├── common.rs
+│   ├── native_lifecycle.rs
+│   └── privilege.rs
+└── TESTING_GUIDE.md
 ```
 
-Covers: package detection, CLI parsing, formatting, database access, caching, version comparison
+Legacy files under `tests/integration/` and top-level `tests/integration_*.rs` may remain until relocated into contracts/workflows/system.
 
-### Integration Tests (~30 in `tests/`)
+## Fixtures and helpers
 
-**Top-level:** `integration_privilege_workflow.rs`, `integration_sandbox_fix.rs`, `output_tests.rs`
+- Prefer `src/test_utils.rs` under `#[cfg(test)]` for shared temp DB and environment helpers.
+- Multi-module fixtures may live under `tests/fixtures/` while migration is incomplete.
+- No global environment mutation without automatic cleanup (RAII guard or drop).
 
-**Suites:** `tests/integration/database/`, `tests/integration/workflow/`
-
-## Test Fixtures (`tests/fixtures/`)
-
-- **`test_db.rs`** - In-memory SQLite databases
-- **`test_environment.rs`** - Temp directories & cleanup
-- **`mock_packages.rs`** - Test package data
-
-## Writing Integration Tests
+## Writing workflow tests
 
 ```rust
 #[test]
-fn test_install_workflow() -> Result<(), Box<dyn std::error::Error>> {
-    let temp_dir = TempDir::new()?;
-    let conn = Connection::open(temp_dir.path().join("test.db"))?;
-    ii::core::schema::SchemaManager::initialize(&conn)?;
-
-    let result = ii::app::install_package(&config, "vim").await?;
-
-    assert!(result.is_success());
-    Ok(())
+fn install_records_history_on_success() {
+    // Arrange: temp config, temp SQLite, fake executor
+    // Act: call app workflow entry points
+    // Assert: package status, history, transaction journal
 }
 ```
 
-## When to Add Tests
+## When to add tests
 
-✅ **Unit tests:** Complex logic, validation, parsers, edge cases
-✅ **Integration tests:** New workflows, bug fixes, schema changes, privilege/sandbox ops
-⚠️ **Skip:** Simple data structures, trivial constructors, library delegation
+| Change | Prefer |
+|---|---|
+| Parser / pure policy | Unit next to source |
+| PM command vector or privilege flag | Contract |
+| Multi-step install/remove/undo | Workflow |
+| Real apt/pacman/dnf/zypper lifecycle | System (ignored, Distrobox) |
 
-## Test Maintenance
+## Maintenance
 
-- Keep tests focused on one behavior
-- Use descriptive names (`test_parse_git_url_with_subgroups`)
-- Document regression prevention
-- Remove trivial tests (Default traits, basic constructors)
+- Use table-driven cases for command families and policy boundaries.
+- Name tests after the rule under test, not the input permutation alone.
+- Document replacement mapping when removing redundant tests (`dev/docs/test-baseline.md`).
 
-**Current count:** ~480 tests (unit + integration)
+**Current inventory (2026-07-17):** ~480 lib unit tests; ~7 contract; ~5 workflow; ~20 legacy integration; 7 ignored system tests. See `dev/docs/test-baseline.md`. Further consolidation toward 380–420 remains optional for a later pass.
+
+Last reviewed: 2026-07-17

@@ -208,6 +208,79 @@ impl CommandExecutor for MockFailingCommandExecutor {
     }
 }
 
+
+/// Command executor that records invocations for contract tests.
+///
+/// Returns success and empty stdout by default. Does not run host commands.
+#[derive(Default)]
+pub struct RecordingCommandExecutor {
+    pub calls: std::sync::Mutex<Vec<(String, Vec<String>)>>,
+}
+
+impl RecordingCommandExecutor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn calls(&self) -> Vec<(String, Vec<String>)> {
+        self.calls.lock().expect("lock recording executor").clone()
+    }
+
+    pub fn assert_received(&self, command: &str, args: &[&str]) {
+        let expected_args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        let calls = self.calls();
+        assert!(
+            calls.iter().any(|(c, a)| c == command && a == &expected_args),
+            "expected call {} {:?}, got {:?}",
+            command,
+            args,
+            calls
+        );
+    }
+}
+
+impl CommandExecutor for RecordingCommandExecutor {
+    fn execute(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        let command = command.to_string();
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .expect("lock recording executor")
+                .push((command, args));
+            Ok(())
+        })
+    }
+
+    fn execute_capture(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<String>> + Send + '_>> {
+        let command = command.to_string();
+        let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        Box::pin(async move {
+            self.calls
+                .lock()
+                .expect("lock recording executor")
+                .push((command, args));
+            Ok(String::new())
+        })
+    }
+
+    fn execute_silent(
+        &self,
+        command: &str,
+        args: &[&str],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + '_>> {
+        self.execute(command, args)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

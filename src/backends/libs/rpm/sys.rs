@@ -364,17 +364,3 @@ extern "C" {
     pub fn rpmSetVerbosity(level: c_int);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_constants() {
-        assert_eq!(RPMTAG_NAME, 1000);
-        assert_eq!(RPMTAG_VERSION, 1001);
-        assert_eq!(RPMTAG_RELEASE, 1002);
-        assert_eq!(RPMTRANS_FLAG_NONE, 0);
-        assert_eq!(RPMRC_OK, 0);
-        assert_eq!(TR_ADDED, 1);
-    }
-}

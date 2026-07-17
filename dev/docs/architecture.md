@@ -427,3 +427,9 @@ Mode is selected automatically based on effective user ID, or explicitly via `--
 | `output-capture` | No | Structured CLI output parsing |
 
 See [Backend Status](backend-status.md) for details on feature flag usage and current integration status.
+
+## Backend naming: CLI default vs native FFI
+
+The **default** package-manager backend is `src/backends/cli`, which shells out to distro tools. `src/backends/native` is a **compatibility facade** that re-exports the CLI executor and owns distro detection. Optional FFI backends under `src/backends/libs` (`alpm`, `dpkg`, `rpm`, `flatpak` features) bind to native libraries and are opt-in. Do not rename these modules without a compatibility plan.
+
+Last reviewed: 2026-07-17

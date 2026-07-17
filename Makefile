@@ -65,7 +65,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-ci test-backend lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
+.PHONY: all build test test-ci test-backend test-system lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
 # Build release binary - removes old binary only, keeps library cache
 build: fmt version-generate tidy
@@ -148,6 +148,15 @@ test-backend: fmt version-generate tidy
 	else \
 		cargo nextest run --profile default --features $(TEST_BACKEND) -- --ignored; \
 	fi
+
+
+# Opt-in Distrobox system tests (ignored by default; never mutates host PM)
+# Interactive confirm unless II_SYSTEM_TEST_YES=1. Native uses distrobox enter --root.
+test-system: version-generate
+	@printf "$(GREEN)Running Distrobox system tests (ignored suite)...$(NC)\n"
+	@printf "$(YELLOW)Requires pre-created Distrobox targets; uses --root for native PM.$(NC)\n"
+	@printf "$(YELLOW)Set II_SYSTEM_TEST_YES=1 to skip the interactive confirmation.$(NC)\n"
+	@$(CARGO) test --features "cli,output-capture" --test system_tests -- --ignored --nocapture
 
 # Run tests with coverage
 test-coverage: fmt version-generate tidy

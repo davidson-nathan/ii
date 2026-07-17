@@ -276,13 +276,3 @@ extern "C" {
     pub fn flatpak_transaction_abort(transaction: *mut FlatpakTransaction);
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_constants() {
-        assert_eq!(FLATPAK_REF_KIND_APP, 0);
-        assert_eq!(FLATPAK_REF_KIND_RUNTIME, 1);
-    }
-}

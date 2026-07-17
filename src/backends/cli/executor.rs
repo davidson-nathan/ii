@@ -56,6 +56,8 @@ fn strip_appimage_prefix(package: &str) -> &str {
 pub struct PackageManagerExecutor {
     pm: PackageManager,
     sudo: bool,
+    /// When true, pass -y/--noconfirm to the native package manager (ii `-y`).
+    auto_yes: bool,
     animation: LoadingAnimation,
     dry_run: bool,
     silent: bool,
@@ -71,6 +73,7 @@ impl Clone for PackageManagerExecutor {
         Self {
             pm: self.pm.clone(),
             sudo: self.sudo,
+            auto_yes: self.auto_yes,
             animation: self.animation,
             dry_run: self.dry_run,
             silent: self.silent,
@@ -120,6 +123,7 @@ impl PackageManagerExecutor {
         Ok(Self {
             pm,
             sudo: false,
+            auto_yes: false,
             animation: LoadingAnimation::Random,
             dry_run: false,
             silent: false,
@@ -145,6 +149,7 @@ impl PackageManagerExecutor {
         Self {
             pm,
             sudo,
+            auto_yes: false,
             animation,
             dry_run,
             silent: false,
@@ -352,6 +357,12 @@ impl PackageManagerExecutor {
         self
     }
 
+    /// Pass non-interactive flags to the native package manager (`-y` / `--noconfirm`).
+    pub fn with_auto_yes(mut self, auto_yes: bool) -> Self {
+        self.auto_yes = auto_yes;
+        self
+    }
+
     /// Enable silent mode (suppress stdout/stderr)
     pub fn with_silent(mut self) -> Self {
         self.silent = true;
@@ -459,6 +470,12 @@ impl PackageManagerExecutor {
             Self::validate_package_arg(arg)?;
         }
 
+        // When ii `-y` / `--no-confirm` is set, run the PM non-interactively:
+        // null stdin + env so dnf5/apt cannot block on a hidden "Is this ok?" prompt.
+        if self.auto_yes && !self.silent {
+            return self.execute_noninteractive(&cmd_args).await;
+        }
+
         if self.sudo {
             // Check if sudo is available
             if !self.command_exists("sudo").await {
@@ -489,28 +506,7 @@ impl PackageManagerExecutor {
 
             // Check if the error is due to missing privileges
             if let Err(e) = &result {
-                let error_msg = e.to_string().to_lowercase();
-                // Common permission error patterns - improved detection
-                if error_msg.contains("permission")
-                    || error_msg.contains("denied")
-                    || error_msg.contains("you cannot perform this operation")
-                    || error_msg.contains("insufficient permissions")
-                    || error_msg.contains("must be root")
-                    || error_msg.contains("must be privileged")
-                    || error_msg.contains("need root")
-                    || error_msg.contains("need root")
-                    || error_msg.contains("need to be root")
-                    || error_msg.contains("access denied")
-                    || error_msg.contains("are you root")
-                    || error_msg.contains("acquire the dpkg frontend lock")
-                    || error_msg.contains("could not get lock")
-                    || error_msg.contains("unable to lock")
-                    || error_msg.contains("being held by another process")
-                    || error_msg.contains("e: could not open lock")
-                    || error_msg.contains("failed to lock")
-                    || error_msg.contains("permission denied")
-                    || error_msg.contains("authentication required")
-                {
+                if Self::is_privilege_error(e) {
                     return Err(IiError::PrivilegeError(
                         "This operation requires root privileges to refresh package caches."
                             .to_string(),
@@ -520,6 +516,87 @@ impl PackageManagerExecutor {
 
             result
         }
+    }
+
+    fn is_privilege_error(e: &IiError) -> bool {
+        let error_msg = e.to_string().to_lowercase();
+        error_msg.contains("permission")
+            || error_msg.contains("denied")
+            || error_msg.contains("you cannot perform this operation")
+            || error_msg.contains("insufficient permissions")
+            || error_msg.contains("must be root")
+            || error_msg.contains("must be privileged")
+            || error_msg.contains("need root")
+            || error_msg.contains("need to be root")
+            || error_msg.contains("access denied")
+            || error_msg.contains("are you root")
+            || error_msg.contains("acquire the dpkg frontend lock")
+            || error_msg.contains("could not get lock")
+            || error_msg.contains("unable to lock")
+            || error_msg.contains("being held by another process")
+            || error_msg.contains("e: could not open lock")
+            || error_msg.contains("failed to lock")
+            || error_msg.contains("authentication required")
+    }
+
+    /// Run a package-manager command with no interactive input path.
+    ///
+    /// Used when `auto_yes` is set so a missing or ignored `-y` cannot leave
+    /// dnf/apt blocked on a prompt with no visible output (common under
+    /// distrobox `--no-tty` + null stdin).
+    async fn execute_noninteractive(&self, cmd_args: &[&str]) -> Result<()> {
+        use std::process::Stdio;
+        use tokio::process::Command;
+
+        tracing::info!("PM noninteractive: {}", cmd_args.join(" "));
+
+        let mut command = if self.sudo {
+            if !self.command_exists("sudo").await {
+                return Err(IiError::SudoExecutionFailed(
+                    "sudo command not found".to_string(),
+                ));
+            }
+            let mut c = Command::new("sudo");
+            c.args(cmd_args);
+            c
+        } else {
+            let mut c = Command::new(cmd_args[0]);
+            if cmd_args.len() > 1 {
+                c.args(&cmd_args[1..]);
+            }
+            c
+        };
+
+        // Force non-interactive PM behavior even if flags were ignored.
+        command
+            .env("DEBIAN_FRONTEND", "noninteractive")
+            .env("DNF5_FORCE_INTERACTIVE", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit());
+
+        let status = command
+            .status()
+            .await
+            .map_err(crate::core::errors::IiError::IoError)?;
+
+        if !status.success() {
+            if status.code() == Some(130) {
+                return Err(IiError::AbortedByUser);
+            }
+            let err = IiError::CommandFailed(format!(
+                "{} exited with {}",
+                cmd_args[0], status
+            ));
+            if Self::is_privilege_error(&err) {
+                return Err(IiError::PrivilegeError(
+                    "This operation requires root privileges to refresh package caches."
+                        .to_string(),
+                ));
+            }
+            return Err(err);
+        }
+        Ok(())
     }
 
     /// Check if a command exists
@@ -549,7 +626,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.install_command(&args);
+        let args = self.pm.install_command(&args, self.auto_yes);
         self.execute_command(&args).await
     }
 
@@ -563,7 +640,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.install_command(&args);
+        let args = self.pm.install_command(&args, self.auto_yes);
 
         if self.dry_run {
             tracing::info!("[DRY RUN] Would install packages: {}", packages.join(", "));
@@ -642,7 +719,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.remove_command(&args);
+        let args = self.pm.remove_command(&args, self.auto_yes);
         self.execute_command(&args).await
     }
 
@@ -655,7 +732,7 @@ impl PackageManagerExecutor {
         }
 
         let args: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        let args = self.pm.purge_command(&args);
+        let args = self.pm.purge_command(&args, self.auto_yes);
         self.execute_command(&args).await
     }
 

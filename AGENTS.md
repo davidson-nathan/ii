@@ -1,6 +1,6 @@
-# Agent Guide for [PROJECT_NAME]
+# Agent Guide for ii
 
-This document provides essential information for AI agents working in the [PROJECT_NAME] codebase.
+This document provides essential information for AI agents working in the ii codebase.
 
 ## First Rules
 
@@ -9,14 +9,14 @@ This document provides essential information for AI agents working in the [PROJE
 - Use provided build tools (Makefile, scripts, etc.) for standard workflows.
 - Always verify changes work before considering them complete.
 - When uncertain, ask for clarification rather than making assumptions.
-- Never use em dashes (—). Use commas, colons, or parentheses instead.
+- Never use em dashes. Use commas, colons, or parentheses instead.
 
 ## CRITICAL: No Autonomous Installs, Downloads, or Dependencies
 
 You are FORBIDDEN from:
 - Installing skills, plugins, MCP servers, or packages on your own.
 - Downloading anything from the internet (`webfetch`, `curl`, `wget`, `git clone`, package managers).
-- Adding dependencies to manifest files (`go.mod`, `package.json`, etc.) without explicit approval.
+- Adding dependencies to manifest files (`go.mod`, `package.json`, `Cargo.toml`, etc.) without explicit approval.
 - Writing plan tasks or todos that involve "download", "install skill", or "set up MCP".
 
 **If something external is needed**: STOP and ask. Create a blocker in `dev/blockers/` if unresolved. Violation = immediate halt.
@@ -47,110 +47,150 @@ AI output is sent to remote servers, logged, and may train models. Reading an en
 
 ## Project Overview
 
-[PROJECT_DESCRIPTION — 2-4 sentences about what this project is and does.]
+`ii` (Install It) is a unified Linux package management CLI written in Rust. It installs, removes, updates, and tracks packages from native package managers (apt, pacman, dnf, zypper, apk), cross-distro formats (DEB, RPM, ZST), GitHub/GitLab releases, tarballs, AppImages, Flatpaks, and direct URLs. It records history for undo/redo and supports version slots for multi-version installs.
 
 ### Key Characteristics
 
-- **[Trait 1]**: [Description]
-- **[Trait 2]**: [Description]
-- **[Trait 3]**: [Description]
+- **Single-crate Rust CLI**: One package (`ii`), edition 2021, MSRV 1.70, GPL-3.0.
+- **Layered architecture**: `cli` → `app`/`workflow` → `core` + `backends` → `infra`.
+- **Default CLI backends**: Package managers are invoked via shell-out (`cli` feature). Optional FFI backends (`alpm`, `dpkg`, `rpm`, `flatpak`) are opt-in.
+- **Offline-friendly tests**: Default unit/contract/workflow tests use temp dirs, fake executors, and SQLite; no host package mutation.
 
 ### Dependencies
 
-- **Required**: [List required tools/runtimes: language version, build tools, etc.]
-- **Optional**: [List optional dependencies and what they enable]
+- **Required**: Rust 1.70+, Cargo, standard Linux build tools for C deps used by crates (bundled rusqlite).
+- **Optional**: `cargo-nextest` (Makefile `test` target), system libraries for feature-gated FFI backends (`alpm`, `dpkg`, `rpm`, `flatpak`), Distrobox for opt-in system tests only.
+- **Optional tools**: clippy, rustfmt, tarpaulin (coverage).
 
 ## Essential Commands
 
 ### Building
 
 ```bash
-# Build everything
-[BUILD_COMMAND]
+# Build release binary (fmt + version generate + tidy)
+make build
 
-# Build specific components
-[BUILD_SUBCOMMANDS]
+# Debug build
+make debug
+
+# Build with all native library backends
+make build-backend
+
+# Backend-specific builds
+make build-alpm
+make build-dpkg
+make build-rpm
+make build-flatpak
 
 # Clean build artifacts
-[CLEAN_COMMAND]
+make clean
 ```
 
 ### Testing
 
 ```bash
-# Run full test suite
-[TEST_COMMAND]
+# Full default suite (cargo-nextest)
+make test
 
-# Run specific test suite
-[TEST_SUITE_COMMAND]
+# CI profile with JUnit output
+make test-ci
 
-# Run specific test
-[TEST_SINGLE_COMMAND]
+# Distro-specific ignored backend tests (auto-detects host distro)
+make test-backend
 
-# Run with verbose output
-[TEST_VERBOSE_COMMAND]
+# Coverage (tarpaulin)
+make test-coverage
+
+# Direct cargo equivalents
+cargo test --features "cli,output-capture"
+cargo nextest run --profile default
+```
+
+### Quality
+
+```bash
+make fmt
+make fmt-check
+make lint          # clippy all-targets all-features
+make ci            # ci-fmt + ci-clippy (matches GitHub quality-checks)
+make check         # fmt-check + lint + test
 ```
 
 ### Running
 
 ```bash
-# Start the application
-[RUN_COMMAND]
-
-# With debug flags
-[DEBUG_COMMAND]
+make run
+make version
+cargo run --features cli -- --help
 ```
 
 ## Code Organization
 
-The repository has two distinct layers: **project source** (varies per project) and the **development workflow** (`dev/`, fixed across all projects).
+The repository has two distinct layers: **project source** and the **development workflow** (`dev/`).
 
-### Project Source Layout (varies — rename/restructure freely)
-
-The folders below are examples. Every project differs: source may live in `src/`, `lib/`, `app/`, `cmd/`, `internal/`; tests may be colocated or in `tests/`/`__tests__/`/`test/`; config may be `config/`, `.config/`, or flat files at root. Use whatever convention fits the language and framework.
+### Project Source Layout
 
 ```
-[project-root]/
-├── src/                    # Application/library source (name varies: src, lib, app, cmd, internal)
-├── tests/                  # Test suites (name/placement varies: tests, test, __tests__, colocated)
-├── docs/                   # User and developer documentation
-├── samples/                # Example usage (optional; may also be examples/, demos/)
-├── config/                 # Configuration files (optional; may be .config/, etc/, or root)
-└── scripts/                # Build/utility scripts (optional)
+ii/
+├── src/
+│   ├── main.rs                 # Binary entry
+│   ├── lib.rs                  # Library root and re-exports
+│   ├── config/                 # Config types, paths, loading (or config.rs during migration)
+│   ├── security/               # Privilege identity, drop, ownership (or security.rs during migration)
+│   ├── cli/                    # Args, commands, rendering, prompts
+│   ├── app/                    # Package-source orchestration and workflows
+│   │   ├── workflow/           # install, remove, update, undo, redo, search, refresh
+│   │   ├── native/ cross/ git/ tar/ url/ appimage/ flatpak/
+│   │   └── common/             # resolver, slots, updater, refresher, sandbox_fix
+│   ├── backends/               # PM adapters (cli executor default; optional FFI libs)
+│   ├── core/                   # models, source, history, transaction, DAL, schema
+│   ├── infra/                  # archive, download, progress, path, temp, gpg
+│   ├── builder/                # makepkg / PKGBUILD helpers
+│   └── worker/                 # Privilege-dropping worker subprocess
+├── tests/
+│   ├── contracts/              # Backend commands, migrations, transaction history
+│   ├── workflows/              # Install/remove/undo/redo lifecycle
+│   ├── system/                 # Distrobox-only native PM tests (ignored by default)
+│   └── fixtures/               # Shared multi-module fixtures (legacy; prefer src/test_utils)
+├── docs/                       # User-facing documentation
+├── scripts/                    # Packaging and version generation
+├── migrations/                 # SQL schema migrations (if present)
+├── Cargo.toml
+└── Makefile
 ```
 
 ### Development Workflow (fixed — do NOT rename or restructure)
 
-The `dev/` tree below is the standardized development workflow. It is identical across all projects. **Do not rename folders, change paths, or add project-specific subfolders here.** Only the contents (plan/issue/task files) change per project.
+```
+dev/
+├── plans/                      # Active implementation plans (kebab-case)
+├── tasks/                      # Task breakdowns by feature
+├── blockers/                   # Blocker documentation ({task-id}.md)
+├── issues/                     # Active issues by severity
+│   ├── critical/
+│   ├── high/
+│   ├── medium/
+│   └── low/
+├── done/
+│   ├── plans/                  # Completed plans (flat; no nested all/)
+│   └── issues/{critical,high,medium,low}/
+├── docs/                       # Durable internal design and strategy docs (sanctioned)
+├── package-managers-ui-samples/ # UI sample notes for PM output (sanctioned)
+├── scripts/                    # Dev helper scripts
+├── summaries/                  # Ad-hoc summaries
+└── tmp/                        # Disposable local tool state only (not durable plans)
+```
 
-```
-[project-root]/
-└── dev/                        # Development workflow (FIXED structure)
-    ├── plans/                  # Active implementation plans (kebab-case filenames)
-    ├── tasks/                  # Task breakdowns by feature (one subfolder per feature)
-    ├── blockers/               # Blocker documentation ({task-id}.md)
-    ├── issues/                 # Active drift/bug/improvement reports
-    │   ├── critical/           # Must-fix: correctness, security, broken behavior
-    │   ├── high/               # Important but non-blocking: architecture, tooling
-    │   ├── medium/             # Quality-of-life: documentation gaps, minor fixes
-    │   └── low/                # Nice-to-have: optimizations, polish
-    └── done/                   # Archive of completed work
-        ├── plans/              # Completed plans (moved here when finished)
-        └── issues/             # Completed issues (same severity subfolders)
-            ├── critical/
-            ├── high/
-            ├── medium/
-            └── low/
-```
+`dev/docs/` and `dev/package-managers-ui-samples/` are sanctioned project directories. Do not relocate them without an explicit plan. Disposable SQLite DBs such as `dev/tmp-ii.db` must not be committed.
 
 ### Development Artifacts
 
 - All plans go in `dev/plans/{kebab-case-name}.md`
 - All tasks go in `dev/tasks/{feature-name}/`
 - All blockers go in `dev/blockers/{task-id}.md`
-- All issues go in `dev/issues/{severity}/{kebab-case-name}.md` where `{severity}` is one of `critical`, `high`, `medium`, `low`. Include frontmatter (title, status, impact, category, created, last_updated, author) and sections for Problem Statement, Affected Code, Proposed Solution, Phases, Risks, and Success Metrics. Issues document drift, bugs, and improvement opportunities distinct from feature work in `dev/plans/`.
+- All issues go in `dev/issues/{severity}/{kebab-case-name}.md` where `{severity}` is one of `critical`, `high`, `medium`, `low`. Include frontmatter (title, status, impact, category, created, last_updated, author) and sections for Problem Statement, Affected Code, Proposed Solution, Phases, Risks, and Success Metrics.
 - All documentation files should end with a `Last reviewed: YYYY-MM-DD` footer so freshness is visible at a glance.
-- Date fields (`created`, `last_updated`, `Last reviewed` footers) must use the actual current date obtained by running `date +%Y-%m-%d` when needed. Do not hardcode or guess dates.
+- Date fields must use the actual current date from `date +%Y-%m-%d`. Do not hardcode or guess dates.
 - Use kebab-case for all filenames.
 - When a plan or issue is fully completed, move it to `dev/done/plans/` or `dev/done/issues/{severity}/` respectively.
 
@@ -168,57 +208,46 @@ The `dev/` tree below is the standardized development workflow. It is identical 
 
 ## Testing Patterns
 
+### Taxonomy
+
+| Kind | Location | Runs by default | Mutates host PM |
+|---|---|---|---|
+| Unit | `src/**` `#[cfg(test)]` | Yes | No |
+| Contract | `tests/contracts/` | Yes | No |
+| Workflow | `tests/workflows/` | Yes | No |
+| System | `tests/system/` `#[ignore]` | No (opt-in Distrobox only) | Only inside disposable containers |
+
+See `tests/TESTING_GUIDE.md` and `dev/docs/test-strategy.md`.
+
 ### Test Structure
 
-Integration tests follow a consistent pattern:
-
-```[LANGUAGE]
-// Example test structure — replace with actual project pattern
-func TestFeatureName(t *testing.T) {
-    // Arrange
-    input := ...
-
-    // Act
-    result := functionUnderTest(input)
-
-    // Assert
-    assert.Equal(t, expected, result)
-}
-```
+Integration and workflow tests prefer isolated temp directories, temporary SQLite databases, and fake command executors. Never run native install/uninstall against the host package manager from default tests.
 
 ### Test Helpers
 
-Refer to existing tests in the test directories for usage patterns.
-
-### Test Output Logs
-
-Failed tests write detailed logs to `[TEST_LOG_DIR]/<package>/<testfile>.log`.
-Logs contain: source code, expected output, actual output — useful for debugging without re-running tests.
+Prefer `src/test_utils.rs` (`#[cfg(test)]`) for shared helpers. Legacy helpers may still live under `tests/fixtures/` until fully relocated.
 
 ## Code Style and Conventions
 
 ### Naming Conventions
 
-- **[Category 1]**: [Convention — e.g., PascalCase, camelCase, snake_case]
-- **[Category 2]**: [Convention]
-- **[Category 3]**: [Convention]
+- **Modules and files**: snake_case
+- **Types and traits**: PascalCase
+- **Functions and fields**: snake_case
+- **Constants**: SCREAMING_SNAKE_CASE
 
 ### Error Handling
 
-- [Describe the project's error handling philosophy and patterns]
+- Use `crate::core::errors::{IiError, Result}` and `thiserror` variants.
+- Prefer explicit domain errors over panics in library code.
 
 ### Comment Standards
 
 **Package-Level Comments:**
-Do not modify existing package-level comments unless:
-- Creating a new package, or
-- Explicitly instructed with clear specification
-Preserve all existing package documentation to avoid confusion.
+Do not modify existing package-level comments unless creating a new package or explicitly instructed. Preserve existing package documentation.
 
 **Code Comments:**
-Write professional, technical comments only.
-No conversational or draft/dev comments permitted in code.
-All comments must be production-ready and formally written.
+Write professional, technical comments only. No conversational or draft/dev comments in production code.
 
 ## Development Workflow
 
@@ -240,19 +269,10 @@ All comments must be production-ready and formally written.
 
 ### After Making Changes
 
-1. Format code
-2. Run linters
-3. Verify all tests pass
+1. Format code (`make fmt` or `cargo fmt`)
+2. Run linters (`make ci-clippy` or matching clippy invocation)
+3. Verify tests pass (`make test` or `cargo test --features "cli,output-capture"`)
 4. Update relevant documentation
-
-### Making Changes
-
-1. **Understand the target**: Which component/layer does this affect?
-2. **Locate files**: Use search tools to find relevant code
-3. **Check platform constraints**: Are there platform-specific files?
-4. **Write tests first**: Add tests to the appropriate test directory
-5. **Implement**: Follow existing patterns in similar code
-6. **Test**: Run the test suite to verify
 
 ## Issue Creation Protocol
 
@@ -260,7 +280,6 @@ When working on implementation tasks, agents may encounter bugs, drift, or impro
 
 ### When to Fix Immediately
 
-Fix the issue directly if it meets these criteria:
 - Directly related to the current task
 - Small and well-understood (under 30 minutes of work)
 - Has clear acceptance criteria
@@ -269,65 +288,39 @@ Fix the issue directly if it meets these criteria:
 
 ### When to Create an Issue
 
-Create an issue file in `dev/issues/` if it meets any of these criteria:
 - Out of scope for the current task
 - Requires significant investigation (over 30 minutes)
 - Complex and needs careful planning
-- Non-critical (doesn't block current work)
+- Non-critical (does not block current work)
 - Affects non-essential features
 - Could introduce regressions in other areas
 - Needs design discussion
 
 ### Issue Creation Process
 
-1. **Determine severity** based on impact:
-   - `critical`: Broken core functionality, security issues, data loss
-   - `high`: Important features not working, affects multiple tests
-   - `medium`: Quality-of-life issues, documentation gaps
-   - `low`: Nice-to-have improvements, minor optimizations
-
-2. **Create the issue file** in `dev/issues/{severity}/{kebab-case-name}.md`
-   - Use the frontmatter template (title, status, impact, category, created, last_updated, author)
-   - Include sections for: Problem Statement, Affected Code, Proposed Solution, Phases, Risks, Success Metrics
-   - Use descriptive filenames that summarize the issue
-
-3. **Keep current work focused**
-   - Complete the original task as planned
-   - Don't mix the issue fix with the current task
-   - Update the plan file to reference the new issue if applicable
-
-### Examples
-
-**Fix immediately:**
-- Dead code removal that's clearly unreachable
-- Typo in error message
-- Syntax error causing compilation failure
-- Off-by-one error in a loop you're already modifying
-
-**Create an issue:**
-- Discovered a bug in an unrelated module while working on a feature
-- Found performance issues in a core function while implementing something else
-- Noticed missing documentation for an existing feature
-- Identified that error messages could be more helpful but the current ones work
+1. Determine severity: `critical`, `high`, `medium`, or `low`
+2. Create `dev/issues/{severity}/{kebab-case-name}.md` with required frontmatter and sections
+3. Keep current work focused; reference the new issue from the plan if needed
 
 ## When You're Stuck
 
-1. **Search the codebase**: Use search tools to find relevant code by keyword
-2. **Check tests**: Similar features may have tests showing usage patterns
-3. **Read docs**: Check `docs/` for guides and examples
-4. **Review samples**: Check `samples/` for working examples
-5. **Check platform constraints**: Ensure you're editing the right platform file
-6. **Run with debug flags**: Enable verbose/debug output to trace execution flow
+1. Search the codebase for relevant keywords
+2. Check tests for usage patterns
+3. Read `docs/` and `dev/docs/`
+4. Check platform constraints for the right file
+5. Run with verbose/debug output when safe
 
 ## Code Review Priorities
 
-- **Safety**: No dangerous operations without confirmation
-- **Correctness**: Ensure code does what it's supposed to
-- **Performance**: Avoid unnecessary allocations or slow operations
-- **Testing**: Good coverage for core logic
-- **Documentation**: Clear comments and docs
-- **Maintainability**: Follow existing patterns
+- **Safety**: No host package mutation; no privilege escalation without explicit design
+- **Correctness**: Behavior matches documented contracts
+- **Performance**: Avoid unnecessary allocations or slow operations in hot paths
+- **Testing**: Prefer behavioral tables over framework-detail permutations
+- **Documentation**: Clear comments and updated guides
+- **Maintainability**: Follow existing layering (cli / app / core / backends / infra)
 
 ---
 
-Remember: This is a living document. Update it when you discover new patterns or gotchas. Help future agents by documenting your findings.
+Remember: This is a living document. Update it when you discover new patterns or gotchas.
+
+Last reviewed: 2026-07-17
