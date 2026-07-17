@@ -299,7 +299,7 @@ pub async fn cmd_cross_update_single(
     pkg_name: &str,
     overwrite: bool,
     reselect: bool,
-    _prompt_behavior: PromptBehavior,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();
     let config = std::sync::Arc::new(app_state.config.clone());
@@ -329,6 +329,7 @@ pub async fn cmd_cross_update_single(
             &installed_pkg,
             reselect,
             overwrite,
+            prompt_behavior,
         )
         .await;
     }
@@ -365,6 +366,7 @@ pub async fn cmd_cross_update_single(
                                 pkg_name,
                                 &installed_pkg.slot,
                                 &pkg_info,
+                                prompt_behavior,
                             )
                             .await
                             {

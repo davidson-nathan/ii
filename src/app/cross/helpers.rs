@@ -318,36 +318,6 @@ pub fn synthetic_git_repo_config(
     crate::config::RepoConfig::new(name, repo_type, target.original_url.clone()).unwrap()
 }
 
-/// Check and fix Chromium sandbox permissions if needed.
-pub fn check_and_fix_chromium_sandbox(install_dir: &Path) -> Result<()> {
-    // Use the new centralized sandbox fix system
-    use crate::app::common::sandbox_fix;
-    let _ = sandbox_fix::detect_and_prompt_sandbox_fix(
-        install_dir,
-        crate::cli::prompts::PromptBehavior::default(),
-    );
-    Ok(())
-}
-
-/// Find the chrome-sandbox executable in the installation directory.
-fn find_chrome_sandbox(install_dir: &Path) -> Option<PathBuf> {
-    let sandbox_names = [
-        "chrome-sandbox",
-        "chrome-sandbox-bin",
-        "chromium-sandbox",
-        "google-chrome-sandbox",
-    ];
-
-    for name in &sandbox_names {
-        let path = install_dir.join(name);
-        if path.exists() {
-            return Some(path);
-        }
-    }
-
-    None
-}
-
 /// Find the best executable binary in a directory.
 pub fn find_best_executable(
     dir: &Path,
