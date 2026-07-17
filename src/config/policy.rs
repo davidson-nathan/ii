@@ -43,11 +43,7 @@ impl PackagePolicy {
             .filter(|s| !s.is_empty())
             .collect();
 
-        policy.banned_paths = policy
-            .banned_paths
-            .into_iter()
-            .filter(|p| !p.as_os_str().is_empty())
-            .collect();
+        policy.banned_paths.retain(|p| !p.as_os_str().is_empty());
 
         Ok(policy)
     }
@@ -90,10 +86,7 @@ impl PackagePolicy {
     }
 
     /// Check packages with optional "required by" dependency context.
-    pub fn check_packages_with_context(
-        &self,
-        packages: &[(String, Option<String>)],
-    ) -> Result<()> {
+    pub fn check_packages_with_context(&self, packages: &[(String, Option<String>)]) -> Result<()> {
         if self.banned_packages.is_empty() {
             return Ok(());
         }
@@ -216,7 +209,16 @@ pub fn package_name_candidates(spec: &str) -> Vec<String> {
 
 fn strip_package_prefix(spec: &str) -> &str {
     const PREFIXES: &[&str] = &[
-        "deb:", "rpm:", "zst:", "tar:", "tarball:", "git:", "url:", "appi:", "appimage:", "flatpak:",
+        "deb:",
+        "rpm:",
+        "zst:",
+        "tar:",
+        "tarball:",
+        "git:",
+        "url:",
+        "appi:",
+        "appimage:",
+        "flatpak:",
         "fp:",
     ];
     for prefix in PREFIXES {
@@ -236,9 +238,7 @@ fn strip_package_prefix(spec: &str) -> &str {
 }
 
 fn git_repo_name(spec: &str) -> Option<String> {
-    let s = spec
-        .trim_end_matches('/')
-        .trim_end_matches(".git");
+    let s = spec.trim_end_matches('/').trim_end_matches(".git");
     // https://github.com/owner/repo or owner/repo
     if s.contains("github.com/") || s.contains("gitlab.com/") || s.contains("://") {
         return s
@@ -390,9 +390,7 @@ mod tests {
             banned_packages: vec![],
             banned_paths: vec![PathBuf::from("/opt/forbidden")],
         };
-        assert!(policy
-            .check_path(Path::new("/opt/forbidden/app"))
-            .is_err());
+        assert!(policy.check_path(Path::new("/opt/forbidden/app")).is_err());
         assert!(policy.check_path(Path::new("/opt/forbidden")).is_err());
         assert!(policy.check_path(Path::new("/opt/allowed/app")).is_ok());
     }
@@ -403,7 +401,9 @@ mod tests {
             banned_packages: vec!["bad".to_string()],
             banned_paths: vec![],
         };
-        let err = policy.check_plan(&["good", "bad", "also"], &[]).unwrap_err();
+        let err = policy
+            .check_plan(&["good", "bad", "also"], &[])
+            .unwrap_err();
         assert!(matches!(err, IiError::PolicyViolation(_)));
         let msg = err.to_string();
         assert!(msg.contains("bad"));

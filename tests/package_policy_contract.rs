@@ -16,7 +16,10 @@ fn config_with_policy(policy: PackagePolicy) -> Config {
 fn empty_policy_is_transparent() {
     let config = config_with_policy(PackagePolicy::default());
     assert!(config.policy.is_empty());
-    assert!(config.policy.check_plan(&["vim", "curl", "git:owner/repo"], &[]).is_ok());
+    assert!(config
+        .policy
+        .check_plan(&["vim", "curl", "git:owner/repo"], &[])
+        .is_ok());
 }
 
 #[test]
@@ -50,7 +53,10 @@ fn prefix_and_slot_specs_are_normalized() {
     assert!(config.policy.check_package("deb:evil").is_err());
     assert!(config.policy.check_package("rpm:evil").is_err());
     assert!(config.policy.check_package("tar:evil@2.0").is_err());
-    assert!(config.policy.check_package("git:https://github.com/x/evil").is_err());
+    assert!(config
+        .policy
+        .check_package("git:https://github.com/x/evil")
+        .is_err());
     assert!(config.policy.check_package("safe").is_ok());
 }
 
