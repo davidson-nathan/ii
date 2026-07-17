@@ -32,7 +32,10 @@ fn native_lifecycle(target: DistroTarget) {
     validate_target(&target).expect("container must exist");
 
     let ii = ii_rel();
-    eprintln!("[ii-system-test] step: resolve built ii -> {}", ii.display());
+    eprintln!(
+        "[ii-system-test] step: resolve built ii -> {}",
+        ii.display()
+    );
 
     eprintln!(
         "[ii-system-test] step: single-session install+remove {:?} (may take minutes on first dnf/apt)",
@@ -113,11 +116,8 @@ fn host_git_install_with_slot() {
     let ii = ii_rel();
     let slot = test_slot("git");
 
-    let install_out = host_ii(
-        &ii,
-        &["install", HOST_GIT_SPEC, "--slot", &slot, "-y"],
-    )
-    .expect("host git install");
+    let install_out =
+        host_ii(&ii, &["install", HOST_GIT_SPEC, "--slot", &slot, "-y"]).expect("host git install");
 
     let remove_spec = format!("bat@{slot}");
     let _ = host_ii(&ii, &["remove", &remove_spec, "-y"]);

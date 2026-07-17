@@ -275,4 +275,3 @@ extern "C" {
 
     pub fn flatpak_transaction_abort(transaction: *mut FlatpakTransaction);
 }
-

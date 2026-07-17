@@ -41,10 +41,10 @@ pub fn temp_initialized_db() -> (tempfile::TempDir, rusqlite::Connection) {
 /// Build a user-mode Config rooted under a temporary directory for isolation.
 pub fn temp_config(base: &Path) -> crate::config::Config {
     use crate::cli::theme::ThemeName;
+    use crate::config::{Config, ConfigMode};
     use crate::core::cache::CacheConfig as RuntimeCacheConfig;
     use crate::infra::loading_animations::LoadingAnimation;
     use crate::infra::progress::SpinnerTheme;
-    use crate::config::{Config, ConfigMode};
 
     let root = base.join("config");
     let cache = base.join("cache");

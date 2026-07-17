@@ -208,18 +208,37 @@ impl CommandExecutor for MockFailingCommandExecutor {
     }
 }
 
-
 /// Command executor that records invocations for contract tests.
 ///
 /// Returns success and empty stdout by default. Does not run host commands.
+/// Use [`RecordingCommandExecutor::push_capture`] / [`with_captures`] to
+/// script `execute_capture` responses (FIFO).
 #[derive(Default)]
 pub struct RecordingCommandExecutor {
     pub calls: std::sync::Mutex<Vec<(String, Vec<String>)>>,
+    capture_queue: std::sync::Mutex<std::collections::VecDeque<String>>,
 }
 
 impl RecordingCommandExecutor {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Create a recorder with pre-queued capture stdout responses (FIFO).
+    pub fn with_captures(outputs: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let queue = outputs.into_iter().map(Into::into).collect();
+        Self {
+            calls: std::sync::Mutex::new(Vec::new()),
+            capture_queue: std::sync::Mutex::new(queue),
+        }
+    }
+
+    /// Push a capture response for the next `execute_capture` call.
+    pub fn push_capture(&self, output: impl Into<String>) {
+        self.capture_queue
+            .lock()
+            .expect("lock capture queue")
+            .push_back(output.into());
     }
 
     pub fn calls(&self) -> Vec<(String, Vec<String>)> {
@@ -230,7 +249,9 @@ impl RecordingCommandExecutor {
         let expected_args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let calls = self.calls();
         assert!(
-            calls.iter().any(|(c, a)| c == command && a == &expected_args),
+            calls
+                .iter()
+                .any(|(c, a)| c == command && a == &expected_args),
             "expected call {} {:?}, got {:?}",
             command,
             args,
@@ -268,7 +289,13 @@ impl CommandExecutor for RecordingCommandExecutor {
                 .lock()
                 .expect("lock recording executor")
                 .push((command, args));
-            Ok(String::new())
+            let output = self
+                .capture_queue
+                .lock()
+                .expect("lock capture queue")
+                .pop_front()
+                .unwrap_or_default();
+            Ok(output)
         })
     }
 

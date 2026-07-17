@@ -226,7 +226,90 @@ impl Distro {
     }
 }
 
+/// Known Arch-family keyring package names.
+///
+/// When any of these appear in pending upgrades (`pacman -Qu`), they must be
+/// applied alone first so the GPG trust chain is current before other packages
+/// are validated (ArchWiki package signing guidance).
+pub const ARCH_KEYRING_PACKAGES: &[&str] = &[
+    "archlinux-keyring",
+    "manjaro-keyring",
+    "endeavouros-keyring",
+    "cachyos-keyring",
+];
+
 impl PackageManager {
+    /// Whether `name` is a known Arch-family keyring package.
+    pub fn is_arch_keyring_package(name: &str) -> bool {
+        ARCH_KEYRING_PACKAGES.contains(&name)
+    }
+
+    /// Filter a list of package names to only known Arch-family keyrings.
+    pub fn filter_keyring_packages(packages: &[String]) -> Vec<String> {
+        packages
+            .iter()
+            .filter(|p| Self::is_arch_keyring_package(p))
+            .cloned()
+            .collect()
+    }
+
+    /// Parse package names from `pacman -Qu` output.
+    ///
+    /// Lines look like: `archlinux-keyring 20240101-1 -> 20240201-1`
+    pub fn parse_pacman_upgrade_names(output: &str) -> Vec<String> {
+        output
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.is_empty() {
+                    return None;
+                }
+                line.split_whitespace().next().map(|s| s.to_string())
+            })
+            .collect()
+    }
+
+    /// Command to list packages with pending upgrades (`pacman -Qu`).
+    pub fn list_upgrades_command(&self) -> Option<Vec<String>> {
+        match self {
+            PackageManager::Pacman => Some(vec!["pacman".to_string(), "-Qu".to_string()]),
+            _ => None,
+        }
+    }
+
+    /// Command to sync package databases only (`pacman -Sy`).
+    ///
+    /// Used before querying pending upgrades so `-Qu` reflects remote state.
+    pub fn sync_databases_command(&self) -> Option<Vec<String>> {
+        match self {
+            PackageManager::Pacman => Some(vec!["pacman".to_string(), "-Sy".to_string()]),
+            _ => None,
+        }
+    }
+
+    /// Install/upgrade only the given keyring packages (DB already synced).
+    ///
+    /// Uses `pacman -S --needed` so already-current keyrings are skipped.
+    pub fn keyring_only_install_command(
+        &self,
+        keyrings: &[&str],
+        assume_yes: bool,
+    ) -> Option<Vec<String>> {
+        if !matches!(self, PackageManager::Pacman) || keyrings.is_empty() {
+            return None;
+        }
+        let mut cmd = vec![
+            "pacman".to_string(),
+            "-S".to_string(),
+            "--needed".to_string(),
+        ];
+        if assume_yes {
+            cmd.push("--noconfirm".to_string());
+        }
+        cmd.extend(keyrings.iter().map(|s| (*s).to_string()));
+        Some(cmd)
+    }
+
     /// Generate the command to install packages.
     ///
     /// When `assume_yes` is true (ii `-y` / `--yes` / `--no-confirm`), inserts the
@@ -635,5 +718,78 @@ mod tests {
 
         // Test Alpine maps to Apk
         assert_eq!(Distro::Alpine.package_manager(), PackageManager::Apk);
+    }
+
+    #[test]
+    fn test_parse_pacman_upgrade_names() {
+        let output = "\
+linux 6.1.1-1 -> 6.1.2-1
+archlinux-keyring 20240101-1 -> 20240201-1
+htop 3.2.0-1 -> 3.3.0-1
+";
+        let names = PackageManager::parse_pacman_upgrade_names(output);
+        assert_eq!(names, vec!["linux", "archlinux-keyring", "htop"]);
+    }
+
+    #[test]
+    fn test_filter_keyring_packages() {
+        let pending = vec![
+            "vim".to_string(),
+            "archlinux-keyring".to_string(),
+            "htop".to_string(),
+            "manjaro-keyring".to_string(),
+        ];
+        assert_eq!(
+            PackageManager::filter_keyring_packages(&pending),
+            vec!["archlinux-keyring", "manjaro-keyring"]
+        );
+        assert!(
+            PackageManager::filter_keyring_packages(&["vim".to_string(), "htop".to_string()])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn test_keyring_only_install_command() {
+        let cmd = PackageManager::Pacman
+            .keyring_only_install_command(&["archlinux-keyring"], false)
+            .expect("pacman keyring install");
+        assert_eq!(cmd, vec!["pacman", "-S", "--needed", "archlinux-keyring"]);
+
+        let cmd_yes = PackageManager::Pacman
+            .keyring_only_install_command(&["archlinux-keyring", "manjaro-keyring"], true)
+            .expect("pacman keyring install with noconfirm");
+        assert_eq!(
+            cmd_yes,
+            vec![
+                "pacman",
+                "-S",
+                "--needed",
+                "--noconfirm",
+                "archlinux-keyring",
+                "manjaro-keyring"
+            ]
+        );
+
+        assert!(PackageManager::Apt
+            .keyring_only_install_command(&["archlinux-keyring"], false)
+            .is_none());
+        assert!(PackageManager::Pacman
+            .keyring_only_install_command(&[], false)
+            .is_none());
+    }
+
+    #[test]
+    fn test_list_upgrades_and_sync_commands() {
+        assert_eq!(
+            PackageManager::Pacman.list_upgrades_command(),
+            Some(vec!["pacman".to_string(), "-Qu".to_string()])
+        );
+        assert_eq!(
+            PackageManager::Pacman.sync_databases_command(),
+            Some(vec!["pacman".to_string(), "-Sy".to_string()])
+        );
+        assert!(PackageManager::Apt.list_upgrades_command().is_none());
+        assert!(PackageManager::Apt.sync_databases_command().is_none());
     }
 }

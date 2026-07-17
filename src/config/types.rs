@@ -54,7 +54,6 @@ pub struct Config {
     pub git_format_preference: Option<String>,
 }
 
-
 impl Config {
     /// Set the loading animation type
     pub fn set_loading_animation(&mut self, animation: LoadingAnimation) {
@@ -130,7 +129,6 @@ impl Default for Config {
         })
     }
 }
-
 
 /// Repository type enumeration
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -460,4 +458,3 @@ impl RepoConfig {
         })
     }
 }
-

@@ -363,4 +363,3 @@ extern "C" {
     /// Set verbosity level.
     pub fn rpmSetVerbosity(level: c_int);
 }
-

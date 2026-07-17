@@ -21,7 +21,6 @@ impl Resolver {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

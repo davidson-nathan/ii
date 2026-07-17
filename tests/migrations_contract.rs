@@ -59,7 +59,9 @@ fn schema_preserves_recorded_package_across_reopen() {
     let history = open_history(&path);
     let name: String = history
         .db
-        .query_row("SELECT name FROM packages WHERE name='hello'", [], |r| r.get(0))
+        .query_row("SELECT name FROM packages WHERE name='hello'", [], |r| {
+            r.get(0)
+        })
         .expect("package row should survive reopen");
     assert_eq!(name, "hello");
 }

@@ -175,7 +175,6 @@ pub fn validate_slot_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-
 /// Parse package specification to extract prefix and package name
 ///
 /// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", "zst", "git", "url", or None.
@@ -337,10 +336,7 @@ mod tests {
             parse_cross_package_prefix("url:https://example.com/a.tar.gz"),
             (Some("url"), "https://example.com/a.tar.gz")
         );
-        assert_eq!(
-            parse_cross_package_prefix("zst:pkg"),
-            (Some("zst"), "pkg")
-        );
+        assert_eq!(parse_cross_package_prefix("zst:pkg"), (Some("zst"), "pkg"));
     }
 
     #[test]
@@ -397,5 +393,4 @@ mod tests {
             PackageSource::Native
         );
     }
-
 }
