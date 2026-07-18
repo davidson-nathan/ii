@@ -30,6 +30,49 @@ const SUPPORTED_PACKAGE_MANAGERS: &[&str] = &[
     "apt", "apt-get", "dnf", "yum", "pacman", "zypper", "apk", "flatpak", "snap",
 ];
 
+const MAX_CAPTURED_STDERR_BYTES: usize = 16 * 1024;
+
+/// Forward package-manager diagnostics while retaining their tail for an
+/// actionable failure report. Keeping a bounded tail avoids retaining an
+/// unbounded log from a failed package-manager command.
+async fn forward_and_capture_stderr(mut stderr: tokio::process::ChildStderr) -> io::Result<String> {
+    use std::collections::VecDeque;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buffer = [0_u8; 4096];
+    let mut captured = VecDeque::with_capacity(MAX_CAPTURED_STDERR_BYTES);
+    let mut parent_stderr = tokio::io::stderr();
+
+    loop {
+        let count = stderr.read(&mut buffer).await?;
+        if count == 0 {
+            break;
+        }
+
+        parent_stderr.write_all(&buffer[..count]).await?;
+        for byte in &buffer[..count] {
+            if captured.len() == MAX_CAPTURED_STDERR_BYTES {
+                captured.pop_front();
+            }
+            captured.push_back(*byte);
+        }
+    }
+    parent_stderr.flush().await?;
+
+    Ok(String::from_utf8_lossy(captured.make_contiguous())
+        .trim()
+        .to_string())
+}
+
+fn command_failure_message(command: &str, status: impl std::fmt::Display, stderr: &str) -> String {
+    let context = format!("{command} exited with {status}");
+    if stderr.is_empty() {
+        context
+    } else {
+        format!("{context}\n{stderr}")
+    }
+}
+
 /// Validate a package name using strict rules
 fn validate_package_name(name: &str) -> Result<()> {
     InputValidator::validate_package_name(name)
@@ -504,39 +547,8 @@ impl PackageManagerExecutor {
                 self.executor.execute(cmd_args[0], &cmd_args[1..]).await
             };
 
-            // Check if the error is due to missing privileges
-            if let Err(e) = &result {
-                if Self::is_privilege_error(e) {
-                    return Err(IiError::PrivilegeError(
-                        "This operation requires root privileges to refresh package caches."
-                            .to_string(),
-                    ));
-                }
-            }
-
             result
         }
-    }
-
-    fn is_privilege_error(e: &IiError) -> bool {
-        let error_msg = e.to_string().to_lowercase();
-        error_msg.contains("permission")
-            || error_msg.contains("denied")
-            || error_msg.contains("you cannot perform this operation")
-            || error_msg.contains("insufficient permissions")
-            || error_msg.contains("must be root")
-            || error_msg.contains("must be privileged")
-            || error_msg.contains("need root")
-            || error_msg.contains("need to be root")
-            || error_msg.contains("access denied")
-            || error_msg.contains("are you root")
-            || error_msg.contains("acquire the dpkg frontend lock")
-            || error_msg.contains("could not get lock")
-            || error_msg.contains("unable to lock")
-            || error_msg.contains("being held by another process")
-            || error_msg.contains("e: could not open lock")
-            || error_msg.contains("failed to lock")
-            || error_msg.contains("authentication required")
     }
 
     /// Run a package-manager command with no interactive input path.
@@ -573,25 +585,37 @@ impl PackageManagerExecutor {
             .env("DNF5_FORCE_INTERACTIVE", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
 
-        let status = command
-            .status()
-            .await
+        let mut child = command
+            .spawn()
             .map_err(crate::core::errors::IiError::IoError)?;
+        let child_stderr = child.stderr.take().ok_or_else(|| {
+            IiError::Unknown("package-manager stderr capture was unavailable".to_string())
+        })?;
+        let stderr_task = tokio::spawn(forward_and_capture_stderr(child_stderr));
+
+        let status_result = child.wait().await;
+        let stderr = stderr_task
+            .await
+            .map_err(|error| {
+                IiError::Unknown(format!(
+                    "failed to collect package-manager error output: {error}"
+                ))
+            })?
+            .map_err(IiError::IoError)?;
+
+        let status = status_result.map_err(crate::core::errors::IiError::IoError)?;
 
         if !status.success() {
             if status.code() == Some(130) {
                 return Err(IiError::AbortedByUser);
             }
-            let err = IiError::CommandFailed(format!("{} exited with {}", cmd_args[0], status));
-            if Self::is_privilege_error(&err) {
-                return Err(IiError::PrivilegeError(
-                    "This operation requires root privileges to refresh package caches."
-                        .to_string(),
-                ));
-            }
-            return Err(err);
+            return Err(IiError::CommandFailed(command_failure_message(
+                cmd_args[0],
+                status,
+                &stderr,
+            )));
         }
         Ok(())
     }
@@ -1200,6 +1224,20 @@ mod tests {
         // The main validation logic is tested in src/validation.rs
         assert!(validate_package_name("invalid name").is_err());
         assert!(validate_package_name("valid-name").is_ok());
+    }
+
+    #[test]
+    fn command_failure_message_preserves_backend_diagnostic() {
+        let message = command_failure_message(
+            "apt",
+            "exit status: 100",
+            "E: Could not get lock /var/lib/dpkg/lock-frontend. Are you root?",
+        );
+
+        assert_eq!(
+            message,
+            "apt exited with exit status: 100\nE: Could not get lock /var/lib/dpkg/lock-frontend. Are you root?"
+        );
     }
 
     #[tokio::test]

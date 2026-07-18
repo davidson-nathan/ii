@@ -34,6 +34,10 @@ pub struct Cli {
     #[arg(short, long)]
     pub verbose: bool,
 
+    /// Suppress normal stdout output. Errors still go to stderr.
+    #[arg(short = 'q', long, global = true)]
+    pub quiet: bool,
+
     /// Enable global debug diagnostics logging
     #[arg(long, global = true)]
     pub debug: bool,
@@ -93,6 +97,10 @@ pub struct Cli {
     #[arg(long, value_name = "THEME", global = true)]
     pub theme: Option<String>,
 
+    /// Override output style for this run (polished or compact)
+    #[arg(long, value_name = "STYLE", global = true, value_parser = parse_output_style)]
+    pub output_style: Option<output::OutputStyle>,
+
     /// Max concurrent downloads (1-16, default: 4)
     #[arg(long, value_name = "N", default_value = "4", global = true)]
     pub concurrent: usize,
@@ -112,9 +120,24 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
+fn parse_output_style(value: &str) -> Result<output::OutputStyle, String> {
+    value.parse()
+}
+
 /// Main commands for ii
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// Print a bundled shell completion script
+    Completions {
+        #[arg(value_enum)]
+        shell: CompletionShell,
+    },
+
+    /// Inspect ii configuration without creating files or directories
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// Install one or more packages
     #[command(alias = "add", alias = "i")]
     Install {
@@ -239,6 +262,9 @@ pub enum Commands {
     /// Show operation history
     #[command(alias = "log")]
     History {
+        #[command(subcommand)]
+        action: Option<HistoryAction>,
+
         #[arg(short, long)]
         limit: Option<usize>,
 
@@ -253,6 +279,18 @@ pub enum Commands {
         /// Filter history by source type (native, git-github, appimage, ...)
         #[arg(long)]
         source: Option<String>,
+
+        /// Filter by operation state: ok, failed, or undone
+        #[arg(long)]
+        status: Option<String>,
+
+        /// Print stable, uncolored wide columns without footer hints
+        #[arg(long, conflicts_with = "json")]
+        plain: bool,
+
+        /// Print a stable JSON array to stdout
+        #[arg(long, conflicts_with = "plain")]
+        json: bool,
     },
 
     /// Clean cache entries
@@ -375,6 +413,35 @@ pub enum Commands {
         #[command(subcommand)]
         action: AppConfigAction,
     },
+}
+
+/// History subcommands.
+#[derive(Subcommand, Debug)]
+pub enum HistoryAction {
+    /// Show full details for one recorded transaction
+    Show { id: i64 },
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
+pub enum CompletionShell {
+    Bash,
+    Zsh,
+    Fish,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    Check,
+}
+
+impl CompletionShell {
+    pub const fn asset(self) -> &'static str {
+        match self {
+            Self::Bash => include_str!("../../completions/ii.bash"),
+            Self::Zsh => include_str!("../../completions/_ii"),
+            Self::Fish => include_str!("../../completions/ii.fish"),
+        }
+    }
 }
 
 /// Worker tasks

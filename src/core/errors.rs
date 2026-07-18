@@ -185,8 +185,8 @@ pub enum IiError {
     #[error("Command execution failed: {0}")]
     CommandFailed(String),
 
-    #[error("JSON parsing error: {0}")]
-    JsonParseError(#[from] serde_json::Error),
+    #[error("JSON error: {0}")]
+    JsonError(#[from] serde_json::Error),
 
     #[error("TOML parsing error: {0}")]
     TomlParseError(#[from] toml::de::Error),

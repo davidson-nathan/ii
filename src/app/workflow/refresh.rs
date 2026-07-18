@@ -2,7 +2,7 @@
 
 use crate::app::common::refresher::CrossRefresher;
 use crate::backends::native::PackageManagerExecutor;
-use crate::cli::output::Output;
+use crate::cli::output::{Output, OutputStyle};
 use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -39,8 +39,11 @@ impl RefreshOutput {
     }
 
     pub fn show_repository_refresh(&self, repo_name: &str) {
-        self.output
-            .section_header(&format!("Refreshing repository: {}", repo_name));
+        if self.output.style() == OutputStyle::Compact {
+            self.output.print(format!("Refresh: {}", repo_name));
+        } else {
+            self.output.header(format!("Refresh: {}", repo_name));
+        }
     }
 
     pub fn show_progress(
@@ -56,36 +59,32 @@ impl RefreshOutput {
     }
 
     pub fn show_status(&self, status: &RefreshRepositoryStatus) {
+        let label = refresh_status_label(status);
         if let Some(error) = &status.error {
             self.output
-                .error(format!("{} ... FAILED: {}", status.name, error));
+                .error(format!("{} {}: {}", status.name, label, error));
             return;
         }
-
-        if status.cached {
-            self.output.print(format!("{} ... CACHED", status.name));
-            return;
-        }
-
-        if status.refreshed {
-            self.output.print(format!("{} ... OK", status.name));
-            return;
-        }
-
-        self.output.warning(format!("{} ... SKIPPED", status.name));
+        self.output.print(format!("{} {}", status.name, label));
     }
 
     pub fn show_summary(&self, summary: &RefreshSummary) {
-        self.output.blank();
-        self.output.section_header("Database refresh complete.");
-        self.output
-            .print(format!("Total repositories: {}", summary.total));
-        self.output
-            .print(format!("Updated:            {}", summary.refreshed));
-        self.output
-            .print(format!("Cached:             {}", summary.cached));
-        self.output
-            .print(format!("Errors:             {}", summary.errors));
+        self.output.print(format!(
+            "Refresh complete: {} total, {} updated, {} cached, {} errors",
+            summary.total, summary.refreshed, summary.cached, summary.errors
+        ));
+    }
+}
+
+fn refresh_status_label(status: &RefreshRepositoryStatus) -> &'static str {
+    if status.error.is_some() {
+        "error"
+    } else if status.cached {
+        "cached"
+    } else if status.refreshed {
+        "updated"
+    } else {
+        "skipped"
     }
 }
 
@@ -239,7 +238,14 @@ async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
 
             if result.total > 0 {
                 let output = RefreshOutput::new();
-                // Spinner already showed individual status, just show summary now
+                for detail in &result.details {
+                    output.show_status(&RefreshRepositoryStatus {
+                        name: detail.repo_name.clone(),
+                        refreshed: detail.error.is_none() && !detail.cached,
+                        cached: detail.cached,
+                        error: detail.error.clone(),
+                    });
+                }
                 output.show_summary(&RefreshSummary {
                     total: result.total,
                     refreshed: result.refreshed,
@@ -263,7 +269,14 @@ async fn refresh_cross_distro(config: &Config) -> Result<()> {
     let result = cross_refresher.refresh_all(&history).await?;
     if result.total > 0 {
         let output = RefreshOutput::new();
-        // Spinner already showed individual status, just show summary now
+        for detail in &result.details {
+            output.show_status(&RefreshRepositoryStatus {
+                name: detail.repo_name.clone(),
+                refreshed: detail.error.is_none() && !detail.cached,
+                cached: detail.cached,
+                error: detail.error.clone(),
+            });
+        }
         output.show_summary(&RefreshSummary {
             total: result.total,
             refreshed: result.refreshed,
@@ -346,5 +359,30 @@ mod tests {
         assert!(RefreshSpec::parse("git:").is_none());
         assert!(RefreshSpec::parse("flatpak:").is_none());
         assert!(RefreshSpec::parse("appimage:").is_none());
+    }
+
+    #[test]
+    fn refresh_status_label_is_terse_and_stable() {
+        assert_eq!(
+            refresh_status_label(&RefreshRepositoryStatus {
+                refreshed: true,
+                ..Default::default()
+            }),
+            "updated"
+        );
+        assert_eq!(
+            refresh_status_label(&RefreshRepositoryStatus {
+                cached: true,
+                ..Default::default()
+            }),
+            "cached"
+        );
+        assert_eq!(
+            refresh_status_label(&RefreshRepositoryStatus {
+                error: Some("failed".to_string()),
+                ..Default::default()
+            }),
+            "error"
+        );
     }
 }

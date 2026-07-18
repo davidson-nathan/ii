@@ -1,0 +1,104 @@
+const completion = {
+    schemaVersion: "1",
+    command: "ii",
+    description: "ii command-line application",
+
+    subcommands: [
+        { name: "install" },
+        { name: "remove" },
+        { name: "purge" },
+        { name: "run" },
+        { name: "update" },
+        { name: "refresh" },
+        { name: "ri" },
+        { name: "ru" },
+        { name: "history" },
+        { name: "cleanup" },
+        { name: "undo" },
+        { name: "redo" },
+        { name: "repo" },
+        { name: "cross" },
+        { name: "version" },
+        { name: "build" },
+        { name: "search" },
+        { name: "list" },
+        { name: "tar" },
+        { name: "app-config" },
+        {
+            name: "config",
+            arguments: [
+                {
+                    index: 0,
+                    name: "action",
+                    kind: "values",
+                    values: ["check"]
+                }
+            ]
+        },
+        {
+            name: "completions",
+            arguments: [
+                {
+                    index: 0,
+                    name: "shell",
+                    kind: "values",
+                    values: ["bash", "zsh", "fish", "tlsh"]
+                }
+            ]
+        }
+    ],
+
+    options: [
+        {
+            names: ["--quiet", "-q"],
+            description: "Suppress normal stdout output"
+        },
+        {
+            names: ["--verbose", "-v"],
+            description: "Enable verbose output"
+        },
+        {
+            names: ["--output-style"],
+            description: "Select the output style",
+            argument: {
+                name: "style",
+                kind: "values",
+                values: ["polished", "compact"]
+            }
+        },
+        {
+            names: ["--theme"],
+            description: "Select the output theme",
+            argument: {
+                name: "theme",
+                kind: "text"
+            }
+        },
+        {
+            names: ["--user"],
+            description: "Use user scope"
+        },
+        {
+            names: ["--system"],
+            description: "Use system scope"
+        },
+        {
+            names: ["--yes"],
+            description: "Answer yes to confirmation prompts"
+        },
+        {
+            names: ["--no-confirm"],
+            description: "Disable confirmation prompts"
+        },
+        {
+            names: ["--help"],
+            description: "Show help"
+        },
+        {
+            names: ["--version"],
+            description: "Show version"
+        }
+    ]
+};
+
+return completion;

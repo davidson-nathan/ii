@@ -448,19 +448,17 @@ pub async fn cmd_cross_update_all(
     if updates.is_empty() {
         // Show warning for each package (like pacman)
         for pkg in &packages {
-            eprintln!(
-                "warning: {}-{} is up to date -- reinstalling",
+            out.warning(format!(
+                "{}-{} is up to date, reinstalling",
                 pkg.name, pkg.version
-            );
+            ));
         }
-        eprintln!();
 
         // Show package count
-        println!("Packages ({})", packages.len());
+        out.print(format!("Packages ({})", packages.len()));
         for pkg in &packages {
-            println!("  {}", pkg.name);
+            out.list_item(&pkg.name);
         }
-        println!();
 
         // Interactive confirmation prompt (like pacman)
         let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?").default_yes();
@@ -477,8 +475,6 @@ pub async fn cmd_cross_update_all(
         }
 
         // Continue with reinstall
-        println!();
-
         // Reinstall all packages
         for pkg in &packages {
             let repos = app_state.repository_service.list()?;
@@ -492,9 +488,9 @@ pub async fn cmd_cross_update_all(
                         .reinstall_package(history, &pkg.name, &pkg_info)
                         .await?;
                     if result.success {
-                        println!("==> Successfully reinstalled {}", pkg.name);
+                        out.success(format!("Successfully reinstalled {}", pkg.name));
                     } else {
-                        eprintln!("error: {}", result.message);
+                        out.error(result.message);
                     }
                 }
             }
@@ -507,12 +503,11 @@ pub async fn cmd_cross_update_all(
     if updates.is_empty() {
         // Show warning for each package (like pacman)
         for pkg in &packages {
-            eprintln!(
-                "warning: {}-{} is up to date -- reinstalling",
+            out.warning(format!(
+                "{}-{} is up to date, reinstalling",
                 pkg.name, pkg.version
-            );
+            ));
         }
-        eprintln!();
         // Continue to reinstall flow below if needed
     }
 
@@ -542,7 +537,6 @@ pub async fn cmd_cross_update_all(
     output.show_available_updates(&update_rows);
 
     // Interactive confirmation prompt before proceeding
-    println!();
     let prompt = crate::cli::prompts::Prompt::new("Proceed with installation?").default_yes();
 
     let should_proceed = if prompt_behavior.auto_yes || prompt_behavior.no_confirm {
@@ -556,40 +550,38 @@ pub async fn cmd_cross_update_all(
         return Ok(());
     }
 
-    println!();
-
     let mut success_count = 0;
     let mut error_count = 0;
     let total_updates = packages_to_update.len();
 
     for (index, pkg_name) in packages_to_update.iter().enumerate() {
-        println!(
-            "==> [{}/{}] Updating {}",
+        out.info(format!(
+            "[{}/{}] Updating {}",
             index + 1,
             total_updates,
             pkg_name
-        );
+        ));
         match updater.update_package(history, pkg_name).await {
             Ok(result) => {
                 if result.success {
                     success_count += 1;
                 } else {
                     error_count += 1;
-                    eprintln!("error: {}", result.message);
+                    out.error(result.message);
                 }
             }
             Err(e) => {
                 error_count += 1;
-                eprintln!("error: {}", e);
+                out.error(e.to_string());
             }
         }
     }
 
     if success_count > 0 {
-        println!("==> Successfully updated {} package(s)", success_count);
+        out.success(format!("Successfully updated {} package(s)", success_count));
     }
     if error_count > 0 {
-        println!("==> Failed to update {} package(s)", error_count);
+        out.error(format!("Failed to update {} package(s)", error_count));
     }
 
     Ok(())

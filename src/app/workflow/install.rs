@@ -180,11 +180,7 @@ pub async fn install(
     // Pre-flight package policy (blocklist): fail before any mutation
     if !config.policy.is_empty() {
         let specs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        if let Err(e) = config.policy.check_plan(&specs, &[]) {
-            let out = Output::new();
-            out.error(e.to_string());
-            return Err(e);
-        }
+        config.policy.check_plan(&specs, &[])?;
     }
 
     tracing::info!("Installing packages: {:?}", packages);
@@ -349,12 +345,9 @@ pub async fn install(
     // Batch-install all native packages in a single native PM command.
     if !native_packages.is_empty() {
         if !is_root {
-            out.error(format!(
-                "Cannot install {}: native packages require root privileges.",
-                native_packages.join(", ")
+            return Err(IiError::PrivilegeError(
+                "Native package installation requires root privileges.".to_string(),
             ));
-            out.info("Run with sudo:  sudo ii <packages...>");
-            return Ok(());
         }
 
         match pm.install(&native_packages).await {
@@ -373,16 +366,18 @@ pub async fn install(
                     &out,
                 );
             }
-            Err(_) => {
-                // The native PM already displayed its error output.
-                // Nothing more to add: return immediately.
-                return Ok(());
-            }
+            Err(e) => return Err(e),
         }
     }
 
     // Process non-native packages individually through ii's type-dispatch.
-    for package in non_native_packages {
+    let non_native_total = non_native_packages.len();
+    for (index, package) in non_native_packages.into_iter().enumerate() {
+        out.normal(non_native_install_status(
+            index + 1,
+            non_native_total,
+            package,
+        ));
         // Check for cross package prefixes (tar:, deb:, rpm:)
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
@@ -957,11 +952,14 @@ pub async fn install(
             .collect::<Vec<_>>()
             .join(", ");
         tracing::error!("{}", error_msg);
-        out.error(&error_msg);
-        return Err(IiError::PackageNotFoundInRepo(
-            failed_packages[0].0.clone(),
-            error_msg,
-        ));
+        // Return a semantically correct error so the reporter can surface the
+        // failed package names and per-package reasons. Do not overload
+        // PackageNotFoundInRepo (its repo field is a repository name, not a
+        // failure summary) because that hides the detail and misclassifies
+        // failures as not-found lookups.
+        return Err(IiError::PackageOperationFailed(format!(
+            "Failed to install: {error_msg}"
+        )));
     }
 
     // Success summary: only shown for non-native installs where ii managed the UX.
@@ -975,4 +973,8 @@ pub async fn install(
     }
 
     Ok(())
+}
+
+fn non_native_install_status(index: usize, total: usize, package: &str) -> String {
+    format!("Installing package {} of {}: {}", index, total, package)
 }

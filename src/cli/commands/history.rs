@@ -1,288 +1,385 @@
-//! History command handler
+//! History command handlers.
 
-use std::collections::BTreeMap;
+use serde::Serialize;
 
-use crate::cli::output::Output;
+use crate::cli::output::{Output, OutputStyle};
+use crate::cli::render::history::{
+    action_display_label, detail_timestamp, footer_summary, is_undoable, package_display,
+    recorded_command, select_layout, short_timestamp, source_display_label, status_token,
+    truncate_ellipsis, HistoryLayout, DEFAULT_LIMIT,
+};
+use crate::cli::render::{CellColor, Column, Row, Table};
 use crate::core::errors::{IiError, Result};
-use crate::core::history::{Action, History};
+use crate::core::history::{Action, History, Operation};
 use crate::core::source::PackageSource;
+use crate::infra::terminal::stdout_width;
 
-/// Convert an action to a human-readable label for display.
-fn action_display_label(action: &Action) -> &'static str {
-    match action {
-        Action::Install => "install",
-        Action::Remove => "remove",
-        Action::InstallSys => "install (native)",
-        Action::InstallCross => "install (cross)",
-        Action::InstallGit => "install (git)",
-        Action::InstallAppImage => "install (appimage)",
-        Action::InstallFlatpak => "install (flatpak)",
-        Action::Update => "update",
-        Action::Purge => "purge",
-        Action::Unknown(_) => "unknown",
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatusFilter {
+    Ok,
+    Failed,
+    Undone,
 }
 
-/// Convert a package source to a short display label.
-fn source_display_label(source: &PackageSource) -> &'static str {
-    match source {
-        PackageSource::Native => "native",
-        PackageSource::CrossDeb => "deb",
-        PackageSource::CrossRpm => "rpm",
-        PackageSource::CrossZst => "zst",
-        PackageSource::Tar => "tar",
-        PackageSource::GitHub => "git",
-        PackageSource::GitLab => "git",
-        PackageSource::AppImage => "appimage",
-        PackageSource::Flatpak => "flatpak",
-        PackageSource::Url => "url",
-    }
-}
-
-/// Wrap text to fit within a specified width, preserving column alignment
-fn wrap_text(text: &str, width: usize) -> Vec<String> {
-    if text.len() <= width {
-        return vec![text.to_string()];
+impl StatusFilter {
+    fn parse(value: Option<&str>) -> Result<Option<Self>> {
+        value
+            .map(|value| match value {
+                "ok" => Ok(Self::Ok),
+                "failed" => Ok(Self::Failed),
+                "undone" => Ok(Self::Undone),
+                _ => Err(IiError::ValidationError(format!(
+                    "Invalid status '{value}'. Expected ok, failed, or undone."
+                ))),
+            })
+            .transpose()
     }
 
-    let mut lines = Vec::new();
-    let mut current_line = String::new();
-    let mut current_len = 0;
-
-    for word in text.split_whitespace() {
-        let word_len = word.len();
-
-        if current_len == 0 {
-            // First word in line
-            if word_len <= width {
-                current_line = word.to_string();
-                current_len = word_len;
-            } else {
-                // Word is longer than width, break it
-                for c in word.chars() {
-                    if current_len >= width {
-                        lines.push(current_line.clone());
-                        current_line = String::new();
-                        current_len = 0;
-                    }
-                    current_line.push(c);
-                    current_len += 1;
-                }
-            }
-        } else if current_len + 1 + word_len <= width {
-            // Word fits in current line
-            current_line.push(' ');
-            current_line.push_str(word);
-            current_len += 1 + word_len;
-        } else {
-            // Word doesn't fit, start new line
-            lines.push(current_line.clone());
-            current_line = word.to_string();
-            current_len = word_len;
+    fn matches(self, operation: &Operation) -> bool {
+        match self {
+            Self::Ok => operation.success && !operation.undone,
+            Self::Failed => !operation.success,
+            Self::Undone => operation.undone,
         }
     }
-
-    if !current_line.is_empty() {
-        lines.push(current_line);
-    }
-
-    if lines.is_empty() {
-        lines.push(text[..width.min(text.len())].to_string());
-    }
-
-    lines
 }
 
-/// Show operation history
+/// Stable machine-readable representation of an operation.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct HistoryJsonRecord {
+    id: i64,
+    timestamp: String,
+    action: String,
+    source: String,
+    package: String,
+    slot: String,
+    version: Option<String>,
+    success: bool,
+    undone: bool,
+    command: String,
+}
+
+impl From<&Operation> for HistoryJsonRecord {
+    fn from(operation: &Operation) -> Self {
+        Self {
+            id: operation.id,
+            timestamp: operation.timestamp.to_rfc3339(),
+            action: operation.action.as_str().to_string(),
+            source: source_display_label(&operation.source).to_string(),
+            package: operation.package.clone(),
+            slot: operation.slot.clone(),
+            version: operation.version.clone(),
+            success: operation.success,
+            undone: operation.undone,
+            command: recorded_command(operation),
+        }
+    }
+}
+
+/// Serialize a stable JSON array without presentation text.
+pub fn serialize_history_json(operations: &[Operation]) -> Result<String> {
+    let records: Vec<HistoryJsonRecord> = operations.iter().map(HistoryJsonRecord::from).collect();
+    serde_json::to_string(&records).map_err(IiError::JsonError)
+}
+
+/// Show filtered operation history.
+#[allow(clippy::too_many_arguments)]
 pub fn cmd_history(
     history: &History,
     limit: Option<usize>,
     package: Option<&str>,
     operation: Option<&str>,
     source: Option<&str>,
+    status: Option<&str>,
+    plain: bool,
+    json: bool,
 ) -> Result<()> {
-    let out = Output::new();
-    let operation_filter = operation
-        .map(|value| value.parse::<Action>())
-        .transpose()
-        .map_err(|e| {
-            IiError::ValidationError(format!(
-                "Invalid operation '{}': {}",
-                operation.unwrap_or_default(),
-                e
-            ))
-        })?;
-    let source_filter = source
-        .map(|value| value.parse::<PackageSource>())
-        .transpose()
-        .map_err(|e| {
-            IiError::ValidationError(format!(
-                "Invalid source '{}': {}",
-                source.unwrap_or_default(),
-                e
-            ))
-        })?;
+    let operation_filter = parse_action(operation)?;
+    let source_filter = parse_source(source)?;
+    let status_filter = StatusFilter::parse(status)?;
+    let database_empty = history.count()? == 0;
 
-    let operations = history.list_filtered(limit, package, operation_filter, source_filter)?;
+    // Fetch all database-filtered rows so status filtering precedes the limit.
+    let mut operations = history.list_filtered(
+        Some(i64::MAX as usize),
+        package,
+        operation_filter,
+        source_filter,
+    )?;
+    if let Some(status_filter) = status_filter {
+        operations.retain(|operation| status_filter.matches(operation));
+    }
+    operations.truncate(limit.unwrap_or(DEFAULT_LIMIT));
 
+    if json {
+        let mut output = Output::new();
+        output.set_style(OutputStyle::Plain);
+        output.print(serialize_history_json(&operations)?);
+        return Ok(());
+    }
+
+    let mut out = Output::new();
+    if plain {
+        out.set_style(OutputStyle::Plain);
+        out.set_colors(false);
+    }
     if operations.is_empty() {
         out.section_header("Transaction History");
-        out.print("No transactions recorded.");
+        out.print(if database_empty {
+            "No transactions recorded."
+        } else {
+            "No transactions match the selected filters."
+        });
         return Ok(());
     }
 
     out.section_header("Transaction History");
     out.blank();
+    let layout = if plain {
+        HistoryLayout::Wide
+    } else {
+        select_layout(stdout_width())
+    };
+    let table = render_history_table(&operations, layout, plain);
+    out.print(
+        table
+            .lines()
+            .map(|line| format!("  {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
 
-    // Column widths
-    const ID_WIDTH: usize = 6;
-    const DATE_WIDTH: usize = 20;
-    const ACTION_WIDTH: usize = 17;
-    const TYPE_WIDTH: usize = 8;
-    const PACKAGE_WIDTH: usize = 30;
-    const COMMAND_WIDTH: usize = 40;
-    const TOTAL_WIDTH: usize = ID_WIDTH
-        + 1
-        + DATE_WIDTH
-        + 1
-        + ACTION_WIDTH
-        + 1
-        + TYPE_WIDTH
-        + 1
-        + PACKAGE_WIDTH
-        + 1
-        + COMMAND_WIDTH;
-
-    // Display header
-    out.print(format!(
-        "{:<id_width$} {:<date_width$} {:<action_width$} {:<type_width$} {:<package_width$} {:<command_width$}",
-        "ID",
-        "Date",
-        "Action",
-        "Type",
-        "Package",
-        "Command",
-        id_width = ID_WIDTH,
-        date_width = DATE_WIDTH,
-        action_width = ACTION_WIDTH,
-        type_width = TYPE_WIDTH,
-        package_width = PACKAGE_WIDTH,
-        command_width = COMMAND_WIDTH
-    ));
-    out.separator_with('-', TOTAL_WIDTH);
-
-    for op in &operations {
-        let slot = if op.slot == "default" {
-            String::new()
-        } else {
-            format!("@{}", op.slot)
-        };
-        let undone_marker = if op.undone { " [undone]" } else { "" };
-
-        let action_label = action_display_label(&op.action);
-        let source_label = source_display_label(&op.source);
-
-        // Avoid duplicate 'v' in version display
-        let version_display = if let Some(ver) = op.version.as_deref() {
-            if ver.starts_with('v') {
-                format!(" {}", ver)
-            } else {
-                format!(" v{}", ver)
-            }
-        } else {
-            String::new()
-        };
-
-        let pkg_display = format!("{}{}{}{}", op.package, slot, version_display, undone_marker);
-
-        let date_display = op.timestamp.format("%Y-%m-%d %H:%M:%S").to_string();
-
-        // Get the command or construct one from the action and package
-        let cmd_display = if let Some(cmd) = op.command.as_deref() {
-            cmd.to_string()
-        } else {
-            // Construct a short command using type filter syntax (e.g., git:package)
-            match &op.action {
-                Action::Install => format!("ii install {}", op.package),
-                Action::Remove => format!("ii remove {}", op.package),
-                Action::InstallSys => format!("ii install native:{}", op.package),
-                Action::InstallCross => match op.source {
-                    PackageSource::Tar => format!("ii install tar:{}", op.package),
-                    PackageSource::CrossDeb => format!("ii install deb:{}", op.package),
-                    PackageSource::CrossRpm => format!("ii install rpm:{}", op.package),
-                    PackageSource::CrossZst => format!("ii install zst:{}", op.package),
-                    _ => format!("ii install {}", op.package),
-                },
-                Action::InstallGit => format!("ii install git:{}", op.package),
-                Action::InstallAppImage => format!("ii install appimage:{}", op.package),
-                Action::InstallFlatpak => format!("ii install flatpak:{}", op.package),
-                Action::Update => "ii update".to_string(),
-                Action::Purge => format!("ii purge {}", op.package),
-                Action::Unknown(ref s) => format!("ii {}", s),
-            }
-        };
-
-        // Wrap text for each column if needed
-        let id_lines = wrap_text(&op.id.to_string(), ID_WIDTH);
-        let date_lines = wrap_text(&date_display, DATE_WIDTH);
-        let action_lines = wrap_text(action_label, ACTION_WIDTH);
-        let type_lines = wrap_text(source_label, TYPE_WIDTH);
-        let pkg_lines = wrap_text(&pkg_display, PACKAGE_WIDTH);
-        let cmd_lines = wrap_text(&cmd_display, COMMAND_WIDTH);
-
-        // Find the maximum number of lines
-        let max_lines = id_lines
-            .len()
-            .max(date_lines.len())
-            .max(action_lines.len())
-            .max(type_lines.len())
-            .max(pkg_lines.len())
-            .max(cmd_lines.len());
-
-        // Print each row with proper alignment
-        for i in 0..max_lines {
-            let id = id_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-            let date = date_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-            let action = action_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-            let type_ = type_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-            let pkg = pkg_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-            let cmd = cmd_lines.get(i).map(|s| s.as_str()).unwrap_or("");
-
-            out.print(format!(
-                "{:<id_width$} {:<date_width$} {:<action_width$} {:<type_width$} {:<package_width$} {:<command_width$}",
-                id,
-                date,
-                action,
-                type_,
-                pkg,
-                cmd,
-                id_width = ID_WIDTH,
-                date_width = DATE_WIDTH,
-                action_width = ACTION_WIDTH,
-                type_width = TYPE_WIDTH,
-                package_width = PACKAGE_WIDTH,
-                command_width = COMMAND_WIDTH
-            ));
+    if !plain {
+        out.blank();
+        out.print(format!("  {}", footer_summary(&operations)));
+        out.blank();
+        if let Some(newest) = operations.first() {
+            out.print(format!("  View details: ii history show {}", newest.id));
+        }
+        if let Some(undoable) = operations.iter().find(|operation| is_undoable(operation)) {
+            out.print(format!("  Undo: ii undo {}", undoable.id));
+        }
+        if let Some(undone) = operations.iter().find(|operation| {
+            operation.undone && operation.success && operation.action.is_undoable()
+        }) {
+            out.print(format!("  Redo: ii redo {}", undone.id));
         }
     }
+    Ok(())
+}
 
-    // Summary
-    let mut counts = BTreeMap::new();
-    for op in &operations {
-        *counts
-            .entry(action_display_label(&op.action))
-            .or_insert(0usize) += 1;
+fn parse_action(value: Option<&str>) -> Result<Option<Action>> {
+    value
+        .map(|value| value.parse::<Action>())
+        .transpose()
+        .map_err(|error| {
+            IiError::ValidationError(format!(
+                "Invalid operation '{}': {error}",
+                value.unwrap_or_default()
+            ))
+        })
+}
+
+fn parse_source(value: Option<&str>) -> Result<Option<PackageSource>> {
+    value
+        .map(|value| value.parse::<PackageSource>())
+        .transpose()
+        .map_err(|error| {
+            IiError::ValidationError(format!(
+                "Invalid source '{}': {error}",
+                value.unwrap_or_default()
+            ))
+        })
+}
+
+fn render_history_table(operations: &[Operation], layout: HistoryLayout, plain: bool) -> String {
+    let package_width = match layout {
+        HistoryLayout::Wide => 34,
+        HistoryLayout::WithoutAction => 30,
+        HistoryLayout::Narrow => 24,
+    };
+    let mut table = Table::new()
+        .use_colors(!plain)
+        .column(Column::new("ID", 5).color(CellColor::Cyan))
+        .column(Column::new("WHEN", 14).color(CellColor::Dim));
+    if layout == HistoryLayout::Wide {
+        table = table.column(Column::new("ACTION", 17));
     }
+    if layout != HistoryLayout::Narrow {
+        table = table.column(Column::new("SOURCE", 10));
+    }
+    table = table
+        .column(Column::new("STATUS", 10))
+        .column(Column::new("PACKAGE", package_width).color(CellColor::Bold));
+    for operation in operations {
+        let (status, status_color) = status_token(operation);
+        let mut row = Row::new()
+            .cell_with_color(operation.id.to_string(), CellColor::Cyan)
+            .cell_with_color(short_timestamp(operation.timestamp), CellColor::Dim);
+        if layout == HistoryLayout::Wide {
+            row = row.cell(action_display_label(&operation.action));
+        }
+        if layout != HistoryLayout::Narrow {
+            row = row.cell(source_display_label(&operation.source));
+        }
+        row = row.cell_with_color(status, status_color).cell_with_color(
+            truncate_ellipsis(&package_display(operation), package_width),
+            CellColor::Bold,
+        );
+        table = table.add_row(row);
+    }
+    table.render().trim_end().to_string()
+}
 
-    out.separator_with('-', TOTAL_WIDTH);
-    out.print(format!("Transactions shown: {}", operations.len()));
-    for (action, count) in counts {
-        out.print(format!("  - {}: {}", action, count));
+/// Show the full details of one history operation.
+pub fn cmd_history_show(history: &History, id: i64, verbose: bool) -> Result<()> {
+    let operation = history.get(id).map_err(|error| match error {
+        IiError::DatabaseError(rusqlite::Error::QueryReturnedNoRows) => {
+            IiError::InvalidOperation(format!("No history transaction with ID {id}."))
+        }
+        other => other,
+    })?;
+    let out = Output::new();
+    let (status, _) = status_token(&operation);
+    out.section_header(&format!("Transaction #{}: {status}", operation.id));
+    out.blank();
+    print_section(&out, "Operation");
+    out.key_value("Action", action_display_label(&operation.action));
+    out.key_value("Package", &operation.package);
+    if operation.slot != "default" {
+        out.key_value("Slot", &operation.slot);
+    }
+    if let Some(version) = &operation.version {
+        out.key_value("Version", version);
+    }
+    out.key_value("Source", source_display_label(&operation.source));
+    out.key_value("Status", status);
+    out.key_value(
+        "Undoable",
+        if is_undoable(&operation) { "yes" } else { "no" },
+    );
+
+    out.blank();
+    print_section(&out, "Execution");
+    out.key_value("Recorded", detail_timestamp(operation.timestamp));
+    out.key_value("Command", recorded_command(&operation));
+
+    out.blank();
+    print_section(&out, "Details");
+    match &operation.details {
+        Some(details) => match serde_json::to_string_pretty(details) {
+            Ok(details) => out.print(format!("  {details}")),
+            Err(_) => out.print("  Recorded details are unavailable."),
+        },
+        None => out.print("  No additional recorded details."),
     }
 
     out.blank();
-    out.print(":: Use 'ii undo <id>' to undo a transaction");
-    out.print(":: Use 'ii redo <id>' to redo an undone transaction");
+    print_section(&out, "Output");
+    match operation.output.as_deref() {
+        Some(output) if !output.is_empty() => {
+            let lines: Vec<&str> = output.lines().collect();
+            let visible = if verbose {
+                &lines[..]
+            } else {
+                &lines[lines.len().saturating_sub(20)..]
+            };
+            for line in visible {
+                out.print(format!("  {line}"));
+            }
+        }
+        _ => out.print("  No recorded output."),
+    }
 
+    out.blank();
+    print_section(&out, "Actions");
+    if is_undoable(&operation) {
+        out.print(format!("  ii undo {}", operation.id));
+    }
+    if operation.undone && operation.success && operation.action.is_undoable() {
+        out.print(format!("  ii redo {}", operation.id));
+    }
+    if !is_undoable(&operation) && !operation.undone {
+        out.print("  No actions are available for this transaction.");
+    }
     Ok(())
+}
+
+fn print_section(out: &Output, name: &str) {
+    out.print(format!("  {name}"));
+    out.print("  ------------------------------------------------------------");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn setup() -> (tempfile::TempDir, History) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let history = History::new(&dir.path().join("history.db")).unwrap();
+        crate::core::schema::SchemaManager::initialize(&history.db).unwrap();
+        (dir, history)
+    }
+
+    #[test]
+    fn json_is_an_array_with_stable_scalar_fields() {
+        let (_dir, history) = setup();
+        history.record_install("bat").unwrap();
+        let json = serialize_history_json(&history.list(None).unwrap()).unwrap();
+        let records: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(records.is_array());
+        assert!(records[0]["timestamp"].as_str().unwrap().contains('T'));
+        assert_eq!(records[0]["package"], "bat");
+    }
+
+    #[test]
+    fn status_filter_happens_before_limit() {
+        let (_dir, history) = setup();
+        history
+            .record(Action::Install, "old-ok", true, None)
+            .unwrap();
+        history
+            .record(Action::Install, "new-failed", false, None)
+            .unwrap();
+        let all = history
+            .list_filtered(Some(i64::MAX as usize), None, None, None)
+            .unwrap();
+        let filtered: Vec<_> = all
+            .into_iter()
+            .filter(|op| StatusFilter::Failed.matches(op))
+            .take(1)
+            .collect();
+        assert_eq!(filtered[0].package, "new-failed");
+    }
+
+    #[test]
+    fn table_has_expected_headers_and_statuses() {
+        let (_dir, history) = setup();
+        history.record(Action::Install, "ok", true, None).unwrap();
+        history
+            .record(Action::Update, "failed", false, None)
+            .unwrap();
+        let undone_id = history.record_install("undone").unwrap();
+        let undone = history.get(undone_id).unwrap();
+        history.record_undo(&undone).unwrap();
+        let operations = history.list(None).unwrap();
+        let table = render_history_table(&operations, HistoryLayout::Wide, true);
+        assert!(table.contains("ACTION"));
+        assert!(table.contains("STATUS"));
+        assert!(table.contains("● ok"));
+        assert!(table.contains("● failed"));
+        assert!(table.contains("◌ undone"));
+        assert!(!table.contains("\x1b["));
+    }
+
+    #[test]
+    fn show_accepts_existing_id_and_reports_missing_id_cleanly() {
+        let (_dir, history) = setup();
+        let id = history.record_install("bat").unwrap();
+        assert!(cmd_history_show(&history, id, false).is_ok());
+        let error = cmd_history_show(&history, 999, false).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Invalid operation: No history transaction with ID 999."
+        );
+    }
 }

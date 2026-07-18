@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use toml::Value;
 
+use crate::cli::output::OutputStyle;
 use crate::cli::theme::ThemeName;
 use crate::core::cache::{parse_duration, parse_size, CacheConfig as RuntimeCacheConfig};
 use crate::core::errors::{IiError, Result};
@@ -53,6 +54,23 @@ impl Config {
                 if let Ok(parsed_theme) = theme_name.parse::<ThemeName>() {
                     self.set_theme(parsed_theme);
                 }
+            }
+        }
+
+        if let Some(output_value) = table.get("output") {
+            let output = output_value
+                .as_table()
+                .ok_or_else(|| IiError::ConfigParseError("Invalid [output] table".to_string()))?;
+            if let Some(style_value) = output.get("style") {
+                let style = style_value.as_str().ok_or_else(|| {
+                    IiError::ConfigParseError(
+                        "Invalid [output].style: expected a string".to_string(),
+                    )
+                })?;
+                let parsed_style = style.parse::<OutputStyle>().map_err(|error| {
+                    IiError::ConfigParseError(format!("Invalid [output].style: {}", error))
+                })?;
+                self.set_output_style(parsed_style);
             }
         }
 
@@ -163,6 +181,12 @@ impl Config {
         let mut theme = toml::map::Map::new();
         theme.insert("name".to_string(), Value::String(self.theme().to_string()));
         table.insert("theme".to_string(), Value::Table(theme));
+        let mut output = toml::map::Map::new();
+        output.insert(
+            "style".to_string(),
+            Value::String(self.output_style().to_string()),
+        );
+        table.insert("output".to_string(), Value::Table(output));
         table.insert("spinner".to_string(), Value::Table(spinner));
         if let Some(format_preference) = &self.git_format_preference {
             let mut git = toml::map::Map::new();
@@ -263,6 +287,12 @@ impl Config {
 
         self.sync_cache_dir();
         Ok(())
+    }
+    /// Apply the output style selected for this invocation.
+    pub fn apply_output_style_cli_override(&mut self, style: Option<OutputStyle>) {
+        if let Some(style) = style {
+            self.set_output_style(style);
+        }
     }
     pub fn cache_runtime_config(&self) -> RuntimeCacheConfig {
         let mut config = self.cache.clone();

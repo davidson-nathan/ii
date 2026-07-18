@@ -364,6 +364,13 @@ impl Table {
         self.render_internal(Some(theme))
     }
 
+    /// Render with a theme and explicit ANSI setting supplied by Output.
+    pub fn render_with_theme_and_colors(&self, theme: &ThemeConfig, use_colors: bool) -> String {
+        let mut table = self.clone();
+        table.use_colors = use_colors;
+        table.render_internal(Some(theme))
+    }
+
     fn render_border(&self) -> String {
         let mut border = String::new();
         border.push('+');
