@@ -8,6 +8,7 @@
 //! Instead, use the Output struct and its methods.
 
 use std::fmt;
+use std::str::FromStr;
 
 use crate::cli::theme::ThemeConfig;
 
@@ -28,12 +29,44 @@ pub enum Verbosity {
 }
 
 /// Output style types
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OutputStyle {
     #[default]
-    Default, // Uses colors and styling
-    Simple, // Minimal styling
-    Plain,  // No colors or styling
+    Polished,
+    Compact,
+    Plain, // No colors or styling
+}
+
+impl OutputStyle {
+    /// Return the stable configuration value for this style.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Polished => "polished",
+            Self::Compact => "compact",
+            Self::Plain => "plain",
+        }
+    }
+}
+
+impl fmt::Display for OutputStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for OutputStyle {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "polished" | "default" => Ok(Self::Polished),
+            "compact" => Ok(Self::Compact),
+            _ => Err(format!(
+                "Invalid output style '{}'. Expected 'polished' or 'compact'.",
+                value
+            )),
+        }
+    }
 }
 
 /// Main output handler for the entire application
@@ -99,9 +132,24 @@ impl Output {
         self.style = style;
     }
 
+    /// Get the configured output style.
+    pub fn style(&self) -> OutputStyle {
+        self.style
+    }
+
     /// Enable or disable colors
     pub fn set_colors(&mut self, use_colors: bool) {
         self.use_colors = use_colors;
+    }
+
+    /// Return whether colors are enabled before style-specific ANSI suppression.
+    pub fn colors_enabled(&self) -> bool {
+        self.use_colors
+    }
+
+    /// Return whether this output instance will emit ANSI escape sequences.
+    pub fn uses_ansi(&self) -> bool {
+        self.use_ansi()
     }
 
     /// Set active theme.
@@ -118,6 +166,10 @@ impl Output {
         self.use_colors && self.style != OutputStyle::Plain
     }
 
+    fn emits_stdout(&self) -> bool {
+        self.verbosity != Verbosity::Quiet
+    }
+
     fn style_label(&self, text: &str, color: &str) -> String {
         self.theme
             .style_text(text, color, self.theme.bold_labels, false, self.use_ansi())
@@ -129,7 +181,9 @@ impl Output {
 
     /// Print a blank line
     pub fn blank(&self) {
-        println!();
+        if self.emits_stdout() {
+            println!();
+        }
     }
 
     /// Print a blank line if not in quiet mode
@@ -141,17 +195,21 @@ impl Output {
 
     /// Print a message (always, regardless of verbosity)
     pub fn print(&self, msg: impl AsRef<str>) {
-        println!("{}", msg.as_ref());
+        if self.emits_stdout() {
+            println!("{}", msg.as_ref());
+        }
     }
 
     /// Print a message with newline (always)
     pub fn printn(&self, msg: impl AsRef<str>) {
-        println!("{}", msg.as_ref());
+        self.print(msg);
     }
 
     /// Print a formatted message (always)
     pub fn print_fmt(&self, fmt: fmt::Arguments<'_>) {
-        println!("{}", fmt);
+        if self.emits_stdout() {
+            println!("{}", fmt);
+        }
     }
 
     /// Print a message only in normal or higher verbosity
@@ -206,6 +264,19 @@ impl Output {
         eprintln!("{}", formatted);
     }
 
+    /// Print backend-provided error text without adding an ii error prefix.
+    ///
+    /// Package managers commonly use a lowercase `error:` prefix. Keeping that
+    /// text intact distinguishes backend context from ii's actionable error.
+    pub fn raw_error(&self, msg: impl AsRef<str>) {
+        eprintln!("{}", msg.as_ref());
+    }
+
+    /// Print ii's final actionable error with the stable capitalized prefix.
+    pub fn fatal_error(&self, msg: impl AsRef<str>) {
+        eprintln!("Error: {}", msg.as_ref());
+    }
+
     /// Print a formatted error message
     pub fn error_fmt(&self, fmt: fmt::Arguments<'_>) {
         let msg = fmt.to_string();
@@ -221,68 +292,83 @@ impl Output {
 
     /// Print a warning message
     pub fn warning(&self, msg: impl AsRef<str>) {
-        let formatted = self.format_warning(msg.as_ref());
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            let formatted = self.format_warning(msg.as_ref());
+            println!("{}", formatted);
+        }
     }
 
     /// Print a formatted warning message
     pub fn warning_fmt(&self, fmt: fmt::Arguments<'_>) {
-        let msg = fmt.to_string();
-        let formatted = self.format_warning(&msg);
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            let msg = fmt.to_string();
+            println!("{}", self.format_warning(&msg));
+        }
     }
 
     /// Print a success message
     pub fn success(&self, msg: impl AsRef<str>) {
-        let formatted = self.format_success(msg.as_ref());
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}", self.format_success(msg.as_ref()));
+        }
     }
 
     /// Print a formatted success message
     pub fn success_fmt(&self, fmt: fmt::Arguments<'_>) {
-        let msg = fmt.to_string();
-        let formatted = self.format_success(&msg);
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            let msg = fmt.to_string();
+            println!("{}", self.format_success(&msg));
+        }
     }
 
     /// Print an info message
     pub fn info(&self, msg: impl AsRef<str>) {
-        let formatted = self.format_info(msg.as_ref());
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}", self.format_info(msg.as_ref()));
+        }
     }
 
     /// Print a formatted info message
     pub fn info_fmt(&self, fmt: fmt::Arguments<'_>) {
-        let msg = fmt.to_string();
-        let formatted = self.format_info(&msg);
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            let msg = fmt.to_string();
+            println!("{}", self.format_info(&msg));
+        }
     }
 
     /// Print a header/title
     pub fn header(&self, title: impl AsRef<str>) {
-        let formatted = self.format_header(title.as_ref());
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}", self.format_header(title.as_ref()));
+        }
     }
 
     /// Print a subheader
     pub fn subheader(&self, title: impl AsRef<str>) {
-        let formatted = self.format_subheader(title.as_ref());
-        println!("{}", formatted);
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}", self.format_subheader(title.as_ref()));
+        }
     }
 
     /// Print a list item
     pub fn list_item(&self, item: impl AsRef<str>) {
-        println!(" - {}", item.as_ref());
+        if self.verbosity != Verbosity::Quiet {
+            println!(" - {}", item.as_ref());
+        }
     }
 
     /// Print a list item with bullet
     pub fn bullet(&self, item: impl AsRef<str>) {
-        println!(" * {}", item.as_ref());
+        if self.verbosity != Verbosity::Quiet {
+            println!(" * {}", item.as_ref());
+        }
     }
 
     /// Print a key-value pair
     pub fn key_value(&self, key: impl AsRef<str>, value: impl AsRef<str>) {
-        println!("{}: {}", key.as_ref(), value.as_ref());
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}: {}", key.as_ref(), value.as_ref());
+        }
     }
 
     // ============================================================
@@ -292,7 +378,13 @@ impl Output {
     /// Format an error message
     pub fn format_error(&self, msg: &str) -> String {
         if !self.use_ansi() {
-            format!("Error: {}", msg)
+            if self.style == OutputStyle::Compact {
+                format!("error: {}", msg)
+            } else {
+                format!("Error: {}", msg)
+            }
+        } else if self.style == OutputStyle::Compact {
+            format!("{} {}", self.style_label("error:", self.theme.error), msg)
         } else {
             format!("{} {}", self.style_label("Error:", self.theme.error), msg)
         }
@@ -301,7 +393,18 @@ impl Output {
     /// Format an error with context
     pub fn format_error_with(&self, context: &str, msg: &str) -> String {
         if !self.use_ansi() {
-            format!("Error: {}: {}", context, msg)
+            if self.style == OutputStyle::Compact {
+                format!("error: {}: {}", context, msg)
+            } else {
+                format!("Error: {}: {}", context, msg)
+            }
+        } else if self.style == OutputStyle::Compact {
+            format!(
+                "{} {}: {}",
+                self.style_label("error:", self.theme.error),
+                context,
+                msg
+            )
         } else {
             format!(
                 "{} {}: {}",
@@ -349,6 +452,9 @@ impl Output {
 
     /// Format a header/title
     pub fn format_header(&self, title: &str) -> String {
+        if self.style == OutputStyle::Compact {
+            return title.to_string();
+        }
         if !self.use_ansi() {
             format!("{}\n{}", title, "=".repeat(title.len()))
         } else {
@@ -380,12 +486,16 @@ impl Output {
 
     /// Format a separator line
     pub fn separator(&self) {
-        println!("{}", "-".repeat(60));
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}", "-".repeat(60));
+        }
     }
 
     /// Format a separator line with custom character
     pub fn separator_with(&self, char: char, len: usize) {
-        println!("{}", char.to_string().repeat(len));
+        if self.verbosity != Verbosity::Quiet {
+            println!("{}", char.to_string().repeat(len));
+        }
     }
 
     // ============================================================
@@ -394,6 +504,9 @@ impl Output {
 
     /// Print a section header with :: prefix (pacman-style)
     pub fn section_header(&self, text: &str) {
+        if self.verbosity == Verbosity::Quiet {
+            return;
+        }
         if !self.use_ansi() {
             println!(":: {}", text);
         } else {
@@ -410,17 +523,23 @@ impl Output {
 
     /// Print a transaction summary
     pub fn transaction(&self, display: &TransactionDisplay) {
-        print!("{}", display.render());
+        let rendered = display.render_with_style(self.style, &self.theme, self.use_ansi());
+        if !rendered.is_empty() {
+            self.print(rendered.trim_end());
+        }
     }
 
     /// Print a table
     pub fn table(&self, table: &Table) {
-        print!("{}", table.render_with_theme(&self.theme));
+        let rendered = table.render_with_theme_and_colors(&self.theme, self.use_ansi());
+        if !rendered.is_empty() {
+            self.print(rendered.trim_end());
+        }
     }
 
     /// Print a template
     pub fn template(&self, template: &Template) {
-        println!("{}", template.render());
+        self.print(template.render());
     }
 
     /// Print package information
@@ -432,6 +551,9 @@ impl Output {
         repository: Option<&str>,
         size: Option<&str>,
     ) {
+        if self.verbosity == Verbosity::Quiet {
+            return;
+        }
         let formatted_name = self.theme.style_text(
             name,
             self.theme.package,
@@ -464,6 +586,9 @@ impl Output {
         speed: Option<&str>,
         eta: Option<&str>,
     ) {
+        if self.verbosity == Verbosity::Quiet {
+            return;
+        }
         let percent = if total > 0 {
             ((downloaded as f64 / total as f64) * 100.0) as u8
         } else {
@@ -536,8 +661,8 @@ impl Default for Output {
             ThemeConfig::default_theme()
         };
         Self {
-            verbosity: Verbosity::Normal,
-            style: OutputStyle::Default,
+            verbosity: current_verbosity(),
+            style: current_style(),
             use_colors: ThemeConfig::should_use_colors(),
             theme,
         }
@@ -550,7 +675,35 @@ use std::sync::Mutex;
 
 static GLOBAL_THEME: Lazy<Mutex<ThemeConfig>> =
     Lazy::new(|| Mutex::new(ThemeConfig::default_theme()));
+static GLOBAL_STYLE: Lazy<Mutex<OutputStyle>> = Lazy::new(|| Mutex::new(OutputStyle::Polished));
+static GLOBAL_VERBOSITY: Lazy<Mutex<Verbosity>> = Lazy::new(|| Mutex::new(Verbosity::Normal));
 static GLOBAL_OUTPUT: Lazy<Mutex<Output>> = Lazy::new(|| Mutex::new(Output::new()));
+
+/// Get the globally selected style used by newly created Output instances.
+pub fn current_style() -> OutputStyle {
+    GLOBAL_STYLE
+        .lock()
+        .map(|style| *style)
+        .unwrap_or(OutputStyle::Polished)
+}
+
+/// Get the globally selected verbosity used by newly created Output instances.
+pub fn current_verbosity() -> Verbosity {
+    GLOBAL_VERBOSITY
+        .lock()
+        .map(|value| *value)
+        .unwrap_or(Verbosity::Normal)
+}
+
+/// Set the globally selected style for existing and future Output instances.
+pub fn set_style(style: OutputStyle) {
+    if let Ok(mut active_style) = GLOBAL_STYLE.lock() {
+        *active_style = style;
+    }
+    if let Ok(mut out) = GLOBAL_OUTPUT.lock() {
+        out.set_style(style);
+    }
+}
 
 /// Get a reference to the global Output instance
 pub fn output() -> std::sync::MutexGuard<'static, Output> {
@@ -559,6 +712,9 @@ pub fn output() -> std::sync::MutexGuard<'static, Output> {
 
 /// Initialize global output with verbosity
 pub fn init(verbosity: Verbosity) {
+    if let Ok(mut active_verbosity) = GLOBAL_VERBOSITY.lock() {
+        *active_verbosity = verbosity;
+    }
     if let Ok(mut out) = GLOBAL_OUTPUT.lock() {
         out.set_verbosity(verbosity);
     }
@@ -566,6 +722,12 @@ pub fn init(verbosity: Verbosity) {
 
 /// Initialize global output with custom settings
 pub fn configure(verbosity: Verbosity, use_colors: bool, style: OutputStyle) {
+    if let Ok(mut active_verbosity) = GLOBAL_VERBOSITY.lock() {
+        *active_verbosity = verbosity;
+    }
+    if let Ok(mut active_style) = GLOBAL_STYLE.lock() {
+        *active_style = style;
+    }
     if let Ok(mut out) = GLOBAL_OUTPUT.lock() {
         out.set_verbosity(verbosity);
         out.set_colors(use_colors);
@@ -599,6 +761,9 @@ pub fn configure_with_theme(
     style: OutputStyle,
     theme: ThemeConfig,
 ) {
+    if let Ok(mut active_verbosity) = GLOBAL_VERBOSITY.lock() {
+        *active_verbosity = verbosity;
+    }
     set_theme(theme);
     configure(verbosity, use_colors, style);
 }
@@ -701,11 +866,45 @@ pub fn separator() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use once_cell::sync::Lazy;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
+
+    static OUTPUT_STYLE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+
+    #[test]
+    fn output_style_parses_config_values() {
+        assert_eq!("polished".parse(), Ok(OutputStyle::Polished));
+        assert_eq!("default".parse(), Ok(OutputStyle::Polished));
+        assert_eq!("compact".parse(), Ok(OutputStyle::Compact));
+        let error = "minimal".parse::<OutputStyle>().unwrap_err();
+        assert!(error.contains("Expected 'polished' or 'compact'"));
+    }
+
+    #[test]
+    fn new_output_uses_globally_selected_style() {
+        let _guard = OUTPUT_STYLE_LOCK.lock().unwrap();
+        set_style(OutputStyle::Compact);
+
+        let mut output = Output::new();
+        output.set_colors(false);
+        assert_eq!(output.style(), OutputStyle::Compact);
+        assert_eq!(output.format_error("failed"), "error: failed");
+
+        set_style(OutputStyle::Polished);
+    }
+
+    #[test]
+    fn quiet_output_suppresses_stdout_rendering() {
+        let mut out = Output::with_verbosity(Verbosity::Quiet);
+        out.set_colors(false);
+        assert!(!out.emits_stdout());
+        assert_eq!(out.format_error("still visible"), "Error: still visible");
+    }
 
     #[test]
     fn test_format_error() {
-        let out = Output::new();
+        let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_error("something failed");
         assert!(formatted.contains("Error:"));
         assert!(formatted.contains("something failed"));
@@ -713,7 +912,7 @@ mod tests {
 
     #[test]
     fn test_format_warning() {
-        let out = Output::new();
+        let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_warning("be careful");
         assert!(formatted.contains("warning:"));
         assert!(formatted.contains("be careful"));
@@ -721,7 +920,7 @@ mod tests {
 
     #[test]
     fn test_format_success() {
-        let out = Output::new();
+        let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_success("it worked");
         assert!(formatted.contains("success:"));
         assert!(formatted.contains("it worked"));
@@ -729,7 +928,7 @@ mod tests {
 
     #[test]
     fn test_format_info() {
-        let out = Output::new();
+        let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_info("some info");
         assert!(formatted.contains("info:"));
         assert!(formatted.contains("some info"));
@@ -737,7 +936,7 @@ mod tests {
 
     #[test]
     fn output_overhead_under_50ms_for_100_packages() {
-        let mut out = Output::new();
+        let mut out = Output::with_style(OutputStyle::Polished);
         out.set_style(OutputStyle::Plain);
         out.set_colors(false);
 
@@ -753,7 +952,7 @@ mod tests {
 
     #[test]
     fn test_format_header() {
-        let out = Output::new();
+        let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_header("Test Title");
         assert!(formatted.contains("Test Title"));
         assert!(formatted.contains("=========="));
@@ -767,8 +966,19 @@ mod tests {
     }
 
     #[test]
+    fn plain_style_disables_ansi_even_when_colors_are_enabled() {
+        let mut out = Output::with_style(OutputStyle::Plain);
+        out.set_colors(true);
+
+        assert!(out.colors_enabled());
+        assert!(!out.uses_ansi());
+        assert!(!out.format_error("test").contains("\x1b["));
+    }
+
+    #[test]
     fn test_monochrome_theme_keeps_style_without_color_code() {
         let mut out = Output::with_theme(ThemeConfig::monochrome_theme());
+        out.set_style(OutputStyle::Polished);
         out.set_colors(true);
 
         let formatted = out.format_error("test");

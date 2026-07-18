@@ -1,11 +1,11 @@
 use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
-    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_install, cmd_list,
-    cmd_purge, cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search, cmd_tar,
-    cmd_undo, cmd_update, cmd_version, cmd_worker,
+    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_history_show, cmd_install,
+    cmd_list, cmd_purge, cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search,
+    cmd_tar, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
-use ii::cli::output::{self, Output, OutputStyle, Verbosity};
+use ii::cli::output::{self, Output, Verbosity};
 use ii::cli::theme::{ThemeConfig, ThemeName};
 use ii::cli::user_messages::ErrorReporter;
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
@@ -126,13 +126,69 @@ fn cmd_demo(cli: &Cli) {
 }
 
 /// Main entry point for ii
-fn main() -> Result<()> {
+fn main() {
+    let cli = Cli::parse_from(ii::cli::shortcuts::expand_args(std::env::args_os()));
+    let command = command_name(cli.command.as_ref());
+    if let Err(error) = run(cli) {
+        ErrorReporter::show_error_for_command(&error, command);
+        std::process::exit(1);
+    }
+}
+
+/// Run the CLI after argument parsing so every returned top-level error is
+/// rendered through ErrorReporter instead of Rust's default termination text.
+fn run(cli: Cli) -> Result<()> {
+    let verbosity = if cli.quiet {
+        Verbosity::Quiet
+    } else if cli.verbose {
+        Verbosity::Verbose
+    } else {
+        Verbosity::Normal
+    };
+    output::init(verbosity);
+    if let Some(style) = cli.output_style {
+        output::set_style(style);
+    }
+
+    if let Some(Commands::Completions { shell }) = cli.command.as_ref() {
+        print!("{}", shell.asset());
+        return Ok(());
+    }
+    if matches!(
+        cli.command,
+        Some(Commands::Config {
+            action: ii::cli::ConfigAction::Check
+        })
+    ) {
+        let mode = determine_config_mode(&cli)?;
+        let config = Config::with_mode(mode)?;
+        let report = ii::config::validation::validate_main_config_root(&config.root_dir);
+        let out = Output::new();
+        for issue in &report.issues {
+            match issue.level {
+                ii::config::validation::ConfigIssueLevel::Warning => {
+                    out.raw_error(out.format_warning(&format!(
+                        "{}: {}",
+                        issue.path.display(),
+                        issue.message
+                    )));
+                }
+                ii::config::validation::ConfigIssueLevel::Error => {
+                    out.error(format!("{}: {}", issue.path.display(), issue.message));
+                }
+            }
+        }
+        if report.has_errors() {
+            return Err(IiError::ConfigParseError(
+                "configuration check failed".to_string(),
+            ));
+        }
+        out.print("Configuration check passed.");
+        return Ok(());
+    }
     // Create tokio runtime for async operations
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| IiError::Unknown(format!("Failed to create tokio runtime: {}", e)))?;
-
-    // Parse CLI arguments first to get animation preference
-    let cli = Cli::parse_from(ii::cli::shortcuts::expand_args(std::env::args_os()));
 
     // Handle demo mode
     if cli.demo {
@@ -176,6 +232,9 @@ fn main() -> Result<()> {
         },
         cli.cache_threshold.as_deref(),
     )?;
+    app_state
+        .config
+        .apply_output_style_cli_override(cli.output_style);
 
     let config = &app_state.config;
 
@@ -212,11 +271,6 @@ fn main() -> Result<()> {
     );
 
     // Initialize global output with verbosity
-    let verbosity = if cli.verbose {
-        Verbosity::Verbose
-    } else {
-        Verbosity::Normal
-    };
     let selected_theme = if let Some(theme) = cli.theme.as_deref() {
         theme
             .parse::<ThemeName>()
@@ -226,12 +280,14 @@ fn main() -> Result<()> {
     };
     let output_theme = ThemeConfig::load(selected_theme);
     let use_colors = ThemeConfig::should_use_colors();
-    output::configure_with_theme(verbosity, use_colors, OutputStyle::Default, output_theme);
+    let selected_output_style = config.output_style();
+    output::configure_with_theme(verbosity, use_colors, selected_output_style, output_theme);
 
     tracing::info!("ii v{} starting", VERSION);
     tracing::info!("Loading animation: {}", config.loading_animation());
     tracing::info!("Configuration mode: {:?}", config.mode);
     tracing::info!("CLI output theme: {}", selected_theme);
+    tracing::info!("CLI output style: {}", selected_output_style);
 
     // Use Output API for user-facing messages
     let out = Output::with_verbosity(verbosity);
@@ -263,19 +319,13 @@ fn main() -> Result<()> {
     // Dispatch commands
     match cli.command {
         None => {
-            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, None)) {
-                ErrorReporter::show_error(&e);
-                std::process::exit(1);
-            }
-            if let Err(e) = rt.block_on(cmd_update(
+            rt.block_on(cmd_refresh(config, prompt_behavior, None))?;
+            rt.block_on(cmd_update(
                 config,
                 &mut history,
                 Vec::new(),
                 prompt_behavior,
-            )) {
-                ErrorReporter::show_error(&e);
-                std::process::exit(1);
-            }
+            ))?;
         }
         Some(Commands::Install {
             packages,
@@ -373,10 +423,7 @@ fn main() -> Result<()> {
             rt.block_on(cmd_update(config, &mut history, packages, prompt_behavior))?;
         }
         Some(Commands::Refresh { type_filter }) => {
-            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, type_filter)) {
-                ErrorReporter::show_error(&e);
-                std::process::exit(1);
-            }
+            rt.block_on(cmd_refresh(config, prompt_behavior, type_filter))?;
         }
         Some(Commands::Ri { packages }) => {
             let mut pm = PackageManagerExecutor::new(config)?
@@ -385,11 +432,8 @@ fn main() -> Result<()> {
             if config.dry_run() {
                 pm = pm.with_dry_run();
             }
-            if let Err(e) = rt.block_on(cmd_refresh(config, prompt_behavior, None)) {
-                ErrorReporter::show_error(&e);
-                std::process::exit(1);
-            }
-            if let Err(e) = rt.block_on(cmd_install(
+            rt.block_on(cmd_refresh(config, prompt_behavior, None))?;
+            rt.block_on(cmd_install(
                 config,
                 &mut history,
                 packages,
@@ -402,32 +446,33 @@ fn main() -> Result<()> {
                     prompt: prompt_behavior,
                     name: None,
                 },
-            )) {
-                ErrorReporter::show_error(&e);
-                std::process::exit(1);
-            }
+            ))?;
         }
         Some(Commands::Ru { type_filter }) => {
-            if let Err(e) = rt.block_on(cmd_ru(config, &mut history, type_filter, prompt_behavior))
-            {
-                ErrorReporter::show_error(&e);
-                std::process::exit(1);
-            }
+            rt.block_on(cmd_ru(config, &mut history, type_filter, prompt_behavior))?;
         }
         Some(Commands::History {
+            action,
             limit,
             package,
             operation,
             source,
-        }) => {
-            cmd_history(
+            status,
+            plain,
+            json,
+        }) => match action {
+            Some(ii::HistoryAction::Show { id }) => cmd_history_show(&history, id, cli.verbose)?,
+            None => cmd_history(
                 &history,
                 limit,
                 package.as_deref(),
                 operation.as_deref(),
                 source.as_deref(),
-            )?;
-        }
+                status.as_deref(),
+                plain,
+                json,
+            )?,
+        },
         Some(Commands::Cleanup {
             all,
             expired,
@@ -484,9 +529,25 @@ fn main() -> Result<()> {
         Some(Commands::AppConfig { action }) => {
             rt.block_on(cmd_app_config(config, action))?;
         }
+        Some(Commands::Completions { .. } | Commands::Config { .. }) => {
+            unreachable!("handled before initialization")
+        }
     }
 
     Ok(())
+}
+
+fn command_name(command: Option<&Commands>) -> Option<&'static str> {
+    match command {
+        None | Some(Commands::Refresh { .. }) => Some("refresh"),
+        Some(Commands::Install { .. }) => Some("install"),
+        Some(Commands::Remove { .. }) => Some("remove"),
+        Some(Commands::Purge { .. }) => Some("purge"),
+        Some(Commands::Update { .. }) => Some("update"),
+        Some(Commands::Ri { .. }) => Some("ri"),
+        Some(Commands::Ru { .. }) => Some("ru"),
+        _ => None,
+    }
 }
 
 /// Helper function to get AppState with a specific config mode

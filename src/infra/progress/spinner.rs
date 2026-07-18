@@ -9,6 +9,7 @@ use tokio::sync::oneshot;
 
 use crate::infra::cursor::Cursor;
 use crate::infra::loading_animations::LoadingAnimation;
+use crate::infra::terminal::stdout_is_terminal;
 
 const BRAILLE_FORWARD: &[&str] = &["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"];
 const DOTS: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -180,11 +181,16 @@ impl Spinner {
     }
 
     pub fn start_with_options(message: impl Into<String>, options: SpinnerOptions) -> Self {
-        // Hide cursor during spinner for clean animation
-        Cursor::hide();
+        let interactive = stdout_is_terminal();
+        if interactive {
+            Cursor::hide();
+        }
 
         let pb = ProgressBar::new_spinner();
         apply_spinner_style(&pb, options);
+        if !interactive {
+            pb.set_draw_target(indicatif::ProgressDrawTarget::hidden());
+        }
 
         let spinner = Self {
             pb,

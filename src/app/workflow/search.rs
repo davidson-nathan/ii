@@ -1,6 +1,6 @@
 //! Search workflow and output formatting.
 
-use crate::cli::output::{CellColor, Column, Output, Row, Table};
+use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 
 /// Normalize a repo type string to a short, user-friendly package type label.
 pub fn repo_type_to_package_type(repo_type: &str) -> String {
@@ -40,11 +40,19 @@ impl SearchOutput {
     }
 
     pub fn show_results(&self, query: &str, results: &[SearchResultEntry]) {
-        self.output
-            .section_header(&format!("Searching for '{}'...", query));
-        self.output.separator_with('=', 80);
-        self.output.print("Search Results");
-        self.output.separator_with('=', 80);
+        if self.output.style() == OutputStyle::Compact {
+            self.output.print(format!("Search: \"{}\"", query));
+            if results.is_empty() {
+                self.output.print("No matches.");
+                return;
+            }
+            for result in results {
+                self.output.print(compact_result_line(result));
+            }
+            return;
+        }
+
+        self.output.header(format!("Search: \"{}\"", query));
 
         if results.is_empty() {
             self.output.print("No matching packages found.");
@@ -55,6 +63,7 @@ impl SearchOutput {
             .column(Column::new("Type", 10).color(CellColor::Cyan))
             .column(Column::new("Package", 22))
             .column(Column::new("Version", 14))
+            .column(Column::new("Status", 20))
             .column(Column::new("Description", 32));
 
         for result in results {
@@ -64,29 +73,29 @@ impl SearchOutput {
                 result.package.clone()
             };
 
-            let type_label = if result.installed {
-                format!("{} [installed]", result.package_type)
-            } else {
-                result.package_type.clone()
-            };
+            let type_label = result.package_type.clone();
+            let status = result_status(result);
 
             let row = if result.installed {
                 Row::new()
                     .cell_with_color(type_label, CellColor::Green)
                     .cell_with_color(package_label, CellColor::Green)
                     .cell_with_color(result.version.as_str(), CellColor::Green)
+                    .cell(status)
                     .cell(result.description.as_str())
             } else if result.exact_match {
                 Row::new()
                     .cell(type_label)
                     .cell_with_color(package_label, CellColor::Bold)
                     .cell(result.version.as_str())
+                    .cell(status)
                     .cell(result.description.as_str())
             } else {
                 Row::new()
                     .cell(type_label)
                     .cell(result.package.as_str())
                     .cell(result.version.as_str())
+                    .cell(status)
                     .cell(result.description.as_str())
             };
 
@@ -97,18 +106,32 @@ impl SearchOutput {
     }
 
     pub fn show_summary(&self, query: &str, result_count: usize) {
-        self.output.separator_with('=', 80);
-        self.output.print("Summary");
-        self.output.separator_with('=', 80);
-        self.output.print(format!(
-            "Found: {} package(s) matching '{}'",
-            result_count, query
-        ));
+        self.output
+            .print(format!("Matches: {} for \"{}\"", result_count, query));
 
         if result_count > 0 {
-            self.output.section_header("Use 'ii <package>' to install");
+            self.output.print("Install: ii <package>");
         }
     }
+}
+
+fn result_status(result: &SearchResultEntry) -> String {
+    match (result.exact_match, result.installed) {
+        (true, true) => "Exact, installed".to_string(),
+        (true, false) => "Exact".to_string(),
+        (false, true) => "Installed".to_string(),
+        (false, false) => "Match".to_string(),
+    }
+}
+
+fn compact_result_line(result: &SearchResultEntry) -> String {
+    format!(
+        "{} {} {} {}",
+        result.package_type,
+        result.package,
+        result.version,
+        result_status(result).to_ascii_lowercase()
+    )
 }
 
 impl Default for SearchOutput {
@@ -136,5 +159,20 @@ mod tests {
         assert_eq!(repo_type_to_package_type("appimage"), "appimage");
         assert_eq!(repo_type_to_package_type("flatpak"), "flatpak");
         assert_eq!(repo_type_to_package_type("unknown"), "unknown");
+    }
+
+    #[test]
+    fn compact_result_omits_description_and_marks_status() {
+        let line = compact_result_line(&SearchResultEntry {
+            package_type: "tar".to_string(),
+            package: "ripgrep".to_string(),
+            version: "14.1".to_string(),
+            description: "a long description that must not appear".to_string(),
+            exact_match: true,
+            installed: true,
+            ..Default::default()
+        });
+        assert_eq!(line, "tar ripgrep 14.1 exact, installed");
+        assert!(!line.contains("description"));
     }
 }

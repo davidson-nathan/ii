@@ -6,6 +6,7 @@
 //! - Progress: Pacman-style progress bars with speed and ETA
 //! - Transaction: Transaction summary display
 
+pub mod history;
 pub mod progress;
 pub mod table;
 pub mod template;

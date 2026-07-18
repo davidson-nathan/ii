@@ -23,6 +23,29 @@ ii htop --theme dark
 II_THEME=dark ii htop
 ```
 
+## Output styles
+
+`polished` is the default styled presentation. `compact` uses concise headings
+and lowercase error labels. Both styles can use terminal colors. `Plain` is an
+internal no-ANSI style used when color output is disabled; it is not a user
+configuration value.
+
+```toml
+# ~/.config/ii/ii.conf
+[output]
+style = "compact"
+```
+
+Use `--output-style` to override the saved style for one invocation. This
+command prints the demo greeting to stdout:
+
+```bash
+ii --output-style compact --demo --name "Ada"
+```
+
+The accepted CLI values are `polished` and `compact`. The configuration value
+`default` is accepted as a compatibility alias for `polished`.
+
 ## Loading animations
 
 | Animation | Config value |
@@ -88,6 +111,7 @@ ii htop --theme monochrome
 | Flag | Effect |
 | --- | --- |
 | `--theme <name>` | Theme for this run |
+| `--output-style <style>` | Output style for this run: polished or compact |
 | `--animation <type>` | Loading animation |
 | `-v`, `--verbose` | Verbose output |
 | `--demo` | Animation demo |
@@ -100,4 +124,26 @@ ii htop --theme monochrome
 | :--- | ---: |
 | [Configuration](configuration.md) | [Permissions](permissions.md) |
 
-Last reviewed: 2026-07-17
+## Quiet and non-interactive output
+
+`ii --quiet` (or `ii -q`) suppresses normal stdout output while preserving errors on stderr. Quiet takes priority over `--verbose`. Centralized Output messages, spinners, loading-animation demos, and download progress honor this setting or non-interactive stdout. Legacy direct output outside these terminal UI owners is intentionally outside this scope.
+
+When stdout is not a terminal, spinners and download bars are hidden and loading demos print one static completed line without animation delay.
+
+## Error output
+
+Errors are written to stderr. In color-capable terminals, the ii `Error:` label
+is red. Error reports retain the backend diagnostic or internal cause, followed
+by a command-specific `Fix:` instruction such as `sudo ii refresh` when root
+privileges are required.
+
+## History tables
+
+`ii history` uses the shared table renderer and the active theme for headers
+and status cells: green `● ok`, red `● failed`, and yellow `◌ undone`.
+`ii history --plain` disables ANSI styling and always uses the stable wide
+columns. `ii history --json` is machine output and contains only a JSON array
+on stdout. Package text is truncated by Unicode codepoint, not terminal display
+width. CJK double-width alignment is therefore a known limitation.
+
+Last reviewed: 2026-07-18

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use termion::{color, cursor};
 
 use crate::infra::cursor::Cursor;
+use crate::infra::terminal::{should_animate, stdout_is_terminal};
 
 /// Available loading animation types
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +120,10 @@ impl LoadingAnimator {
 
     /// Show a loading animation for the specified duration (sync version)
     pub fn show<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        if !should_animate(stdout_is_terminal()) {
+            let _ = writeln!(writer, "{} Done!", message);
+            return;
+        }
         // Hide cursor for animation
         let _ = Cursor::hide_to_io();
         self.show_with_completion(writer, message, duration, true);
@@ -128,6 +133,10 @@ impl LoadingAnimator {
 
     /// Show a loading animation for the specified duration without printing "Completed!"
     pub fn show_silent<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        if !should_animate(stdout_is_terminal()) {
+            let _ = writeln!(writer, "{}", message);
+            return;
+        }
         // Hide cursor for animation
         let _ = Cursor::hide_to_io();
         self.show_with_completion(writer, message, duration, false);

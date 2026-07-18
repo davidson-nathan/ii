@@ -297,10 +297,7 @@ pub fn confirm_install(packages: &[String], auto_yes: bool, no_confirm: bool) ->
     for package in packages {
         display = display.add_install(PackageInfo::new(package.as_str(), "pending"));
     }
-    let rendered = display.render();
-    if !rendered.is_empty() {
-        tracing::info!("\n{}", rendered);
-    }
+    crate::cli::output::Output::new().transaction(&display);
 
     Prompt::new("Proceed with installation?")
         .default_yes()
@@ -315,10 +312,7 @@ pub fn confirm_remove(packages: &[String], auto_yes: bool, no_confirm: bool) -> 
     for package in packages {
         display = display.add_remove(PackageInfo::new(package.as_str(), "installed"));
     }
-    let rendered = display.render();
-    if !rendered.is_empty() {
-        tracing::info!("\n{}", rendered);
-    }
+    crate::cli::output::Output::new().transaction(&display);
 
     Prompt::new("Proceed with removal?")
         .default_no()
@@ -333,10 +327,7 @@ pub fn confirm_update(targets: &[String], auto_yes: bool, no_confirm: bool) -> R
     for target in targets {
         display = display.add_upgrade(UpgradeInfo::new(target.as_str(), "installed", "latest"));
     }
-    let rendered = display.render();
-    if !rendered.is_empty() {
-        tracing::info!("\n{}", rendered);
-    }
+    crate::cli::output::Output::new().transaction(&display);
 
     Prompt::new("Proceed with update?")
         .default_yes()

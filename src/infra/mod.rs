@@ -9,3 +9,4 @@ pub mod path;
 pub mod progress;
 pub mod rate_limit;
 pub mod temp;
+pub mod terminal;

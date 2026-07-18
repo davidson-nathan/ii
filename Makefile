@@ -11,6 +11,9 @@ BUILD_DIR := target/release
 PREFIX ?= /usr/local
 BINDIR := $(PREFIX)/bin
 MANDIR := $(PREFIX)/share/man/man1
+BASH_COMPLETIONDIR ?= $(PREFIX)/share/bash-completion/completions
+ZSH_COMPLETIONDIR ?= $(PREFIX)/share/zsh/site-functions
+FISH_COMPLETIONDIR ?= $(PREFIX)/share/fish/vendor_completions.d
 
 # Version generation - run script to generate version info
 VERSION_FILE := src/ii_version.rs
@@ -65,7 +68,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-ci test-backend test-system lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
+.PHONY: all build test test-ci test-backend test-system lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall completions help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
 # Build release binary - removes old binary only, keeps library cache
 build: fmt version-generate tidy
@@ -222,6 +225,9 @@ install: build
 	install -D -m 755 $(BUILD_DIR)/ii $(DESTDIR)$(BINDIR)/ii
 	@printf "$(GREEN)Installing man page...$(NC)\n"
 	install -D -m 644 docs/ii.1 $(DESTDIR)$(MANDIR)/ii.1
+	install -D -m 644 completions/ii.bash $(DESTDIR)$(BASH_COMPLETIONDIR)/ii
+	install -D -m 644 completions/_ii $(DESTDIR)$(ZSH_COMPLETIONDIR)/_ii
+	install -D -m 644 completions/ii.fish $(DESTDIR)$(FISH_COMPLETIONDIR)/ii.fish
 	@printf "$(GREEN)Installation complete!$(NC)\n"
 
 # Uninstall binary
@@ -229,6 +235,7 @@ uninstall:
 	@printf "$(GREEN)Uninstalling ii...$(NC)\n"
 	rm -f $(DESTDIR)$(BINDIR)/ii
 	rm -f $(DESTDIR)$(MANDIR)/ii.1
+	rm -f $(DESTDIR)$(BASH_COMPLETIONDIR)/ii $(DESTDIR)$(ZSH_COMPLETIONDIR)/_ii $(DESTDIR)$(FISH_COMPLETIONDIR)/ii.fish
 	@printf "$(GREEN)Uninstallation complete!$(NC)\n"
 
 # Run ii directly from source
@@ -244,6 +251,10 @@ version: version-generate
 doc: fmt version-generate
 	@printf "$(GREEN)Generating documentation...$(NC)\n"
 	$(CARGO) doc --no-deps --open
+
+# List the bundled static completion assets without requiring a built binary
+completions:
+	@printf "%s\n" completions/ii.bash completions/_ii completions/ii.fish
 
 # Build static binary
 static: fmt version-generate
@@ -280,6 +291,7 @@ help:
 	@echo "  clean            - Clean build artifacts"
 	@echo "  install          - Install ii to system"
 	@echo "  uninstall        - Remove ii from system"
+	@echo "  completions      - List bundled shell completion assets"
 	@echo "  run              - Run ii directly from source"
 	@echo "  version          - Show version information"
 	@echo "  doc              - Generate documentation"
