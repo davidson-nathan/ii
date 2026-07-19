@@ -19,11 +19,15 @@ mod tests {
     use crate::core::cache::{parse_duration, parse_size};
     use crate::infra::loading_animations::LoadingAnimation;
     use crate::infra::progress::{SpinnerTheme, SpinnerType};
-    use once_cell::sync::Lazy;
     use std::path::Path;
     use std::sync::Mutex;
 
-    static ENV_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+    fn init_env_lock() -> Mutex<()> {
+        Mutex::new(())
+    }
+
+    static ENV_LOCK: crate::infra::sync::Lazy<Mutex<()>> =
+        crate::infra::sync::Lazy::new(init_env_lock);
 
     fn make_test_config(base: &std::path::Path) -> Config {
         let root = base.join("config/ii");

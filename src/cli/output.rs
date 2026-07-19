@@ -669,15 +669,30 @@ impl Default for Output {
     }
 }
 
-use once_cell::sync::Lazy;
 /// Global output instance
 use std::sync::Mutex;
 
-static GLOBAL_THEME: Lazy<Mutex<ThemeConfig>> =
-    Lazy::new(|| Mutex::new(ThemeConfig::default_theme()));
-static GLOBAL_STYLE: Lazy<Mutex<OutputStyle>> = Lazy::new(|| Mutex::new(OutputStyle::Polished));
-static GLOBAL_VERBOSITY: Lazy<Mutex<Verbosity>> = Lazy::new(|| Mutex::new(Verbosity::Normal));
-static GLOBAL_OUTPUT: Lazy<Mutex<Output>> = Lazy::new(|| Mutex::new(Output::new()));
+fn init_global_theme() -> Mutex<ThemeConfig> {
+    Mutex::new(ThemeConfig::default_theme())
+}
+fn init_global_style() -> Mutex<OutputStyle> {
+    Mutex::new(OutputStyle::Polished)
+}
+fn init_global_verbosity() -> Mutex<Verbosity> {
+    Mutex::new(Verbosity::Normal)
+}
+fn init_global_output() -> Mutex<Output> {
+    Mutex::new(Output::new())
+}
+
+static GLOBAL_THEME: crate::infra::sync::Lazy<Mutex<ThemeConfig>> =
+    crate::infra::sync::Lazy::new(init_global_theme);
+static GLOBAL_STYLE: crate::infra::sync::Lazy<Mutex<OutputStyle>> =
+    crate::infra::sync::Lazy::new(init_global_style);
+static GLOBAL_VERBOSITY: crate::infra::sync::Lazy<Mutex<Verbosity>> =
+    crate::infra::sync::Lazy::new(init_global_verbosity);
+static GLOBAL_OUTPUT: crate::infra::sync::Lazy<Mutex<Output>> =
+    crate::infra::sync::Lazy::new(init_global_output);
 
 /// Get the globally selected style used by newly created Output instances.
 pub fn current_style() -> OutputStyle {
@@ -866,11 +881,15 @@ pub fn separator() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use once_cell::sync::Lazy;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
-    static OUTPUT_STYLE_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+    fn init_output_style_lock() -> Mutex<()> {
+        Mutex::new(())
+    }
+
+    static OUTPUT_STYLE_LOCK: crate::infra::sync::Lazy<Mutex<()>> =
+        crate::infra::sync::Lazy::new(init_output_style_lock);
 
     #[test]
     fn output_style_parses_config_values() {

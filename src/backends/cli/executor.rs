@@ -235,7 +235,10 @@ impl PackageManagerExecutor {
         }
 
         // Initialize transaction
-        let tx_id = format!("install-tarball-{}", uuid::Uuid::new_v4());
+        let tx_id = format!(
+            "install-tarball-{}",
+            crate::infra::random::random_uuid_v4()?
+        );
         let mut tx = Transaction::new(&tx_id, &self.config.journal_dir)?;
 
         // Create install directory if it doesn't exist (and log it)

@@ -633,7 +633,7 @@ impl DebParser {
                 let mut hasher = Sha256::new();
                 hasher.update(&bytes);
                 let result = hasher.finalize();
-                let actual_sha = hex::encode(result);
+                let actual_sha = crate::infra::encoding::hex_encode(&result);
 
                 if actual_sha != expected_sha {
                     return Err(IiError::IntegrityError(format!(

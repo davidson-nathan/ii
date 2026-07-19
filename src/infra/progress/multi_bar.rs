@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use termion::{color, style};
 
 use super::download_bar::DownloadProgressBar;
 use super::{apply_spinner_style, SpinnerOptions};
@@ -230,16 +229,16 @@ pub fn format_progress_message(name: &str, current: u64, total: u64, use_colors:
     if use_colors {
         format!(
             "{}{}{} ({}/{}) [{}{}{}] {}{}{}%",
-            color::Fg(color::Reset),
+            crate::infra::ansi::Color::Reset.escape_code(),
             name,
-            color::Fg(color::Reset),
+            crate::infra::ansi::Color::Reset.escape_code(),
             current,
             total,
-            color::Fg(color::Cyan),
+            crate::infra::ansi::Color::Cyan.escape_code(),
             bar,
-            color::Fg(color::Blue),
-            color::Fg(color::Green),
-            style::Bold,
+            crate::infra::ansi::Color::Blue.escape_code(),
+            crate::infra::ansi::Color::Green.escape_code(),
+            crate::infra::ansi::BOLD,
             progress,
         )
     } else {
@@ -252,11 +251,11 @@ pub fn format_spinner_message(message: &str, use_colors: bool) -> String {
     if use_colors {
         format!(
             "{}{}{}{}{}",
-            color::Fg(color::Cyan),
-            style::Bold,
+            crate::infra::ansi::Color::Cyan.escape_code(),
+            crate::infra::ansi::BOLD,
             message,
-            style::Reset,
-            color::Fg(color::Reset)
+            crate::infra::ansi::RESET,
+            crate::infra::ansi::Color::Reset.escape_code()
         )
     } else {
         message.to_string()

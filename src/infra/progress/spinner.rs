@@ -1,12 +1,11 @@
-use colored::{Color, Colorize};
 use indicatif::{ProgressBar, ProgressStyle};
-use rand::Rng;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
+use crate::infra::ansi::{paint, Color};
 use crate::infra::cursor::Cursor;
 use crate::infra::loading_animations::LoadingAnimation;
 use crate::infra::terminal::stdout_is_terminal;
@@ -91,7 +90,6 @@ impl SpinnerOptions {
     pub fn for_loading_animation(animation: LoadingAnimation) -> Self {
         let resolved = match animation {
             LoadingAnimation::Random => {
-                let mut rng = rand::rng();
                 let choices = [
                     LoadingAnimation::Dots,
                     LoadingAnimation::Moon,
@@ -103,7 +101,8 @@ impl SpinnerOptions {
                     LoadingAnimation::Snake,
                     LoadingAnimation::MovingDots,
                 ];
-                choices[rng.random_range(0..choices.len())]
+                let idx = crate::infra::random::random_index(choices.len()).unwrap_or(0);
+                choices[idx]
             }
             value => value,
         };
@@ -260,15 +259,15 @@ impl Spinner {
     }
 
     fn style_message(&self, message: String) -> String {
-        message.color(message_color(self.options.theme)).to_string()
+        paint(message, message_color(self.options.theme))
     }
 
     fn style_success(&self, message: String) -> String {
-        message.color(success_color(self.options.theme)).to_string()
+        paint(message, success_color(self.options.theme))
     }
 
     fn style_failure(&self, message: String) -> String {
-        message.color(failure_color(self.options.theme)).to_string()
+        paint(message, failure_color(self.options.theme))
     }
 }
 
@@ -383,7 +382,7 @@ fn message_color(theme: SpinnerTheme) -> Color {
 fn success_color(theme: SpinnerTheme) -> Color {
     match theme {
         SpinnerTheme::Ocean => Color::Green,
-        SpinnerTheme::Ember => Color::BrightGreen,
+        SpinnerTheme::Ember => Color::LightGreen,
         SpinnerTheme::Mono => Color::White,
     }
 }
@@ -391,7 +390,7 @@ fn success_color(theme: SpinnerTheme) -> Color {
 fn failure_color(theme: SpinnerTheme) -> Color {
     match theme {
         SpinnerTheme::Ocean => Color::Red,
-        SpinnerTheme::Ember => Color::BrightRed,
+        SpinnerTheme::Ember => Color::LightRed,
         SpinnerTheme::Mono => Color::White,
     }
 }
