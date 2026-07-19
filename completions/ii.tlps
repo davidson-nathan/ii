@@ -44,6 +44,20 @@ const completion = {
                     kind: "values",
                     values: ["bash", "zsh", "fish", "tlsh"]
                 }
+            ],
+            options: [
+                {
+                    names: ["--workspace"],
+                    description: "Install in a tlsh workspace",
+                    argument: {
+                        name: "workspace",
+                        kind: "text"
+                    }
+                },
+                {
+                    names: ["--force"],
+                    description: "Replace a different tlsh completion"
+                }
             ]
         }
     ],

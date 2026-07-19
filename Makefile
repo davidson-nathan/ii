@@ -254,7 +254,7 @@ doc: fmt version-generate
 
 # List the bundled static completion assets without requiring a built binary
 completions:
-	@printf "%s\n" completions/ii.bash completions/_ii completions/ii.fish
+	@printf "%s\n" completions/ii.bash completions/_ii completions/ii.fish completions/ii.tlps
 
 # Build static binary
 static: fmt version-generate
