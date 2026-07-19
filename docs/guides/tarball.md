@@ -13,6 +13,10 @@ Pre-built binaries from tarball archives, plus language toolchain management via
 ii tar:package-name
 ```
 
+What you see: install plan (package, version, repo, slot, target, archive name),
+then phase lines (`:: Downloading...`, `:: Extracting...`, `:: Linking...`,
+`:: Recording...`), ending with `Installed <name> <version> (tar)`.
+
 ## Repositories
 
 ```bash

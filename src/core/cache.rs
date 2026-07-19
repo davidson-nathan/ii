@@ -692,7 +692,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let manager = CacheManager::new(CacheConfig {
             directory: Some(temp.path().join("cache")),
-            git_metadata_ttl: Duration::from_millis(1),
+            git_metadata_ttl: Duration::from_secs(1),
             ..CacheConfig::default()
         })
         .unwrap();
@@ -705,7 +705,7 @@ mod tests {
         let first = cache.get::<serde_json::Value>("owner/repo").unwrap();
         assert!(first.is_some());
 
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_secs(2));
         let second = cache.get::<serde_json::Value>("owner/repo").unwrap();
         assert!(second.is_none());
     }

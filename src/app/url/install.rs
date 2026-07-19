@@ -6,6 +6,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
+use crate::cli::render::non_native::{
+    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+};
 use crate::config::Config;
 use crate::core::cache::CacheManager;
 use crate::core::errors::{IiError, Result};
@@ -241,8 +244,30 @@ pub async fn install(
     }
     let already_downloaded = download_path.exists() || found_cached;
 
+    // ── Early plan (paths known before download) ───────────────────────
+    let is_root = Security::is_root();
+    let install_root = get_install_root(is_root);
+    let bin_dir = get_bin_dir(is_root);
+    let install_dir = if slot_name == "default" {
+        install_root.join(&package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot_name))
+    };
+    let mode = if is_root { "system" } else { "user" };
+    spinner.clear();
+    print_install_plan(
+        &out,
+        &InstallPlan::new("url", &package_name)
+            .source(url.clone())
+            .slot(&slot_name)
+            .target(install_dir.display().to_string())
+            .asset(cache_filename.clone())
+            .mode(mode)
+            .dry_run(config.dry_run()),
+    );
+
     if !already_downloaded {
-        spinner.clear();
+        phase(&out, OpPhase::Downloading, Some(&url));
 
         let mut downloader = crate::infra::download::Downloader::new()
             .with_rate_limiter(config.rate_limiter.clone());
@@ -276,7 +301,7 @@ pub async fn install(
 
         spinner = Spinner::start_with_options("Processing download...", config.spinner_options());
     } else {
-        spinner.set_message("Using cached download...");
+        spinner = Spinner::start_with_options("Using cached download...", config.spinner_options());
     }
 
     // ── 4. Detect actual format ────────────────────────────────────────
@@ -289,19 +314,9 @@ pub async fn install(
         ));
     }
 
-    // ── 5. Determine install paths ─────────────────────────────────────
-    let is_root = Security::is_root();
-    let install_root = get_install_root(is_root);
-    let bin_dir = get_bin_dir(is_root);
-
+    // ── 5. Ensure install paths exist ──────────────────────────────────
     std::fs::create_dir_all(&install_root)?;
     std::fs::create_dir_all(&bin_dir)?;
-
-    let install_dir = if slot_name == "default" {
-        install_root.join(&package_name)
-    } else {
-        install_root.join(format!("{}-{}", package_name, slot_name))
-    };
 
     // ── 6. Backup existing installation (if any) ──────────────────────
     let backup_dir = install_dir.with_extension("backup");
@@ -321,6 +336,7 @@ pub async fn install(
     // Stop the spinner before extraction: tar extraction shows its own progress bar
     // and we don't want both displaying simultaneously.
     spinner.clear();
+    phase(&out, OpPhase::Extracting, None);
 
     let extract_result = match format {
         UrlFormat::TarGz | UrlFormat::TarXz | UrlFormat::TarBz2 | UrlFormat::TarZst => {
@@ -332,6 +348,7 @@ pub async fn install(
                 .await?;
             // For deb/rpm, the system package manager handles installation
             // Record and return early
+            phase(&out, OpPhase::Recording, None);
             history.record_install_cross(
                 Action::Install,
                 &package_name,
@@ -341,19 +358,13 @@ pub async fn install(
                 None,
             )?;
 
-            spinner.success(format!(
-                "Installed '{}' in slot '{}'",
-                package_name, slot_name
-            ));
-            out.success(format!(
-                "Installed {} in slot '{}'",
-                package_name, slot_name
-            ));
+            print_install_result(&out, &package_name, None, Some("url"));
             return Ok(());
         }
         UrlFormat::Rpm => {
             crate::backends::cross::install_rpm_file(config, &download_path.to_string_lossy())
                 .await?;
+            phase(&out, OpPhase::Recording, None);
             history.record_install_cross(
                 Action::Install,
                 &package_name,
@@ -363,14 +374,7 @@ pub async fn install(
                 None,
             )?;
 
-            spinner.success(format!(
-                "Installed '{}' in slot '{}'",
-                package_name, slot_name
-            ));
-            out.success(format!(
-                "Installed {} in slot '{}'",
-                package_name, slot_name
-            ));
+            print_install_result(&out, &package_name, None, Some("url"));
             return Ok(());
         }
         UrlFormat::Unknown => Err(IiError::PackageOperationFailed(
@@ -418,6 +422,11 @@ pub async fn install(
     if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
         std::fs::remove_file(&launcher_path).map_err(IiError::IoError)?;
     }
+    phase(
+        &out,
+        OpPhase::Linking,
+        Some(&format!("launcher -> {}", launcher_path.display())),
+    );
     std::os::unix::fs::symlink(&main_binary, &launcher_path).map_err(IiError::IoError)?;
 
     // Clear spinner before interactive prompts (sandbox fix, desktop entry)
@@ -431,6 +440,7 @@ pub async fn install(
 
     // ── 11. Optionally create desktop entry ────────────────────────────
     let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&package_name, None);
+    phase(&out, OpPhase::Desktop, None);
     let desktop_entry_path = crate::app::common::desktop::maybe_create_desktop_entry(
         &package_name,
         Some(&slot_name),
@@ -442,7 +452,7 @@ pub async fn install(
     )?;
 
     // ── 12. Record in history ──────────────────────────────────────────
-    spinner = Spinner::start_with_options("Recording installation...", config.spinner_options());
+    phase(&out, OpPhase::Recording, None);
     history.record_install_cross(
         Action::Install,
         &package_name,
@@ -468,17 +478,7 @@ pub async fn install(
         &slot_name,
     )?;
 
-    spinner.success(format!(
-        "Installed '{}' in slot '{}'",
-        package_name, slot_name
-    ));
-
-    out.success(format!(
-        "Installed {} in slot '{}' at {}",
-        package_name,
-        slot_name,
-        install_dir.display()
-    ));
+    print_install_result(&out, &package_name, None, Some("url"));
 
     // Scan extract tree for shipped systemd units (url: is not a PM package)
     crate::app::common::service_detect::notify_if_service_required_from_tree(

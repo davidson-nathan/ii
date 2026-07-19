@@ -25,6 +25,12 @@ sudo ii rpm:google-chrome-stable
 sudo ii zst:package-name
 ```
 
+What you see for repo installs: resolve/search feedback, an install plan
+(package, version, repo, asset), convert/build phases when the host needs them,
+and `Installed <name> <version> (cross)`. Remove shows a path-aware plan before
+confirm and ends with `Removed <name> (<type>)` plus a multi-package tally when
+several packages are removed together.
+
 ## Smart routing
 
 When the format matches the host PM, ii installs natively:

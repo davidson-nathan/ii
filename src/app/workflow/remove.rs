@@ -4,6 +4,7 @@ use crate::app::common::slots::SlotManager;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
+use crate::cli::render::non_native::{print_batch_tally, RemovePlan};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
@@ -297,16 +298,18 @@ pub async fn remove(
 
     // ii confirmation is only needed for non-native packages.
     // For native-only removals the native PM handles its own prompts.
-    if has_non_native
-        && !prompts::confirm_remove(
-            &packages,
+    // Build path-aware remove plans from the install database when available.
+    if has_non_native {
+        let remove_plans = build_remove_plans(history, &non_native_packages);
+        if !prompts::confirm_remove_detailed(
+            &remove_plans,
             prompt_behavior.auto_yes,
             prompt_behavior.no_confirm,
-        )?
-    {
-        tracing::warn!("Removal cancelled by user.");
-        out.warning("Removal cancelled by user.");
-        return Ok(());
+        )? {
+            tracing::warn!("Removal cancelled by user.");
+            out.warning("Removal cancelled by user.");
+            return Ok(());
+        }
     }
 
     let mut successfully_removed = 0;
@@ -774,11 +777,20 @@ pub async fn remove(
     // Success summary: only shown when ii managed non-native removals.
     // For native-only removals the PM already presented its own output.
     if has_non_native {
-        tracing::info!("Successfully removed {} package(s)", successfully_removed);
-        out.success(format!(
-            "Successfully removed {} package(s)",
-            successfully_removed
-        ));
+        let failed = failed_packages.len();
+        let total_attempted = successfully_removed + failed;
+        tracing::info!(
+            "Successfully removed {} package(s) (failed {})",
+            successfully_removed,
+            failed
+        );
+        print_batch_tally(
+            &out,
+            "Removed",
+            successfully_removed,
+            total_attempted,
+            failed,
+        );
     }
 
     if !failed_packages.is_empty() {
@@ -794,6 +806,57 @@ pub async fn remove(
     }
 
     Ok(())
+}
+
+/// Build remove plans for confirmation (paths, slot, source when known).
+fn build_remove_plans(history: &History, packages: &[String]) -> Vec<RemovePlan> {
+    let installed = history.list_packages().unwrap_or_default();
+    let mut plans = Vec::with_capacity(packages.len());
+
+    for package in packages {
+        let (prefix, rest) = parse_cross_package_prefix(package);
+        let bare = if rest.is_empty() {
+            package.as_str()
+        } else {
+            rest
+        };
+        let (pkg_name, slot_opt) = parse_package_and_slot(bare);
+        let has_explicit_slot = slot_opt.is_some();
+        let slot_name = slot_opt.unwrap_or_else(|| "default".to_string());
+        let source_kind = prefix.unwrap_or("managed").to_string();
+
+        let match_pkg = installed.iter().find(|p| {
+            p.name.eq_ignore_ascii_case(&pkg_name)
+                && (!has_explicit_slot || p.slot == slot_name)
+                && (prefix.is_none()
+                    || p.source
+                        .to_lowercase()
+                        .contains(&source_kind.to_lowercase()))
+        });
+
+        let mut plan = RemovePlan::new(source_kind, &pkg_name)
+            .slot(&slot_name)
+            .note("history will record remove");
+
+        if let Some(info) = match_pkg {
+            plan = plan.source(info.source.clone());
+            if let Some(ref dir) = info.install_dir {
+                plan = plan.path(dir.clone());
+            }
+            if let Some(ref launcher) = info.launcher_path {
+                plan = plan.path(launcher.clone());
+            }
+            if let Some(ref desktop) = info.desktop_entry_path {
+                plan = plan.path(format!("desktop: {}", desktop));
+            }
+        } else {
+            plan = plan.note(format!("no install record found for '{}'", package));
+        }
+
+        plans.push(plan);
+    }
+
+    plans
 }
 
 /// Remove a URL-installed package (cleanup install dir, launcher, history)
