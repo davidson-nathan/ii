@@ -4,7 +4,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 use tempfile::Builder;
-use uuid::Uuid;
 
 use crate::app::tar::{TarInstallConfig, TarInstallError, TarInstallResult};
 
@@ -54,7 +53,7 @@ impl TarInstaller {
                 .join(format!(
                     ".ii-backup-{}-{}",
                     config.package,
-                    Uuid::new_v4().simple()
+                    crate::infra::random::random_uuid_v4_simple().map_err(TarInstallError::from)?
                 ));
             fs::rename(&install_dir, &backup)?;
             Some(backup)

@@ -17,7 +17,7 @@ pub fn stdout_width() -> Option<usize> {
     if !stdout_is_terminal() {
         return None;
     }
-    termion::terminal_size()
+    crate::infra::unix::terminal_size()
         .ok()
         .map(|(width, _)| width as usize)
 }

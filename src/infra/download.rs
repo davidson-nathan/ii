@@ -1,4 +1,3 @@
-use futures_util::stream::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
 use reqwest;
 use sha2::Digest;
@@ -306,7 +305,7 @@ impl Downloader {
             std::fs::create_dir_all(parent_dir).map_err(IiError::IoError)?;
         }
 
-        let temp_filename = format!(".tmp_download_{}", uuid::Uuid::new_v4());
+        let temp_filename = format!(".tmp_download_{}", crate::infra::random::random_uuid_v4()?);
         let temp_path = parent_dir.join(temp_filename);
 
         // Scope for file writing to ensure it's closed before rename
@@ -320,13 +319,11 @@ impl Downloader {
                 None
             };
 
-            let mut stream = response.bytes_stream();
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|e| {
-                    let _ = std::fs::remove_file(&temp_path);
-                    IiError::DownloadFailed(e.to_string())
-                })?;
-
+            let mut response = response;
+            while let Some(chunk) = response.chunk().await.map_err(|e| {
+                let _ = std::fs::remove_file(&temp_path);
+                IiError::DownloadFailed(e.to_string())
+            })? {
                 dest_file.write_all(&chunk).map_err(|e| {
                     let _ = std::fs::remove_file(&temp_path);
                     IiError::DownloadFailed(e.to_string())
@@ -355,7 +352,7 @@ impl Downloader {
             // Verify
             if let Some(expected) = expected_sha256 {
                 let result = hasher.unwrap().finalize();
-                let computed_hash = hex::encode(result);
+                let computed_hash = crate::infra::encoding::hex_encode(&result);
                 let expected_normalized = expected.trim_start_matches("sha256:").to_lowercase();
 
                 if computed_hash.to_lowercase() != expected_normalized {
@@ -427,7 +424,7 @@ impl Downloader {
         }
 
         let result = hasher.finalize();
-        Ok(hex::encode(result))
+        Ok(crate::infra::encoding::hex_encode(&result))
     }
 
     /// Download and verify a file (async)

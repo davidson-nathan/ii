@@ -133,7 +133,7 @@ fn extract_package_name(url: &str) -> String {
 /// This avoids terrible names like "stable" or "latest" in the cache.
 fn cache_filename_for_url(url: &str, format: UrlFormat) -> String {
     let hash = sha2::Sha256::digest(url.as_bytes());
-    let hash_str = hex::encode(&hash[..8]);
+    let hash_str = crate::infra::encoding::hex_encode(&hash[..8]);
     format!("url_{}.{}", hash_str, format.extension())
 }
 
@@ -222,7 +222,7 @@ pub async fn install(
 
     // Check if we already have a cached download
     // For unknown formats, also check for files with detected extensions
-    let url_hash = hex::encode(&sha2::Sha256::digest(url.as_bytes())[..8]);
+    let url_hash = crate::infra::encoding::hex_encode(&sha2::Sha256::digest(url.as_bytes())[..8]);
     let mut download_path = download_path.clone();
 
     let mut found_cached = false;

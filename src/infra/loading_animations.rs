@@ -1,10 +1,9 @@
-use rand::Rng;
 use std::fmt::Display;
 use std::io::Write;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
-use termion::{color, cursor};
 
+use crate::infra::ansi::{cursor_left, Color};
 use crate::infra::cursor::Cursor;
 use crate::infra::terminal::{should_animate, stdout_is_terminal};
 
@@ -42,7 +41,6 @@ impl LoadingAnimation {
 
     /// Get a random animation
     pub fn random() -> Self {
-        let mut rng = rand::rng();
         let animations = [
             LoadingAnimation::Dots,
             LoadingAnimation::Moon,
@@ -54,7 +52,8 @@ impl LoadingAnimation {
             LoadingAnimation::Snake,
             LoadingAnimation::MovingDots,
         ];
-        animations[rng.random_range(0..animations.len())]
+        let idx = crate::infra::random::random_index(animations.len()).unwrap_or(0);
+        animations[idx]
     }
 
     /// Get the string representation
@@ -323,24 +322,24 @@ pub fn loading_rainbow_bar<W: Write>(
     let total: usize = 100;
     let sleep_duration = Duration::from_millis(duration * 10);
     for i in 0..=total {
-        let color: Box<dyn Display> = match i % 6 {
-            0 => Box::new(color::Fg(color::Red)),
-            1 => Box::new(color::Fg(color::LightRed)),
-            2 => Box::new(color::Fg(color::Yellow)),
-            3 => Box::new(color::Fg(color::Green)),
-            4 => Box::new(color::Fg(color::Blue)),
-            5 => Box::new(color::Fg(color::Magenta)),
+        let color = match i % 6 {
+            0 => Color::Red.escape_code(),
+            1 => Color::LightRed.escape_code(),
+            2 => Color::Yellow.escape_code(),
+            3 => Color::Green.escape_code(),
+            4 => Color::Blue.escape_code(),
+            5 => Color::Magenta.escape_code(),
             _ => unreachable!(),
         };
         let bar = "█".repeat(i) + &" ".repeat(total - i);
         write!(
             writer,
             "\r{}{} [{}] {}%{}",
-            cursor::Left(1000),
+            cursor_left(1000),
             color,
             bar,
             i,
-            color::Fg(color::Reset)
+            Color::Reset.escape_code()
         )
         .unwrap();
         writer.flush().unwrap();
@@ -544,7 +543,7 @@ pub async fn async_loading_rainbow_bar(message: &str, duration: u64) {
     let sleep_duration = Duration::from_millis(duration * 10);
     for i in 0..=total {
         let bar = "█".repeat(i) + &" ".repeat(total - i);
-        print!("\r{} [{}] {}%", cursor::Left(1000), bar, i);
+        print!("\r{} [{}] {}%", cursor_left(1000), bar, i);
         std::io::stdout().flush().unwrap();
         tokio::time::sleep(sleep_duration).await;
     }

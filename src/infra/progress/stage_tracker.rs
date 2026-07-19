@@ -4,7 +4,6 @@
 //! with progress information.
 
 use std::fmt;
-use termion::color;
 
 /// Operation stages for package management
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,10 +66,10 @@ impl OperationStage {
         if use_colors {
             format!(
                 "{} {}{}{}",
-                color::Fg(color::LightCyan),
+                crate::infra::ansi::Color::LightCyan.escape_code(),
                 prefix,
                 message,
-                color::Fg(color::Reset)
+                crate::infra::ansi::Color::Reset.escape_code()
             )
         } else {
             format!("{} {}", prefix, message)
@@ -194,10 +193,10 @@ impl StageTracker {
         if self.use_colors {
             println!(
                 "{} {}{}{}",
-                color::Fg(color::LightCyan),
+                crate::infra::ansi::Color::LightCyan.escape_code(),
                 self.current().prefix(),
                 message,
-                color::Fg(color::Reset)
+                crate::infra::ansi::Color::Reset.escape_code()
             );
         } else {
             println!("{} {}", self.current().prefix(), message);
@@ -209,11 +208,11 @@ impl StageTracker {
         if self.use_colors {
             println!(
                 "{} {}error: {}{}{}",
-                color::Fg(color::LightCyan),
+                crate::infra::ansi::Color::LightCyan.escape_code(),
                 self.current().prefix(),
-                color::Fg(color::Red),
+                crate::infra::ansi::Color::Red.escape_code(),
                 message,
-                color::Fg(color::Reset)
+                crate::infra::ansi::Color::Reset.escape_code()
             );
         } else {
             println!("{} error: {}", self.current().prefix(), message);
@@ -225,11 +224,11 @@ impl StageTracker {
         if self.use_colors {
             println!(
                 "{} {}warning: {}{}{}",
-                color::Fg(color::LightCyan),
+                crate::infra::ansi::Color::LightCyan.escape_code(),
                 self.current().prefix(),
-                color::Fg(color::Yellow),
+                crate::infra::ansi::Color::Yellow.escape_code(),
                 message,
-                color::Fg(color::Reset)
+                crate::infra::ansi::Color::Reset.escape_code()
             );
         } else {
             println!("{} warning: {}", self.current().prefix(), message);
@@ -241,11 +240,11 @@ impl StageTracker {
         if self.use_colors {
             println!(
                 "{} {}{}{}{}",
-                color::Fg(color::LightCyan),
+                crate::infra::ansi::Color::LightCyan.escape_code(),
                 self.current().prefix(),
-                color::Fg(color::Green),
+                crate::infra::ansi::Color::Green.escape_code(),
                 message,
-                color::Fg(color::Reset)
+                crate::infra::ansi::Color::Reset.escape_code()
             );
         } else {
             println!("{} {}", self.current().prefix(), message);

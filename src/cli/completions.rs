@@ -206,7 +206,7 @@ fn write_completion_atomically(
     force: bool,
     destination: &Path,
 ) -> Result<()> {
-    let temp_name = format!(".ii.tlps.tmp.{}", uuid::Uuid::new_v4());
+    let temp_name = format!(".ii.tlps.tmp.{}", crate::infra::random::random_uuid_v4()?);
     let temp_os = OsStr::new(&temp_name);
     let temp = path_to_cstring(temp_os, destination)?;
     let target = path_to_cstring(OsStr::new(TLSH_COMPLETION_FILE), destination)?;

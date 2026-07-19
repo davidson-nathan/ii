@@ -127,7 +127,7 @@ impl Config {
         ];
 
         // Get current user's UID
-        let current_uid = unsafe { libc::getuid() };
+        let current_uid = crate::infra::unix::real_uid();
 
         // Only create directories and set permissions on ones we own
         for dir in dirs {
