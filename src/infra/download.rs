@@ -352,7 +352,7 @@ impl Downloader {
             // Verify
             if let Some(expected) = expected_sha256 {
                 let result = hasher.unwrap().finalize();
-                let computed_hash = crate::infra::encoding::hex_encode(&result);
+                let computed_hash = crate::infra::encoding::hex_encode(result);
                 let expected_normalized = expected.trim_start_matches("sha256:").to_lowercase();
 
                 if computed_hash.to_lowercase() != expected_normalized {
@@ -424,7 +424,7 @@ impl Downloader {
         }
 
         let result = hasher.finalize();
-        Ok(crate::infra::encoding::hex_encode(&result))
+        Ok(crate::infra::encoding::hex_encode(result))
     }
 
     /// Download and verify a file (async)

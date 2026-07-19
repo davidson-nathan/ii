@@ -18,12 +18,12 @@ mod tests {
 
     #[test]
     fn encodes_empty() {
-        assert_eq!(hex_encode(&[]), "");
+        assert_eq!(hex_encode([]), "");
     }
 
     #[test]
     fn encodes_zero_and_mixed() {
-        assert_eq!(hex_encode(&[0x00]), "00");
-        assert_eq!(hex_encode(&[0x0f, 0xf0, 0xab]), "0ff0ab");
+        assert_eq!(hex_encode([0x00]), "00");
+        assert_eq!(hex_encode([0x0f, 0xf0, 0xab]), "0ff0ab");
     }
 }
