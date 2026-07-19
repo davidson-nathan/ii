@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use toml::Value;
 use url::Url;
 
+use crate::cli::output::OutputStyle;
 use crate::cli::theme::ThemeName;
 use crate::core::cache::CacheConfig as RuntimeCacheConfig;
 use crate::core::errors::{IiError, Result};
@@ -44,6 +45,7 @@ pub struct Config {
     pub loading_animation: LoadingAnimation,
     pub spinner_theme: SpinnerTheme,
     pub theme: ThemeName,
+    pub output_style: OutputStyle,
     pub spinner_min_message_interval_ms: u64,
     pub dry_run: bool,
     pub mode: ConfigMode,
@@ -82,6 +84,14 @@ impl Config {
     /// Get CLI output theme.
     pub fn theme(&self) -> ThemeName {
         self.theme
+    }
+    /// Set CLI output style.
+    pub fn set_output_style(&mut self, style: OutputStyle) {
+        self.output_style = style;
+    }
+    /// Get CLI output style.
+    pub fn output_style(&self) -> OutputStyle {
+        self.output_style
     }
     /// Set minimum interval between spinner message updates in milliseconds.
     pub fn set_spinner_min_message_interval_ms(&mut self, ms: u64) {
@@ -123,6 +133,7 @@ impl Default for Config {
             loading_animation: LoadingAnimation::MovingDots,
             spinner_theme: SpinnerTheme::Ocean,
             theme: ThemeName::Default,
+            output_style: OutputStyle::Polished,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,

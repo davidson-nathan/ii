@@ -1,18 +1,27 @@
 use crate::core::errors::{IiError, Result};
 use crate::infra::download::validate_download_url;
-use lazy_static::lazy_static;
 use regex::Regex;
 
-lazy_static! {
-    /// Whitelist for package names: alphanumeric, -, _, +, .
-    static ref PACKAGE_NAME_REGEX: Regex = Regex::new(r"^[a-zA-Z0-9\-_+\.]+$").unwrap();
-
-    /// Whitelist for version numbers: alphanumeric, -, _, ., +, ~, :
-    static ref VERSION_REGEX: Regex = Regex::new(r"^[a-zA-Z0-9\-_+\.:~]+$").unwrap();
-
-    /// Basic shape check for HTTPS URLs (scheme enforcement lives in validate_download_url)
-    static ref URL_REGEX: Regex = Regex::new(r"^https://[^\s/$.?#].[^\s]*$").unwrap();
+fn init_package_name_regex() -> Regex {
+    Regex::new(r"^[a-zA-Z0-9\-_+\.]+$").unwrap()
 }
+fn init_version_regex() -> Regex {
+    Regex::new(r"^[a-zA-Z0-9\-_+\.:~]+$").unwrap()
+}
+fn init_url_regex() -> Regex {
+    Regex::new(r"^https://[^\s/$.?#].[^\s]*$").unwrap()
+}
+
+/// Whitelist for package names: alphanumeric, -, _, +, .
+static PACKAGE_NAME_REGEX: crate::infra::sync::Lazy<Regex> =
+    crate::infra::sync::Lazy::new(init_package_name_regex);
+
+/// Whitelist for version numbers: alphanumeric, -, _, ., +, ~, :
+static VERSION_REGEX: crate::infra::sync::Lazy<Regex> =
+    crate::infra::sync::Lazy::new(init_version_regex);
+
+/// Basic shape check for HTTPS URLs (scheme enforcement lives in validate_download_url)
+static URL_REGEX: crate::infra::sync::Lazy<Regex> = crate::infra::sync::Lazy::new(init_url_regex);
 
 /// Security validator for external inputs
 pub struct InputValidator;

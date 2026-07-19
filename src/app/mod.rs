@@ -255,6 +255,7 @@ mod tests {
             loading_animation: crate::infra::loading_animations::LoadingAnimation::MovingDots,
             spinner_theme: crate::infra::progress::SpinnerTheme::Ocean,
             theme: crate::cli::theme::ThemeName::Default,
+            output_style: crate::cli::output::OutputStyle::Polished,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,

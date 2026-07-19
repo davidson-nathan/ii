@@ -4,7 +4,6 @@
 //! proper alignment, colors, and human-readable formatting.
 
 use std::time::Duration;
-use termion::{color, style};
 
 /// Terminal output formatter
 pub struct TerminalFormatter {
@@ -79,11 +78,11 @@ impl TerminalFormatter {
                 total_str,
                 speed_str,
                 eta_str,
-                color::Fg(color::Cyan),
+                crate::infra::ansi::Color::Cyan.escape_code(),
                 bar,
-                color::Fg(color::Blue),
-                color::Fg(color::Green),
-                style::Bold,
+                crate::infra::ansi::Color::Blue.escape_code(),
+                crate::infra::ansi::Color::Green.escape_code(),
+                crate::infra::ansi::BOLD,
                 progress,
             )
         } else {
@@ -110,10 +109,10 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{} {}{}{}",
-                color::Fg(color::LightCyan),
-                style::Bold,
+                crate::infra::ansi::Color::LightCyan.escape_code(),
+                crate::infra::ansi::BOLD,
                 stage,
-                style::Reset
+                crate::infra::ansi::RESET
             )
         } else {
             stage.to_string()
@@ -125,9 +124,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}Packages ({}){}",
-                color::Fg(color::LightCyan),
+                crate::infra::ansi::Color::LightCyan.escape_code(),
                 count,
-                color::Fg(color::Reset)
+                crate::infra::ansi::Color::Reset.escape_code()
             )
         } else {
             format!("Packages ({})", count)
@@ -149,19 +148,19 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}Total Download Size: {:>15}{}\n{}Total Installed Size: {:>15}{}\n{}Net Upgrade Size: {:>15}{}",
-                color::Fg(color::Yellow),
+                crate::infra::ansi::Color::Yellow.escape_code(),
                 format_size(total_download),
-                color::Fg(color::Reset),
-                color::Fg(color::Yellow),
+                crate::infra::ansi::Color::Reset.escape_code(),
+                crate::infra::ansi::Color::Yellow.escape_code(),
                 format_size(total_installed),
-                color::Fg(color::Reset),
-                color::Fg(color::Yellow),
+                crate::infra::ansi::Color::Reset.escape_code(),
+                crate::infra::ansi::Color::Yellow.escape_code(),
                 if net_upgrade >= 0 {
                     format!("+{}", format_size(net_upgrade as u64))
                 } else {
                     format!("-{}", format_size((-net_upgrade) as u64))
                 },
-                color::Fg(color::Reset),
+                crate::infra::ansi::Color::Reset.escape_code(),
             )
         } else {
             format!(
@@ -182,9 +181,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}success:{} {}",
-                style::Bold,
-                color::Fg(color::Green),
-                color::Fg(color::Reset),
+                crate::infra::ansi::BOLD,
+                crate::infra::ansi::Color::Green.escape_code(),
+                crate::infra::ansi::Color::Reset.escape_code(),
                 message
             )
         } else {
@@ -197,9 +196,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}removed:{} {}",
-                style::Bold,
-                color::Fg(color::Yellow),
-                color::Fg(color::Reset),
+                crate::infra::ansi::BOLD,
+                crate::infra::ansi::Color::Yellow.escape_code(),
+                crate::infra::ansi::Color::Reset.escape_code(),
                 message
             )
         } else {
@@ -212,9 +211,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}error:{} {}",
-                style::Bold,
-                color::Fg(color::Red),
-                color::Fg(color::Reset),
+                crate::infra::ansi::BOLD,
+                crate::infra::ansi::Color::Red.escape_code(),
+                crate::infra::ansi::Color::Reset.escape_code(),
                 message
             )
         } else {
@@ -227,9 +226,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}warning:{} {}",
-                style::Bold,
-                color::Fg(color::Yellow),
-                color::Fg(color::Reset),
+                crate::infra::ansi::BOLD,
+                crate::infra::ansi::Color::Yellow.escape_code(),
+                crate::infra::ansi::Color::Reset.escape_code(),
                 message
             )
         } else {
@@ -242,9 +241,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}::{} {}",
-                style::Bold,
-                color::Fg(color::LightCyan),
-                color::Fg(color::Reset),
+                crate::infra::ansi::BOLD,
+                crate::infra::ansi::Color::LightCyan.escape_code(),
+                crate::infra::ansi::Color::Reset.escape_code(),
                 message
             )
         } else {
@@ -257,10 +256,10 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}{}{} [Y/n] ",
-                color::Fg(color::Green),
-                style::Bold,
+                crate::infra::ansi::Color::Green.escape_code(),
+                crate::infra::ansi::BOLD,
                 message,
-                style::Reset
+                crate::infra::ansi::RESET
             )
         } else {
             format!("{} [Y/n] ", message)
@@ -277,9 +276,9 @@ impl TerminalFormatter {
         if self.use_colors {
             format!(
                 "{}{}{}\n{}",
-                style::Bold,
+                crate::infra::ansi::BOLD,
                 title,
-                style::Reset,
+                crate::infra::ansi::RESET,
                 "─".repeat(title.len())
             )
         } else {

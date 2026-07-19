@@ -1,5 +1,47 @@
 use crate::core::errors::Result;
 
+const MAX_CAPTURED_STDERR_BYTES: usize = 16 * 1024;
+
+async fn forward_and_capture_stderr(
+    mut stderr: tokio::process::ChildStderr,
+) -> std::io::Result<String> {
+    use std::collections::VecDeque;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buffer = [0_u8; 4096];
+    let mut captured = VecDeque::with_capacity(MAX_CAPTURED_STDERR_BYTES);
+    let mut parent_stderr = tokio::io::stderr();
+
+    loop {
+        let count = stderr.read(&mut buffer).await?;
+        if count == 0 {
+            break;
+        }
+
+        parent_stderr.write_all(&buffer[..count]).await?;
+        for byte in &buffer[..count] {
+            if captured.len() == MAX_CAPTURED_STDERR_BYTES {
+                captured.pop_front();
+            }
+            captured.push_back(*byte);
+        }
+    }
+    parent_stderr.flush().await?;
+
+    Ok(String::from_utf8_lossy(captured.make_contiguous())
+        .trim()
+        .to_string())
+}
+
+fn command_failure_message(command: &str, status: impl std::fmt::Display, stderr: &str) -> String {
+    let context = format!("{command} exited with {status}");
+    if stderr.is_empty() {
+        context
+    } else {
+        format!("{context}\n{stderr}")
+    }
+}
+
 /// Trait for executing system commands
 /// Allows mocking of shell commands in tests
 pub trait CommandExecutor: Send + Sync {
@@ -39,23 +81,40 @@ impl CommandExecutor for RealCommandExecutor {
         let args = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
 
         Box::pin(async move {
+            use std::process::Stdio;
             use tokio::process::Command;
 
-            let status = Command::new(&command)
+            let mut child = Command::new(&command)
                 .args(&args)
-                .status()
-                .await
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::piped())
+                .spawn()
                 .map_err(crate::core::errors::IiError::IoError)?;
+            let child_stderr = child.stderr.take().ok_or_else(|| {
+                crate::core::errors::IiError::Unknown(
+                    "command stderr capture was unavailable".to_string(),
+                )
+            })?;
+            let stderr_task = tokio::spawn(forward_and_capture_stderr(child_stderr));
+            let status_result = child.wait().await;
+            let stderr = stderr_task
+                .await
+                .map_err(|error| {
+                    crate::core::errors::IiError::Unknown(format!(
+                        "failed to collect command error output: {error}"
+                    ))
+                })?
+                .map_err(crate::core::errors::IiError::IoError)?;
+            let status = status_result.map_err(crate::core::errors::IiError::IoError)?;
 
             if !status.success() {
                 // Exit code 130 = SIGINT (Ctrl+C), treat as user abort not an error
                 if status.code() == Some(130) {
                     return Err(crate::core::errors::IiError::AbortedByUser);
                 }
-                return Err(crate::core::errors::IiError::CommandFailed(format!(
-                    "{} exited with {}",
-                    command, status
-                )));
+                return Err(crate::core::errors::IiError::CommandFailed(
+                    command_failure_message(&command, status, &stderr),
+                ));
             }
             Ok(())
         })
@@ -346,5 +405,15 @@ mod tests {
         let executor = MockFailingCommandExecutor;
         let result = executor.execute_capture("failing_command", &[]).await;
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn command_failure_message_keeps_diagnostic() {
+        let message = command_failure_message("apt", "exit status: 100", "E: permission denied");
+
+        assert_eq!(
+            message,
+            "apt exited with exit status: 100\nE: permission denied"
+        );
     }
 }

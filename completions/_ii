@@ -1,0 +1,20 @@
+#compdef ii
+_ii() {
+  local -a commands globals shells styles
+  commands=(install remove purge run update refresh ri ru history cleanup undo redo repo cross version build search list tar app-config config completions)
+  globals=(--quiet -q --verbose -v --output-style --theme --user --system --yes --no-confirm)
+  shells=(bash zsh fish tlsh)
+  styles=(polished compact)
+  if [[ $words[2] == completions ]]; then
+    if (( CURRENT == 3 )); then
+      _describe -t shells shell shells
+    elif [[ $words[3] == tlsh ]]; then
+      _arguments '--workspace[install in a tlsh workspace]:workspace directory:_directories' '--force[replace a different tlsh completion]'
+    fi
+  elif (( CURRENT == 2 )) && [[ $words[2] == config ]]; then
+    _values action check
+  else
+    _alternative 'commands:command:compadd -a commands' 'options:option:compadd -a globals'
+  fi
+}
+_ii "$@"

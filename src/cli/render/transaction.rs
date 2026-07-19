@@ -5,6 +5,9 @@
 
 use std::fmt;
 
+use crate::cli::output::{CellColor, Column, OutputStyle, Row, Table};
+use crate::cli::theme::ThemeConfig;
+
 /// Package information for transaction display
 #[derive(Debug, Clone)]
 pub struct PackageInfo {
@@ -217,6 +220,141 @@ impl TransactionDisplay {
 
     /// Render the transaction display
     pub fn render(&self) -> String {
+        self.render_with_style(
+            OutputStyle::Polished,
+            &ThemeConfig::default_theme(),
+            self.use_colors,
+        )
+    }
+
+    /// Render a transaction using the selected global output style.
+    pub fn render_with_style(
+        &self,
+        style: OutputStyle,
+        theme: &ThemeConfig,
+        use_colors: bool,
+    ) -> String {
+        if style == OutputStyle::Compact {
+            return self.render_compact();
+        }
+
+        self.render_polished(theme, use_colors)
+    }
+
+    fn render_compact(&self) -> String {
+        let mut output = String::new();
+        for pkg in &self.installs {
+            output.push_str(&format!("+ {} {}\n", pkg.name, pkg.version));
+        }
+        for upgrade in &self.upgrades {
+            output.push_str(&format!(
+                "↑ {} {} -> {}\n",
+                upgrade.name, upgrade.old_version, upgrade.new_version
+            ));
+        }
+        for pkg in &self.removes {
+            output.push_str(&format!("- {} {}\n", pkg.name, pkg.version));
+        }
+        if !output.is_empty() {
+            output.push_str(&format!(
+                "Total: {} package(s)\n",
+                self.installs.len() + self.upgrades.len() + self.removes.len()
+            ));
+        }
+        output
+    }
+
+    fn render_polished(&self, theme: &ThemeConfig, use_colors: bool) -> String {
+        if self.installs.is_empty()
+            && self.upgrades.is_empty()
+            && self.removes.is_empty()
+            && self.keeps.is_empty()
+        {
+            return String::new();
+        }
+
+        let mut table = Table::new()
+            .column(Column::new("Action", 10))
+            .column(Column::new("Package", 22).color(CellColor::Cyan))
+            .column(Column::new("Version", 24))
+            .column(Column::new("Source", 16))
+            .column(Column::new("Size", 12).color(CellColor::Yellow));
+        for pkg in &self.installs {
+            table = table.add_row(
+                Row::new()
+                    .cell_with_color("Install", CellColor::Green)
+                    .cell(pkg.name.as_str())
+                    .cell(pkg.version.as_str())
+                    .cell(pkg.repository.as_deref().unwrap_or("-"))
+                    .cell(if pkg.size > 0 {
+                        PackageInfo::format_size(pkg.size)
+                    } else {
+                        "-".to_string()
+                    }),
+            );
+        }
+        for upgrade in &self.upgrades {
+            table = table.add_row(
+                Row::new()
+                    .cell_with_color("Update", CellColor::Yellow)
+                    .cell(upgrade.name.as_str())
+                    .cell(format!(
+                        "{} -> {}",
+                        upgrade.old_version, upgrade.new_version
+                    ))
+                    .cell(upgrade.repository.as_deref().unwrap_or("-"))
+                    .cell(if upgrade.download_size > 0 {
+                        PackageInfo::format_size(upgrade.download_size)
+                    } else {
+                        "-".to_string()
+                    }),
+            );
+        }
+        for pkg in &self.removes {
+            table = table.add_row(
+                Row::new()
+                    .cell_with_color("Remove", CellColor::Red)
+                    .cell(pkg.name.as_str())
+                    .cell(pkg.version.as_str())
+                    .cell(pkg.repository.as_deref().unwrap_or("-"))
+                    .cell(if pkg.size > 0 {
+                        PackageInfo::format_size(pkg.size)
+                    } else {
+                        "-".to_string()
+                    }),
+            );
+        }
+        for pkg in &self.keeps {
+            table = table.add_row(
+                Row::new()
+                    .cell("Keep")
+                    .cell(pkg.name.as_str())
+                    .cell(pkg.version.as_str())
+                    .cell(pkg.repository.as_deref().unwrap_or("-"))
+                    .cell("-"),
+            );
+        }
+        let summary = self.summary();
+        let count =
+            self.installs.len() + self.upgrades.len() + self.removes.len() + self.keeps.len();
+        let mut output = format!("Transaction preview: {} package(s)\n", count);
+        output.push_str(&table.render_with_theme_and_colors(theme, use_colors));
+        output.push_str(&format!(
+            "Total installed size: {}",
+            TransactionSummary::format_size(summary.install_size)
+        ));
+        if summary.download_size > 0 {
+            output.push_str(&format!(
+                ", download: {}",
+                TransactionSummary::format_size(summary.download_size)
+            ));
+        }
+        output.push('\n');
+        output
+    }
+
+    #[allow(dead_code)]
+    fn render_legacy(&self) -> String {
         let mut output = String::new();
         let mut has_content = false;
 
@@ -363,9 +501,10 @@ mod tests {
             .add_install(PackageInfo::new("vim", "9.0.0").with_size(1_000_000));
 
         let output = display.render();
-        assert!(output.contains("Packages (1) to install:"));
-        assert!(output.contains("vim-9.0.0"));
-        assert!(output.contains("Summary"));
+        assert!(output.contains("Transaction preview: 1 package(s)"));
+        assert!(output.contains("Install"));
+        assert!(output.contains("vim"));
+        assert!(output.contains("Total installed size"));
     }
 
     #[test]
@@ -375,8 +514,9 @@ mod tests {
             .add_upgrade(UpgradeInfo::new("curl", "7.80.0", "8.0.0"));
 
         let output = display.render();
-        assert!(output.contains("Packages (1) to upgrade:"));
-        assert!(output.contains("curl 7.80.0 -> 8.0.0"));
+        assert!(output.contains("Update"));
+        assert!(output.contains("curl"));
+        assert!(output.contains("7.80.0 -> 8.0.0"));
     }
 
     #[test]
@@ -386,8 +526,8 @@ mod tests {
             .add_remove(PackageInfo::new("old-package", "1.0.0"));
 
         let output = display.render();
-        assert!(output.contains("Packages (1) to remove:"));
-        assert!(output.contains("old-package-1.0.0"));
+        assert!(output.contains("Remove"));
+        assert!(output.contains("old-package"));
     }
 
     #[test]
@@ -413,11 +553,23 @@ mod tests {
             .add_remove(PackageInfo::new("old-package", "1.0.0").with_size(200_000));
 
         let output = display.render();
-        assert!(output.contains("Packages (1) to install:"));
-        assert!(output.contains("Packages (1) to upgrade:"));
-        assert!(output.contains("Packages (1) to remove:"));
-        assert!(output.contains("Summary"));
-        assert!(output.contains("Total Download Size"));
-        assert!(output.contains("Net Change"));
+        assert!(output.contains("Install"));
+        assert!(output.contains("Update"));
+        assert!(output.contains("Remove"));
+        assert!(output.contains("Total installed size"));
+    }
+
+    #[test]
+    fn compact_transaction_uses_one_line_actions_and_total() {
+        let display = TransactionDisplay::new()
+            .add_install(PackageInfo::new("vim", "9.0"))
+            .add_upgrade(UpgradeInfo::new("curl", "8.0", "8.1"))
+            .add_remove(PackageInfo::new("nano", "7.0"));
+        let output =
+            display.render_with_style(OutputStyle::Compact, &ThemeConfig::default_theme(), false);
+        assert_eq!(
+            output,
+            "+ vim 9.0\n↑ curl 8.0 -> 8.1\n- nano 7.0\nTotal: 3 package(s)\n"
+        );
     }
 }

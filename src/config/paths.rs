@@ -4,6 +4,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use crate::cli::output::OutputStyle;
 use crate::cli::theme::ThemeName;
 use crate::core::cache::CacheConfig as RuntimeCacheConfig;
 use crate::core::errors::{IiError, Result};
@@ -72,6 +73,7 @@ impl Config {
             loading_animation: LoadingAnimation::MovingDots,
             spinner_theme: SpinnerTheme::Ocean,
             theme: ThemeName::Default,
+            output_style: OutputStyle::Polished,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode,
@@ -125,7 +127,7 @@ impl Config {
         ];
 
         // Get current user's UID
-        let current_uid = unsafe { libc::getuid() };
+        let current_uid = crate::infra::unix::real_uid();
 
         // Only create directories and set permissions on ones we own
         for dir in dirs {

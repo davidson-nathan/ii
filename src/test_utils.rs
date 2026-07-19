@@ -72,6 +72,7 @@ pub fn temp_config(base: &Path) -> crate::config::Config {
         loading_animation: LoadingAnimation::MovingDots,
         spinner_theme: SpinnerTheme::Ocean,
         theme: ThemeName::Default,
+        output_style: crate::cli::output::OutputStyle::Polished,
         spinner_min_message_interval_ms: 500,
         dry_run: true,
         mode: ConfigMode::User,

@@ -26,7 +26,7 @@ pub use app_config::cmd_app_config;
 pub use build::cmd_build;
 pub use cleanup::cmd_cleanup;
 pub use cross::cmd_cross;
-pub use history::cmd_history;
+pub use history::{cmd_history, cmd_history_show};
 pub use install::cmd_install;
 pub use list::cmd_list;
 pub use purge::cmd_purge;
