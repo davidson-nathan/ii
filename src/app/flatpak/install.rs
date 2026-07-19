@@ -4,6 +4,10 @@
 //! using the flatpak command-line tool.
 
 use crate::backends::native::PackageManagerExecutor;
+use crate::cli::output::Output;
+use crate::cli::render::non_native::{
+    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+};
 use crate::core::errors::Result;
 use crate::core::history::{History, OperationDetails};
 use crate::infra::progress::Spinner;
@@ -32,22 +36,34 @@ pub async fn install_flatpak_packages(
     user_mode: bool,
     spinner: &Spinner,
 ) -> Result<()> {
+    let out = Output::new();
+    let mode = if user_mode { "user" } else { "system" };
+    print_install_plan(
+        &out,
+        &InstallPlan::new("flatpak", package)
+            .source("flathub")
+            .mode(mode),
+    );
+    phase(&out, OpPhase::Downloading, Some("via flatpak"));
     spinner.set_message("Installing Flatpak package...");
 
     match pm.install_flatpak(package, user_mode).await {
         Ok(_) => {
+            phase(&out, OpPhase::Recording, None);
             history.record_install_flatpak(
                 package,
                 None,
                 Some(OperationDetails::flatpak("flathub", "stable")),
             )?;
             tracing::info!("Successfully installed Flatpak package {}", package);
-            spinner.success(format!("Installed '{}'", package));
+            spinner.clear();
+            print_install_result(&out, package, None, Some("flatpak"));
             Ok(())
         }
         Err(e) => {
             tracing::error!("Failed to install Flatpak {}: {}", package, e);
             spinner.fail(format!("Failed to install '{}'", package));
+            out.error(format!("Failed to install '{}': {}", package, e));
             Err(e)
         }
     }

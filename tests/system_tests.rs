@@ -2,7 +2,7 @@
 //!
 //! - **Native PM**: Distrobox multi-machine, `enter --root`, allowlist vim/htop
 //! - **Git / URL**: current **host** only, user mode + mandatory slots (cross-platform)
-//! - **Cross**: not implemented (see `dev/plans/distrobox-cross-system-tests.md`)
+//! - **Cross**: not implemented (see `dev/plans/09-distrobox-cross-system-tests.md`)
 //!
 //! Always uses the workspace-built `ii` via a project-relative path.
 

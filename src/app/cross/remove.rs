@@ -4,6 +4,7 @@
 //! including support for DEB, RPM, tarball, and Git release packages.
 
 use crate::cli::output::Output;
+use crate::cli::render::non_native::print_remove_result;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
@@ -36,10 +37,7 @@ pub async fn remove_cross_package_direct(
         let target = crate::app::git::parse_git_target(package_spec)?;
         crate::app::git::remove_git_package(history, &target.repo, None)?;
         let out = Output::new();
-        out.section_header(&format!(
-            "Successfully removed git package '{}'",
-            target.repo
-        ));
+        print_remove_result(&out, &target.repo, Some("git"));
         return Ok(());
     }
 
@@ -118,10 +116,7 @@ pub async fn remove_cross_package_direct(
             history.remove_package(actual_name)?;
 
             let out = Output::new();
-            out.section_header(&format!(
-                "Successfully removed url package '{}'",
-                actual_name
-            ));
+            print_remove_result(&out, actual_name, Some("url"));
             return Ok(());
         } else {
             // Package not in database - try to remove anyway based on filesystem
@@ -150,10 +145,7 @@ pub async fn remove_cross_package_direct(
 
             if removed_something {
                 let out = Output::new();
-                out.section_header(&format!(
-                    "Successfully removed url package '{}' (not in database)",
-                    package_name
-                ));
+                print_remove_result(&out, &package_name, Some("url"));
                 return Ok(());
             }
 
@@ -260,10 +252,7 @@ pub async fn remove_cross_package_direct(
                     history.remove_package(actual_name)?;
                     tracing::info!("Successfully removed cross-distro package: {}", actual_name);
 
-                    out.section_header(&format!(
-                        "Successfully removed tarball package '{}'",
-                        actual_name
-                    ));
+                    print_remove_result(&out, actual_name, Some("tar"));
                     Ok(())
                 }
                 "deb" | "rpm" => {
@@ -293,11 +282,7 @@ pub async fn remove_cross_package_direct(
                                 pkg_type.to_uppercase(),
                                 package_name
                             );
-                            out.section_header(&format!(
-                                "Successfully removed {} package '{}'",
-                                pkg_type.to_uppercase(),
-                                package_name
-                            ));
+                            print_remove_result(&out, &package_name, Some(pkg_type));
                             Ok(())
                         }
                         Err(e) => {
