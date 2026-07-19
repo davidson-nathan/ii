@@ -130,24 +130,17 @@ impl MakepkgBuilder {
 
     /// Find the built package file in the directory
     fn find_built_package(dir: &Path) -> Result<PathBuf> {
-        // Look for .pkg.tar.zst files (modern Arch packages)
-        let patterns = [
-            "*.pkg.tar.zst",
-            "*.pkg.tar.gz",
-            "*.pkg.tar.xz",
-            "*.pkg.tar.bz2",
-            "*.pkg.tar",
+        // Suffix priority matches the previous glob pattern order.
+        let suffixes = [
+            ".pkg.tar.zst",
+            ".pkg.tar.gz",
+            ".pkg.tar.xz",
+            ".pkg.tar.bz2",
+            ".pkg.tar",
         ];
 
-        for pattern in &patterns {
-            for entry in glob::glob(&dir.join(pattern).to_string_lossy())
-                .map_err(|e| IiError::MakepkgFailed(e.to_string()))?
-            {
-                match entry {
-                    Ok(path) => return Ok(path),
-                    Err(e) => tracing::warn!("Error checking glob: {}", e),
-                }
-            }
+        if let Some(path) = crate::infra::file_match::first_file_with_suffixes(dir, &suffixes)? {
+            return Ok(path);
         }
 
         Err(IiError::MakepkgFailed("No built package found".to_string()))

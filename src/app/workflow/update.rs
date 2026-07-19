@@ -2,7 +2,7 @@
 
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
-use crate::cli::output::{CellColor, Column, Output, Row, Table};
+use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::prompts::{self, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -63,14 +63,27 @@ impl UpdateOutput {
             return;
         }
 
-        self.output.separator_with('=', 80);
-        self.output.print("Available Updates");
-        self.output.separator_with('=', 80);
+        if self.output.style() == OutputStyle::Compact {
+            for update in updates {
+                self.output.print(format!(
+                    "↑ {} {} -> {} {}",
+                    update.name,
+                    update.current_version,
+                    update.new_version,
+                    Self::format_download_size(update.download_bytes)
+                ));
+            }
+            self.output
+                .print(format!("Total: {} update(s)", updates.len()));
+            return;
+        }
+
+        self.output.header("Available updates");
 
         let mut table = Table::new()
             .column(Column::new("Package", 20).color(CellColor::Cyan))
             .column(Column::new("Current", 16))
-            .column(Column::new("New", 16))
+            .column(Column::new("Available", 16))
             .column(Column::new("Size", 12).color(CellColor::Yellow));
 
         for update in updates {
@@ -109,19 +122,10 @@ impl UpdateOutput {
     }
 
     pub fn show_summary(&self, summary: &UpdateSummary) {
-        self.output.separator_with('=', 80);
-        self.output.print("Summary");
-        self.output.separator_with('=', 80);
         self.output.print(format!(
-            "Updates available:    {} packages",
-            summary.update_count
-        ));
-        self.output.print(format!(
-            "Total download:       {}",
-            Self::format_download_size(summary.total_download_bytes)
-        ));
-        self.output.print(format!(
-            "Total install:        {}",
+            "Update total: {} package(s), download {}, install {}",
+            summary.update_count,
+            Self::format_download_size(summary.total_download_bytes),
             Self::format_download_size(summary.total_install_bytes)
         ));
 
@@ -163,11 +167,7 @@ pub async fn update(
     // Pre-flight package policy: refuse to update banned packages
     if !config.policy.is_empty() && !packages.is_empty() {
         let specs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        if let Err(e) = config.policy.check_plan(&specs, &[]) {
-            let out = Output::new();
-            out.error(e.to_string());
-            return Err(e);
-        }
+        config.policy.check_plan(&specs, &[])?;
     }
 
     if !packages.is_empty() {
@@ -186,9 +186,9 @@ async fn update_native_system(
     let out = Output::new();
 
     if !is_root {
-        out.error("Cannot update native packages: root privileges required.");
-        out.info("Run with sudo:  sudo ii refresh");
-        return Ok(());
+        return Err(IiError::PrivilegeError(
+            "Native package updates require root privileges.".to_string(),
+        ));
     }
 
     let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
@@ -220,7 +220,6 @@ async fn update_native_system(
             if !matches!(e, IiError::AbortedByUser) {
                 tracing::error!("Failed to update: {}", e);
             }
-            out.error(format!("Failed to update: {}", e));
             return Err(e);
         }
     }
@@ -237,7 +236,6 @@ async fn update_native_system(
                 if !matches!(e, IiError::AbortedByUser) {
                     tracing::error!("Failed to upgrade: {}", e);
                 }
-                out.error(format!("Failed to upgrade: {}", e));
                 return Err(e);
             }
         }

@@ -350,7 +350,7 @@ impl DownloadCache {
     fn metadata_path(&self, url: &str) -> PathBuf {
         let mut hasher = Sha256::new();
         hasher.update(url.as_bytes());
-        let hash = hex::encode(hasher.finalize());
+        let hash = crate::infra::encoding::hex_encode(&hasher.finalize());
         self.dir.join(format!("{}.meta.json", hash))
     }
 }
@@ -592,7 +592,7 @@ fn sha256_file(path: &Path) -> Result<String> {
         hasher.update(&buffer[..count]);
     }
 
-    Ok(hex::encode(hasher.finalize()))
+    Ok(crate::infra::encoding::hex_encode(&hasher.finalize()))
 }
 
 #[cfg(test)]

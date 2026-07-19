@@ -1,0 +1,60 @@
+.TH II 1 "2026-07-18" "ii" "User Commands"
+.SH NAME
+ii \- unified Linux package management command
+.SH SYNOPSIS
+.B ii
+.RI [ OPTIONS ] " COMMAND " [ ARGUMENTS ]
+.SH DESCRIPTION
+.B ii
+installs, removes, updates, and tracks packages from native and cross-distro sources.
+This page is maintained alongside the CLI.
+.SH COMMANDS
+.TP
+.B install [PACKAGE ...]
+Install packages.
+.TP
+.B remove [PACKAGE ...], purge [PACKAGE ...], update [PACKAGE ...]
+Remove, purge, or update packages.
+.TP
+.B refresh [TYPE], list, search PACKAGE, history, undo [ID], redo [ID]
+Refresh metadata, inspect packages and history, or replay tracked operations.
+.TP
+.B config check
+Validate ii.conf and config.toml without creating configuration directories, logs, or databases. It exits zero for valid configuration and warnings, and non-zero for errors.
+.TP
+.B completions {bash|zsh|fish}
+Write the selected bundled static completion script to standard output.
+.SH GLOBAL OPTIONS
+.TP
+.B -q, --quiet
+Suppress normal stdout output. Errors remain on stderr.
+.TP
+.B -v, --verbose
+Include verbose diagnostics.
+.TP
+.B --output-style {polished|compact}
+Select polished output for this run, or concise compact output. The persistent setting is
+.B [output] style
+in the main configuration.
+.TP
+.B --user, --system
+Choose the configuration and installation mode.
+.TP
+.B -y, --yes, --no-confirm
+Control confirmations for scripted use.
+.SH FILES
+.TP
+.I ii.conf, config.toml
+Main configuration files in the selected ii configuration root.
+.TP
+.I completions/ii.bash, completions/_ii, completions/ii.fish
+Bundled completion assets installed by
+.B make install
+into configurable conventional shell completion directories.
+.SH EXAMPLE
+.nf
+ii completions bash
+.fi
+." Last reviewed: 2026-07-18
+.SH SEE ALSO
+.BR ii (1)

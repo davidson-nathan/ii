@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use indicatif::{ProgressBar, ProgressStyle};
 
 use super::{DownloadState, SpeedCalculator};
+use crate::infra::terminal::stdout_is_terminal;
 
 /// Download progress bar with speed and ETA tracking
 pub struct DownloadProgressBar {
@@ -31,12 +32,15 @@ impl DownloadProgressBar {
         // Uses calmer progress characters for better visual experience
         bar.set_style(
             ProgressStyle::default_bar()
-                .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}")
+                .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}, ETA {eta}")
                 .expect("invalid progress template")
                 .progress_chars("▓░"),
         );
-        bar.set_prefix("[TEST] Downloading");
+        bar.set_prefix("Downloading");
         bar.set_message(name.to_string());
+        if !stdout_is_terminal() {
+            bar.set_draw_target(indicatif::ProgressDrawTarget::hidden());
+        }
 
         Self {
             bar,
@@ -224,5 +228,12 @@ mod tests {
 
         bar.update(500);
         assert!(bar.state().is_complete());
+    }
+
+    #[test]
+    fn progress_template_includes_rate_and_eta() {
+        let style = indicatif::ProgressStyle::default_bar()
+            .template("{bytes}/{total_bytes} @ {bytes_per_sec}, ETA {eta}");
+        assert!(style.is_ok());
     }
 }

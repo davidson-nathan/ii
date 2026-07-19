@@ -22,11 +22,27 @@ CLI reference for ii. See also [configuration](configuration.md) and [permission
 | `--no-auto-cleanup` | Disable startup auto-cleanup |
 | `--cache-threshold <SIZE>` | Startup cleanup threshold (for example `500MB`, `2GB`) |
 | `--theme <THEME>` | default, dark, light, monochrome |
+| `--output-style <STYLE>` | Output style for this run: polished or compact |
 | `--concurrent <N>` | Max concurrent downloads (1-16, default 4) |
 | `--no-parallel` | Same as `--concurrent 1` |
 | `--slot <SLOT>` | Install to a named slot |
 | `-h`, `--help` | Help |
 | `-V`, `--version` | Version |
+
+---
+
+## Output style
+
+The saved default is configured with `[output] style = "polished"` or
+`[output] style = "compact"` in `ii.conf`. `polished` is the default, and
+`default` remains a compatible config alias for it. The CLI override affects
+only the current invocation and takes precedence over the config file.
+
+This command prints the installed ii version to stdout using compact output:
+
+```bash
+ii --output-style compact version
+```
 
 ---
 
@@ -294,6 +310,7 @@ Supports tarball, DEB, RPM, and URL customization flows. Hooks run on install an
 
 ```bash
 ii history [options]
+ii history show <id>
 ii undo [id]
 ii redo [id]
 ```
@@ -304,17 +321,35 @@ ii redo [id]
 | `--package <PACKAGE>` | Filter by package |
 | `--operation <TYPE>` | install, remove, update, purge, ... |
 | `--source <TYPE>` | native, git-github, appimage, url, ... |
+| `--status <STATE>` | `ok`, `failed`, or `undone` |
+| `--plain` | Stable wide table with no ANSI colors or footer hints |
+| `--json` | Stable JSON array only on stdout. Cannot be combined with `--plain`. |
 
 ```bash
 ii history
 ii history --limit 50
 ii history --package bat --operation install
+ii history --status failed
+ii history --plain
+ii history --json
+ii history show 5
 ii undo
 ii undo 5
 ii redo
 ```
 
-Undo/redo apply to install and remove. Updates are history-only (not reversible via undo).
+`--status ok` selects successful transactions that have not been undone.
+`--status failed` selects unsuccessful transactions. `--status undone` selects
+transactions that were undone. Status filtering happens before `--limit`.
+
+The normal list adapts its columns to terminal width and gives exact detail,
+undo, and redo suggestions only for displayed transaction IDs. `--json` emits
+an array with `id`, RFC3339 `timestamp`, `action`, `source`, `package`, `slot`,
+`version`, `success`, `undone`, and `command` fields. JSON never includes
+headers, hints, colors, or other human presentation text.
+
+Undo/redo apply to successful install and remove transactions. Updates are
+history-only (not reversible via undo).
 
 ---
 
@@ -436,4 +471,18 @@ II_CACHE_DIR=/tmp/ii-cache ii vim
 | ---: |
 | [Configuration](configuration.md) |
 
-Last reviewed: 2026-07-17
+## Completions and configuration checks
+
+`ii completions bash`, `ii completions zsh`, `ii completions fish`, and `ii completions tlsh` write the corresponding bundled static script to stdout. `make install` installs only the Bash, Zsh, and Fish assets in configurable conventional shell completion directories.
+
+tlsh completions are workspace-scoped. `ii completions tlsh --workspace <WORKSPACE>` verifies that `workspace.tlsh.tlps` exists, creates the workspace's `completions/` directory when needed, and installs `completions/ii.tlps`. An identical existing file is left unchanged. A different existing file is preserved unless `--force` is supplied. Symlinked workspace components, the `completions/` directory, and the destination file are rejected.
+
+The command does not edit the workspace manifest. The `ii` alias in `workspace.tlsh.tlps` must contain:
+
+```tlp
+completion: "completions/ii.tlps"
+```
+
+`ii config check` reads `ii.conf` and `config.toml` for the selected mode without initializing application state or creating ii directories, logs, or databases. It prints warnings for unknown keys, reports all errors, exits zero when there are no errors, and exits non-zero otherwise.
+
+Last reviewed: 2026-07-18

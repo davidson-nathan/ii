@@ -10,19 +10,24 @@ mod types;
 
 pub use policy::{package_name_candidates, PackagePolicy};
 pub use types::{Config, ConfigMode, RepoConfig, RepoType};
+pub mod validation;
 
 #[cfg(test)]
 mod tests {
     use super::{Config, ConfigMode, RepoConfig, RepoType};
-    use crate::cli::theme::ThemeName;
+    use crate::cli::{output::OutputStyle, theme::ThemeName};
     use crate::core::cache::{parse_duration, parse_size};
     use crate::infra::loading_animations::LoadingAnimation;
     use crate::infra::progress::{SpinnerTheme, SpinnerType};
-    use once_cell::sync::Lazy;
     use std::path::Path;
     use std::sync::Mutex;
 
-    static ENV_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+    fn init_env_lock() -> Mutex<()> {
+        Mutex::new(())
+    }
+
+    static ENV_LOCK: crate::infra::sync::Lazy<Mutex<()>> =
+        crate::infra::sync::Lazy::new(init_env_lock);
 
     fn make_test_config(base: &std::path::Path) -> Config {
         let root = base.join("config/ii");
@@ -48,6 +53,7 @@ mod tests {
             loading_animation: LoadingAnimation::MovingDots,
             spinner_theme: SpinnerTheme::Ocean,
             theme: ThemeName::Default,
+            output_style: OutputStyle::Polished,
             spinner_min_message_interval_ms: 500,
             dry_run: false,
             mode: ConfigMode::User,
@@ -275,6 +281,7 @@ type = "tarball"
         config.set_loading_animation(LoadingAnimation::Typing);
         config.set_spinner_theme(SpinnerTheme::Mono);
         config.set_theme(ThemeName::Light);
+        config.set_output_style(OutputStyle::Compact);
         config.set_spinner_min_message_interval_ms(900);
         config.set_dry_run(true);
         config.worker_user = "ii-worker".to_string();
@@ -296,6 +303,7 @@ type = "tarball"
         assert_eq!(loaded.loading_animation(), LoadingAnimation::Typing);
         assert!(matches!(loaded.spinner_theme(), SpinnerTheme::Mono));
         assert_eq!(loaded.theme(), ThemeName::Light);
+        assert_eq!(loaded.output_style(), OutputStyle::Compact);
         assert_eq!(loaded.spinner_min_message_interval_ms(), 900);
         assert!(loaded.dry_run());
         assert_eq!(loaded.worker_user, "ii-worker");
@@ -342,6 +350,58 @@ min_message_interval_ms = 5
         assert_eq!(config.spinner_min_message_interval_ms(), 50);
         assert!(config.dry_run());
         assert_eq!(config.worker_user, "worker-a");
+    }
+
+    #[test]
+    fn output_style_config_accepts_default_alias_and_rejects_invalid_values() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.ensure_directories().unwrap();
+
+        std::fs::write(
+            config.root_dir.join("ii.conf"),
+            r#"
+[output]
+style = "default"
+"#,
+        )
+        .unwrap();
+        config.load_main_config().unwrap();
+        assert_eq!(config.output_style(), OutputStyle::Polished);
+
+        std::fs::write(
+            config.root_dir.join("ii.conf"),
+            r#"
+[output]
+style = "minimal"
+"#,
+        )
+        .unwrap();
+        let error = config.load_main_config().unwrap_err();
+        assert!(error.to_string().contains("Invalid [output].style"));
+        assert!(error.to_string().contains("polished' or 'compact"));
+
+        std::fs::write(
+            config.root_dir.join("ii.conf"),
+            r#"
+[output]
+style = 1
+"#,
+        )
+        .unwrap();
+        let error = config.load_main_config().unwrap_err();
+        assert!(error.to_string().contains("expected a string"));
+    }
+
+    #[test]
+    fn cli_output_style_overrides_loaded_config_style() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut config = make_test_config(temp.path());
+        config.set_output_style(OutputStyle::Compact);
+
+        config.apply_output_style_cli_override(Some(OutputStyle::Polished));
+
+        assert_eq!(config.output_style(), OutputStyle::Polished);
     }
 
     #[test]

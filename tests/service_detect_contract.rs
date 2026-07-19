@@ -8,7 +8,7 @@ use std::fs;
 use ii::app::common::service_detect::{
     detect_from_install_tree, detect_service_dependencies, is_enableable_daemon_unit,
     offer_enable_services, unit_has_install_section, unit_type_is_oneshot_or_helper,
-    RequiredService, ServiceDependencyHint,
+    ServiceDependencyHint,
 };
 use ii::cli::output::Output;
 use ii::cli::prompts::PromptBehavior;
@@ -79,21 +79,8 @@ fn empty_offer_is_ok() {
     assert!(offer_enable_services(&hint, PromptBehavior::default(), &out).is_ok());
 }
 
-#[test]
-fn auto_yes_attempts_enable_without_tty() {
-    // With auto_yes, prompt is skipped. enable may fail if unit is fake; install must not panic.
-    let out = Output::new();
-    let hint = ServiceDependencyHint {
-        package_name: "demo".into(),
-        services: vec![RequiredService {
-            unit: "zz-ii-fake-unit-xyz.service".into(),
-            unit_path: None,
-        }],
-    };
-    let behavior = PromptBehavior::new(true, false);
-    // Should not panic; enable failure is a warning path
-    let _ = offer_enable_services(&hint, behavior, &out);
-}
+// Intentionally no auto-yes enable test: that path runs `sudo systemctl` and
+// breaks unattended `cargo test` with a password prompt.
 
 #[test]
 fn tree_notify_helper_silent_on_empty() {

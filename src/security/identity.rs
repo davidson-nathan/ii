@@ -6,7 +6,7 @@ use std::process::Command;
 
 impl Security {
     pub fn is_root() -> bool {
-        unsafe { libc::geteuid() == 0 }
+        crate::infra::unix::effective_uid() == 0
     }
 
     /// Verify that the current process is NOT running as root.

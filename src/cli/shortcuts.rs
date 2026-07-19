@@ -152,6 +152,7 @@ fn global_option_takes_value(arg: &OsStr) -> bool {
             | Some("--cache-dir")
             | Some("--cache-threshold")
             | Some("--theme")
+            | Some("--output-style")
             | Some("--concurrent")
             | Some("--slot")
     )
@@ -190,6 +191,8 @@ fn is_known_command(token: &str) -> bool {
             | "tar"
             | "internal-worker"
             | "app-config"
+            | "config"
+            | "completions"
             | "help"
     )
 }
@@ -264,6 +267,24 @@ mod tests {
         assert_eq!(
             expand(&["ii", "--theme", "dark", "fd"]),
             vec!["ii", "--theme", "dark", "install", "fd"]
+        );
+    }
+
+    #[test]
+    fn output_style_option_skips_value_like_theme() {
+        // `--output-style compact` is a global option that takes a value.
+        // The expander must skip both tokens so `install foo` is recognized
+        // as the explicit subcommand (rather than treating `compact` as a
+        // shortcut package name and injecting a second `install`).
+        assert_eq!(
+            expand(&["ii", "--output-style", "compact", "install", "foo"]),
+            vec!["ii", "--output-style", "compact", "install", "foo"]
+        );
+        // The shorthand path must also still work when only a package name
+        // follows the global option.
+        assert_eq!(
+            expand(&["ii", "--output-style", "compact", "foo"]),
+            vec!["ii", "--output-style", "compact", "install", "foo"]
         );
     }
 

@@ -1,16 +1,18 @@
-use once_cell::sync::Lazy;
 use reqwest;
-use scraper::{Html, Selector};
 
 use crate::config::RepoConfig;
 use crate::core::errors::{IiError, Result};
 use crate::core::models::package_info::PackageInfo;
+use crate::infra::html_links::{archive_hrefs, DEFAULT_ARCHIVE_SUFFIXES};
 
-/// Lazy-initialized regex for version extraction
-static VERSION_REGEX: Lazy<regex::Regex> = Lazy::new(|| {
+fn init_version_regex() -> regex::Regex {
     regex::Regex::new(r"-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+)?)")
         .expect("Failed to compile VERSION_REGEX")
-});
+}
+
+/// Lazy-initialized regex for version extraction
+static VERSION_REGEX: crate::infra::sync::Lazy<regex::Regex> =
+    crate::infra::sync::Lazy::new(init_version_regex);
 
 /// Version checking strategy
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -335,16 +337,21 @@ impl TarballHandler {
             )));
         }
 
-        // Stream the response and limit the amount of data read
+        // Stream the response and limit the amount of data read.
+        // Behavior matches the previous scraper path:
+        // 1 MiB cap, per-chunk scan, suffix priority (.tar.gz, .tar.bz2, .tar.xz, .zip),
+        // first href that yields a version wins, 15s outer timeout.
         let mut html = String::new();
         let mut byte_count = 0;
-        let mut stream = response.bytes_stream();
+        let mut response = response;
 
         // Add timeout for the streaming operation to prevent hanging
         let stream_timeout = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-            use futures_util::StreamExt;
-            while let Some(chunk_result) = stream.next().await {
-                let chunk = chunk_result.map_err(|e| IiError::DownloadFailed(e.to_string()))?;
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|e| IiError::DownloadFailed(e.to_string()))?
+            {
                 byte_count += chunk.len();
 
                 if byte_count > MAX_SIZE {
@@ -355,30 +362,17 @@ impl TarballHandler {
 
                 html.push_str(&String::from_utf8_lossy(&chunk));
 
-                // Try to parse and find version as we go
-                let document = Html::parse_document(&html);
+                // Prefer partial-scan resilience: oversized full-doc errors should not
+                // abort mid-stream when MAX_SIZE already bounds the buffer.
+                let hrefs = match archive_hrefs(&html, DEFAULT_ARCHIVE_SUFFIXES) {
+                    Ok(h) => h,
+                    Err(IiError::InvalidSize(_)) => Vec::new(),
+                    Err(e) => return Err(e),
+                };
 
-                // Common patterns for version files
-                let selectors: Result<Vec<_>> = vec![
-                    Selector::parse(r#"a[href$=".tar.gz"]"#),
-                    Selector::parse(r#"a[href$=".tar.bz2"]"#),
-                    Selector::parse(r#"a[href$=".tar.xz"]"#),
-                    Selector::parse(r#"a[href$=".zip"]"#),
-                ]
-                .into_iter()
-                .map(|s| {
-                    s.map_err(|e| IiError::RepoParseError(format!("Invalid CSS selector: {}", e)))
-                })
-                .collect();
-                let selectors = selectors?;
-
-                for selector in &selectors {
-                    for element in document.select(selector) {
-                        if let Some(href) = element.value().attr("href") {
-                            if let Some(version) = extract_version_from_url(href) {
-                                return Ok(version);
-                            }
-                        }
+                for href in hrefs {
+                    if let Some(version) = extract_version_from_url(href) {
+                        return Ok(version);
                     }
                 }
             }

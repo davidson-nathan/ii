@@ -5,7 +5,7 @@
 
 use crate::app::AppState;
 use crate::backends::native::detect::PackageManager;
-use crate::cli::output::Output;
+use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
 use crate::core::source::PackageSource;
@@ -58,7 +58,6 @@ pub async fn cmd_list(
 
     // Display results
     out.header("Installed Packages");
-    out.blank();
 
     if ii_packages.is_empty() && native_packages.is_empty() {
         out.print("No packages found matching the specified criteria.");
@@ -85,7 +84,6 @@ pub async fn cmd_list(
     }
 
     // Show summary
-    out.blank();
     let total = ii_packages.len() + native_packages.len();
     out.print(format!("Total: {} package(s)", total));
 
@@ -153,53 +151,7 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
 
 /// Display packages in standard format
 fn display_packages(out: &Output, packages: &[crate::core::history::PackageInfo]) {
-    use std::collections::HashMap;
-
-    // Group packages by source type
-    let mut grouped: HashMap<String, Vec<&crate::core::history::PackageInfo>> = HashMap::new();
-    for pkg in packages {
-        let type_label = get_type_label(&pkg.source).to_string();
-        grouped.entry(type_label).or_default().push(pkg);
-    }
-
-    // Sort by type label
-    let mut sorted_types: Vec<String> = grouped.keys().cloned().collect();
-    sorted_types.sort();
-
-    // Display each type group
-    for type_label in sorted_types {
-        let pkgs = grouped.get(&type_label).unwrap();
-
-        out.subheader(format!("{}:", type_label));
-        out.separator();
-        out.blank();
-
-        for pkg in pkgs {
-            let slot = if pkg.slot == "default" {
-                String::new()
-            } else {
-                format!("@{}", pkg.slot)
-            };
-
-            let update_indicator = if pkg.has_update() {
-                format!(
-                    " (update available: {} → {})",
-                    pkg.version,
-                    pkg.latest_available.as_deref().unwrap_or("unknown")
-                )
-            } else {
-                String::new()
-            };
-
-            // Version already has 'v' prefix, don't add another one
-            out.print(format!(
-                "  {}{} {} [{}] from {}{}",
-                pkg.name, slot, pkg.version, pkg.source, pkg.repo_name, update_indicator
-            ));
-        }
-
-        out.blank();
-    }
+    display_managed_table(out, packages, false);
 }
 
 /// Get a short type label for a package source
@@ -218,89 +170,94 @@ fn get_type_label(source: &str) -> &'static str {
 
 /// Display packages with slot information
 fn display_packages_with_slots(out: &Output, packages: &[crate::core::history::PackageInfo]) {
-    use std::collections::HashMap;
+    display_managed_table(out, packages, true);
+}
 
-    // First group by type, then by name
-    let mut by_type: HashMap<String, HashMap<String, Vec<&crate::core::history::PackageInfo>>> =
-        HashMap::new();
-    for pkg in packages {
-        let type_label = get_type_label(&pkg.source);
-        by_type
-            .entry(type_label.to_string())
-            .or_default()
-            .entry(pkg.name.clone())
-            .or_default()
-            .push(pkg);
+fn display_managed_table(
+    out: &Output,
+    packages: &[crate::core::history::PackageInfo],
+    show_slots: bool,
+) {
+    if out.style() == OutputStyle::Compact {
+        for pkg in packages {
+            let slot = if pkg.slot == "default" && !show_slots {
+                "".to_string()
+            } else {
+                format!("@{}", pkg.slot)
+            };
+            out.print(format!(
+                "{}{} {} {} {}",
+                pkg.name,
+                slot,
+                pkg.version,
+                get_type_label(&pkg.source),
+                package_status(pkg)
+            ));
+        }
+        return;
     }
 
-    // Sort by type label
-    let mut sorted_types: Vec<String> = by_type.keys().cloned().collect();
-    sorted_types.sort();
+    out.subheader("ii-managed packages");
+    let mut table = Table::new()
+        .column(Column::new("Package", 22).color(CellColor::Cyan))
+        .column(Column::new("Slot", 12))
+        .column(Column::new("Version", 16))
+        .column(Column::new("Source", 12))
+        .column(Column::new("Repository", 18))
+        .column(Column::new("Status", 22));
+    for pkg in packages {
+        let slot = if pkg.slot == "default" && !show_slots {
+            "-"
+        } else {
+            pkg.slot.as_str()
+        };
+        table = table.add_row(
+            Row::new()
+                .cell(pkg.name.as_str())
+                .cell(slot)
+                .cell(pkg.version.as_str())
+                .cell(get_type_label(&pkg.source))
+                .cell(pkg.repo_name.as_str())
+                .cell(package_status(pkg)),
+        );
+    }
+    out.table(&table);
+}
 
-    // Display each type group
-    for type_label in sorted_types {
-        let packages_by_name = by_type.get(&type_label).unwrap();
-
-        out.subheader(format!("{} (with slots):", type_label));
-        out.separator();
-        out.blank();
-
-        // Sort package names within this type
-        let mut sorted_names: Vec<String> = packages_by_name.keys().cloned().collect();
-        sorted_names.sort();
-
-        // Display grouped packages
-        for name in sorted_names {
-            let pkgs = packages_by_name.get(&name).unwrap();
-
-            if pkgs.len() == 1 {
-                let pkg = &pkgs[0];
-                let slot = if pkg.slot == "default" {
-                    String::new()
-                } else {
-                    format!("@{}", pkg.slot)
-                };
-
-                let update_indicator = if pkg.has_update() {
-                    format!(
-                        " (↑ {})",
-                        pkg.latest_available.as_deref().unwrap_or("unknown")
-                    )
-                } else {
-                    String::new()
-                };
-
-                // Version already has 'v' prefix, don't add another one
-                out.print(format!(
-                    "  {}{} {} [{}]{}",
-                    name, slot, pkg.version, pkg.source, update_indicator
-                ));
-            } else {
-                out.print(format!("  {} ({} slots):", name, pkgs.len()));
-                for pkg in pkgs {
-                    let update_indicator = if pkg.has_update() { " ↑" } else { "" };
-                    // Version already has 'v' prefix, don't add another one
-                    out.print(format!(
-                        "    - @{} {} [{}]{}",
-                        pkg.slot, pkg.version, pkg.source, update_indicator
-                    ));
-                }
-            }
-        }
-
-        out.blank();
+fn package_status(pkg: &crate::core::history::PackageInfo) -> String {
+    if pkg.has_update() {
+        format!(
+            "Update: {}",
+            pkg.latest_available.as_deref().unwrap_or("unknown")
+        )
+    } else {
+        "Current".to_string()
     }
 }
 
 /// Display native packages
 fn display_native_packages(out: &Output, packages: &[NativePackage]) {
     out.subheader("Native packages:");
-    out.separator();
-    out.blank();
-
-    for pkg in packages.iter().take(50) {
-        // Limit to first 50 packages to avoid overwhelming output
-        out.print(format!("  {} - {}", pkg.name, pkg.version));
+    if out.style() == OutputStyle::Compact {
+        for pkg in packages.iter().take(50) {
+            out.print(format!("{} {} native current", pkg.name, pkg.version));
+        }
+    } else {
+        let mut table = Table::new()
+            .column(Column::new("Package", 28).color(CellColor::Cyan))
+            .column(Column::new("Version", 24))
+            .column(Column::new("Source", 12))
+            .column(Column::new("Status", 12));
+        for pkg in packages.iter().take(50) {
+            table = table.add_row(
+                Row::new()
+                    .cell(pkg.name.as_str())
+                    .cell(pkg.version.as_str())
+                    .cell("native")
+                    .cell("Current"),
+            );
+        }
+        out.table(&table);
     }
 
     if packages.len() > 50 {
@@ -433,5 +390,25 @@ mod tests {
         assert_eq!(get_type_label("flatpak"), "flatpak");
         // Test unknown package types
         assert_eq!(get_type_label("unknown"), "other");
+    }
+
+    #[test]
+    fn package_status_marks_available_updates_without_color() {
+        let package = crate::core::history::PackageInfo {
+            id: 0,
+            name: "example".to_string(),
+            latest_available: Some("2.0".to_string()),
+            version: "1.0".to_string(),
+            repo_name: "default".to_string(),
+            install_mode: "user".to_string(),
+            install_date: "".to_string(),
+            last_checked: None,
+            install_dir: None,
+            launcher_path: None,
+            desktop_entry_path: None,
+            source: "native".to_string(),
+            slot: "default".to_string(),
+        };
+        assert_eq!(package_status(&package), "Update: 2.0");
     }
 }

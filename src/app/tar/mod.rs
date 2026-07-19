@@ -1,6 +1,6 @@
+use std::error::Error as StdError;
+use std::fmt;
 use std::path::PathBuf;
-
-use thiserror::Error;
 
 use crate::core::errors::IiError;
 
@@ -22,20 +22,60 @@ pub mod install;
 // Re-export the install function for easier access
 pub use install::install;
 
-#[derive(Debug, Error)]
+#[derive(Debug)]
 pub enum TarInstallError {
-    #[error("tar install failed: {0}")]
     Install(String),
-    #[error("checksum verification failed: {0}")]
     Checksum(String),
-    #[error("invalid tar package metadata: {0}")]
     InvalidMetadata(String),
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("database error: {0}")]
-    Database(#[from] rusqlite::Error),
-    #[error(transparent)]
-    Ii(#[from] IiError),
+    Io(std::io::Error),
+    Database(rusqlite::Error),
+    Ii(IiError),
+}
+
+impl fmt::Display for TarInstallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            TarInstallError::Install(msg) => write!(f, "tar install failed: {}", msg),
+            TarInstallError::Checksum(msg) => {
+                write!(f, "checksum verification failed: {}", msg)
+            }
+            TarInstallError::InvalidMetadata(msg) => {
+                write!(f, "invalid tar package metadata: {}", msg)
+            }
+            TarInstallError::Io(e) => write!(f, "io error: {}", e),
+            TarInstallError::Database(e) => write!(f, "database error: {}", e),
+            TarInstallError::Ii(e) => write!(f, "{}", e),
+        }
+    }
+}
+
+impl StdError for TarInstallError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match self {
+            TarInstallError::Io(e) => Some(e),
+            TarInstallError::Database(e) => Some(e),
+            TarInstallError::Ii(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for TarInstallError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<rusqlite::Error> for TarInstallError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<IiError> for TarInstallError {
+    fn from(error: IiError) -> Self {
+        Self::Ii(error)
+    }
 }
 
 pub type TarInstallResult<T> = std::result::Result<T, TarInstallError>;

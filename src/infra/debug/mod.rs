@@ -1,9 +1,8 @@
 use crate::config::Config;
-use once_cell::sync::OnceCell;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Default)]
@@ -13,7 +12,7 @@ struct DebugState {
     file: Option<File>,
 }
 
-static DEBUG_STATE: OnceCell<Mutex<DebugState>> = OnceCell::new();
+static DEBUG_STATE: OnceLock<Mutex<DebugState>> = OnceLock::new();
 
 fn state() -> &'static Mutex<DebugState> {
     DEBUG_STATE.get_or_init(|| Mutex::new(DebugState::default()))

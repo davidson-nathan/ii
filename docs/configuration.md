@@ -52,6 +52,9 @@ worker_user = "nobody"             # Privilege-dropped worker when running as ro
 [theme]
 name = "default"                   # default | dark | light | monochrome
 
+[output]
+style = "polished"                 # polished (or default) | compact
+
 [spinner]
 theme = "ocean"                    # ocean | ember | mono
 min_message_interval_ms = 500      # 50-10000
@@ -73,6 +76,11 @@ max_cache_size = "2GB"
 banned_packages = []               # Exact names or globs: "steam", "*-nightly"
 banned_paths = []                  # Install path prefixes
 ```
+
+`polished` is the default presentation. Set `style = "compact"` to use concise
+headings and lowercase error labels. The legacy `default` value is accepted as
+an alias for `polished`. Invalid output styles stop configuration loading with
+an error that names the accepted values.
 
 ### Package policy (`[policy]`)
 
@@ -202,10 +210,17 @@ Hooks run on initial install and on updates.
 
 Highest wins:
 
-1. CLI flags (`ii --theme dark --cache-dir /path`)
+1. CLI flags (`ii --theme dark --output-style compact --cache-dir /path`)
 2. Environment variables (`II_THEME=dark`)
 3. Config file (`ii.conf`)
 4. Built-in defaults
+
+For example, this command uses compact output for one run and prints the
+version to stdout:
+
+```bash
+ii --output-style compact version
+```
 
 ## Environment variables
 
@@ -264,4 +279,8 @@ II_CACHE_MAX_CACHE_SIZE=10GB ii htop
 | :--- | ---: |
 | [Commands](commands.md) | [Display and themes](display.md) |
 
-Last reviewed: 2026-07-17
+## Validate configuration
+
+Run `ii config check` to read and validate both `ii.conf` and `config.toml` in the selected configuration mode. The check is read-only: it does not create configuration directories, logs, or databases. Unknown keys are warnings. Invalid TOML, types, enum values, policy values, and cache sizes or durations are errors. The command exits zero for warnings-only or clean results and non-zero for errors.
+
+Last reviewed: 2026-07-18

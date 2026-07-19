@@ -1,7 +1,6 @@
 use crate::backends::native::detect::Distro;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::VersionCompare;
-use once_cell::sync::Lazy;
 use reqwest::header::{HeaderMap, RETRY_AFTER};
 use std::cmp::Ordering;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -13,7 +12,12 @@ use super::types::{Architecture, AssetFormat, GitPlatform, GitTarget, Libc, Oper
 const GIT_PREFIX: &str = "git:";
 const MAX_RATE_LIMIT_DELAY_SECONDS: u64 = 30;
 
-static GITHUB_TOKEN_HINT_SHOWN: Lazy<AtomicBool> = Lazy::new(|| AtomicBool::new(false));
+fn init_github_token_hint_shown() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+static GITHUB_TOKEN_HINT_SHOWN: crate::infra::sync::Lazy<AtomicBool> =
+    crate::infra::sync::Lazy::new(init_github_token_hint_shown);
 
 pub fn parse_git_target(spec: &str) -> Result<GitTarget> {
     let raw_url = spec.strip_prefix(GIT_PREFIX).ok_or_else(|| {

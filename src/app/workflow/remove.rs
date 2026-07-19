@@ -2,7 +2,7 @@
 
 use crate::app::common::slots::SlotManager;
 use crate::backends::native::PackageManagerExecutor;
-use crate::cli::output::{CellColor, Column, Output, Row, Table};
+use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -44,15 +44,26 @@ impl RemoveOutput {
     }
 
     pub fn show_packages_to_remove(&self, packages: &[RemovePackageEntry]) {
-        self.output.section_header("Removing packages...");
-        self.output.separator_with('=', 80);
-        self.output.print("Packages to Remove");
-        self.output.separator_with('=', 80);
-
         if packages.is_empty() {
             self.output.print("No packages selected for removal.");
             return;
         }
+
+        if self.output.style() == OutputStyle::Compact {
+            for package in packages {
+                self.output.print(format!(
+                    "- {} {} {}",
+                    package.name,
+                    package.version,
+                    format_size(package.size_bytes)
+                ));
+            }
+            self.output
+                .print(format!("Total: {} removal(s)", packages.len()));
+            return;
+        }
+
+        self.output.header("Packages to remove");
 
         let mut table = Table::new()
             .column(Column::new("Package", 22).color(CellColor::Cyan))
@@ -74,14 +85,24 @@ impl RemoveOutput {
     }
 
     pub fn show_dependencies_to_remove(&self, dependencies: &[RemovePackageEntry]) {
-        self.output.separator_with('=', 80);
-        self.output.print("Dependencies to Remove");
-        self.output.separator_with('=', 80);
-
         if dependencies.is_empty() {
             self.output.print("No dependent packages will be removed.");
             return;
         }
+
+        if self.output.style() == OutputStyle::Compact {
+            for dependency in dependencies {
+                self.output.print(format!(
+                    "- {} {} {}",
+                    dependency.name,
+                    dependency.version,
+                    format_size(dependency.size_bytes)
+                ));
+            }
+            return;
+        }
+
+        self.output.subheader("Dependencies to remove");
 
         let mut table = Table::new()
             .column(Column::new("Package", 22).color(CellColor::Cyan))
@@ -101,20 +122,10 @@ impl RemoveOutput {
     }
 
     pub fn show_summary(&self, summary: &RemoveSummary) {
-        self.output.separator_with('=', 80);
-        self.output.print("Summary");
-        self.output.separator_with('=', 80);
-
         self.output.print(format!(
-            "Remove:           {} package(s)",
-            summary.remove_count
-        ));
-        self.output.print(format!(
-            "Dependencies:     {} package(s)",
-            summary.dependency_count
-        ));
-        self.output.print(format!(
-            "Free space:       {}",
+            "Removal total: {} package(s), {} dependencies, {} free space",
+            summary.remove_count,
+            summary.dependency_count,
             format_size(summary.free_space_bytes)
         ));
 
@@ -304,12 +315,9 @@ pub async fn remove(
     // Batch-remove all native packages in a single PM command.
     if !native_packages.is_empty() {
         if !is_root {
-            out.error(format!(
-                "Cannot remove {}: native packages require root privileges.",
-                native_packages.join(", ")
+            return Err(IiError::PrivilegeError(
+                "Native package removal requires root privileges.".to_string(),
             ));
-            out.info("Run with sudo:  sudo ii --remove <packages...>");
-            return Ok(());
         }
 
         let mut pm = PackageManagerExecutor::new(config)?
@@ -329,11 +337,7 @@ pub async fn remove(
                 tracing::info!("Removed {} native package(s)", native_packages.len());
                 successfully_removed += native_packages.len();
             }
-            Err(_) => {
-                // The native PM already displayed its error output.
-                // Nothing more to add: return immediately.
-                return Ok(());
-            }
+            Err(e) => return Err(e),
         }
     }
 
@@ -783,9 +787,10 @@ pub async fn remove(
             .map(|(pkg, msg)| format!("{} ({})", pkg, msg))
             .collect::<Vec<_>>()
             .join(", ");
-        tracing::debug!("Failed packages: {}", error_msg);
-        out.error(&error_msg);
-        return Err(IiError::PackageOperationFailed(error_msg));
+        tracing::error!("Failed packages: {}", error_msg);
+        return Err(IiError::PackageOperationFailed(format!(
+            "Failed to remove: {error_msg}"
+        )));
     }
 
     Ok(())

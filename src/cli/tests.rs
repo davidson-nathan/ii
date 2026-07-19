@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 #[test]
 fn test_cli_parsing() {
@@ -9,6 +10,119 @@ fn test_cli_parsing() {
         }
         _ => panic!("Expected Install command"),
     }
+}
+
+#[test]
+fn history_list_filters_and_show_subcommand_parse() {
+    let cli = Cli::parse_from([
+        "ii",
+        "history",
+        "--limit",
+        "10",
+        "--package",
+        "bat",
+        "--operation",
+        "install",
+        "--source",
+        "git-github",
+        "--status",
+        "ok",
+        "--plain",
+    ]);
+    match cli.command.unwrap() {
+        Commands::History {
+            action,
+            limit,
+            package,
+            operation,
+            source,
+            status,
+            plain,
+            json,
+        } => {
+            assert!(action.is_none());
+            assert_eq!(limit, Some(10));
+            assert_eq!(package.as_deref(), Some("bat"));
+            assert_eq!(operation.as_deref(), Some("install"));
+            assert_eq!(source.as_deref(), Some("git-github"));
+            assert_eq!(status.as_deref(), Some("ok"));
+            assert!(plain);
+            assert!(!json);
+        }
+        _ => panic!("Expected History command"),
+    }
+
+    let cli = Cli::parse_from(["ii", "log", "show", "42"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::History {
+            action: Some(HistoryAction::Show { id: 42 }),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn history_plain_and_json_conflict() {
+    assert!(Cli::try_parse_from(["ii", "history", "--plain", "--json"]).is_err());
+}
+
+#[test]
+fn quiet_and_completions_parse() {
+    let cli = Cli::parse_from(["ii", "-q", "completions", "fish"]);
+    assert!(cli.quiet);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Completions {
+            shell: CompletionShell::Fish,
+            workspace: None,
+            force: false,
+        })
+    ));
+}
+
+#[test]
+fn tlsh_completions_workspace_parses() {
+    let cli = Cli::parse_from([
+        "ii",
+        "completions",
+        "tlsh",
+        "--workspace",
+        "/work/project",
+        "--force",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Completions {
+            shell: CompletionShell::Tlsh,
+            workspace: Some(path),
+            force: true,
+        }) if path == Path::new("/work/project")
+    ));
+}
+
+#[test]
+fn completions_force_requires_workspace() {
+    assert!(Cli::try_parse_from(["ii", "completions", "tlsh", "--force"]).is_err());
+}
+
+#[test]
+fn tlsh_completion_asset_is_bundled() {
+    assert_eq!(
+        CompletionShell::Tlsh.asset(),
+        include_str!("../../completions/ii.tlps")
+    );
+}
+
+#[test]
+fn config_check_parses() {
+    let cli = Cli::parse_from(["ii", "config", "check"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Config {
+            action: ConfigAction::Check
+        })
+    ));
 }
 
 #[test]
@@ -101,6 +215,32 @@ fn test_global_theme_flag_parsing() {
         }
         _ => panic!("Expected Update command"),
     }
+}
+
+#[test]
+fn test_global_output_style_flag_parsing() {
+    let cli = Cli::parse_from(["ii", "update", "--output-style", "compact"]);
+    assert_eq!(cli.output_style, Some(output::OutputStyle::Compact));
+}
+
+#[test]
+fn test_demo_with_output_style_compact_parses_and_carries_style() {
+    // `ii --output-style compact --demo --name Ada` must parse with the
+    // selected style preserved on the Cli, so the demo early-return can
+    // apply it. The runtime application happens in `main::run`.
+    let cli = Cli::parse_from(["ii", "--output-style", "compact", "--demo", "--name", "Ada"]);
+    assert_eq!(cli.output_style, Some(output::OutputStyle::Compact));
+    assert!(cli.demo);
+    assert_eq!(cli.name.as_deref(), Some("Ada"));
+}
+
+#[test]
+fn test_global_output_style_rejects_unknown_value() {
+    let result = Cli::try_parse_from(["ii", "--output-style", "minimal", "update"]);
+    let error = result.expect_err("unknown output styles must be rejected");
+    assert!(error
+        .to_string()
+        .contains("Expected 'polished' or 'compact'"));
 }
 
 #[test]
@@ -440,6 +580,7 @@ fn test_history_parsing() {
             package,
             operation,
             source,
+            ..
         } => {
             assert_eq!(limit, Some(20));
             assert!(package.is_none());
@@ -469,6 +610,7 @@ fn test_history_filter_parsing() {
             package,
             operation,
             source,
+            ..
         } => {
             assert!(limit.is_none());
             assert_eq!(package.as_deref(), Some("bat"));
