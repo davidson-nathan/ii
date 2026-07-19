@@ -5,6 +5,7 @@ use ii::cli::commands::{
     cmd_list, cmd_purge, cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search,
     cmd_tar, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
+use ii::cli::completions::{install_tlsh_completion, validate_workspace_shell};
 use ii::cli::output::{self, Output, Verbosity};
 use ii::cli::theme::{ThemeConfig, ThemeName};
 use ii::cli::user_messages::ErrorReporter;
@@ -150,8 +151,29 @@ fn run(cli: Cli) -> Result<()> {
         output::set_style(style);
     }
 
-    if let Some(Commands::Completions { shell }) = cli.command.as_ref() {
-        print!("{}", shell.asset());
+    if let Some(Commands::Completions {
+        shell,
+        workspace,
+        force,
+    }) = cli.command.as_ref()
+    {
+        if let Some(workspace) = workspace {
+            validate_workspace_shell(*shell)?;
+            let installed = install_tlsh_completion(workspace, shell.asset().as_bytes(), *force)?;
+            let out = Output::new();
+            let action = if installed.changed {
+                "Installed"
+            } else {
+                "Already current"
+            };
+            out.normal(format!(
+                "{action} tlsh completion: {}",
+                installed.path.display()
+            ));
+            out.normal("Configure alias ii with completion: \"completions/ii.tlps\"");
+        } else {
+            print!("{}", shell.asset());
+        }
         return Ok(());
     }
     if matches!(

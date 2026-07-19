@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 
 #[test]
 fn test_cli_parsing() {
@@ -73,9 +74,44 @@ fn quiet_and_completions_parse() {
     assert!(matches!(
         cli.command,
         Some(Commands::Completions {
-            shell: CompletionShell::Fish
+            shell: CompletionShell::Fish,
+            workspace: None,
+            force: false,
         })
     ));
+}
+
+#[test]
+fn tlsh_completions_workspace_parses() {
+    let cli = Cli::parse_from([
+        "ii",
+        "completions",
+        "tlsh",
+        "--workspace",
+        "/work/project",
+        "--force",
+    ]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Completions {
+            shell: CompletionShell::Tlsh,
+            workspace: Some(path),
+            force: true,
+        }) if path == Path::new("/work/project")
+    ));
+}
+
+#[test]
+fn completions_force_requires_workspace() {
+    assert!(Cli::try_parse_from(["ii", "completions", "tlsh", "--force"]).is_err());
+}
+
+#[test]
+fn tlsh_completion_asset_is_bundled() {
+    assert_eq!(
+        CompletionShell::Tlsh.asset(),
+        include_str!("../../completions/ii.tlps")
+    );
 }
 
 #[test]

@@ -473,7 +473,15 @@ II_CACHE_DIR=/tmp/ii-cache ii vim
 
 ## Completions and configuration checks
 
-`ii completions bash`, `ii completions zsh`, and `ii completions fish` write the corresponding bundled static script to stdout. `make install` installs these assets in configurable conventional shell completion directories.
+`ii completions bash`, `ii completions zsh`, `ii completions fish`, and `ii completions tlsh` write the corresponding bundled static script to stdout. `make install` installs only the Bash, Zsh, and Fish assets in configurable conventional shell completion directories.
+
+tlsh completions are workspace-scoped. `ii completions tlsh --workspace <WORKSPACE>` verifies that `workspace.tlsh.tlps` exists, creates the workspace's `completions/` directory when needed, and installs `completions/ii.tlps`. An identical existing file is left unchanged. A different existing file is preserved unless `--force` is supplied. Symlinked workspace components, the `completions/` directory, and the destination file are rejected.
+
+The command does not edit the workspace manifest. The `ii` alias in `workspace.tlsh.tlps` must contain:
+
+```tlp
+completion: "completions/ii.tlps"
+```
 
 `ii config check` reads `ii.conf` and `config.toml` for the selected mode without initializing application state or creating ii directories, logs, or databases. It prints warnings for unknown keys, reports all errors, exits zero when there are no errors, and exits non-zero otherwise.
 

@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 pub mod commands;
+pub mod completions;
 pub mod output;
 pub mod prompts;
 pub mod render;
@@ -131,6 +132,14 @@ pub enum Commands {
     Completions {
         #[arg(value_enum)]
         shell: CompletionShell,
+
+        /// Install the tlsh completion in a tlsh workspace
+        #[arg(long, value_name = "WORKSPACE")]
+        workspace: Option<PathBuf>,
+
+        /// Replace a different existing tlsh completion
+        #[arg(long, requires = "workspace")]
+        force: bool,
     },
 
     /// Inspect ii configuration without creating files or directories
@@ -427,6 +436,7 @@ pub enum CompletionShell {
     Bash,
     Zsh,
     Fish,
+    Tlsh,
 }
 
 #[derive(Subcommand, Debug)]
@@ -440,6 +450,7 @@ impl CompletionShell {
             Self::Bash => include_str!("../../completions/ii.bash"),
             Self::Zsh => include_str!("../../completions/_ii"),
             Self::Fish => include_str!("../../completions/ii.fish"),
+            Self::Tlsh => include_str!("../../completions/ii.tlps"),
         }
     }
 }
