@@ -319,6 +319,46 @@ pub fn confirm_remove(packages: &[String], auto_yes: bool, no_confirm: bool) -> 
         .ask(auto_yes, no_confirm)
 }
 
+/// Confirm non-native remove with plan blocks (paths, slot, source).
+///
+/// Path lists are already capped by each [`RemovePlan`]'s `max_paths`.
+/// Falls back to package-name-only display when `plans` is empty.
+pub fn confirm_remove_detailed(
+    plans: &[crate::cli::render::non_native::RemovePlan],
+    auto_yes: bool,
+    no_confirm: bool,
+) -> Result<bool> {
+    use crate::cli::output::Output;
+    use crate::cli::render::non_native::print_remove_plan;
+    use crate::cli::render::transaction::{PackageInfo, TransactionDisplay};
+
+    let out = Output::new();
+    if plans.is_empty() {
+        return confirm_remove(&[], auto_yes, no_confirm);
+    }
+
+    if plans.len() == 1 {
+        print_remove_plan(&out, &plans[0]);
+    } else {
+        let mut display = TransactionDisplay::new();
+        for plan in plans {
+            let label = match &plan.slot {
+                Some(slot) if slot != "default" => format!("{}@{}", plan.package, slot),
+                _ => plan.package.clone(),
+            };
+            display = display.add_remove(PackageInfo::new(label, plan.source_kind.as_str()));
+        }
+        out.transaction(&display);
+        for plan in plans {
+            print_remove_plan(&out, plan);
+        }
+    }
+
+    Prompt::new("Proceed with removal?")
+        .default_no()
+        .ask(auto_yes, no_confirm)
+}
+
 /// Confirm update operation with transaction preview.
 pub fn confirm_update(targets: &[String], auto_yes: bool, no_confirm: bool) -> Result<bool> {
     use crate::cli::render::transaction::{TransactionDisplay, UpgradeInfo};

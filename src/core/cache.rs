@@ -350,7 +350,7 @@ impl DownloadCache {
     fn metadata_path(&self, url: &str) -> PathBuf {
         let mut hasher = Sha256::new();
         hasher.update(url.as_bytes());
-        let hash = crate::infra::encoding::hex_encode(&hasher.finalize());
+        let hash = crate::infra::encoding::hex_encode(hasher.finalize());
         self.dir.join(format!("{}.meta.json", hash))
     }
 }
@@ -592,7 +592,7 @@ fn sha256_file(path: &Path) -> Result<String> {
         hasher.update(&buffer[..count]);
     }
 
-    Ok(crate::infra::encoding::hex_encode(&hasher.finalize()))
+    Ok(crate::infra::encoding::hex_encode(hasher.finalize()))
 }
 
 #[cfg(test)]
@@ -692,7 +692,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let manager = CacheManager::new(CacheConfig {
             directory: Some(temp.path().join("cache")),
-            git_metadata_ttl: Duration::from_millis(1),
+            git_metadata_ttl: Duration::from_secs(1),
             ..CacheConfig::default()
         })
         .unwrap();
@@ -705,7 +705,7 @@ mod tests {
         let first = cache.get::<serde_json::Value>("owner/repo").unwrap();
         assert!(first.is_some());
 
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_secs(2));
         let second = cache.get::<serde_json::Value>("owner/repo").unwrap();
         assert!(second.is_none());
     }

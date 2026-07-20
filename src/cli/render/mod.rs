@@ -7,12 +7,18 @@
 //! - Transaction: Transaction summary display
 
 pub mod history;
+pub mod non_native;
 pub mod progress;
 pub mod table;
 pub mod template;
 pub mod transaction;
 
 // Re-export main types for convenience
+pub use non_native::{
+    format_batch_tally, format_install_plan, format_install_result, format_phase,
+    format_remove_plan, format_remove_result, phase, print_batch_tally, print_install_plan,
+    print_install_result, print_remove_plan, print_remove_result, InstallPlan, OpPhase, RemovePlan,
+};
 pub use progress::{BarStyle, HybridProgress, PacmanProgress, ProgressConfig};
 pub use table::{Alignment, Cell, CellColor, Column, Row, Table};
 pub use template::{DepInfo, Template, TemplateSection};

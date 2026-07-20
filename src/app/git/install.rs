@@ -10,9 +10,13 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
+use crate::cli::render::non_native::{
+    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
+use crate::security::Security;
 
 use super::releases::parse_git_target;
 use super::types::{AssetFormat, FormatSelector, GitInstallOptions, GitPlatform, GitReleaseClient};
@@ -29,6 +33,7 @@ pub async fn install_git_release_package_direct(
     let out = Output::new();
 
     // Parse the git target
+    phase(&out, OpPhase::Resolving, Some("git release target"));
     let target = parse_git_target(package_spec)?;
 
     // Fetch the release
@@ -51,12 +56,24 @@ pub async fn install_git_release_package_direct(
         GitPlatform::GitHub => "git-github",
         GitPlatform::GitLab => "git-gitlab",
     };
-    if slot_name != "default" {
-        out.info(format!(
-            "Installing '{}' into slot '{}'",
-            package_name, slot_name
-        ));
-    }
+    let source_label = match target.platform {
+        GitPlatform::GitHub => format!("github:{}", target.project_path),
+        GitPlatform::GitLab => format!("gitlab:{}", target.project_path),
+    };
+    let is_root = Security::is_root();
+    let mode = if is_root { "system" } else { "user" };
+    let install_root = if is_root {
+        std::path::PathBuf::from("/opt/ii/apps")
+    } else {
+        dirs::data_local_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("~/.local/share"))
+            .join("ii/apps")
+    };
+    let install_target = if slot_name == "default" {
+        install_root.join(&package_name)
+    } else {
+        install_root.join(format!("{}-{}", package_name, slot_name))
+    };
 
     // Choose the best asset for the current host/options.
     let selector = FormatSelector::from_options(git_options)?;
@@ -92,7 +109,29 @@ pub async fn install_git_release_package_direct(
         )));
     }
 
-    out.info(format!("Downloading {}...", selected_asset.name));
+    let asset_label = if selected_asset.size > 0 {
+        format!(
+            "{} ({})",
+            selected_asset.name,
+            crate::infra::progress::formatter::format_size(selected_asset.size)
+        )
+    } else {
+        selected_asset.name.clone()
+    };
+
+    print_install_plan(
+        &out,
+        &InstallPlan::new("git", &package_name)
+            .version(release.version.clone())
+            .source(source_label)
+            .slot(slot_name)
+            .target(install_target.display().to_string())
+            .asset(asset_label)
+            .mode(mode)
+            .dry_run(config.dry_run()),
+    );
+
+    phase(&out, OpPhase::Downloading, Some(&selected_asset.name));
 
     // Download the asset
     let downloads_dir = config.cache_dir.join("downloads");
@@ -182,10 +221,9 @@ pub async fn install_git_release_package_direct(
         }
     }
 
-    out.success(format!("Installed {} {}", package_name, release.version));
+    print_install_result(&out, &package_name, Some(&release.version), Some("git"));
 
     // Scan extract tree for shipped systemd units (git: extract is not a PM install)
-    let is_root = crate::security::Security::is_root();
     if let Ok(install_root) = git_install_root(is_root) {
         let install_dir = if slot_name == "default" {
             install_root.join(&package_name)

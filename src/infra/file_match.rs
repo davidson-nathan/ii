@@ -11,7 +11,7 @@ use crate::core::errors::{IiError, Result};
 /// lexicographically for determinism.
 pub fn first_file_with_suffixes(dir: &Path, suffixes: &[&str]) -> Result<Option<PathBuf>> {
     let mut entries = Vec::new();
-    let read_dir = fs::read_dir(dir).map_err(|e| IiError::MakepkgFailed(e.to_string()))?;
+    let read_dir = fs::read_dir(dir).map_err(IiError::IoError)?;
     for entry in read_dir {
         let entry = match entry {
             Ok(e) => e,

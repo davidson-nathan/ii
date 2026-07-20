@@ -6,7 +6,7 @@
 //! |---|---|---|
 //! | Native PM (`vim`/`htop`) | Distrobox per distro: `enter --root` + `sudo ii …` | PM needs root; `--root` makes sudo non-interactive (no password prompt) |
 //! | Git / URL | **Host machine only**, user mode + **slots** | Cross-platform; no need to matrix Distrobox |
-//! | Cross | Plan only | See `dev/plans/distrobox-cross-system-tests.md` |
+//! | Cross | Plan only | See `dev/plans/09-distrobox-cross-system-tests.md` |
 //!
 //! Always invoke the workspace-built `ii` via a **project-relative** path.
 

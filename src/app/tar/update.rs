@@ -266,13 +266,14 @@ async fn perform_tarball_update(
             Ok(())
         }
         Err(e) => {
-            eprintln!("error: {}", e);
+            let out = crate::cli::output::Output::new();
+            out.error(format!("{}", e));
             if let Some(backup) = backup_dir {
                 if install_dir.exists() {
                     let _ = std::fs::remove_dir_all(&install_dir);
                 }
                 if let Err(restore_err) = std::fs::rename(&backup, &install_dir) {
-                    eprintln!("error: failed to restore backup: {}", restore_err);
+                    out.error(format!("failed to restore backup: {}", restore_err));
                     return Err(e);
                 }
             }

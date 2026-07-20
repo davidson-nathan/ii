@@ -11,13 +11,15 @@ ii app:https://example.com/MyTool-x86_64.AppImage
 ii app:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
-During install, ii:
+During install, ii shows a plan (package, source, slot, target, mode), then:
 
 1. Downloads the AppImage to managed storage
 2. Sets executable permissions
 3. Creates a launcher symlink on `PATH`
 4. Generates a `.desktop` entry (unless skipped)
 5. Records metadata in history
+
+Final line: `Installed <name> <version> (appimage)`.
 
 ```bash
 ii app:https://example.com/App.AppImage --desktop

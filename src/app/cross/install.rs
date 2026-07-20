@@ -147,10 +147,21 @@ pub async fn install_cross_packages(
         .await
         {
             Ok((repo, pkg_info)) => {
-                spinner.success(format!(
-                    "Found '{}' in repository [{}] (version: {})",
-                    package_name, repo.name, pkg_info.version
-                ));
+                spinner.clear();
+                let out = Output::new();
+                crate::cli::render::non_native::phase(
+                    &out,
+                    crate::cli::render::non_native::OpPhase::Resolving,
+                    Some(&format!("found in repository [{}]", repo.name)),
+                );
+                crate::cli::render::non_native::print_install_plan(
+                    &out,
+                    &crate::cli::render::non_native::InstallPlan::new("cross", &package_name)
+                        .version(pkg_info.version.clone())
+                        .source(format!("{}:{}", repo.repo_type, repo.name))
+                        .asset(pkg_info.filename.clone())
+                        .dry_run(config.dry_run()),
+                );
 
                 let repo_config = repository_service.to_repo_config(repo)?;
 
@@ -158,15 +169,14 @@ pub async fn install_cross_packages(
                     .await
                 {
                     Ok(()) => {
-                        let _source = source_from_repo_type(&repo_config.repo_type);
-                        let out = Output::new();
-                        out.success(format!(
-                            "Installed '{}' from repository '{}'",
-                            package_name, repo.name
-                        ));
+                        crate::cli::render::non_native::print_install_result(
+                            &out,
+                            &package_name,
+                            Some(&pkg_info.version),
+                            Some("cross"),
+                        );
                     }
                     Err(e) => {
-                        let out = Output::new();
                         out.error(format!("Failed to install '{}': {}", package_name, e));
                         tracing::error!("Failed to install package {}: {}", package_name, e);
                     }
