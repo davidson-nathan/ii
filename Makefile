@@ -224,7 +224,7 @@ install: build
 	@printf "$(GREEN)Installing ii to $(BINDIR)...$(NC)\n"
 	install -D -m 755 $(BUILD_DIR)/ii $(DESTDIR)$(BINDIR)/ii
 	@printf "$(GREEN)Installing man page...$(NC)\n"
-	install -D -m 644 docs/ii.1 $(DESTDIR)$(MANDIR)/ii.1
+	install -D -m 644 man/ii.1 $(DESTDIR)$(MANDIR)/ii.1
 	install -D -m 644 completions/ii.bash $(DESTDIR)$(BASH_COMPLETIONDIR)/ii
 	install -D -m 644 completions/_ii $(DESTDIR)$(ZSH_COMPLETIONDIR)/_ii
 	install -D -m 644 completions/ii.fish $(DESTDIR)$(FISH_COMPLETIONDIR)/ii.fish

@@ -283,4 +283,4 @@ II_CACHE_MAX_CACHE_SIZE=10GB ii htop
 
 Run `ii config check` to read and validate both `ii.conf` and `config.toml` in the selected configuration mode. The check is read-only: it does not create configuration directories, logs, or databases. Unknown keys are warnings. Invalid TOML, types, enum values, policy values, and cache sizes or durations are errors. The command exits zero for warnings-only or clean results and non-zero for errors.
 
-Last reviewed: 2026-07-18
+Last reviewed: 2026-07-20

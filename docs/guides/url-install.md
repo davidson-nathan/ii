@@ -99,4 +99,4 @@ II_ALLOW_HTTP=1 ii url:http://mirror.local/package.tar.gz
 | :--- | ---: |
 | [Cross-distro installation](cross-install.md) | [Git releases](git-releases.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

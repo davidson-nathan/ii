@@ -919,7 +919,7 @@ ${COLOR_BOLD}BACKEND FEATURES${COLOR_RESET}
                     Optional enhancement for CLI backend
 
     For complete backend documentation, see:
-    https://github.com/nathansandev/ii/blob/main/docs/backends.md
+    https://github.com/nathansandev/ii/blob/main/dev/docs/backends.md
 
 ${COLOR_BOLD}ARGUMENTS${COLOR_RESET}
     VERSION                  Version to install (default: latest)
