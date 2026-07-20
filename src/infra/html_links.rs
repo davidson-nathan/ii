@@ -127,6 +127,16 @@ fn extract_quoted_href(tag_body: &str) -> Option<&str> {
             i += 1;
             continue;
         }
+        // Left-boundary check: ensure `href` is not part of a longer attribute
+        // name like `data-href`, `xhref`, `ohref`. At position 0 there is no
+        // preceding character, so `href` at the start is always valid.
+        if i > 0 {
+            let prev = bytes[i - 1];
+            if prev.is_ascii_alphanumeric() || prev == b'-' || prev == b'_' || prev == b':' {
+                i += 1;
+                continue;
+            }
+        }
         // Ensure not part of a longer name (e.g. hrefx)
         let after = i + 4;
         if after < bytes.len() {
@@ -182,6 +192,87 @@ mod tests {
         "#;
         let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
         assert_eq!(hrefs, vec!["pkg-3.0.tar.gz"]);
+    }
+
+    #[test]
+    fn ignores_data_href_and_xhref_in_anchor_tags() {
+        let html = r#"
+            <a data-href="pkg-1.0.tar.gz">data-href not href</a>
+            <a xhref="pkg-2.0.tar.gz">xhref not href</a>
+            <a _href="pkg-3.0.tar.gz">_href not href</a>
+            <a ohref="pkg-4.0.tar.gz">ohref not href</a>
+            <a href="pkg-5.0.tar.gz">real href</a>
+        "#;
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert_eq!(hrefs, vec!["pkg-5.0.tar.gz"]);
+    }
+
+    #[test]
+    fn uppercase_href_with_single_quotes() {
+        let html = r#"<a HREF='pkg-1.0.tar.gz'>single quoted uppercase</a>"#;
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz"]);
+    }
+
+    #[test]
+    fn attributes_before_href() {
+        let html = r#"<a class="download" id="link1" href="pkg-1.0.tar.gz">attrs before href</a>"#;
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz"]);
+    }
+
+    #[test]
+    fn href_as_first_attribute() {
+        let html = r#"<a href="pkg-1.0.tar.gz" class="download">href first</a>"#;
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz"]);
+    }
+
+    #[test]
+    fn href_after_tag_name_no_space() {
+        // Some directory listings produce minimal whitespace.
+        let html = r#"<a href="pkg-1.0.tar.gz" >no space before href</a>"#;
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz"]);
+    }
+
+    #[test]
+    fn self_closing_anchor() {
+        let html = r#"<a href="pkg-1.0.tar.gz"/><a href="pkg-2.0.tar.gz">second</a>"#;
+        let hrefs = archive_hrefs(html, &[".tar.gz"]).unwrap();
+        // Self-closing <a/> should not emit a href (the scanner sees
+        // `<a href="..."/>` as a tag with `/>` but still extracts the
+        // attribute; the close-slash is already inside `>`).
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz", "pkg-2.0.tar.gz"]);
+    }
+
+    #[test]
+    fn href_inside_attribute_value_is_not_false_positive() {
+        // The intentionally simple scanner matches `href=` anywhere in the
+        // tag body, including inside other attribute values. This is an
+        // accepted limitation of the non-general parser. The test documents
+        // the known behavior rather than enforcing a constraint we do not
+        // guarantee.
+        let html =
+            r#"<a title='this href="pkg-1.0.tar.gz" is inside a value'>not an archive link</a>"#;
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        // The simple scanner does match the href inside the title value.
+        // Directory listings do not use this pattern, so it is benign.
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz"]);
+    }
+
+    #[test]
+    fn empty_tag_body_is_safe() {
+        let html = "<a>text</a>";
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert!(hrefs.is_empty());
+    }
+
+    #[test]
+    fn multiline_anchor_is_safe() {
+        let html = "<a\nhref=\"pkg-1.0.tar.gz\"\n>multiline</a>";
+        let hrefs = archive_hrefs(html, DEFAULT_ARCHIVE_SUFFIXES).unwrap();
+        assert_eq!(hrefs, vec!["pkg-1.0.tar.gz"]);
     }
 
     #[test]

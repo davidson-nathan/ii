@@ -7,6 +7,9 @@ use crate::backends::native::PackageManagerExecutor;
 use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
+use crate::cli::render::non_native::{
+    phase, print_batch_tally, print_install_plan, print_install_result, InstallPlan, OpPhase,
+};
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
@@ -684,16 +687,26 @@ pub async fn install(
             }
             PackageType::Flatpak => {
                 let user_mode = context.mode == InstallMode::User;
-                spinner.set_message("Installing Flatpak package...");
+                spinner.clear();
+                let mode = if user_mode { "user" } else { "system" };
+                print_install_plan(
+                    &out,
+                    &InstallPlan::new("flatpak", package)
+                        .source("flathub")
+                        .mode(mode)
+                        .dry_run(config.dry_run()),
+                );
+                phase(&out, OpPhase::Downloading, Some("via flatpak"));
                 match ctx_pm.install_flatpak(package, user_mode).await {
                     Ok(_) => {
+                        phase(&out, OpPhase::Recording, None);
                         history.record_install_flatpak(
                             package,
                             None,
                             Some(OperationDetails::flatpak("flathub", "stable")),
                         )?;
                         tracing::info!("Successfully installed Flatpak package {}", package);
-                        spinner.success(format!("Installed '{}'", package));
+                        print_install_result(&out, package, None, Some("flatpak"));
                     }
                     Err(e) => {
                         // Don't log error for user interrupts (Ctrl+C)
@@ -701,17 +714,16 @@ pub async fn install(
                             tracing::error!("Failed to install Flatpak {}: {}", package, e);
                         }
                         failed_packages.push((package.clone(), "Flatpak".to_string()));
-                        spinner.fail(format!("Failed to install '{}'", package));
+                        out.error(format!("Failed to install '{}': {}", package, e));
                     }
                 }
             }
             PackageType::AppImage => {
-                use crate::cli::output::Output;
-
-                spinner.set_message("Installing AppImage...");
+                spinner.clear();
                 let appimage_source =
                     crate::core::models::package::PackageType::extract_package_name(package);
                 let system_mode = context.mode == InstallMode::System;
+                let mode = if system_mode { "system" } else { "user" };
 
                 // Check for existing installation (reinstall/downgrade)
                 let existing_package = history.get_package(&package_name);
@@ -721,12 +733,23 @@ pub async fn install(
                     {
                         // Can't easily get version from AppImage before download, so skip version check
                         // Just warn about reinstall
-                        Output::new().warning(format!(
+                        out.warning(format!(
                             "{} is already installed -- reinstalling",
                             package_name
                         ));
                     }
                 }
+
+                print_install_plan(
+                    &out,
+                    &InstallPlan::new("appimage", &package_name)
+                        .source(appimage_source)
+                        .slot(&slot_name)
+                        .target(context.install_path.clone())
+                        .mode(mode)
+                        .dry_run(config.dry_run()),
+                );
+                phase(&out, OpPhase::Downloading, None);
 
                 let appimage_handler = crate::app::appimage::AppImageHandler::new(
                     config,
@@ -740,6 +763,7 @@ pub async fn install(
                     .await
                 {
                     Ok(install_result) => {
+                        phase(&out, OpPhase::Recording, None);
                         let _row_id = history.record_package(
                             "appimage",
                             &install_result.package_name,
@@ -772,10 +796,12 @@ pub async fn install(
                             install_result.package_name,
                             slot_name
                         );
-                        spinner.success(format!(
-                            "Installed '{}@{}'",
-                            install_result.package_name, slot_name
-                        ));
+                        print_install_result(
+                            &out,
+                            &install_result.package_name,
+                            Some(&install_result.version),
+                            Some("appimage"),
+                        );
                     }
                     Err(e) => {
                         // Don't log error for user interrupts (Ctrl+C)
@@ -783,7 +809,7 @@ pub async fn install(
                             tracing::error!("Failed to install AppImage {}: {}", package_name, e);
                         }
                         failed_packages.push((package.clone(), "AppImage".to_string()));
-                        spinner.fail(format!("Failed to install '{}'", package));
+                        out.error(format!("Failed to install '{}': {}", package_name, e));
                     }
                 }
             }
@@ -945,6 +971,19 @@ pub async fn install(
         }
     }
 
+    // Summary: only for non-native installs where ii managed the UX.
+    // For native-only installs the PM already presented its own output.
+    if has_non_native {
+        let failed = failed_packages.len();
+        let success = packages.len().saturating_sub(failed);
+        tracing::info!(
+            "Successfully installed {} package(s) (failed {})",
+            success,
+            failed
+        );
+        print_batch_tally(&out, "Installed", success, packages.len(), failed);
+    }
+
     if !failed_packages.is_empty() {
         let error_msg = failed_packages
             .iter()
@@ -960,16 +999,6 @@ pub async fn install(
         return Err(IiError::PackageOperationFailed(format!(
             "Failed to install: {error_msg}"
         )));
-    }
-
-    // Success summary: only shown for non-native installs where ii managed the UX.
-    // For native-only installs the PM already presented its own output.
-    if has_non_native {
-        tracing::info!("Successfully installed {} package(s)", packages.len());
-        out.success(format!(
-            "Successfully installed {} package(s)",
-            packages.len()
-        ));
     }
 
     Ok(())

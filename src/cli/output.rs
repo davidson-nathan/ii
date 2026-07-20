@@ -13,6 +13,10 @@ use std::str::FromStr;
 use crate::cli::theme::ThemeConfig;
 
 // Re-export render components
+pub use crate::cli::render::non_native::{
+    phase as non_native_phase, print_batch_tally, print_install_plan, print_install_result,
+    print_remove_plan, print_remove_result, InstallPlan, OpPhase, RemovePlan,
+};
 pub use crate::cli::render::progress::{HybridProgress, PacmanProgress, ProgressConfig};
 pub use crate::cli::render::table::{Cell, CellColor, Column, Row, Table};
 pub use crate::cli::render::template::{DepInfo, Template, TemplateSection};

@@ -76,6 +76,23 @@ ii --demo --process compute
 ii --demo --name "Alice"
 ```
 
+## Non-native install and remove flow
+
+ii-managed sources (git, url, AppImage, tar, Flatpak, cross DEB/RPM/ZST) share one
+visual language:
+
+1. **Plan block**: package, version/source, slot, target path, asset, mode (user/system)
+2. **Phases**: `:: Resolving...`, `:: Downloading...`, `:: Extracting...`, `:: Linking...`, `:: Recording...` (subset per source)
+3. **Result**: stable lines such as `Installed foo v1.2.3 (git)` or `Removed bar (appimage)`
+4. **Multi-package tally**: `Installed 2/2` or `Removed 2, failed 1`
+
+Remove confirmation lists install path, launcher, and desktop entries when known
+(path lists are capped; remainder shown as a count). Quiet mode suppresses plan
+and phase lines but keeps the final success/error line. Spinners already skip
+animation when stdout is not a TTY.
+
+Native package manager install/remove still uses the distro PM's own output.
+
 ## Spinner themes
 
 Used during downloads, extractions, and similar work.

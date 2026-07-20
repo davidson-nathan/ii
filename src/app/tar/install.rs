@@ -13,6 +13,9 @@ use crate::app::git::install as git_install;
 use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
+use crate::cli::render::non_native::{
+    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+};
 use crate::config::Config;
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
@@ -134,25 +137,7 @@ pub async fn install(
 
     search_spinner.clear();
 
-    // ── 3. Download tarball ──────────────────────────────────────────────
-    let downloads_dir = crate::core::cache::CacheManager::new(config.cache_runtime_config())
-        .map(|m| m.downloads_path())
-        .unwrap_or_else(|_| config.cache_dir.join("downloads"));
-
-    std::fs::create_dir_all(&downloads_dir)?;
-
-    let download_path = downloads_dir.join(&pkg_info.filename);
-
-    if !download_path.exists() {
-        out.info(format!("Downloading {}...", pkg_info.filename));
-        let mut downloader = crate::infra::download::Downloader::new()
-            .with_rate_limiter(config.rate_limiter.clone());
-        downloader
-            .download_with_progress(&pkg_info.url, &download_path)
-            .await?;
-    }
-
-    // ── 4. Determine install paths ───────────────────────────────────────
+    // ── 3. Determine install paths ───────────────────────────────────────
     let is_root = Security::is_root();
 
     let install_root = if is_root {
@@ -172,12 +157,43 @@ pub async fn install(
     // Path policy: fail before backup/extract if destination is banned
     config.policy.check_path(&install_dir)?;
 
+    let mode = if is_root { "system" } else { "user" };
+    print_install_plan(
+        &out,
+        &InstallPlan::new("tar", package_name)
+            .version(pkg_info.version.clone())
+            .source(format!("tar:{}", found_repo_name))
+            .slot(slot_name)
+            .target(install_dir.display().to_string())
+            .asset(pkg_info.filename.clone())
+            .mode(mode)
+            .dry_run(config.dry_run()),
+    );
+
+    // ── 4. Download tarball ──────────────────────────────────────────────
+    let downloads_dir = crate::core::cache::CacheManager::new(config.cache_runtime_config())
+        .map(|m| m.downloads_path())
+        .unwrap_or_else(|_| config.cache_dir.join("downloads"));
+
+    std::fs::create_dir_all(&downloads_dir)?;
+
+    let download_path = downloads_dir.join(&pkg_info.filename);
+
+    if !download_path.exists() {
+        phase(&out, OpPhase::Downloading, Some(&pkg_info.filename));
+        let mut downloader = crate::infra::download::Downloader::new()
+            .with_rate_limiter(config.rate_limiter.clone());
+        downloader
+            .download_with_progress(&pkg_info.url, &download_path)
+            .await?;
+    }
+
     // ── 5. Backup existing installation (if any) ─────────────────────────
     let backup_dir = install_dir.with_extension("backup");
     let had_existing = install_dir.exists();
 
     if had_existing {
-        println!("==> Backing up existing installation...");
+        phase(&out, OpPhase::Cleaning, Some("backing up existing install"));
         if backup_dir.exists() {
             std::fs::remove_dir_all(&backup_dir)?;
         }
@@ -185,7 +201,11 @@ pub async fn install(
     }
 
     // ── 6. Extract to install dir ────────────────────────────────────────
-    println!("==> Extracting package to {}...", install_dir.display());
+    phase(
+        &out,
+        OpPhase::Extracting,
+        Some(&install_dir.display().to_string()),
+    );
     std::fs::create_dir_all(&install_dir)?;
 
     let estimated_size = estimate_extracted_size(&download_path, &pkg_info.filename);
@@ -236,10 +256,16 @@ pub async fn install(
         let _ = std::fs::remove_file(&launcher_path);
     }
 
+    phase(
+        &out,
+        OpPhase::Linking,
+        Some(&format!("launcher -> {}", launcher_path.display())),
+    );
     git_install::create_symlink(&executable, &launcher_path)?;
 
     // ── 10. Create desktop entry (optional, for GUI apps) ──────────────────
     let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(package_name, None);
+    phase(&out, OpPhase::Desktop, None);
     let desktop_entry_path = crate::app::common::desktop::maybe_create_desktop_entry(
         package_name,
         Some(slot_name),
@@ -256,6 +282,7 @@ pub async fn install(
     }
 
     // ── 12. Record in history ────────────────────────────────────────────
+    phase(&out, OpPhase::Recording, None);
     let details = OperationDetails::tar(
         &pkg_info.url,
         Some(install_dir.to_string_lossy().to_string()),
@@ -290,7 +317,7 @@ pub async fn install(
         slot_name,
     )?;
 
-    out.success(format!("Installed {} {}", package_name, pkg_info.version));
+    print_install_result(&out, package_name, Some(&pkg_info.version), Some("tar"));
 
     // Scan extract tree for shipped systemd units (no PM inventory for tar:)
     crate::app::common::service_detect::notify_if_service_required_from_tree(

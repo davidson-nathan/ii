@@ -49,7 +49,7 @@ fn format_uuid_hyphenated(bytes: [u8; 16]) -> String {
 }
 
 fn format_uuid_simple(bytes: [u8; 16]) -> String {
-    crate::infra::encoding::hex_encode(&bytes)
+    crate::infra::encoding::hex_encode(bytes)
 }
 
 /// Generate a lowercase RFC 4122 version-4 UUID string (`8-4-4-4-12`).

@@ -52,15 +52,23 @@ impl CrossRepoBackend for ArchBackend {
                 name.ends_with(".pkg.tar") || name.ends_with(".pkg.tar.zst")
             });
 
+        let out = crate::cli::output::Output::new();
         let built_pkg = if let Some(entry) = existing_pkg {
-            println!("Using existing built package: {}", entry.path().display());
+            out.info(format!(
+                "Using existing built package: {}",
+                entry.path().display()
+            ));
             entry.path()
         } else {
-            println!("Building package...");
+            crate::cli::render::non_native::phase(
+                &out,
+                crate::cli::render::non_native::OpPhase::Converting,
+                Some("building package"),
+            );
             crate::builder::MakepkgBuilder::build(&build_dir.join("PKGBUILD"), true)?
         };
 
-        println!("Package ready: {}", built_pkg.display());
+        out.info(format!("Package ready: {}", built_pkg.display()));
 
         let built_pkg_str = built_pkg
             .to_str()
