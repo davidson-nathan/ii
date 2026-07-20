@@ -87,4 +87,4 @@ Architectures: `x86_64`, `amd64`, `aarch64`, `arm64`, `armv7l`, `i386`, `ppc64le
 | :--- | ---: |
 | [Tarball packages](tarball.md) | [Slots](slots.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

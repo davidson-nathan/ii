@@ -2,6 +2,44 @@
 
 CLI reference for ii. See also [configuration](configuration.md) and [permissions](permissions.md).
 
+## Quick reference
+
+| Task | Command |
+| --- | --- |
+| Install native package | `ii htop` |
+| Install GitHub release | `ii git:https://github.com/sharkdp/bat` |
+| Install Flatpak | `ii fpk:com.spotify.Client` |
+| Install AppImage | `ii app:https://example.com/App.AppImage` |
+| Install from URL | `ii url:https://example.com/app.tar.gz` |
+| Install cross-distro | `sudo ii deb:firefox` |
+| Remove | `ii remove <package>` |
+| Remove all slots | `ii remove <package> --all-slots` |
+| Update all | `ii` or `ii update` |
+| Update by type | `ii update git:` |
+| Search | `ii search <query>` |
+| List | `ii list` |
+| History | `ii history` |
+| Undo / redo | `ii undo` / `ii redo` |
+| Refresh + update | `ii ru` |
+| Add repo | `ii repo add deb <name> <url> --dist <dist> --component <main>` |
+| Get help | `ii --help` |
+
+## Contents
+
+- [Global options](#global-options)
+- [Output style](#output-style)
+- [install, remove, update, refresh](#install-remove-update)
+- [Source-type prefixes](#source-type-prefixes)
+- [Repositories](#repositories)
+- [Tarball tools (`ii tar`)](#tarball-tools-ii-tar)
+- [App configuration](#app-configuration)
+- [History](#history)
+- [Build](#build)
+- [Utility](#utility)
+- [Environment variables](#environment-variables)
+- [Exit codes](#exit-codes)
+- [Completions and configuration checks](#completions-and-configuration-checks)
+
 ## Global options
 
 | Option | Description |
@@ -485,4 +523,4 @@ completion: "completions/ii.tlps"
 
 `ii config check` reads `ii.conf` and `config.toml` for the selected mode without initializing application state or creating ii directories, logs, or databases. It prints warnings for unknown keys, reports all errors, exits zero when there are no errors, and exits non-zero otherwise.
 
-Last reviewed: 2026-07-18
+Last reviewed: 2026-07-20

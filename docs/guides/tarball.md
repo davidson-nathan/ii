@@ -59,7 +59,7 @@ ii app-config set vscode --custom-name "Visual Studio Code" --post-hook ~/.confi
 ii tar:vscode
 ```
 
-Format details: [configuration](../configuration.md#app-configuration).
+Format details: [configuration](../reference/configuration.md#app-configuration).
 
 ## Language toolchains (`ii tar`)
 
@@ -123,4 +123,4 @@ update-desktop-database ~/.local/share/applications/
 | :--- | ---: |
 | [Git releases](git-releases.md) | [AppImage](appimage.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

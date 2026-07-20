@@ -4,20 +4,29 @@ Install DEB, RPM, and ZST packages. Behavior depends on the host.
 
 All DEB/RPM/ZST operations **require `sudo`** (native package managers).
 
-## Host behavior
+## Source prefixes
 
-| Host | Behavior |
-| --- | --- |
-| **Arch Linux** | DEB/RPM → internal PKGBUILD → `.pkg.tar.zst` → `pacman -U` |
-| **Debian/Ubuntu** | `.deb` via `dpkg`/`apt` |
-| **Fedora/RHEL** | `.rpm` via `dnf`/`rpm` |
-| **openSUSE** | `.rpm` via `zypper` |
-
-| Type | Format | Source ecosystems |
+| Prefix | Format | Source ecosystems |
 | --- | --- | --- |
 | `deb:` | `.deb` | Debian, Ubuntu, Mint |
 | `rpm:` | `.rpm` | Fedora, RHEL, openSUSE |
 | `zst:` | `.pkg.tar.zst` | Arch, Manjaro |
+
+## Host behavior
+
+When the format matches the host package manager, ii installs natively. Foreign formats follow the table below:
+
+| Host | `.deb` | `.rpm` | `.zst` |
+| --- | --- | --- | --- |
+| Arch Linux | PKGBUILD → `makepkg` → `pacman -U` | same as DEB | native `pacman` |
+| Debian/Ubuntu | native `dpkg`/`apt` | incomplete | incomplete |
+| Fedora/RHEL | incomplete | native `dnf`/`rpm` | incomplete |
+| openSUSE | incomplete | native `zypper` | incomplete |
+| Alpine | not supported | not supported | not supported |
+
+Full status: [backend status](../../dev/docs/backend-status.md).
+
+## Usage
 
 ```bash
 sudo ii deb:firefox
@@ -25,24 +34,7 @@ sudo ii rpm:google-chrome-stable
 sudo ii zst:package-name
 ```
 
-What you see for repo installs: resolve/search feedback, an install plan
-(package, version, repo, asset), convert/build phases when the host needs them,
-and `Installed <name> <version> (cross)`. Remove shows a path-aware plan before
-confirm and ends with `Removed <name> (<type>)` plus a multi-package tally when
-several packages are removed together.
-
-## Smart routing
-
-When the format matches the host PM, ii installs natively:
-
-| System | Package | Behavior |
-| --- | --- | --- |
-| Debian/Ubuntu | `.deb` | `dpkg`/`apt` |
-| Fedora/RHEL | `.rpm` | `rpm`/`dnf` |
-| Arch/Manjaro | `.zst` | `pacman` |
-| Arch | DEB/RPM | Convert via PKGBUILD, then `pacman -U` |
-
-Foreign formats on non-Arch hosts are incomplete; see [backend status](../../dev/docs/backend-status.md).
+Install flow: **plan** (package, version, repo, asset) → convert/build (when needed) → install → `Installed <name> <version> (cross)`.
 
 ## Add repositories
 
@@ -72,43 +64,41 @@ sudo ii rpm:google-chrome-stable
 
 ## Install paths
 
-Files land where the **native package manager** places them (`/usr/bin`, `/usr/lib`, `/etc`, and so on). Not under `~/.local/share/ii/apps/`.
+Files land where the native package manager places them (`/usr/bin`, `/usr/lib`, `/etc`, etc.). Not under `~/.local/share/ii/apps/`.
 
 ## Arch specifics
+
+DEB/RPM on Arch converts via internal PKGBUILD:
 
 1. Extract and analyze the package
 2. Generate PKGBUILD internally
 3. Build with `makepkg` (privilege drop)
 4. Install with `pacman -U`
 
-```bash
-sudo pacman -S base-devel
-```
-
-DEB/RPM updates on Arch need `sudo` (`makepkg` + `pacman -U`).
+Requires `sudo pacman -S base-devel`.
 
 ## Update and remove
 
 ```bash
 sudo ii update deb:
 sudo ii update rpm:
-sudo ii deb:              # shortcut: refresh + update DEB
+sudo ii deb:                       # shortcut: refresh + update DEB
 sudo ii rpm:
-sudo ii ru
+sudo ii ru                         # refresh + update all
 
-sudo ii remove <package>  # via apt / dnf / pacman / zypper
+sudo ii remove <package>           # via apt / dnf / pacman / zypper
 ```
 
 ## Limitations
 
 - **No slots**: native PMs do not support ii slots
-- **Arch DEB/RPM updates**: require `sudo`
+- **Arch DEB/RPM updates**: require `sudo` (`makepkg` + `pacman -U`)
 - **Foreign formats off Arch**: limited or not supported yet
 
 ---
 
 | Previous | Next |
 | :--- | ---: |
-| [Permissions](../permissions.md) | [URL installation](url-install.md) |
+| [Permissions](../reference/permissions.md) | [URL installation](url-install.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

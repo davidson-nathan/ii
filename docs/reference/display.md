@@ -163,4 +163,4 @@ columns. `ii history --json` is machine output and contains only a JSON array
 on stdout. Package text is truncated by Unicode codepoint, not terminal display
 width. CJK double-width alignment is therefore a known limitation.
 
-Last reviewed: 2026-07-18
+Last reviewed: 2026-07-20
