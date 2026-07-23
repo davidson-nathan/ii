@@ -3,6 +3,10 @@
 **/*.rs.bk
 Cargo.lock.bak
 
+# Auto-generated version source (produced by scripts/generate_version.sh).
+# Git-derived; never committed. Tracked fallback lives in src/ii_version.rs.
+/src/ii_version_generated.rs
+
 # Editor and IDE
 .vscode/
 .idea/

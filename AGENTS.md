@@ -97,9 +97,6 @@ make clean
 # Full default suite (cargo-nextest)
 make test
 
-# CI profile with JUnit output
-make test-ci
-
 # Distro-specific ignored backend tests (auto-detects host distro)
 make test-backend
 
@@ -117,7 +114,7 @@ cargo nextest run --profile default
 make fmt
 make fmt-check
 make lint          # clippy all-targets all-features
-make ci            # ci-fmt + ci-clippy (matches GitHub quality-checks)
+make ci            # fmt-check + ci-clippy + test (matches GitHub quality-checks)
 make check         # fmt-check + lint + test
 ```
 

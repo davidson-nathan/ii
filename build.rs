@@ -23,4 +23,6 @@ fn main() {
 
     // Tell Cargo to rerun this script if any of these change
     println!("cargo:rerun-if-changed=build.rs");
+    // Recompile when the generated version source changes (feature `generated`).
+    println!("cargo:rerun-if-changed=src/ii_version_generated.rs");
 }

@@ -59,13 +59,13 @@ reqwest = { version = "=0.13.1", default-features = false, features = ["http2", 
 # Compression
 flate2 = "=1.1.9"
 zstd = "=0.13.3"
-tar = "=0.4.44"
+tar = "=0.4.45"
 xz2 = "=0.1.7"
 bzip2 = "=0.6.1"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # XML parsing
-quick-xml = "=0.39.0"
+quick-xml = "=0.41.0"
 
 # Cryptography
 sha2 = "=0.10.9"
@@ -117,6 +117,12 @@ alpm = []       # libalpm - Arch/Manjaro
 dpkg = []       # libdpkg - Debian/Ubuntu
 rpm = []        # librpm - Fedora/OpenSUSE
 flatpak = []    # libflatpak - all distros
+
+# Inject the git-derived version (Version/Commit/BuildDate) from
+# src/ii_version_generated.rs (gitignored). Set by the Makefile and the
+# release workflow; a plain `cargo build` without this feature falls back to
+# the static values in src/ii_version.rs.
+generated = []
 
 [profile.release]
 lto = true

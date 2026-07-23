@@ -48,7 +48,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,alpm"
+          cargo build --release --features "flatpak,alpm,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Arch Package
@@ -136,7 +136,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,dpkg"
+          cargo build --release --features "flatpak,dpkg,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Debian Package
@@ -217,7 +217,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,dpkg"
+          cargo build --release --features "flatpak,dpkg,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Ubuntu Package
@@ -303,7 +303,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,rpm"
+          cargo build --release --features "flatpak,rpm,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Fedora Package
@@ -379,7 +379,7 @@ jobs:
 
       - name: Build Binary
         run: |
-          cargo build --release --target x86_64-unknown-linux-musl
+          cargo build --release --features "generated" --target x86_64-unknown-linux-musl
           strip "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii"
 
       - name: Prepare Release Asset
