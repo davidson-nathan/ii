@@ -162,6 +162,41 @@ fn get_bin_dir(system: bool) -> PathBuf {
     }
 }
 
+/// Check the download URL for architecture hints and warn on mismatch.
+///
+/// Scans the URL path for common architecture tokens (`arm64`, `x86_64`,
+/// `amd64`, etc.). If one is found and it differs from the host architecture,
+/// a warning is printed. This is advisory only -- some URLs are ambiguous or
+/// contain mirror-names that happen to match an arch token.
+fn check_url_architecture(url: &str) {
+    let host_arch = std::env::consts::ARCH;
+
+    // Ordered from most specific to least specific to minimise false positives.
+    let arch_tokens: &[(&str, &str)] = &[
+        ("aarch64", "aarch64"),
+        ("x86_64", "x86_64"),
+        ("arm64", "aarch64"),
+        ("amd64", "x86_64"),
+        ("i686", "i686"),
+        ("i386", "i386"),
+        ("x64", "x86_64"),
+    ];
+
+    let lower = url.to_ascii_lowercase();
+
+    for (token, mapped_arch) in arch_tokens {
+        if lower.contains(token) {
+            if *mapped_arch != host_arch {
+                eprintln!(
+                    "  Warning: URL contains '{}' but host is {}. The download may not run.",
+                    token, host_arch
+                );
+            }
+            return;
+        }
+    }
+}
+
 /// Sanitize archive paths to prevent path traversal attacks.
 /// (Mirrors the same logic used in git install.)
 fn sanitize_archive_path(path: &Path) -> Result<PathBuf> {
@@ -208,6 +243,9 @@ pub async fn install(
         package_name,
         slot_name
     );
+
+    // Advisory architecture hint check (warns before download).
+    check_url_architecture(&url);
 
     // ── 2. Set up cache directory ──────────────────────────────────────
     spinner.set_message("Setting up cache directory...");
@@ -314,6 +352,13 @@ pub async fn install(
         ));
     }
 
+    // ── 4b. Architecture validation ─────────────────────────────────────
+    // For AppImages, verify the architecture matches the host so we catch
+    // mismatches early instead of getting "exec format error" at runtime.
+    if format == UrlFormat::AppImage {
+        crate::app::common::elf_arch::check_elf_architecture(&download_path)?;
+    }
+
     // ── 5. Ensure install paths exist ──────────────────────────────────
     std::fs::create_dir_all(&install_root)?;
     std::fs::create_dir_all(&bin_dir)?;
@@ -333,16 +378,16 @@ pub async fn install(
     // ── 7. Extract / Install ──────────────────────────────────────────
     std::fs::create_dir_all(&install_dir)?;
 
-    // Stop the spinner before extraction: tar extraction shows its own progress bar
-    // and we don't want both displaying simultaneously.
+    // Stop the spinner before file operations so tar extraction's own
+    // progress bar does not conflict with the spinner.
     spinner.clear();
-    phase(&out, OpPhase::Extracting, None);
 
     let extract_result = match format {
         UrlFormat::TarGz | UrlFormat::TarXz | UrlFormat::TarBz2 | UrlFormat::TarZst => {
+            phase(&out, OpPhase::Extracting, None);
             install_tar(&download_path, &install_dir, format)
         }
-        UrlFormat::AppImage => install_appimage(&download_path, &install_dir),
+        UrlFormat::AppImage => install_appimage(&download_path, &install_dir, &package_name),
         UrlFormat::Deb => {
             crate::backends::cross::install_deb_file(config, &download_path.to_string_lossy())
                 .await?;
@@ -433,13 +478,28 @@ pub async fn install(
     spinner.clear();
 
     // ── 10. Chrome/Electron sandbox fix ────────────────────────────────
-    let _ = crate::app::common::sandbox_fix::detect_and_prompt_sandbox_fix(
-        &install_dir,
-        prompt_behavior,
-    );
+    if format == UrlFormat::AppImage {
+        // AppImages bundle chrome-sandbox inside their embedded squashfs
+        // filesystem. Extract it from the AppImage before fixing permissions.
+        let appimage_path = install_dir.join(format!("{}.AppImage", package_name));
+        crate::app::common::sandbox_fix::detect_appimage_sandbox_and_prompt(
+            &appimage_path,
+            &install_dir,
+            prompt_behavior,
+        );
+    } else {
+        // For extracted installs (tar), the sandbox fix scans the filesystem
+        // tree where chrome-sandbox was unpacked as a regular file.
+        let _ = crate::app::common::sandbox_fix::detect_and_prompt_sandbox_fix(
+            &install_dir,
+            prompt_behavior,
+        );
+    }
 
     // ── 11. Optionally create desktop entry ────────────────────────────
-    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&package_name, None);
+    // Always prompt for url: installs (user explicitly chose this app).
+    // The is_likely_gui heuristic is bypassed so the prompt fires regardless
+    // of whether the package name matches known GUI apps.
     phase(&out, OpPhase::Desktop, None);
     let desktop_entry_path = crate::app::common::desktop::maybe_create_desktop_entry(
         &package_name,
@@ -447,7 +507,7 @@ pub async fn install(
         is_root,
         &launcher_path,
         create_desktop,
-        is_likely_gui || create_desktop == Some(true),
+        true,
         prompt_behavior,
     )?;
 
@@ -579,17 +639,17 @@ fn install_tar(archive: &Path, dest: &Path, format: UrlFormat) -> Result<()> {
     Ok(())
 }
 
-/// Install an AppImage
-fn install_appimage(archive: &Path, dest: &Path) -> Result<()> {
+/// Install an AppImage, renaming it to a package-name-based filename.
+///
+/// The cache file uses a hash-based name (`url_<hash>.AppImage`) to avoid
+/// collisions across URLs. When copying to the install directory, we rename
+/// it to `{package_name}.AppImage` so the file is identifiable and
+/// `find_executable` can score it correctly.
+fn install_appimage(archive: &Path, dest: &Path, package_name: &str) -> Result<()> {
     use std::fs;
 
-    let filename = archive
-        .file_name()
-        .ok_or_else(|| IiError::InvalidPath(archive.to_path_buf()))?
-        .to_string_lossy()
-        .to_string();
-
-    let dest_path = dest.join(&filename);
+    let dest_filename = format!("{}.AppImage", package_name);
+    let dest_path = dest.join(&dest_filename);
 
     fs::copy(archive, &dest_path).map_err(IiError::IoError)?;
 

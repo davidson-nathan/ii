@@ -1450,7 +1450,7 @@ mod tests {
         let archive_path = temp.path().join("pkg.zip");
         let file = std::fs::File::create(&archive_path).expect("create zip");
         let mut zip = zip::ZipWriter::new(file);
-        let options = zip::write::FileOptions::default().unix_permissions(0o755);
+        let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
         zip.start_file("bin/tool", options).expect("start file");
         zip.write_all(b"#!/bin/sh\necho hello\n")
             .expect("write file");
@@ -1469,7 +1469,7 @@ mod tests {
         let archive_path = temp.path().join("pkg.zip");
         let file = std::fs::File::create(&archive_path).expect("create zip");
         let mut zip = zip::ZipWriter::new(file);
-        let options = zip::write::FileOptions::default();
+        let options = zip::write::SimpleFileOptions::default();
         zip.start_file("../escape", options).expect("start file");
         zip.write_all(b"nope").expect("write file");
         zip.finish().expect("finish zip");

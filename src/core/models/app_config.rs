@@ -159,14 +159,16 @@ impl AppConfigManager {
         })
     }
 
-    /// Get the config file path for a package (uses .conf extension)
-    pub fn config_path(&self, package_name: &str) -> PathBuf {
-        self.config_dir.join(format!("{}.conf", package_name))
+    /// Get the config file path for a package (uses .conf extension).
+    /// Validates `package_name` to reject path traversal and invalid characters.
+    pub fn config_path(&self, package_name: &str) -> Result<PathBuf> {
+        crate::validation::InputValidator::validate_package_name(package_name)?;
+        Ok(self.config_dir.join(format!("{}.conf", package_name)))
     }
 
     /// Load app config for a package
     pub fn load(&self, package_name: &str) -> Result<Option<AppConfig>> {
-        let path = self.config_path(package_name);
+        let path = self.config_path(package_name)?;
 
         if !path.exists() {
             return Ok(None);
@@ -181,7 +183,7 @@ impl AppConfigManager {
 
     /// Save app config for a package
     pub fn save(&self, config: &AppConfig) -> Result<()> {
-        let path = self.config_path(&config.package_name);
+        let path = self.config_path(&config.package_name)?;
         let content = toml::to_string_pretty(config).map_err(|e| {
             IiError::ConfigSaveError(format!("Failed to serialize app config: {}", e))
         })?;
@@ -192,7 +194,7 @@ impl AppConfigManager {
 
     /// Delete app config for a package
     pub fn delete(&self, package_name: &str) -> Result<()> {
-        let path = self.config_path(package_name);
+        let path = self.config_path(package_name)?;
         if !path.exists() {
             return Err(IiError::ConfigParseError(format!(
                 "No config found for package: {}",
@@ -231,7 +233,9 @@ impl AppConfigManager {
 
     /// Check if a package has customizations
     pub fn has_config(&self, package_name: &str) -> bool {
-        self.config_path(package_name).exists()
+        self.config_path(package_name)
+            .map(|p| p.exists())
+            .unwrap_or(false)
     }
 
     /// Get the category this manager is handling
@@ -271,6 +275,11 @@ pub fn execute_hook(hook: &HookConfig, install_dir: &Path) -> Result<HookResult>
             success: true,
             output: "Hook is disabled, skipped".to_string(),
         });
+    }
+
+    // When running as root (e.g. sudo ii), refuse untrusted hook scripts
+    if crate::security::Security::is_root() {
+        crate::security::Security::ensure_script_trusted_for_root(&script_path)?;
     }
 
     tracing::info!(
@@ -332,5 +341,30 @@ mod tests {
             config.custom_desktop,
             Some("/path/to/custom.desktop".to_string())
         );
+    }
+
+    #[test]
+    fn config_path_rejects_path_traversal() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            apps_dir: dir.path().join("apps.d"),
+            ..Config::default()
+        };
+        let manager = AppConfigManager::new(&config).unwrap();
+        let result = manager.config_path("../../etc/evil");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn ensure_script_trusted_helper_rejects_non_root_owner() {
+        // As non-root, a user-owned script must fail the root trust check
+        if crate::security::Security::is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("hook.sh");
+        std::fs::write(&script, "#!/bin/sh\ntrue\n").unwrap();
+        let result = crate::security::Security::ensure_script_trusted_for_root(&script);
+        assert!(matches!(result, Err(IiError::PrivilegeViolation { .. })));
     }
 }

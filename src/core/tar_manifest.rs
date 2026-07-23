@@ -244,4 +244,13 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].slot, "1.22");
     }
+
+    #[test]
+    fn rejects_sql_meta_in_package_filter() {
+        let db = Connection::open_in_memory().unwrap();
+        SchemaManager::initialize(&db).unwrap();
+        let result = TarManifest::list_installed(&db, Some("go' OR '1'='1"));
+        assert!(result.is_ok());
+        assert!(result.unwrap().is_empty());
+    }
 }

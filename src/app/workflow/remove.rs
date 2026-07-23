@@ -927,3 +927,36 @@ pub async fn purge(config: &Config, history: &mut History, packages: Vec<String>
     // Purge is currently aliased to remove - configs are handled by individual package managers
     remove(config, history, packages, false, PromptBehavior::default()).await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_package_entry_defaults() {
+        let entry = RemovePackageEntry::default();
+        assert!(entry.name.is_empty());
+        assert_eq!(entry.size_bytes, 0);
+    }
+
+    #[test]
+    fn remove_summary_tracks_counts() {
+        let summary = RemoveSummary {
+            remove_count: 2,
+            dependency_count: 1,
+            free_space_bytes: 4096,
+            kept_configs_for: vec!["vim".to_string()],
+        };
+        assert_eq!(summary.remove_count, 2);
+        assert_eq!(summary.dependency_count, 1);
+        assert_eq!(summary.kept_configs_for, vec!["vim".to_string()]);
+    }
+
+    #[test]
+    fn remove_output_handles_empty_package_list() {
+        // Should not panic when rendering empty removal set
+        let out = RemoveOutput::new();
+        out.show_packages_to_remove(&[]);
+        out.show_dependencies_to_remove(&[]);
+    }
+}

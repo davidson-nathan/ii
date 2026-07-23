@@ -22,6 +22,7 @@ CLI reference for ii. See also [configuration](configuration.md) and [permission
 | Undo / redo | `ii undo` / `ii redo` |
 | Refresh + update | `ii ru` |
 | Add repo | `ii repo add deb <name> <url> --dist <dist> --component <main>` |
+| Uninstall ii | `ii self-uninstall` |
 | Get help | `ii --help` |
 
 ## Contents
@@ -36,6 +37,7 @@ CLI reference for ii. See also [configuration](configuration.md) and [permission
 - [History](#history)
 - [Build](#build)
 - [Utility](#utility)
+- [Self-uninstall](#self-uninstall)
 - [Environment variables](#environment-variables)
 - [Exit codes](#exit-codes)
 - [Completions and configuration checks](#completions-and-configuration-checks)
@@ -465,6 +467,26 @@ ii cleanup --expired --downloads
 
 ```bash
 ii version
+```
+
+### self-uninstall
+
+```bash
+ii self-uninstall [options]
+```
+
+Removes the ii binary, man page, and shell completions. Detects distro-package-manager ownership and refuses to proceed if ii was installed via apt/dnf/pacman.
+
+| Option | Description |
+| --- | --- |
+| `-y`, `--yes` | Skip confirmation prompt |
+| `--purge` | Also remove config, data, cache, and log directories |
+
+```bash
+ii self-uninstall                    # Remove artifacts (interactive)
+ii self-uninstall -y                 # Remove artifacts (non-interactive)
+ii self-uninstall --purge            # Remove artifacts + all data/config dirs
+ii self-uninstall --yes --purge      # Full clean, no prompts
 ```
 
 ---

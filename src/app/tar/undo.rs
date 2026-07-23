@@ -92,16 +92,13 @@ impl TarUndoHandler {
 
         // Remove the installed slot (requires package_name and slot_name)
         if let Err(e) = slot_manager.remove_slot(&operation.package, slot_name) {
-            return Err(IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::Other,
-                e.to_string(),
-            )));
+            return Err(IiError::IoError(std::io::Error::other(e.to_string())));
         }
 
         // Clean up any remaining files (requires package_name and slot_name)
         cleanup
             .cleanup_slot(&operation.package, slot_name)
-            .map_err(|e| IiError::IoError(std::io::Error::new(std::io::ErrorKind::Other, e)))?;
+            .map_err(|e| IiError::IoError(std::io::Error::other(e)))?;
 
         Ok(())
     }

@@ -1,87 +1,94 @@
 # Changelog
 
-## [Unreleased] - 2025-04-20
+All notable changes to this project are documented in this file.
 
-### Architecture Refactoring
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Major refactoring of the `src/app/` module structure to organize code by package type, making each module self-contained.
+Release notes are folded back into this file at tag time (or via `cargo-release`).
 
-#### New Module Structure
+## [Unreleased]
 
-- **`app/native/`** - Native package manager operations (apt/pacman/dnf/zypper)
-- **`app/cross/`** - Cross-distro package operations (DEB/RPM/Tarball/Zst)
-- **`app/git/`** - Git release package operations (GitHub/GitLab)
-- **`app/appimage/`** - AppImage package operations
-- **`app/flatpak/`** - Flatpak package operations
-- **`app/tar/`** - Tarball package operations
-- **`app/common/`** - Package-agnostic shared utilities (slots, cleanup, conflict resolution)
-- **`app/workflow/`** - CLI workflow orchestration (install, remove, update, refresh)
+### Security
 
-#### Self-Contained Package Modules
+- Harden PKGBUILD generation with shell quoting and entrypoint validation
+- Use bound parameters for package list SQL filters
+- Refuse untrusted hook scripts when running as root
+- Require opt-in `allow_unsigned` for DEB repos without GPG keys
+- Validate package names in app config paths; percent-encode GitLab release tags
 
-Each package module now contains:
-- `types.rs` - Package-specific types and options
-- `install.rs` - Installation logic
-- `remove.rs` - Removal logic
-- `undo.rs` - Package-specific undo handler
-- `output.rs` - Package-specific output formatting
+### Changed
 
-### New Features
+- Stop mutating `Cargo.toml` at build time from `generate_version.sh`
+- SPDX license identifier set to `GPL-3.0-only`
+- Supply-chain hardening: SHA-pinned Actions, cosign release signing, SBOM
 
-#### .zst Package Support
+## [0.1.8] - 2026-05-07
 
-- Added `PackageFormat::Zst` to cross-install types
-- Added `AssetFormat::TarZst` to git release asset detection
-- Full support for zstandard-compressed packages from Arch Linux repositories
+### Added
 
-#### Smart Routing for Native-Compatible Packages
+- `fpk:` and `app:` prefix aliases for Flatpak and AppImage installs
 
-Cross-install now detects when a package format matches the native package manager:
+### Changed
 
-| System | Package | Behavior |
-|--------|---------|----------|
-| Arch | `.zst` | Installs via pacman natively |
-| Debian/Ubuntu | `.deb` | Installs via dpkg natively |
-| Fedora/RHEL | `.rpm` | Installs via dnf natively |
+- Restructured user documentation into concise guides
 
-Incompatible formats (e.g., `.rpm` on Debian) still use cross-install conversion.
+## [0.1.7] - 2026-05-07
 
-#### Repo Management Separation
+### Added
 
-Clear separation between native and cross-distro repository management:
+- URL package type and interactive desktop entry policy
+- Conditional desktop entry creation during install
 
-- **Arch/Manjaro**: Official repos only (read-only). No add/remove operations.
-- **Debian/Ubuntu**: Uses `add-apt-repository` for native repo management.
-- **Fedora/RHEL**: Uses `dnf config-manager` for native repo management.
-- **openSUSE**: Uses `zypper` for native repo management.
-- **Cross-distro**: Fully managed by ii in `~/.config/ii/repos.d/`.
+### Changed
 
-Added `RepoManagement` enum with 5 strategies: `ArchOfficialOnly`, `AptWrapper`, `DnfWrapper`, `ZypperWrapper`, `CrossDistroManaged`.
+- Migrated default test runner to cargo-nextest
+- Normalized package schema and git source identifiers
+- Batch native package installs and delegate PM prompts
 
-### Workflow Split
+### Fixed
 
-Split the monolithic `workflow.rs` (1,460 lines) into a directory structure:
+- Schema normalization for legacy source types and package deduplication
 
-- `app/workflow/mod.rs` - Shared helpers and re-exports
-- `app/workflow/install.rs` - Install workflow orchestration
-- `app/workflow/remove.rs` - Remove/purge workflow
-- `app/workflow/update.rs` - Update workflow (including self-update)
-- `app/workflow/refresh.rs` - Refresh workflow
+## [0.1.6] - 2026-04-24
 
-### Deleted Files
+### Added
 
-- `src/app/cross_install.rs` (4,373 lines) - Moved to `app/cross/`
-- `src/app/tar_install/` (entire directory) - Moved to `app/tar/`
-- `src/app/git_update/` (entire directory) - Moved to `app/git/`
+- Zip format support for git release assets
+- Git package slots and background run support
+- Centralized chrome-sandbox fix for Electron apps
 
-### Import Path Changes
+### Fixed
 
-| Old Path | New Path |
-|----------|----------|
-| `crate::app::cross_install` | `crate::app::cross` |
-| `crate::app::cross_install::git` | `crate::app::git` |
-| `crate::app::cross_install::appimage` | `crate::app::appimage` |
-| `crate::app::git_update` | `crate::app::git::update` |
-| `crate::app::tar_install` | `crate::app::tar` |
-| `crate::app::slots` | `crate::app::common::slots` |
-| `crate::app::cleanup` | `crate::app::common::cleanup` |
+- Tar bin dir resolution without tilde expansion
+- Sandbox ownership test assertions under root
+- CLI type-flag parsing (no space before colon)
+
+### Changed
+
+- Decoupled tar from cross backend; split ZST source handling
+
+## [0.1.5] - 2026-04-23
+
+### Changed
+
+- Improved history, search, and undo/redo UX
+- Wrap history columns and infer commands in the CLI
+
+## [0.1.4] - 2026-04-22
+
+### Added
+
+- List command and atomic install/update flows
+- Refresher UI spinners instead of static status lists
+
+### Changed
+
+- Clippy/CI makefile targets and pedantic lint cleanup
+- README quick start and feature sections reorganized
+
+### Fixed
+
+- Native package manager and distro mapping validation tests
+
+Last reviewed: 2026-07-20

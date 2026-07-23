@@ -204,10 +204,10 @@ ci-clippy:
 		printf "$(GREEN)  ✓ No clippy warnings$(NC)\n" || \
 		(printf "$(YELLOW)  ✗ Clippy warnings found. Fix before committing.$(NC)\n" && exit 1)
 
-# CI: Run all CI checks (formatting + clippy): matches GitHub CI quality-checks job
-ci: ci-fmt ci-clippy
+# CI: full release gate (formatting + clippy + tests)
+ci: ci-fmt ci-clippy test
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
-	@printf "$(GREEN)  ✓ All CI checks passed: safe to commit!$(NC)\n"
+	@printf "$(GREEN)  ✓ All CI checks passed (fmt + clippy + tests)!$(NC)\n"
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
 
 # Check code (fmt-check + lint + test)
@@ -278,15 +278,14 @@ help:
 	@echo "  debug            - Build debug binary"
 	@echo "  test             - Run all tests (unit + integration) with cargo-nextest"
 	@echo "  test-ci          - Run tests with CI profile (JUnit XML for GitHub Actions)"
-	@echo "  test-backend    - Run distro-specific backend tests (auto-detects)"
-	@echo "  test-backend    - Run distro-specific backend tests (auto-detects)"
+	@echo "  test-backend     - Run distro-specific backend tests (auto-detects)"
 	@echo "  test-coverage    - Run tests with coverage report"
-	@echo " lint - Run clippy linter"
-	@echo " fmt - Format code with rustfmt"
-	@echo " check - Run fmt, lint, and tests"
-	@echo " ci-fmt - CI format check (cargo fmt -- --check)"
-	@echo " ci-clippy - CI clippy check (with -D warnings, matches CI)"
-	@echo " ci - Run all CI checks (ci-fmt + ci-clippy), run before commit"
+	@echo "  lint             - Run clippy linter"
+	@echo "  fmt              - Format code with rustfmt"
+	@echo "  check            - Run fmt, lint, and tests"
+	@echo "  ci-fmt           - CI format check (cargo fmt -- --check)"
+	@echo "  ci-clippy        - CI clippy check (with -D warnings, matches CI)"
+	@echo "  ci               - Full gate (ci-fmt + ci-clippy + test), run before commit"
 	@echo "  tidy             - Clean local artifacts and incremental cache (keeps deps)"
 	@echo "  clean            - Clean build artifacts"
 	@echo "  install          - Install ii to system"
