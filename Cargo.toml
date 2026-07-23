@@ -23,10 +23,15 @@ version = "0.1.8"
 edition = "2021"
 description = "Install It - A unified package management interface for Linux"
 authors = ["ii Contributors"]
-license = "GPL-3.0"
+license = "GPL-3.0-only"
 repository = "https://github.com/nathansandev/ii"
 homepage = "https://github.com/nathansandev/ii"
-rust-version = "1.70"
+readme = "README.md"
+keywords = ["package-manager", "linux", "apt", "pacman", "flatpak"]
+categories = ["command-line-utilities", "os"]
+exclude = ["/dev", "/target", "/.github", "/scripts", "/tests/system"]
+# MSRV matches the pinned toolchain in rust-toolchain.toml (CI and local builds).
+rust-version = "1.97"
 
 [lints]
 workspace = true
@@ -57,7 +62,7 @@ zstd = "=0.13.3"
 tar = "=0.4.44"
 xz2 = "=0.1.7"
 bzip2 = "=0.6.1"
-zip = { version = "=0.6.6", default-features = false, features = ["deflate"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # XML parsing
 quick-xml = "=0.39.0"

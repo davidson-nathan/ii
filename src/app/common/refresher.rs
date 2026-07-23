@@ -170,6 +170,7 @@ impl CrossRefresher {
             repo_type,
             url: repo.url.clone(),
             enabled: repo.enabled,
+            allow_unsigned: repo.allow_unsigned,
         })
     }
 

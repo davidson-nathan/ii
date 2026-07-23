@@ -587,6 +587,33 @@ download_release() {
             "Failed to download checksums." \
             "Try building from source: install.sh --build"
     fi
+
+    # Optional authenticity check when cosign is installed
+    if command -v cosign >/dev/null 2>&1; then
+        print_step "Verifying SHA256SUMS signature with cosign..."
+        local sig_path cert_path
+        sig_path="$TMP_BASE/SHA256SUMS.sig"
+        cert_path="$TMP_BASE/SHA256SUMS.pem"
+        if curl_secure -o "$sig_path" "${base_url}/SHA256SUMS.sig" 2>/dev/null \
+            && curl_secure -o "$cert_path" "${base_url}/SHA256SUMS.pem" 2>/dev/null; then
+            if cosign verify-blob \
+                --certificate-identity-regexp "https://github.com/${REPO_OWNER}/${REPO_NAME}/\\.github/workflows/release\\.yml@.*" \
+                --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+                --certificate "$cert_path" \
+                --signature "$sig_path" \
+                "$TMP_CHECKSUMS"; then
+                print_success "Release checksums signature verified"
+            else
+                die "$EXIT_INSTALLATION_FAILED" \
+                    "cosign signature verification failed for SHA256SUMS." \
+                    "If this is unexpected, do not install and report via SECURITY.md."
+            fi
+        else
+            print_warning "cosign is installed but signature files were not found for this release; continuing with checksum integrity only."
+        fi
+    else
+        print_info "cosign not found; verifying integrity via SHA256SUMS only (install cosign for authenticity checks)."
+    fi
     
     # Try distro-specific binary, fallback to static
     local archive_name="ii-${version_tag}-${architecture}-${suffix}.tar.gz"
@@ -811,17 +838,31 @@ rollback_install() {
 # UNINSTALL FUNCTIONS
 # ==============================================================================
 
-# Uninstall ii from the system
+# Uninstall ii from the system.
+# Tries the canonical `ii self-uninstall` subcommand first.
+# Falls back to direct removal if the binary is unavailable.
 uninstall_binary() {
     print_header "Uninstalling ii"
-    
+
+    # Prefer the Rust subcommand when the binary works.
+    if command -v ii >/dev/null 2>&1; then
+        print_info "Found ii binary; using self-uninstall..."
+        if ii self-uninstall -y; then
+            print_success "Uninstall complete"
+            return 0
+        fi
+        print_warning "ii self-uninstall failed; falling back to direct removal."
+        echo ""
+    fi
+
+    # Fallback: direct removal (broken binary, or not in PATH).
     local target="${INSTALL_DIR}/ii"
-    
-    print_info "This will remove:"
-    print_info "  - Binary: $target"
-    print_info "  - Empty ii directories (if any)"
+
+    print_info "Fallback: removing binary and empty directories only."
+    print_info "For a complete removal (man page, completions, data),"
+    print_info "build from source and run: sudo make uninstall"
     echo ""
-    
+
     # Confirm uninstallation
     if [[ "$QUIET" != "true" ]]; then
         read -p "Continue? (y/N) " -n 1 -r
@@ -831,7 +872,7 @@ uninstall_binary() {
             exit "$EXIT_SUCCESS"
         fi
     fi
-    
+
     # Remove binary
     if [[ -f "$target" ]]; then
         print_step "Removing binary: $target"
@@ -844,7 +885,7 @@ uninstall_binary() {
     else
         print_warning "Binary not found at: $target"
     fi
-    
+
     # Remove empty system directories
     print_step "Removing empty system directories..."
     for dir in "$SYSTEM_LOG_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CONFIG_DIR"; do
@@ -856,7 +897,7 @@ uninstall_binary() {
             fi
         fi
     done
-    
+
     # Remove empty user directories
     print_step "Removing empty user directories..."
     for dir in "$USER_CACHE_DIR" "$USER_DATA_DIR" "$USER_CONFIG_DIR"; do
@@ -864,7 +905,7 @@ uninstall_binary() {
             rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
         fi
     done
-    
+
     print_success "Uninstall complete"
     print_info "Non-empty directories were preserved"
 }
@@ -938,15 +979,16 @@ ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
 ${COLOR_BOLD}INTEGRITY${COLOR_RESET}
     All network fetches use HTTPS with TLS 1.2+ (curl --proto '=https').
     Pre-built release archives are verified against the release SHA256SUMS file
-    before extraction.
+    before extraction. When cosign is available, SHA256SUMS is also checked
+    against the keyless cosign signature attached to the release (see SECURITY.md).
 
     Recommended verification flow for install.sh:
-      1. Download: curl -fsSL -o install.sh \\
-           https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/main/install.sh
-      2. Compare sha256sum install.sh with a trusted published hash
-         (release notes, signed tag, or II_INSTALL_SHA256).
-      3. Run: II_INSTALL_SHA256=<hash> bash install.sh
-         or: chmod +x install.sh && ./install.sh
+      1. Download from a release (not unpinned main):
+           curl -fsSL -o install.sh \\
+             https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/install.sh
+      2. Optionally verify release SHA256SUMS with cosign (SECURITY.md).
+      3. Run: bash install.sh
+         or pin integrity: II_INSTALL_SHA256=<hash> bash install.sh
 
 ${COLOR_BOLD}EXAMPLES${COLOR_RESET}
     ${COLOR_CYAN}# Install latest release (uses default CLI backend)${COLOR_RESET}

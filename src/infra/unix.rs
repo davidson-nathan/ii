@@ -23,10 +23,7 @@ pub fn terminal_size() -> io::Result<(u16, u16)> {
         return Err(io::Error::last_os_error());
     }
     if size.ws_col == 0 || size.ws_row == 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::Other,
-            "terminal reported zero size",
-        ));
+        return Err(io::Error::other("terminal reported zero size"));
     }
     Ok((size.ws_col, size.ws_row))
 }

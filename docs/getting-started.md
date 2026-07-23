@@ -4,8 +4,28 @@ Install ii and run your first package in under two minutes.
 
 ## 1. Install ii
 
+Download a pinned release (not unpinned `main`):
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sudo bash
+curl -fsSL -o install.sh \
+  https://github.com/nathansandev/ii/releases/latest/download/install.sh
+```
+
+Optionally verify with cosign (see [SECURITY.md](../SECURITY.md) for details):
+
+```bash
+cosign verify-blob \
+  --certificate-identity-regexp 'https://github.com/nathansandev/ii/\.github/workflows/release\.yml@.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate SHA256SUMS.pem \
+  --signature SHA256SUMS.sig \
+  SHA256SUMS
+```
+
+Then install:
+
+```bash
+sudo bash install.sh
 ```
 
 Verify:
@@ -53,6 +73,15 @@ ii list
 ii list --slots
 ii history
 ```
+
+## 7. Uninstall ii
+
+```bash
+ii self-uninstall            # Remove binary, man page, and completions
+ii self-uninstall --purge    # Also remove configuration and data
+```
+
+If the binary itself is broken, use `install.sh --uninstall` or `make uninstall`.
 
 ## Next steps
 

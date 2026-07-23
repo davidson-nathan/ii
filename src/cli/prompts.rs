@@ -430,31 +430,6 @@ pub fn input(message: &str, default: Option<&str>) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
-/// Prompt for password (masked input)
-pub fn password(message: &str) -> Result<String> {
-    // Check if we're in a TTY
-    if !Prompt::is_tty() {
-        return Err(IiError::UnsupportedOperation(
-            "Cannot prompt for password in non-interactive mode.".to_string(),
-        ));
-    }
-
-    // For now, just warn and take visible input
-    // In a real implementation, use rpassword or similar crate
-    println!("warning: Password input will be visible");
-    print!("{}: ", message);
-    io::stdout().flush().to_io_result()?;
-
-    // Show cursor for user input (important: might be hidden after spinner)
-    Cursor::show();
-    io::stdout().flush().to_io_result()?;
-
-    let mut input = String::new();
-    io::stdin().read_line(&mut input).to_io_result()?;
-
-    Ok(input.trim().to_string())
-}
-
 /// Read a single line of input from stdin
 pub fn read_line() -> Result<String> {
     let mut input = String::new();

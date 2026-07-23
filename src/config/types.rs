@@ -178,6 +178,9 @@ pub struct RepoConfig {
     pub url: String,
     #[serde(default)]
     pub enabled: bool,
+    /// Allow unsigned repository metadata (opt-in only; default false).
+    #[serde(default)]
+    pub allow_unsigned: bool,
 }
 
 impl RepoConfig {
@@ -240,6 +243,7 @@ impl RepoConfig {
             repo_type,
             url,
             enabled: true,
+            allow_unsigned: false,
         })
     }
 
@@ -310,6 +314,9 @@ impl RepoConfig {
 
         map.insert("url".to_string(), Value::String(self.url.to_string()));
         map.insert("enabled".to_string(), Value::Boolean(self.enabled));
+        if self.allow_unsigned {
+            map.insert("allow_unsigned".to_string(), Value::Boolean(true));
+        }
 
         Value::Table(map)
     }
@@ -362,6 +369,9 @@ impl RepoConfig {
         // Add common fields
         output.push_str(&format!("url = \"{}\"\n", self.url));
         output.push_str(&format!("enabled = {}\n", self.enabled));
+        if self.allow_unsigned {
+            output.push_str("allow_unsigned = true\n");
+        }
 
         output
     }
@@ -388,6 +398,11 @@ impl RepoConfig {
             .get("enabled")
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
+
+        let allow_unsigned = table
+            .get("allow_unsigned")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         let repo_type = if let Some(deb) = table.get("deb") {
             let deb_table = deb.as_table().ok_or_else(|| {
@@ -471,6 +486,7 @@ impl RepoConfig {
             repo_type,
             url,
             enabled,
+            allow_unsigned,
         })
     }
 }

@@ -24,6 +24,7 @@ const completion = {
         { name: "list" },
         { name: "tar" },
         { name: "app-config" },
+        { name: "self-uninstall" },
         {
             name: "config",
             arguments: [

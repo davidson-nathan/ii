@@ -3,7 +3,7 @@
 A universal package manager for Linux.
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Rust](https://img.shields.io/badge/rust-1.70%2B-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/rust-1.97%2B-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/platform-linux-lightgrey.svg)](https://github.com/nathansandev/ii)
 
 ## What is ii
@@ -19,8 +19,37 @@ One CLI for many package sources. Official distro packages, DEB/RPM/ZST, GitHub/
 
 ## Install
 
+**Recommended**: download, verify (when cosign is available), then run.
+
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sudo bash
+# Prefer a tagged release, not an unpinned main branch script
+curl -fsSL -o install.sh \
+  https://github.com/nathansandev/ii/releases/latest/download/install.sh
+
+# Optional authenticity check (cosign keyless; see SECURITY.md)
+if command -v cosign >/dev/null 2>&1; then
+  curl -fsSL -o SHA256SUMS \
+    https://github.com/nathansandev/ii/releases/latest/download/SHA256SUMS
+  curl -fsSL -o SHA256SUMS.sig \
+    https://github.com/nathansandev/ii/releases/latest/download/SHA256SUMS.sig
+  curl -fsSL -o SHA256SUMS.pem \
+    https://github.com/nathansandev/ii/releases/latest/download/SHA256SUMS.pem
+  cosign verify-blob \
+    --certificate-identity-regexp 'https://github.com/nathansandev/ii/\.github/workflows/release\.yml@.*' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate SHA256SUMS.pem \
+    --signature SHA256SUMS.sig \
+    SHA256SUMS
+fi
+
+sudo bash install.sh
+```
+
+Convenience one-liner (pins a release tag, not `main`). Prefer the verified flow above:
+
+```bash
+# WARNING: pipes a remote script to root. Use only if you accept that risk.
+curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/v0.1.8/install.sh | sudo bash
 ```
 
 Or build from source:
@@ -97,6 +126,9 @@ ii run lazygit@v0.60              # Named slot
 - [User docs](docs/README.md): getting started, command reference, configuration, guides
 - [Internal docs](dev/docs/): architecture, feature status, roadmap, testing
 - [Roadmap](dev/docs/roadmap.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [Code of conduct](CODE_OF_CONDUCT.md)
 
 ## License
 

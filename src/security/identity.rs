@@ -81,6 +81,26 @@ impl Security {
         Ok(available)
     }
 
+    /// When running as root, refuse hook scripts not owned by root:root.
+    /// Prevents unprivileged users from escalating via `sudo ii` hook paths.
+    pub fn ensure_script_trusted_for_root(script: &std::path::Path) -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(script).map_err(IiError::IoError)?;
+        if meta.uid() != 0 || meta.gid() != 0 {
+            return Err(IiError::PrivilegeViolation {
+                operation: "hook execution".to_string(),
+                context: format!(
+                    "Hook script {:?} is not owned by root:root (uid={}, gid={}). \
+                     Refusing to execute under sudo.",
+                    script,
+                    meta.uid(),
+                    meta.gid()
+                ),
+            });
+        }
+        Ok(())
+    }
+
     /// Get the UID and GID of a username
     pub fn get_user_ids(username: &str) -> Result<(u32, u32)> {
         // Use `id` command to fetch uid:gid safely

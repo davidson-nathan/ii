@@ -205,7 +205,7 @@ pub async fn cmd_app_config_edit(config: &Config, package: &str) -> Result<()> {
     let out = Output::new();
 
     let manager = AppConfigManager::new(config)?;
-    let config_path = manager.config_path(package);
+    let config_path = manager.config_path(package)?;
 
     if !config_path.exists() {
         out.print(format!("No configuration found for package: {}", package));
