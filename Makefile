@@ -4,6 +4,10 @@
 # Cargo command
 CARGO := cargo
 
+# Inject the git-derived version (see src/ii_version.rs / generate_version.sh).
+# Added to every Makefile-driven build/test so the binary reports real versions.
+GEN := generated
+
 # Build directory
 BUILD_DIR := target/release
 
@@ -68,7 +72,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-ci test-backend test-system lint fmt fmt-check clippy ci-fmt ci-clippy ci check clean install uninstall completions help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
+.PHONY: all build test test-backend test-system lint fmt fmt-check clippy ci-clippy ci check clean install uninstall completions help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
 
 # Build release binary - removes old binary only, keeps library cache
 build: fmt version-generate tidy
@@ -76,12 +80,13 @@ build: fmt version-generate tidy
 	@printf "$(YELLOW)Commit: $(COMMIT)$(NC)\n"
 	@printf "$(YELLOW)Build Date: $(BUILD_DATE)$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features cli
+	$(CARGO) build --release --features "cli,$(GEN)"
 
 # Alias for build (backward compatibility)
 all: build
 
-# Generate version info before building (always refresh)
+# Generate the gitignored version source (src/ii_version_generated.rs) from git.
+# The tracked src/ii_version.rs is a hand-maintained fallback and is never written here.
 version-generate:
 	@if [ -f scripts/generate_version.sh ]; then \
 		./scripts/generate_version.sh; \
@@ -105,43 +110,38 @@ tidy:
 build-backend: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with all backends...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features backend
+	$(CARGO) build --release --features "backend,$(GEN)"
 
 # Build with specific backend
 build-alpm: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with alpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features "alpm,flatpak"
+	$(CARGO) build --release --features "alpm,flatpak,$(GEN)"
 
 build-dpkg: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with dpkg backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features "dpkg,flatpak"
+	$(CARGO) build --release --features "dpkg,flatpak,$(GEN)"
 
 build-rpm: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with rpm backend...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features "rpm,flatpak"
+	$(CARGO) build --release --features "rpm,flatpak,$(GEN)"
 
 build-flatpak: fmt version-generate
 	@printf "$(GREEN)Building ii$(VERSION) with flatpak only...$(NC)\n"
 	@rm -f $(RELEASE_BIN)
-	$(CARGO) build --release --features flatpak
+	$(CARGO) build --release --features "flatpak,$(GEN)"
 
 # Build debug binary
 debug: fmt version-generate
 	@printf "$(YELLOW)Building ii in debug mode v$(VERSION)...$(NC)\n"
-	$(CARGO) build
+	$(CARGO) build --features $(GEN)
 
 # Run tests
 test: fmt version-generate tidy
 	@printf "$(GREEN)Running tests with cargo-nextest...$(NC)\n"
-	@cargo nextest run --profile default
-
-# Run tests for CI (outputs JUnit XML for GitHub Actions)
-test-ci: fmt version-generate tidy
-	@printf "$(GREEN)Running tests with cargo-nextest (CI profile)...$(NC)\n"
-	@cargo nextest run --profile ci --junit target/nextest/junit.xml
+	@cargo nextest run --profile default --features $(GEN)
 
 # Run backend-specific tests (auto-detects distro)
 test-backend: fmt version-generate tidy
@@ -149,7 +149,7 @@ test-backend: fmt version-generate tidy
 	@if [ -z "$(TEST_BACKEND)" ]; then \
 		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
 	else \
-		cargo nextest run --profile default --features $(TEST_BACKEND) -- --ignored; \
+		cargo nextest run --profile default --features "$(TEST_BACKEND),$(GEN)" -- --ignored; \
 	fi
 
 
@@ -159,12 +159,12 @@ test-system: version-generate
 	@printf "$(GREEN)Running Distrobox system tests (ignored suite)...$(NC)\n"
 	@printf "$(YELLOW)Requires pre-created Distrobox targets; uses --root for native PM.$(NC)\n"
 	@printf "$(YELLOW)Set II_SYSTEM_TEST_YES=1 to skip the interactive confirmation.$(NC)\n"
-	@$(CARGO) test --features "cli,output-capture" --test system_tests -- --ignored --nocapture
+	@$(CARGO) test --features "cli,output-capture,$(GEN)" --test system_tests -- --ignored --nocapture
 
 # Run tests with coverage
 test-coverage: fmt version-generate tidy
 	@printf "$(GREEN)Running tests with coverage...$(NC)\n"
-	$(CARGO) tarpaulin --output-dir target/cov
+	$(CARGO) tarpaulin --features $(GEN) --output-dir target/cov
 
 # Run clippy linter
 lint: fmt version-generate
@@ -184,16 +184,6 @@ fmt-check:
 	@printf "$(YELLOW)Checking code formatting...$(NC)\n"
 	$(CARGO) fmt -- --check
 
-# CI: Check formatting (matches GitHub workflow: cargo fmt -- --check)
-ci-fmt:
-	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
-	@printf "$(GREEN)  CI Format Check$(NC)\n"
-	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
-	@printf "$(YELLOW)Running: cargo fmt -- --check$(NC)\n"
-	@$(CARGO) fmt -- --check && \
-		printf "$(GREEN)  ✓ Code formatting is correct$(NC)\n" || \
-		(printf "$(YELLOW)  ✗ Code formatting issues found. Run 'make fmt' to fix.$(NC)\n" && exit 1)
-
 # CI: Run clippy with CI flags (matches GitHub workflow: cargo clippy --all-targets --features "cli,output-capture" -- -D warnings)
 ci-clippy:
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
@@ -205,7 +195,7 @@ ci-clippy:
 		(printf "$(YELLOW)  ✗ Clippy warnings found. Fix before committing.$(NC)\n" && exit 1)
 
 # CI: full release gate (formatting + clippy + tests)
-ci: ci-fmt ci-clippy test
+ci: fmt-check ci-clippy test
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
 	@printf "$(GREEN)  ✓ All CI checks passed (fmt + clippy + tests)!$(NC)\n"
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
@@ -250,7 +240,7 @@ version: version-generate
 # Generate documentation
 doc: fmt version-generate
 	@printf "$(GREEN)Generating documentation...$(NC)\n"
-	$(CARGO) doc --no-deps --open
+	$(CARGO) doc --no-deps --features $(GEN) --open
 
 # List the bundled static completion assets without requiring a built binary
 completions:
@@ -259,7 +249,7 @@ completions:
 # Build static binary
 static: fmt version-generate
 	@printf "$(GREEN)Building static binary...$(NC)\n"
-	$(CARGO) build --release --target x86_64-unknown-linux-musl
+	$(CARGO) build --release --features $(GEN) --target x86_64-unknown-linux-musl
 
 # Help target
 help:
@@ -277,15 +267,13 @@ help:
 	@echo "  build-flatpak    - Build with flatpak only"
 	@echo "  debug            - Build debug binary"
 	@echo "  test             - Run all tests (unit + integration) with cargo-nextest"
-	@echo "  test-ci          - Run tests with CI profile (JUnit XML for GitHub Actions)"
 	@echo "  test-backend     - Run distro-specific backend tests (auto-detects)"
 	@echo "  test-coverage    - Run tests with coverage report"
 	@echo "  lint             - Run clippy linter"
 	@echo "  fmt              - Format code with rustfmt"
 	@echo "  check            - Run fmt, lint, and tests"
-	@echo "  ci-fmt           - CI format check (cargo fmt -- --check)"
 	@echo "  ci-clippy        - CI clippy check (with -D warnings, matches CI)"
-	@echo "  ci               - Full gate (ci-fmt + ci-clippy + test), run before commit"
+	@echo "  ci               - Full gate (fmt-check + ci-clippy + test), run before commit"
 	@echo "  tidy             - Clean local artifacts and incremental cache (keeps deps)"
 	@echo "  clean            - Clean build artifacts"
 	@echo "  install          - Install ii to system"

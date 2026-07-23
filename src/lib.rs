@@ -12,11 +12,12 @@ pub mod traits;
 pub mod validation;
 pub mod worker;
 
-// Version module - auto-generated from git tags at build time
+// Version module - values come from git at build time (feature `generated`)
+// or from a static fallback in src/ii_version.rs for plain cargo builds.
 mod ii_version;
 
-// Re-export version constant for use throughout the crate
-pub use ii_version::VERSION;
+// Re-export version constants for use throughout the crate
+pub use ii_version::{BUILDDATE, COMMIT, VERSION};
 
 pub mod app;
 pub mod backends;

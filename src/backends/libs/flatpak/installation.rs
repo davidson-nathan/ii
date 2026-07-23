@@ -298,8 +298,3 @@ impl Clone for Installation {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-}
