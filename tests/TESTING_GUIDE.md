@@ -48,16 +48,18 @@ II_SYSTEM_TEST_YES=1 make test-system
 
 ## Layout
 
+The top-level `tests/*_contract.rs` and `tests/workflow_*.rs` layout is **blessed** for this repository until a dedicated migration PR relocates files. Both `tests/contracts/` and `tests/workflows/` remain preferred homes for *new* tests; existing top-level files stay valid and are collected by Cargo as integration tests.
+
 ```text
 tests/
-├── contracts/          # preferred for contract tests
-├── workflows/          # preferred for multi-step workflows
+├── contracts/          # preferred for new contract tests
+├── workflows/          # preferred for new multi-step workflows
 ├── system/             # preferred for Distrobox suites
-├── integration/        # legacy
+├── integration/        # legacy helpers
 ├── fixtures/           # multi-module fixtures (legacy path)
-├── *contract*.rs       # legacy top-level contracts (mid-migration)
-├── workflow_*.rs       # legacy top-level workflows
-├── system_tests.rs     # legacy system entry
+├── *contract*.rs       # existing top-level contracts (blessed)
+├── workflow_*.rs       # existing top-level workflows (blessed)
+├── system_tests.rs     # system entry (ignored by default)
 └── TESTING_GUIDE.md
 ```
 

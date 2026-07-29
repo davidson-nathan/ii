@@ -217,9 +217,8 @@ async fn perform_tarball_update(
 
     let estimated_size = estimate_extracted_size(&download_path, &pkg_info.filename);
 
-    extract_with_progress(&download_path, &temp_extract_dir, estimated_size).map_err(|e| {
+    extract_with_progress(&download_path, &temp_extract_dir, estimated_size).inspect_err(|_| {
         let _ = std::fs::remove_dir_all(&temp_extract_dir);
-        e
     })?;
 
     // ================================================================

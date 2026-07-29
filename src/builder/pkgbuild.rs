@@ -34,6 +34,46 @@ fn validate_pkgbuild_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Validate a package version for PKGBUILD generation.
+/// Allows alphanumeric plus `.`, `-`, `+`, `_` (Arch version conventions).
+fn validate_pkgbuild_version(version: &str) -> Result<()> {
+    if version.is_empty() {
+        return Err(IiError::ValidationError(
+            "Version cannot be empty for PKGBUILD".to_string(),
+        ));
+    }
+
+    if !version
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'))
+    {
+        return Err(IiError::ValidationError(format!(
+            "Version '{}' contains invalid characters for PKGBUILD (only alphanumeric, '.', '-', '+', '_' allowed)",
+            version
+        )));
+    }
+
+    Ok(())
+}
+
+/// Quote a value intended for an unquoted bash assignment token (pkgname/pkgver).
+/// Only a conservative charset is passed through; anything else is single-quoted.
+fn shell_quote_unquoted(value: &str) -> String {
+    if value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+' | '/' | ':' | '~'))
+    {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+/// Quote a value that may contain arbitrary text (pkgdesc/url). Always single-quote.
+fn shell_quote_quoted(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 /// PKGBUILD generator for creating Arch Linux packages from various sources
 #[derive(Debug, Clone)]
 pub struct PkgBuildGenerator;
@@ -83,6 +123,8 @@ impl PkgBuildGenerator {
         pkg_info: &crate::core::models::package_info::PackageInfo,
         deb_path: &Path,
     ) -> Result<String> {
+        validate_pkgbuild_name(pkg_name)?;
+        validate_pkgbuild_version(&pkg_info.version)?;
         let options = PkgBuildOptions {
             pkgname: format!("{}-deb", pkg_name),
             pkgver: extract_version(&pkg_info.version),
@@ -113,6 +155,8 @@ impl PkgBuildGenerator {
         pkg_info: &crate::core::models::package_info::PackageInfo,
         rpm_path: &Path,
     ) -> Result<String> {
+        validate_pkgbuild_name(pkg_name)?;
+        validate_pkgbuild_version(&pkg_info.version)?;
         let options = PkgBuildOptions {
             pkgname: format!("{}-rpm", pkg_name),
             pkgver: extract_version(&pkg_info.version),
@@ -143,6 +187,8 @@ impl PkgBuildGenerator {
         pkg_info: &crate::core::models::package_info::PackageInfo,
         tarball_path: &Path,
     ) -> Result<String> {
+        validate_pkgbuild_name(pkg_name)?;
+        validate_pkgbuild_version(&pkg_info.version)?;
         let options = PkgBuildOptions {
             pkgname: pkg_name.to_string(),
             pkgver: pkg_info.version.clone(),
@@ -167,6 +213,8 @@ impl PkgBuildGenerator {
 
     /// Generate a generic PKGBUILD from source URL
     pub fn generate_from_source(pkg_name: &str, source_url: &str, version: &str) -> Result<String> {
+        validate_pkgbuild_name(pkg_name)?;
+        validate_pkgbuild_version(version)?;
         let options = PkgBuildOptions {
             pkgname: pkg_name.to_string(),
             pkgver: version.to_string(),
@@ -201,6 +249,7 @@ impl PkgBuildGenerator {
         // Validate package name before PKGBUILD generation
         validate_pkgbuild_name(pkg_name)?;
         validate_pkgbuild_name(&repo.name)?;
+        validate_pkgbuild_version(version)?;
 
         let mut options = PkgBuildOptions::default();
 
@@ -248,11 +297,14 @@ impl PkgBuildOptions {
     pub fn render(&self) -> String {
         let mut pkgbuild = String::new();
 
-        pkgbuild.push_str(&format!("pkgname={}\n", self.pkgname));
-        pkgbuild.push_str(&format!("pkgver={}\n", self.pkgver));
+        pkgbuild.push_str(&format!(
+            "pkgname={}\n",
+            shell_quote_unquoted(&self.pkgname)
+        ));
+        pkgbuild.push_str(&format!("pkgver={}\n", shell_quote_unquoted(&self.pkgver)));
         pkgbuild.push_str(&format!("pkgrel={}\n", self.pkgrel));
-        pkgbuild.push_str(&format!("pkgdesc=\"{}\"\n", self.pkgdesc));
-        pkgbuild.push_str(&format!("url=\"{}\"\n", self.url));
+        pkgbuild.push_str(&format!("pkgdesc={}\n", shell_quote_quoted(&self.pkgdesc)));
+        pkgbuild.push_str(&format!("url={}\n", shell_quote_quoted(&self.url)));
         pkgbuild.push_str(&format!("arch={}\n", format_array(&self.arch)));
         pkgbuild.push_str(&format!("license={}\n", format_array(&self.license)));
         pkgbuild.push_str(&format!("options={}\n", format_array(&self.options)));
@@ -334,12 +386,13 @@ impl PkgBuildOptions {
     }
 }
 
-/// Format an array as a bash array
+/// Format an array as a bash array with shell-safe element quoting
 fn format_array(arr: &[String]) -> String {
     if arr.is_empty() {
         "()".to_string()
     } else {
-        format!("({})", arr.join(" "))
+        let quoted: Vec<String> = arr.iter().map(|s| shell_quote_unquoted(s)).collect();
+        format!("({})", quoted.join(" "))
     }
 }
 
@@ -410,8 +463,92 @@ mod tests {
 
         assert!(pkgbuild.contains("pkgname=test-package"));
         assert!(pkgbuild.contains("pkgver=1.0.0"));
-        assert!(pkgbuild.contains("pkgdesc=\"A test package\""));
+        assert!(pkgbuild.contains("pkgdesc='A test package'"));
         assert!(pkgbuild.contains("depends=(dep1 dep2)"));
+    }
+
+    #[test]
+    fn render_quotes_shell_metacharacters() {
+        let options = PkgBuildOptions {
+            pkgname: "x\"; id; \"".to_string(),
+            pkgver: "1.0".to_string(),
+            pkgrel: 1,
+            pkgdesc: "desc\"; rm -rf /; \"".to_string(),
+            arch: vec!["x86_64".to_string()],
+            url: "https://evil.example/a\"; id; \"".to_string(),
+            license: vec!["MIT".to_string()],
+            options: vec!["!strip".to_string()],
+            source: vec!["file:///tmp/x'; id; y".to_string()],
+            sha256sums: vec!["SKIP".to_string()],
+            provides: vec![],
+            conflicts: vec![],
+            depends: vec!["dep\"; id".to_string()],
+        };
+
+        let pkgbuild = options.render();
+
+        // Dangerous segments must only appear inside single quotes (shell-inert)
+        assert!(pkgbuild.contains("pkgname='x\"; id; \"'"));
+        assert!(pkgbuild.contains("pkgdesc='desc\"; rm -rf /; \"'"));
+        assert!(pkgbuild.contains("url='https://evil.example/a\"; id; \"'"));
+        assert!(pkgbuild.contains("depends=('dep\"; id')"));
+        // Unquoted assignment with raw metacharacters must not appear
+        assert!(!pkgbuild.contains("pkgname=x\"; id"));
+        assert!(!pkgbuild.contains("pkgdesc=\"desc\";"));
+    }
+
+    #[test]
+    fn rejects_malicious_pkg_name_at_entrypoints() {
+        let pkg_info =
+            sample_package_info("evil", "1.0", "evil.deb", "https://example.com/evil.deb");
+        let bad_name = "foo\"; id";
+        assert!(PkgBuildGenerator::generate_deb_pkgbuild(
+            bad_name,
+            &pkg_info,
+            Path::new("/tmp/x.deb"),
+        )
+        .is_err());
+        assert!(PkgBuildGenerator::generate_rpm_pkgbuild(
+            bad_name,
+            &pkg_info,
+            Path::new("/tmp/x.rpm"),
+        )
+        .is_err());
+        assert!(PkgBuildGenerator::generate_tarball_pkgbuild(
+            bad_name,
+            &pkg_info,
+            Path::new("/tmp/x.tar.gz"),
+        )
+        .is_err());
+        assert!(PkgBuildGenerator::generate_from_source(
+            bad_name,
+            "https://example.com/src.tar.gz",
+            "1.0.0",
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn rejects_malicious_version_at_entrypoints() {
+        let mut pkg_info = sample_package_info(
+            "safe",
+            "1.0\"; rm -rf /",
+            "safe.deb",
+            "https://example.com/safe.deb",
+        );
+        assert!(PkgBuildGenerator::generate_deb_pkgbuild(
+            "safe",
+            &pkg_info,
+            Path::new("/tmp/x.deb"),
+        )
+        .is_err());
+        pkg_info.version = "1.0\"; rm -rf /".to_string();
+        assert!(PkgBuildGenerator::generate_from_source(
+            "safe",
+            "https://example.com/src.tar.gz",
+            "1.0\"; rm -rf /",
+        )
+        .is_err());
     }
 
     #[test]
@@ -500,5 +637,47 @@ mod tests {
         assert!(pkgbuild.contains("pkgname=my-package"));
         assert!(pkgbuild.contains("pkgver=1.0.0"));
         assert!(pkgbuild.contains("https://example.com/source.tar.gz"));
+    }
+
+    #[test]
+    fn shell_quote_unquoted_safe_charset_passes_through() {
+        // Characters: [a-zA-Z0-9\-_./:~+]
+        assert_eq!(shell_quote_unquoted("my-package_1.0"), "my-package_1.0");
+        assert_eq!(shell_quote_unquoted("x86_64"), "x86_64");
+        assert_eq!(shell_quote_unquoted("/usr/bin/app"), "/usr/bin/app");
+        assert_eq!(shell_quote_unquoted("pkg+extra"), "pkg+extra");
+    }
+
+    #[test]
+    fn shell_quote_unquoted_empty_string_passes_through() {
+        // Empty iterator satisfies all() vacuously; no quoting needed
+        assert_eq!(shell_quote_unquoted(""), "");
+    }
+
+    #[test]
+    fn shell_quote_unquoted_single_quote_is_escaped() {
+        // Single quote is not in the safe charset, so it gets single-quoted
+        // with internal single quotes escaped as '\'. Result: ''\''' (outer-quoted)
+        assert_eq!(shell_quote_unquoted("'"), "''\\'''");
+    }
+
+    #[test]
+    fn shell_quote_unquoted_unsafe_mid_string_gets_quoted() {
+        // Safe prefix + unsafe suffix
+        assert_eq!(shell_quote_unquoted("pkg;"), "'pkg;'");
+        assert_eq!(shell_quote_unquoted("pkg "), "'pkg '");
+        assert_eq!(shell_quote_unquoted("pkg`id`"), "'pkg`id`'");
+    }
+
+    #[test]
+    fn shell_quote_quoted_always_wraps() {
+        assert_eq!(shell_quote_quoted("hello"), "'hello'");
+        assert_eq!(shell_quote_quoted(""), "''");
+    }
+
+    #[test]
+    fn shell_quote_quoted_embedded_single_quotes_escaped() {
+        assert_eq!(shell_quote_quoted("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote_quoted("a''b"), "'a'\\'''\\''b'");
     }
 }

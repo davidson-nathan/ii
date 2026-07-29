@@ -52,7 +52,7 @@ pub async fn cmd_list(
 
     // Get native packages if no filter or native filter is specified
     let mut native_packages = Vec::new();
-    if source_filter.as_ref().map_or(true, |s| s.is_native()) {
+    if source_filter.as_ref().is_none_or(|s| s.is_native()) {
         native_packages = get_native_packages(config)?;
     }
 

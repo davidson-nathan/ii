@@ -101,6 +101,7 @@ fn tar_repo_to_config(repo: &Repository) -> Result<RepoConfig> {
             install_path,
         },
         enabled: repo.enabled,
+        allow_unsigned: repo.allow_unsigned,
     })
 }
 
@@ -1006,4 +1007,79 @@ pub async fn install(
 
 fn non_native_install_status(index: usize, total: usize, package: &str) -> String {
     format!("Installing package {} of {}: {}", index, total, package)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_package_slot_splits_name_and_slot() {
+        let (name, slot) = parse_package_slot("bat@nightly");
+        assert_eq!(name, "bat");
+        assert_eq!(slot, Some("nightly"));
+    }
+
+    #[test]
+    fn parse_package_slot_without_at_returns_none() {
+        let (name, slot) = parse_package_slot("htop");
+        assert_eq!(name, "htop");
+        assert_eq!(slot, None);
+    }
+
+    #[test]
+    fn tar_repo_to_config_rejects_non_tarball() {
+        let repo = Repository {
+            id: 1,
+            name: "x".to_string(),
+            url: "https://example.com".to_string(),
+            repo_type: "deb".to_string(),
+            enabled: true,
+            priority: 0,
+            gpg_key_id: None,
+            added_at: chrono::Utc::now(),
+            last_refreshed_at: None,
+            last_refresh_status: None,
+            config_path: None,
+            last_synced_at: None,
+            sync_status: "ok".to_string(),
+            distro: None,
+            suite: None,
+            allow_unsigned: false,
+            extra: Default::default(),
+        };
+        assert!(tar_repo_to_config(&repo).is_err());
+    }
+
+    #[test]
+    fn tar_repo_to_config_maps_tarball() {
+        let repo = Repository {
+            id: 1,
+            name: "tb".to_string(),
+            url: "https://example.com/repo".to_string(),
+            repo_type: "tarball".to_string(),
+            enabled: true,
+            priority: 0,
+            gpg_key_id: None,
+            added_at: chrono::Utc::now(),
+            last_refreshed_at: None,
+            last_refresh_status: None,
+            config_path: None,
+            last_synced_at: None,
+            sync_status: "ok".to_string(),
+            distro: None,
+            suite: None,
+            allow_unsigned: false,
+            extra: Default::default(),
+        };
+        let cfg = tar_repo_to_config(&repo).unwrap();
+        assert_eq!(cfg.name, "tb");
+        assert!(matches!(cfg.repo_type, RepoType::Tarball { .. }));
+    }
+
+    #[test]
+    fn non_native_install_status_formats_progress() {
+        let s = non_native_install_status(2, 5, "vim");
+        assert_eq!(s, "Installing package 2 of 5: vim");
+    }
 }

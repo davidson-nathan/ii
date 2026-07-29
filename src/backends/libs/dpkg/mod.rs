@@ -39,9 +39,3 @@ pub use handle::Handle;
 pub use package::{Package, PackagePriority, PackageStatus};
 #[cfg(feature = "dpkg")]
 pub use utils::VersionRelation;
-
-#[cfg(test)]
-#[cfg(feature = "dpkg")]
-mod tests {
-    use super::*;
-}

@@ -59,6 +59,7 @@ pub(crate) fn repo_to_config(repo: &Repository) -> Result<RepoConfig> {
             install_path,
         },
         enabled: repo.enabled,
+        allow_unsigned: repo.allow_unsigned,
     })
 }
 

@@ -107,6 +107,6 @@ ii update --dry-run
 
 | Previous | Next |
 | :--- | ---: |
-| [Display and themes](display.md) | [Cross-distro installation](guides/cross-install.md) |
+| [Display and themes](display.md) | [Cross-distro installation](../guides/cross-install.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

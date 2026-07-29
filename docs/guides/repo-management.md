@@ -78,4 +78,4 @@ ii repo status    # Drift report only
 | :--- |
 | [Slots](slots.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

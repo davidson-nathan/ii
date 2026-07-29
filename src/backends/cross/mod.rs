@@ -25,6 +25,7 @@
 
 pub mod deb;
 pub mod distro;
+pub mod gpg_policy;
 pub mod manager;
 pub mod rpm;
 pub mod zst;

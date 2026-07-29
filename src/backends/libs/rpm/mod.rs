@@ -48,9 +48,3 @@ pub use utils::{
     get_rpm_version, set_debug, set_error, set_info, set_verbosity, set_warning, vercmp, vereq,
     verge, vergt, verle, verlt,
 };
-
-#[cfg(test)]
-#[cfg(feature = "rpm")]
-mod tests {
-    use super::*;
-}

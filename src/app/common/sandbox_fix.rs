@@ -4,8 +4,10 @@
 //! incorrect sandbox permissions and interactively prompt the user
 //! to fix them during installation.
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use crate::core::errors::{IiError, Result};
 
@@ -124,7 +126,7 @@ pub fn check_sandbox_permissions(sandbox_path: &Path) -> Result<bool> {
 /// - Have mode 4755 (setuid + rwxr-xr-x)
 ///
 /// If running as root, directly sets ownership and permissions.
-/// If not root, uses sudo to escalate privileges (will prompt for password).
+/// If not root, uses sudo to escalate privileges when needed.
 ///
 /// Returns:
 /// - Ok(()) if permissions were fixed successfully
@@ -135,7 +137,7 @@ pub fn fix_sandbox_permissions(sandbox_path: &Path) -> Result<()> {
     let is_root = Security::is_root();
 
     if is_root {
-        // Direct fix: chown root + chmod 4755
+        // Direct fix: setuid root ownership and mode
         use std::os::unix::fs::PermissionsExt;
 
         // chown root:root
@@ -221,7 +223,7 @@ pub fn fix_sandbox_permissions(sandbox_path: &Path) -> Result<()> {
 /// 1. Find chrome-sandbox binary
 /// 2. If found, check if permissions are incorrect
 /// 3. If incorrect, show interactive prompt (default YES, since without fix the app crashes)
-/// 4. If user confirms, fix permissions (with sudo if needed; will prompt for password)
+/// 4. If user confirms, fix permissions (with sudo if needed)
 ///
 /// # Arguments
 /// * `install_dir` - The installation directory to scan
@@ -264,7 +266,7 @@ pub fn detect_and_prompt_sandbox_fix(
     let is_root = Security::is_root();
     let prompt_msg = if is_root {
         format!(
-            "Fix chrome-sandbox permissions? (chmod 4755) for '{}'",
+            "Fix chrome-sandbox permissions for '{}'?",
             sandbox_path
                 .file_name()
                 .unwrap_or_default()
@@ -272,7 +274,7 @@ pub fn detect_and_prompt_sandbox_fix(
         )
     } else {
         format!(
-            "Fix chrome-sandbox permissions? (sudo chown root + chmod 4755) for '{}' (requires sudo password)",
+            "Fix chrome-sandbox permissions for '{}'? (requires elevated privileges)",
             sandbox_path
                 .file_name()
                 .unwrap_or_default()
@@ -299,6 +301,89 @@ pub fn detect_and_prompt_sandbox_fix(
     }
 
     Ok(())
+}
+
+/// For Electron-based AppImages: extract chrome-sandbox and fix permissions.
+///
+/// AppImages bundle chrome-sandbox inside their embedded squashfs filesystem,
+/// so the standard `detect_and_prompt_sandbox_fix` cannot find it by scanning
+/// the filesystem directory tree. This function:
+///
+/// 1. Extracts the AppImage via its built-in `--appimage-extract` mechanism.
+/// 2. Searches the extracted tree for a chrome-sandbox binary.
+/// 3. Copies it to the install directory.
+/// 4. Delegates to the standard sandbox permission fix (which will find it
+///    there and prompt to fix if needed).
+///
+/// Extraction happens in a disposable temp directory that is cleaned up
+/// automatically.
+pub fn detect_appimage_sandbox_and_prompt(
+    appimage_path: &Path,
+    install_dir: &Path,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
+) {
+    let temp_dir = match tempfile::tempdir() {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(
+                "Failed to create temp dir for AppImage sandbox extraction: {}",
+                e
+            );
+            return;
+        }
+    };
+
+    // Use Command::current_dir so the AppImage's --appimage-extract creates
+    // ./squashfs-root/ inside our temp dir without changing the parent cwd.
+    let status = Command::new(appimage_path)
+        .arg("--appimage-extract")
+        .current_dir(temp_dir.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+
+    match status {
+        Ok(s) if s.success() => {
+            let extracted_dir = temp_dir.path().join("squashfs-root");
+            if !extracted_dir.exists() {
+                tracing::debug!("AppImage extraction did not produce squashfs-root");
+                return;
+            }
+
+            // Search for chrome-sandbox in the extracted tree.
+            // AppImages nest files under usr/share/{appname}/ which can be
+            // 3-4 levels deep, so use a generous depth limit.
+            if let Some(sandbox_path) = find_sandbox_binary_with_depth(&extracted_dir, 6) {
+                let filename = sandbox_path
+                    .file_name()
+                    .unwrap_or_else(|| OsStr::new("chrome-sandbox"));
+
+                let dest = install_dir.join(filename);
+                if let Err(e) = std::fs::copy(&sandbox_path, &dest) {
+                    tracing::warn!("Failed to copy sandbox from AppImage: {}", e);
+                    return;
+                }
+                tracing::info!(
+                    "Extracted chrome-sandbox from AppImage to {}",
+                    dest.display()
+                );
+
+                // Delegate to the standard fix which will find the copied
+                // sandbox and prompt or auto-fix per prompt_behavior.
+                let _ = detect_and_prompt_sandbox_fix(install_dir, prompt_behavior);
+            }
+        }
+        Ok(s) => {
+            tracing::debug!(
+                "AppImage --appimage-extract failed with status: {:?}",
+                s.code()
+            );
+        }
+        Err(e) => {
+            tracing::debug!("Failed to run AppImage extraction: {}", e);
+        }
+    }
+    // TempDir drop cleans up the extracted tree.
 }
 
 #[cfg(test)]

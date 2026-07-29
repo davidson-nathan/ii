@@ -123,8 +123,7 @@ impl AppImageHandler {
                 let _ = fs::remove_file(&install_path);
                 let _ = fs::rename(&backup_path, &install_path);
             }
-            return Err(IiError::IoError(std::io::Error::new(
-                std::io::ErrorKind::Other,
+            return Err(IiError::IoError(std::io::Error::other(
                 copy_err.to_string(),
             )));
         }

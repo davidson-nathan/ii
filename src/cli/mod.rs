@@ -422,6 +422,22 @@ pub enum Commands {
         #[command(subcommand)]
         action: AppConfigAction,
     },
+
+    /// Uninstall ii itself from the system
+    ///
+    /// Removes the ii binary, man page, and shell completions.
+    /// Detects distro-package-manager ownership and refuses to proceed
+    /// if ii was installed via apt/dnf/pacman (use your package manager instead).
+    #[command(name = "self-uninstall")]
+    SelfUninstall {
+        /// Skip confirmation prompt
+        #[arg(short = 'y', long)]
+        yes: bool,
+
+        /// Also remove configuration, data, cache, and log directories
+        #[arg(long)]
+        purge: bool,
+    },
 }
 
 /// History subcommands.
