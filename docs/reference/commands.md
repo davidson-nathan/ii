@@ -2,6 +2,46 @@
 
 CLI reference for ii. See also [configuration](configuration.md) and [permissions](permissions.md).
 
+## Quick reference
+
+| Task | Command |
+| --- | --- |
+| Install native package | `ii htop` |
+| Install GitHub release | `ii git:https://github.com/sharkdp/bat` |
+| Install Flatpak | `ii fpk:com.spotify.Client` |
+| Install AppImage | `ii app:https://example.com/App.AppImage` |
+| Install from URL | `ii url:https://example.com/app.tar.gz` |
+| Install cross-distro | `sudo ii deb:firefox` |
+| Remove | `ii remove <package>` |
+| Remove all slots | `ii remove <package> --all-slots` |
+| Update all | `ii` or `ii update` |
+| Update by type | `ii update git:` |
+| Search | `ii search <query>` |
+| List | `ii list` |
+| History | `ii history` |
+| Undo / redo | `ii undo` / `ii redo` |
+| Refresh + update | `ii ru` |
+| Add repo | `ii repo add deb <name> <url> --dist <dist> --component <main>` |
+| Uninstall ii | `ii self-uninstall` |
+| Get help | `ii --help` |
+
+## Contents
+
+- [Global options](#global-options)
+- [Output style](#output-style)
+- [install, remove, update, refresh](#install-remove-update)
+- [Source-type prefixes](#source-type-prefixes)
+- [Repositories](#repositories)
+- [Tarball tools (`ii tar`)](#tarball-tools-ii-tar)
+- [App configuration](#app-configuration)
+- [History](#history)
+- [Build](#build)
+- [Utility](#utility)
+- [Self-uninstall](#self-uninstall)
+- [Environment variables](#environment-variables)
+- [Exit codes](#exit-codes)
+- [Completions and configuration checks](#completions-and-configuration-checks)
+
 ## Global options
 
 | Option | Description |
@@ -429,6 +469,26 @@ ii cleanup --expired --downloads
 ii version
 ```
 
+### self-uninstall
+
+```bash
+ii self-uninstall [options]
+```
+
+Removes the ii binary, man page, and shell completions. Detects distro-package-manager ownership and refuses to proceed if ii was installed via apt/dnf/pacman.
+
+| Option | Description |
+| --- | --- |
+| `-y`, `--yes` | Skip confirmation prompt |
+| `--purge` | Also remove config, data, cache, and log directories |
+
+```bash
+ii self-uninstall                    # Remove artifacts (interactive)
+ii self-uninstall -y                 # Remove artifacts (non-interactive)
+ii self-uninstall --purge            # Remove artifacts + all data/config dirs
+ii self-uninstall --yes --purge      # Full clean, no prompts
+```
+
 ---
 
 ## Environment variables
@@ -485,4 +545,4 @@ completion: "completions/ii.tlps"
 
 `ii config check` reads `ii.conf` and `config.toml` for the selected mode without initializing application state or creating ii directories, logs, or databases. It prints warnings for unknown keys, reports all errors, exits zero when there are no errors, and exits non-zero otherwise.
 
-Last reviewed: 2026-07-18
+Last reviewed: 2026-07-20

@@ -127,7 +127,7 @@ Config:
 | System | `/etc/ii/` | `/var/lib/ii/` |
 | User | `~/.config/ii/` | `~/.local/share/ii/` |
 
-Details: [permissions.md](../../docs/permissions.md), [permissions-matrix.md](permissions-matrix.md).
+Details: [permissions.md](../../docs/reference/permissions.md), [permissions-matrix.md](permissions-matrix.md).
 
 ## Feature flags
 

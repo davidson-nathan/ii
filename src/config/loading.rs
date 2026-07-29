@@ -371,13 +371,16 @@ fn parse_env_bool(name: &str, value: &str) -> Result<bool> {
 
 fn format_duration(duration: std::time::Duration) -> String {
     let secs = duration.as_secs();
-    if secs % (24 * 60 * 60) == 0 {
+    if secs == 0 {
+        return "0s".to_string();
+    }
+    if secs.is_multiple_of(24 * 60 * 60) {
         return format!("{}d", secs / (24 * 60 * 60));
     }
-    if secs % (60 * 60) == 0 {
+    if secs.is_multiple_of(60 * 60) {
         return format!("{}h", secs / (60 * 60));
     }
-    if secs % 60 == 0 {
+    if secs.is_multiple_of(60) {
         return format!("{}m", secs / 60);
     }
     format!("{}s", secs)
@@ -397,4 +400,35 @@ fn format_size(bytes: u64) -> String {
         return format!("{}KB", bytes / 1024);
     }
     format!("{}B", bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn format_duration_zero_returns_seconds() {
+        assert_eq!(format_duration(Duration::from_secs(0)), "0s");
+    }
+
+    #[test]
+    fn format_duration_nonzero_divisible_by_day() {
+        assert_eq!(format_duration(Duration::from_secs(2 * 86400)), "2d");
+    }
+
+    #[test]
+    fn format_duration_nonzero_divisible_by_hour() {
+        assert_eq!(format_duration(Duration::from_secs(3600)), "1h");
+    }
+
+    #[test]
+    fn format_duration_nonzero_divisible_by_minute() {
+        assert_eq!(format_duration(Duration::from_secs(120)), "2m");
+    }
+
+    #[test]
+    fn format_duration_remainder_seconds() {
+        assert_eq!(format_duration(Duration::from_secs(45)), "45s");
+    }
 }

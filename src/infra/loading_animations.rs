@@ -418,7 +418,7 @@ pub fn loading_pacman<W: Write>(
         let start_idx = pos.saturating_sub(pacman_length - 1);
         for (i, cell) in field.iter_mut().enumerate().take(pos + 1).skip(start_idx) {
             if i == pos {
-                *cell = if pos % 2 == 0 { 'C' } else { 'c' };
+                *cell = if pos.is_multiple_of(2) { 'C' } else { 'c' };
             } else {
                 *cell = ' ';
             }
@@ -588,7 +588,7 @@ pub async fn async_loading_pacman(message: &str, duration: u64) {
         let start_idx = pos.saturating_sub(pacman_length - 1);
         for (i, cell) in field.iter_mut().enumerate().take(pos + 1).skip(start_idx) {
             if i == pos {
-                *cell = if pos % 2 == 0 { 'C' } else { 'c' };
+                *cell = if pos.is_multiple_of(2) { 'C' } else { 'c' };
             } else {
                 *cell = ' ';
             }

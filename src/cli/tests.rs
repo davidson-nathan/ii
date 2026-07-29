@@ -82,6 +82,35 @@ fn quiet_and_completions_parse() {
 }
 
 #[test]
+fn cross_subcommand_surface_parses() {
+    let cli = Cli::parse_from(["ii", "cross", "list"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Cross {
+            action: CrossAction::List { .. },
+        })
+    ));
+
+    let cli = Cli::parse_from(["ii", "cross", "search", "vim"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Cross {
+            action: CrossAction::Search { package },
+        }) if package == "vim"
+    ));
+}
+
+#[test]
+fn install_yes_flag_parses() {
+    let cli = Cli::parse_from(["ii", "-y", "install", "curl"]);
+    assert!(cli.yes);
+    match cli.command.unwrap() {
+        Commands::Install { packages, .. } => assert_eq!(packages, vec!["curl"]),
+        _ => panic!("expected install"),
+    }
+}
+
+#[test]
 fn tlsh_completions_workspace_parses() {
     let cli = Cli::parse_from([
         "ii",

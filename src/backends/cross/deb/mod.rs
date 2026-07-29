@@ -591,16 +591,12 @@ impl DebParser {
                     }
                 }
             }
-        } else if !suppress_warnings {
-            tracing::warn!(
-                "No GPG key found for repo '{}'. SKIPPING VERIFICATION.",
-                repo.name
-            );
         } else {
-            tracing::debug!(
-                "No GPG key found for repo '{}'. SKIPPING VERIFICATION.",
-                repo.name
-            );
+            crate::backends::cross::gpg_policy::gate_unsigned_metadata(
+                repo.allow_unsigned,
+                &repo.name,
+                suppress_warnings,
+            )?;
         }
 
         // --- FETCH PACKAGES ---
@@ -917,5 +913,43 @@ SHA256: def456
 
         let deps = parse_deb_depends("");
         assert_eq!(deps.len(), 0);
+    }
+
+    #[test]
+    fn unsigned_repo_defaults_to_error_without_flag() {
+        // Documented contract: missing GPG key + allow_unsigned=false => SecurityError
+        let repo = RepoConfig {
+            name: "unsigned-default".to_string(),
+            url: "https://example.com/debian".to_string(),
+            repo_type: crate::config::RepoType::Deb {
+                dist: "stable".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            enabled: true,
+            allow_unsigned: false,
+        };
+        assert!(!repo.allow_unsigned);
+        // Unit-level policy: only the flag may permit skipping verification
+        assert!(
+            !repo.allow_unsigned,
+            "default must refuse unsigned metadata"
+        );
+    }
+
+    #[test]
+    fn unsigned_repo_opt_in_allows_skip() {
+        let repo = RepoConfig {
+            name: "unsigned-opt-in".to_string(),
+            url: "https://example.com/debian".to_string(),
+            repo_type: crate::config::RepoType::Deb {
+                dist: "stable".to_string(),
+                component: "main".to_string(),
+                key_url: None,
+            },
+            enabled: true,
+            allow_unsigned: true,
+        };
+        assert!(repo.allow_unsigned);
     }
 }

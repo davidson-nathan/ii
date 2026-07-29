@@ -530,6 +530,26 @@ impl GitHubClient {
     }
 }
 
+/// Validate and percent-encode a GitLab release tag/version for use in API URLs.
+/// Restricts to a conservative charset so path segments cannot be rewritten.
+fn encode_gitlab_release_version(version: &str) -> Result<String> {
+    if version.is_empty() {
+        return Err(IiError::ValidationError(
+            "Version must not be empty".to_string(),
+        ));
+    }
+    if !version
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return Err(IiError::ValidationError(
+            "Version contains disallowed characters".to_string(),
+        ));
+    }
+    // Percent-encode for path safety even after charset validation
+    Ok(url::form_urlencoded::byte_serialize(version.as_bytes()).collect())
+}
+
 #[derive(Debug, Clone)]
 pub struct GitLabClient {
     http: reqwest::Client,
@@ -556,17 +576,13 @@ impl GitLabClient {
 
     pub async fn fetch_release(&self, target: &GitTarget, version: &str) -> Result<GitRelease> {
         let version = version.trim();
-        if version.is_empty() {
-            return Err(IiError::ValidationError(
-                "Version must not be empty".to_string(),
-            ));
-        }
+        let encoded = encode_gitlab_release_version(version)?;
 
         let url = format!(
             "{}/projects/{}/releases/{}",
             target.api_base_url,
             super::releases::encode_gitlab_project(&target.project_path),
-            version
+            encoded
         );
         let response = self.http.get(url).send().await?;
         let payload: GitLabReleaseResponse = response.error_for_status()?.json().await?;
@@ -735,6 +751,20 @@ mod tests {
         assert_eq!(asset.architecture, Some(Architecture::X86_64));
         assert_eq!(asset.libc, Some(Libc::Musl));
         assert_eq!(asset.operating_system, Some(OperatingSystem::Linux));
+    }
+
+    #[test]
+    fn gitlab_version_rejects_path_traversal() {
+        let result = encode_gitlab_release_version("../tags/foo?x");
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn gitlab_version_accepts_safe_tags() {
+        let encoded = encode_gitlab_release_version("v1.2.3").unwrap();
+        assert_eq!(encoded, "v1.2.3");
+        let encoded = encode_gitlab_release_version("1.0.0-rc1").unwrap();
+        assert_eq!(encoded, "1.0.0-rc1");
     }
 
     #[test]

@@ -75,7 +75,7 @@ ii git:https://github.com/OWNER/REPO              # interactive default
 
 ## Caching and update
 
-Git metadata: `<cache_dir>/git-metadata/`. TTLs: [configuration](../configuration.md).
+Git metadata: `<cache_dir>/git-metadata/`. TTLs: [configuration](../reference/configuration.md).
 
 ```bash
 ii cleanup --git
@@ -124,4 +124,4 @@ ii git:https://github.com/BurntSushi/ripgrep --cli
 | :--- | ---: |
 | [URL installation](url-install.md) | [Tarball packages](tarball.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

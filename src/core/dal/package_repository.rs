@@ -555,6 +555,17 @@ mod tests {
     }
 
     #[test]
+    fn list_packages_sql_meta_in_name_filter_returns_zero_rows() {
+        let (_temp, db) = open_test_db();
+        let repo = PackageRepository::new(&db);
+
+        // Empty table: filter with SQL meta-characters must not error or leak rows
+        let result = repo.list_packages(None, None, Some("x' OR 1=1--"), None);
+        assert!(result.is_ok());
+        assert!(result.unwrap().is_empty());
+    }
+
+    #[test]
     fn test_extra_column_round_trip() {
         let (_temp, db) = open_test_db();
         let repo = PackageRepository::new(&db);

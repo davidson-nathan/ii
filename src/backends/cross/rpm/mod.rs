@@ -414,12 +414,19 @@ impl RpmParser {
 
     /// Fetch and decompress repository metadata
     pub async fn fetch_metadata(&self, repo: &RepoConfig) -> Result<String> {
-        // Verify this is an RPM repository (ignore key_url field)
-        match &repo.repo_type {
-            crate::config::RepoType::Rpm { key_url: _ } => {
-                // This is an RPM repository, continue
-            }
+        // Verify this is an RPM repository and extract optional key URL
+        let key_url = match &repo.repo_type {
+            crate::config::RepoType::Rpm { key_url } => key_url.clone(),
             _ => return Err(IiError::RepoParseError("Not an RPM repository".to_string())),
+        };
+
+        // Gate unsigned metadata: require allow_unsigned=true when no GPG key is configured
+        if key_url.is_none() {
+            crate::backends::cross::gpg_policy::gate_unsigned_metadata(
+                repo.allow_unsigned,
+                &repo.name,
+                false,
+            )?;
         }
 
         let repomd_url = format!("{}/repodata/repomd.xml", substitute_url_vars(&repo.url));

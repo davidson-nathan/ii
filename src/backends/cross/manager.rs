@@ -453,6 +453,7 @@ mod tests {
                 key_url: None,
             },
             enabled: true,
+            allow_unsigned: false,
         };
 
         let result = manager.add(repo);
@@ -477,6 +478,7 @@ mod tests {
             url: "https://example.com/rpm".to_string(),
             repo_type: RepoType::Rpm { key_url: None },
             enabled: true,
+            allow_unsigned: false,
         };
 
         let result = manager.add(repo);
@@ -500,6 +502,7 @@ mod tests {
                 key_url: None,
             },
             enabled: true,
+            allow_unsigned: false,
         };
 
         // First add should succeed
@@ -526,6 +529,7 @@ mod tests {
                 install_path: "/opt".to_string(),
             },
             enabled: true,
+            allow_unsigned: false,
         };
 
         manager.add(repo).unwrap();
@@ -564,6 +568,7 @@ mod tests {
                 key_url: None,
             },
             enabled: true,
+            allow_unsigned: false,
         };
 
         manager.add(repo).unwrap();

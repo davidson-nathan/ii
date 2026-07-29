@@ -37,7 +37,7 @@ r"-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+)?)"
 
 ## Usage
 
-Used when refreshing tarball repo metadata (for example `ii refresh tar:`). Results respect cache TTLs (`repo_metadata_ttl` / related cache settings in [configuration](../../docs/configuration.md)).
+Used when refreshing tarball repo metadata (for example `ii refresh tar:`). Results respect cache TTLs (`repo_metadata_ttl` / related cache settings in [configuration](../../docs/reference/configuration.md)).
 
 | Source example | Typical approach | Result shape |
 | --- | --- | --- |

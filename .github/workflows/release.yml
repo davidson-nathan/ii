@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   build-arch:
@@ -25,7 +26,7 @@ jobs:
             bash coreutils tar gzip curl ca-certificates git
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
@@ -47,7 +48,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,alpm"
+          cargo build --release --features "flatpak,alpm,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Arch Package
@@ -74,7 +75,7 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.pkg.tar.zst
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: arch-artifacts
           path: |
@@ -110,7 +111,7 @@ jobs:
           apt-get install -y bash coreutils tar gzip curl ca-certificates git
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
@@ -135,7 +136,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,dpkg"
+          cargo build --release --features "flatpak,dpkg,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Debian Package
@@ -163,7 +164,7 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.deb
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: debian-artifacts
           path: |
@@ -191,7 +192,7 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
@@ -216,7 +217,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,dpkg"
+          cargo build --release --features "flatpak,dpkg,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Ubuntu Package
@@ -243,7 +244,7 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.deb
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ubuntu-artifacts
           path: |
@@ -278,7 +279,7 @@ jobs:
           dnf install -y bash coreutils tar gzip curl ca-certificates findutils git
 
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
@@ -302,7 +303,7 @@ jobs:
       - name: Build Binary
         run: |
           . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,rpm"
+          cargo build --release --features "flatpak,rpm,generated"
           strip "${GITHUB_WORKSPACE}/target/release/ii"
 
       - name: Build Fedora Package
@@ -329,7 +330,7 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.rpm
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: fedora-artifacts
           path: |
@@ -357,7 +358,7 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
@@ -378,7 +379,7 @@ jobs:
 
       - name: Build Binary
         run: |
-          cargo build --release --target x86_64-unknown-linux-musl
+          cargo build --release --features "generated" --target x86_64-unknown-linux-musl
           strip "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii"
 
       - name: Prepare Release Asset
@@ -396,7 +397,7 @@ jobs:
           ls "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${TAG}-x86_64-linux.tar.gz"
 
       - name: Upload Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: musl-artifacts
           path: target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
@@ -430,12 +431,12 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
           pattern: "*-artifacts"
           path: artifacts
@@ -497,6 +498,12 @@ jobs:
             echo "- No code changes in this release." >> release-notes.md
           fi
 
+      - name: Stage install.sh for release
+        run: |
+          set -euo pipefail
+          cp "${GITHUB_WORKSPACE}/install.sh" artifacts/install.sh
+          chmod 755 artifacts/install.sh
+
       - name: Generate SHA256SUMS
         run: |
           set -euo pipefail
@@ -504,7 +511,7 @@ jobs:
           cd artifacts
 
           find . -type f \
-            \( -name "*.tar.gz" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" \) \
+            \( -name "*.tar.gz" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "install.sh" \) \
             -print0 \
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS
@@ -513,15 +520,53 @@ jobs:
           echo "Generated checksums:"
           cat SHA256SUMS
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
+
+      - name: Sign SHA256SUMS with cosign (keyless)
+        env:
+          COSIGN_YES: "true"
+        run: |
+          set -euo pipefail
+          cd artifacts
+          cosign sign-blob --yes \
+            --output-signature SHA256SUMS.sig \
+            --output-certificate SHA256SUMS.pem \
+            SHA256SUMS
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
+        with:
+          path: .
+          format: spdx-json
+          output-file: artifacts/sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Smoke test release binaries
+        run: |
+          set -euo pipefail
+          for tarball in artifacts/ii-*-linux.tar.gz; do
+            [ -f "$tarball" ] || continue
+            tmp=$(mktemp -d)
+            tar -xzf "$tarball" -C "$tmp"
+            "$tmp/ii" --version
+            rm -rf "$tmp"
+          done
+
       - name: Create Release and Upload All Assets
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
         with:
           files: |
             artifacts/**/*.tar.gz
             artifacts/**/*.deb
             artifacts/**/*.rpm
             artifacts/**/*.pkg.tar.zst
+            artifacts/install.sh
             artifacts/SHA256SUMS
+            artifacts/SHA256SUMS.sig
+            artifacts/SHA256SUMS.pem
+            artifacts/sbom.spdx.json
           body_path: release-notes.md
           draft: false
           prerelease: false

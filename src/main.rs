@@ -3,7 +3,7 @@ use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_history_show, cmd_install,
     cmd_list, cmd_purge, cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search,
-    cmd_tar, cmd_undo, cmd_update, cmd_version, cmd_worker,
+    cmd_self_uninstall, cmd_tar, cmd_undo, cmd_update, cmd_version, cmd_worker,
 };
 use ii::cli::completions::{install_tlsh_completion, validate_workspace_shell};
 use ii::cli::output::{self, Output, Verbosity};
@@ -550,6 +550,9 @@ fn run(cli: Cli) -> Result<()> {
         }
         Some(Commands::AppConfig { action }) => {
             rt.block_on(cmd_app_config(config, action))?;
+        }
+        Some(Commands::SelfUninstall { yes, purge }) => {
+            cmd_self_uninstall(config, yes, purge)?;
         }
         Some(Commands::Completions { .. } | Commands::Config { .. }) => {
             unreachable!("handled before initialization")

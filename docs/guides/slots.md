@@ -61,4 +61,4 @@ ii list --name lazygit --slots
 | :--- | ---: |
 | [AppImage](appimage.md) | [Repository management](repo-management.md) |
 
-Last reviewed: 2026-07-17
+Last reviewed: 2026-07-20

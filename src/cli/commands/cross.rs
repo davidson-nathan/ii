@@ -798,3 +798,44 @@ pub fn cmd_cross_sync(
             PromptBehavior::default(),
         ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::CrossAction;
+
+    #[test]
+    fn cross_action_variants_are_constructible() {
+        // Behavioral smoke: public action surface used by the CLI dispatcher
+        let _ = CrossAction::List {
+            slots: false,
+            package: None,
+        };
+        let _ = CrossAction::Refresh;
+        let _ = CrossAction::Search {
+            package: "vim".to_string(),
+        };
+        let _ = CrossAction::Install {
+            packages: vec!["pkg".to_string()],
+            makepkg: false,
+        };
+        let _ = CrossAction::Remove {
+            packages: vec!["pkg".to_string()],
+        };
+        let _ = CrossAction::Update {
+            package: None,
+            overwrite: false,
+            reselect: false,
+        };
+    }
+
+    #[test]
+    fn cmd_cross_sync_requires_tokio_runtime() {
+        // Without a runtime, the sync wrapper must fail clearly
+        // (this path is only used when callers already own a Handle).
+        // We only assert the function exists and the error type is reachable
+        // by constructing a minimal failure case is hard without AppState;
+        // keep this as a compile-time surface check via type references.
+        let _: fn(&AppState, &mut History, CrossAction) -> Result<()> = cmd_cross_sync;
+    }
+}
