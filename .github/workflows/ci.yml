@@ -35,25 +35,21 @@ jobs:
           path: target
           key: ${{ runner.os }}-cargo-build-target-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 
-      - name: Check formatting
-        run: cargo fmt -- --check
+      - name: Format check
+        run: make fmt-check
 
-      - name: Run clippy
-        run: cargo clippy --all-targets --features "cli,output-capture" -- -D warnings
+      - name: Clippy
+        run: make ci-clippy
 
-      - name: Run tests
-        run: cargo test --features "cli,output-capture"
+      - name: Cache cargo-audit
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        id: audit-cache
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: cargo-audit-0.22.2-${{ runner.os }}
 
-      - name: Install cargo-deny and cargo-audit
-        run: |
-          cargo install cargo-deny --locked --version 0.18.2 || cargo install cargo-deny --locked
-          cargo install cargo-audit --locked
-
-      - name: cargo deny check
-        run: cargo deny check
-
-      - name: cargo audit
-        run: cargo audit
+      - name: Security audit
+        run: make audit
 
       - name: Publish dry-run smoke
         run: cargo publish --dry-run --allow-dirty
@@ -95,22 +91,29 @@ jobs:
           make install DESTDIR="${RUNNER_TEMP}/ii-install"
           test -x "${RUNNER_TEMP}/ii-install/usr/local/bin/ii" || test -x "${RUNNER_TEMP}/ii-install/usr/bin/ii"
 
-  backend-ffi:
-    name: Backend FFI (${{ matrix.feature }})
+  backend:
+    name: Backend (${{ matrix.feature }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
+          - feature: cli          # default backend - full clippy + tests
+            packages: ""
+            run-tests: true
           - feature: dpkg
             packages: libdpkg-dev pkg-config
+            run-tests: false
           - feature: rpm
             packages: librpm-dev pkg-config
+            run-tests: false
           - feature: flatpak
             packages: libflatpak-dev libostree-dev libglib2.0-dev pkg-config
+            run-tests: false
           # alpm is Arch-centric; lint-only on Ubuntu when headers are absent
           - feature: alpm
             packages: ""
+            run-tests: false
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -124,15 +127,19 @@ jobs:
       - name: Install Rust
         run: bash scripts/ci-install-rust.sh
 
-      - name: Clippy feature
+      - name: Clippy
         if: matrix.feature != 'alpm'
-        run: cargo clippy --all-targets --features "cli,output-capture,${{ matrix.feature }}" -- -D warnings
+        run: cargo clippy --all-targets --features "output-capture,${{ matrix.feature }}" -- -D warnings
 
       - name: Clippy alpm (compile-check when libs missing)
         if: matrix.feature == 'alpm'
         run: |
           if pkg-config --exists libalpm 2>/dev/null; then
-            cargo clippy --all-targets --features "cli,output-capture,alpm" -- -D warnings
+            cargo clippy --all-targets --features "output-capture,alpm" -- -D warnings
           else
             echo "libalpm not available on Ubuntu runner; skipping alpm link"
           fi
+
+      - name: Tests
+        if: matrix.run-tests
+        run: cargo test --features "output-capture,${{ matrix.feature }}"
