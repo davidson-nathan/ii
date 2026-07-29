@@ -72,7 +72,7 @@ NC := \033[0m # No Color
 BIN_NAME := $(shell grep -m1 '^name' Cargo.toml 2>/dev/null | sed 's/.*"\(.*\)".*/\1/' || echo ii)
 RELEASE_BIN := $(BUILD_DIR)/$(BIN_NAME)
 
-.PHONY: all build test test-backend test-system lint fmt fmt-check clippy ci-clippy ci check clean install uninstall completions help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy
+.PHONY: all build test test-backend test-system lint fmt fmt-check clippy ci-clippy ci check clean install uninstall completions help debug test-coverage run version doc static build-backend build-alpm build-dpkg build-rpm build-flatpak version-generate tidy audit
 
 # Build release binary - removes old binary only, keeps library cache
 build: fmt version-generate tidy
@@ -194,8 +194,13 @@ ci-clippy:
 		printf "$(GREEN)  ✓ No clippy warnings$(NC)\n" || \
 		(printf "$(YELLOW)  ✗ Clippy warnings found. Fix before committing.$(NC)\n" && exit 1)
 
+# CI: security advisory check (cargo-audit from crates.io, pinned in script)
+audit:
+	@printf "$(YELLOW)Checking dependencies for known vulnerabilities (cargo-audit)...$(NC)\n"
+	@scripts/ci-audit.sh
+
 # CI: full release gate (formatting + clippy + tests)
-ci: fmt-check ci-clippy test
+ci: fmt-check ci-clippy test audit
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
 	@printf "$(GREEN)  ✓ All CI checks passed (fmt + clippy + tests)!$(NC)\n"
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
