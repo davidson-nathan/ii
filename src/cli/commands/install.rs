@@ -13,8 +13,12 @@ pub async fn cmd_install(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
+    refresh_first: bool,
     options: crate::app::workflow::InstallOptions,
 ) -> Result<()> {
+    if refresh_first {
+        crate::app::workflow::refresh(config, options.prompt, None).await?;
+    }
     crate::app::workflow::install(config, history, packages, pm, cli_user, cli_system, options)
         .await
 }
@@ -27,6 +31,7 @@ pub fn cmd_install_sync(
     pm: PackageManagerExecutor,
     cli_user: bool,
     cli_system: bool,
+    refresh_first: bool,
     options: crate::app::workflow::InstallOptions,
 ) -> Result<()> {
     tokio::runtime::Handle::try_current()
@@ -34,7 +39,14 @@ pub fn cmd_install_sync(
             crate::core::errors::IiError::Unknown(format!("No tokio runtime available: {}", e))
         })?
         .block_on(cmd_install(
-            config, history, packages, pm, cli_user, cli_system, options,
+            config,
+            history,
+            packages,
+            pm,
+            cli_user,
+            cli_system,
+            refresh_first,
+            options,
         ))
 }
 
@@ -43,6 +55,7 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    #[allow(dead_code)]
     fn create_test_config(temp_dir: &TempDir) -> Config {
         let root = temp_dir.path().join("config");
         let cache = temp_dir.path().join("cache");

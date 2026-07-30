@@ -10,10 +10,13 @@ use crate::cli::output::{Output, Verbosity};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpPhase {
     Resolving,
+    Checking,
     Downloading,
     Verifying,
     Extracting,
     Converting,
+    Building,
+    Installing,
     Linking,
     Desktop,
     Recording,
@@ -26,10 +29,13 @@ impl OpPhase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Resolving => "Resolving",
+            Self::Checking => "Checking",
             Self::Downloading => "Downloading",
             Self::Verifying => "Verifying",
             Self::Extracting => "Extracting",
             Self::Converting => "Converting",
+            Self::Building => "Building",
+            Self::Installing => "Installing",
             Self::Linking => "Linking",
             Self::Desktop => "Desktop",
             Self::Recording => "Recording",
@@ -381,7 +387,10 @@ mod tests {
             "Linking launcher -> /bin/foo"
         );
         assert_eq!(OpPhase::Resolving.label(), "Resolving");
+        assert_eq!(OpPhase::Checking.label(), "Checking");
         assert_eq!(OpPhase::Extracting.label(), "Extracting");
+        assert_eq!(OpPhase::Building.label(), "Building");
+        assert_eq!(OpPhase::Installing.label(), "Installing");
         assert_eq!(OpPhase::Recording.label(), "Recording");
     }
 

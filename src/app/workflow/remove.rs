@@ -382,7 +382,7 @@ pub async fn remove(
             out.warning(format!("Reinstall with: {}", reinstall_cmd));
             let confirmed = Prompt::new("Continue removing ii?")
                 .default_no()
-                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+                .ask_behavior(prompt_behavior)?;
             if !confirmed {
                 out.warning("Skipping ii removal.");
                 continue;
@@ -922,10 +922,16 @@ fn remove_url_package(
 }
 
 /// Purge packages workflow (remove + delete configs)
-pub async fn purge(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+pub async fn purge(
+    config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+    all_slots: bool,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     tracing::info!("Purging packages: {:?}", packages);
     // Purge is currently aliased to remove - configs are handled by individual package managers
-    remove(config, history, packages, false, PromptBehavior::default()).await
+    remove(config, history, packages, all_slots, prompt_behavior).await
 }
 
 #[cfg(test)]

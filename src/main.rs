@@ -1,14 +1,16 @@
 use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
-    cmd_app_config, cmd_build, cmd_cleanup, cmd_cross, cmd_history, cmd_history_show, cmd_install,
-    cmd_list, cmd_purge, cmd_redo, cmd_refresh, cmd_remove, cmd_repo, cmd_ru, cmd_run, cmd_search,
-    cmd_self_uninstall, cmd_tar, cmd_undo, cmd_update, cmd_version, cmd_worker,
+    cmd_build, cmd_cleanup, cmd_config, cmd_customize, cmd_fix_locks, cmd_history,
+    cmd_history_show, cmd_info, cmd_install, cmd_list, cmd_purge, cmd_redo, cmd_refresh,
+    cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_self_uninstall, cmd_status, cmd_tool, cmd_undo,
+    cmd_update, cmd_worker,
 };
 use ii::cli::completions::{install_tlsh_completion, validate_workspace_shell};
-use ii::cli::output::{self, Output, Verbosity};
+use ii::cli::output::{self, Output};
 use ii::cli::theme::{ThemeConfig, ThemeName};
 use ii::cli::user_messages::ErrorReporter;
+use ii::cli::RuntimeOverrides;
 use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
@@ -24,26 +26,22 @@ fn is_running_as_root() -> bool {
     ii::security::Security::is_root()
 }
 
-/// Determine the configuration mode based on CLI flags and system privileges
-fn determine_config_mode(cli: &Cli) -> Result<ConfigMode> {
-    // Check for conflicting flags
-    if cli.system && cli.user {
+/// Determine the configuration mode based on runtime overrides and privileges
+fn determine_config_mode(overrides: &RuntimeOverrides) -> Result<ConfigMode> {
+    if overrides.system && overrides.user {
         return Err(IiError::ConfigParseError(
             "Cannot specify both --system and --user flags".to_string(),
         ));
     }
 
-    // If --system flag is specified, use system mode
-    if cli.system {
+    if overrides.system {
         return Ok(ConfigMode::System);
     }
 
-    // If --user flag is specified, use user mode
-    if cli.user {
+    if overrides.user {
         return Ok(ConfigMode::User);
     }
 
-    // Auto-detect: use system mode if running as root, otherwise user mode
     let is_root = is_running_as_root();
     if is_root {
         Ok(ConfigMode::System)
@@ -54,15 +52,12 @@ fn determine_config_mode(cli: &Cli) -> Result<ConfigMode> {
 
 /// Initialize logging with file and console output
 fn init_logging(config: &Config, verbose: bool, debug: bool) -> Result<()> {
-    // Create log file with timestamp
     let log_file = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
         .open(&config.log_path)
         .map_err(IiError::IoError)?;
 
-    // Set log level based on verbose flag
-    // Default: WARN (quiet mode), with --verbose: INFO
     let log_level = if debug {
         tracing_subscriber::filter::LevelFilter::DEBUG
     } else if verbose {
@@ -71,7 +66,6 @@ fn init_logging(config: &Config, verbose: bool, debug: bool) -> Result<()> {
         tracing_subscriber::filter::LevelFilter::WARN
     };
 
-    // Configure tracing with both console and file output
     let file_layer = tracing_subscriber::fmt::layer()
         .with_ansi(false)
         .with_writer(log_file)
@@ -94,35 +88,26 @@ fn init_logging(config: &Config, verbose: bool, debug: bool) -> Result<()> {
 }
 
 /// Demo mode - shows loading animation demo with greeting
-fn cmd_demo(cli: &Cli) {
+fn cmd_demo(animation: Option<&str>, process: &str, name: Option<&str>, verbose: bool) {
     use std::io;
     let mut stdout = io::stdout();
 
-    // Run the loading animation demo
-    let animation = cli
-        .animation
-        .as_deref()
+    let animation = animation
         .and_then(|value| value.parse::<LoadingAnimation>().ok())
         .unwrap_or(LoadingAnimation::Random);
     let animator = LoadingAnimator::new(animation);
-    animator.show(&mut stdout, &format!("Demo: {} process", cli.process), 3);
+    animator.show(&mut stdout, &format!("Demo: {} process", process), 3);
 
-    // Print greeting using Output API
     let out = Output::new();
-    if let Some(name) = &cli.name {
+    if let Some(name) = name {
         out.print(format!("Hello, {}!", name));
     } else {
         out.print("Hello, world!");
     }
 
-    // Print verbose info if enabled
-    if cli.verbose {
+    if verbose {
         out.normal("Verbose mode enabled.");
-        out.normal(format!(
-            "Animation: {}",
-            cli.animation.as_deref().unwrap_or("random")
-        ));
-        out.normal(format!("Process type: {}", cli.process));
+        out.normal(format!("Process type: {}", process));
     }
 }
 
@@ -132,23 +117,29 @@ fn main() {
     let command = command_name(cli.command.as_ref());
     if let Err(error) = run(cli) {
         ErrorReporter::show_error_for_command(&error, command);
-        std::process::exit(1);
+        std::process::exit(error.exit_code());
     }
 }
 
 /// Run the CLI after argument parsing so every returned top-level error is
 /// rendered through ErrorReporter instead of Rust's default termination text.
 fn run(cli: Cli) -> Result<()> {
-    let verbosity = if cli.quiet {
-        Verbosity::Quiet
-    } else if cli.verbose {
-        Verbosity::Verbose
-    } else {
-        Verbosity::Normal
-    };
+    let overrides = RuntimeOverrides::from_cli(&cli)?;
+    let verbosity = overrides.verbosity();
     output::init(verbosity);
-    if let Some(style) = cli.output_style {
+    if let Some(style) = overrides.output_style {
         output::set_style(style);
+    }
+    if overrides.no_color {
+        // Force plain presentation when colors are disabled for this run.
+        if overrides.output_style.is_none() {
+            output::set_style(output::OutputStyle::Plain);
+        }
+    }
+
+    // Bare invocation: print help and exit successfully without mutation.
+    if cli.command.is_none() {
+        return ii::cli::print_root_help();
     }
 
     if let Some(Commands::Completions {
@@ -176,69 +167,53 @@ fn run(cli: Cli) -> Result<()> {
         }
         return Ok(());
     }
+
+    if let Some(Commands::Demo {
+        animation,
+        process,
+        name,
+    }) = cli.command.as_ref()
+    {
+        cmd_demo(
+            animation.as_deref(),
+            process,
+            name.as_deref(),
+            overrides.verbose,
+        );
+        return Ok(());
+    }
+
+    // Config check can run without full app initialization when requested early.
     if matches!(
         cli.command,
         Some(Commands::Config {
             action: ii::cli::ConfigAction::Check
         })
     ) {
-        let mode = determine_config_mode(&cli)?;
+        let mode = determine_config_mode(&overrides)?;
         let config = Config::with_mode(mode)?;
-        let report = ii::config::validation::validate_main_config_root(&config.root_dir);
-        let out = Output::new();
-        for issue in &report.issues {
-            match issue.level {
-                ii::config::validation::ConfigIssueLevel::Warning => {
-                    out.raw_error(out.format_warning(&format!(
-                        "{}: {}",
-                        issue.path.display(),
-                        issue.message
-                    )));
-                }
-                ii::config::validation::ConfigIssueLevel::Error => {
-                    out.error(format!("{}: {}", issue.path.display(), issue.message));
-                }
-            }
-        }
-        if report.has_errors() {
-            return Err(IiError::ConfigParseError(
-                "configuration check failed".to_string(),
-            ));
-        }
-        out.print("Configuration check passed.");
-        return Ok(());
+        return cmd_config(&config, ii::cli::ConfigAction::Check);
     }
-    // Create tokio runtime for async operations
+
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| IiError::Unknown(format!("Failed to create tokio runtime: {}", e)))?;
 
-    // Handle demo mode
-    if cli.demo {
-        cmd_demo(&cli);
-        return Ok(());
-    }
+    let config_mode = determine_config_mode(&overrides)?;
 
-    // Determine configuration mode based on CLI flags and privileges
-    let config_mode = determine_config_mode(&cli)?;
-
-    // Initialize AppState with the determined mode
     let mut app_state = match config_mode {
-        ConfigMode::System => {
-            // Try system config first, fall back to user if not accessible
-            match get_app_state_with_mode(ConfigMode::System) {
-                Ok(state) => {
-                    tracing::info!("Using system-wide configuration");
-                    state
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "System configuration not accessible ({}), falling back to user configuration",
-                        e
-                    );
-                    get_app_state()?
-                }
+        ConfigMode::System => match get_app_state_with_mode(ConfigMode::System) {
+            Ok(state) => {
+                tracing::info!("Using system-wide configuration");
+                state
             }
-        }
+            Err(e) => {
+                tracing::warn!(
+                    "System configuration not accessible ({}), falling back to user configuration",
+                    e
+                );
+                get_app_state()?
+            }
+        },
         ConfigMode::User => {
             tracing::info!("Using user-local configuration");
             get_app_state()?
@@ -246,54 +221,37 @@ fn run(cli: Cli) -> Result<()> {
     };
 
     app_state.config.apply_cache_cli_overrides(
-        cli.cache_dir.clone(),
-        if cli.no_auto_cleanup {
+        overrides.cache_dir.clone(),
+        if overrides.no_auto_cleanup {
             Some(false)
         } else {
             None
         },
-        cli.cache_threshold.as_deref(),
+        overrides.cache_threshold.as_deref(),
     )?;
     app_state
         .config
-        .apply_output_style_cli_override(cli.output_style);
+        .apply_output_style_cli_override(overrides.output_style);
+
+    // Apply dry-run override into mutable config before workflows read it.
+    if overrides.dry_run {
+        app_state.config.set_dry_run(true);
+    }
+    // update --check is a non-mutating discovery path.
+    if matches!(cli.command, Some(Commands::Update { check: true, .. })) {
+        app_state.config.set_dry_run(true);
+    }
 
     let config = &app_state.config;
 
-    // Set loading animation from CLI argument
-    if let Some(animation_arg) = cli.animation.as_deref() {
-        if let Ok(_animation) = animation_arg.parse::<LoadingAnimation>() {
-            // Note: config is immutable in AppState, so we can't change it
-            // This would need to be handled differently if runtime animation changes are needed
-            tracing::info!(
-                "Animation requested: {} (immutable in AppState)",
-                animation_arg
-            );
-        } else {
-            output::error(format!(
-                "Invalid animation type '{}'. Using current configured animation '{}'.",
-                animation_arg,
-                config.loading_animation()
-            ));
-        }
-    }
-
-    // Set dry run mode from CLI argument
-    if cli.dry_run {
-        // Note: config is immutable in AppState
-        tracing::info!("Dry run requested (immutable in AppState)");
-    }
-
-    // Initialize logging with file and console output
-    init_logging(config, cli.verbose, cli.debug)?;
+    init_logging(config, overrides.verbose, overrides.debug)?;
     let debug_log_path = ii::infra::debug::init(
         config,
-        cli.debug || cli.debug_log.is_some(),
-        cli.debug_log.as_deref(),
+        overrides.debug || overrides.debug_log.is_some(),
+        overrides.debug_log.as_deref(),
     );
 
-    // Initialize global output with verbosity
-    let selected_theme = if let Some(theme) = cli.theme.as_deref() {
+    let selected_theme = if let Some(theme) = overrides.theme.as_deref() {
         theme
             .parse::<ThemeName>()
             .map_err(IiError::ConfigParseError)?
@@ -301,8 +259,16 @@ fn run(cli: Cli) -> Result<()> {
         config.theme()
     };
     let output_theme = ThemeConfig::load(selected_theme);
-    let use_colors = ThemeConfig::should_use_colors();
-    let selected_output_style = config.output_style();
+    let use_colors = if overrides.no_color {
+        false
+    } else {
+        ThemeConfig::should_use_colors()
+    };
+    let selected_output_style = if overrides.no_color && overrides.output_style.is_none() {
+        output::OutputStyle::Plain
+    } else {
+        config.output_style()
+    };
     output::configure_with_theme(verbosity, use_colors, selected_output_style, output_theme);
 
     tracing::info!("ii v{} starting", VERSION);
@@ -310,10 +276,10 @@ fn run(cli: Cli) -> Result<()> {
     tracing::info!("Configuration mode: {:?}", config.mode);
     tracing::info!("CLI output theme: {}", selected_theme);
     tracing::info!("CLI output style: {}", selected_output_style);
+    tracing::info!("Concurrent downloads: {}", overrides.concurrent);
 
-    // Use Output API for user-facing messages
     let out = Output::with_verbosity(verbosity);
-    if cli.verbose {
+    if overrides.verbose {
         out.normal("Verbose mode enabled.");
     }
     if let Some(path) = debug_log_path {
@@ -321,14 +287,13 @@ fn run(cli: Cli) -> Result<()> {
         ii::infra::debug::log("main", &format!("debug_log_path={}", path.display()));
     }
 
-    if cli.dry_run {
+    if overrides.dry_run {
         out.normal("Dry run mode enabled - commands will not be executed.");
     }
 
-    // Initialize history database from AppState
     let mut history = History::new(&config.db_path)?;
     history.init()?;
-    let prompt_behavior = ii::cli::prompts::PromptBehavior::new(cli.yes, cli.no_confirm);
+    let prompt_behavior = overrides.prompt_behavior();
     let skip_auto_cleanup = matches!(
         cli.command.as_ref(),
         Some(Commands::Cleanup { .. } | Commands::InternalWorker { .. })
@@ -338,19 +303,13 @@ fn run(cli: Cli) -> Result<()> {
         ii::app::common::cleanup::check_auto_cleanup(config, prompt_behavior)?;
     }
 
-    // Dispatch commands
+    // Single match over the canonical command enum.
     match cli.command {
-        None => {
-            rt.block_on(cmd_refresh(config, prompt_behavior, None))?;
-            rt.block_on(cmd_update(
-                config,
-                &mut history,
-                Vec::new(),
-                prompt_behavior,
-            ))?;
-        }
+        None => unreachable!("bare invocation handled above"),
         Some(Commands::Install {
             packages,
+            refresh,
+            slot,
             format,
             asset,
             prerelease,
@@ -364,20 +323,12 @@ fn run(cli: Cli) -> Result<()> {
             name,
         }) => {
             let mut pm = PackageManagerExecutor::new(config)?
-            // NOTE: .with_sudo() is intentionally NOT called here.
-            //
-            // Strict privilege model: The user must run `sudo ii` directly
-            // rather than having ii internally use sudo. This means:
-            // - For system operations: run `sudo ii install <pkg>`
-            // - For user operations: run `ii install <pkg>`
-            //
-            // When running as root (via sudo), the PackageManagerExecutor
-            // already has root privileges and doesn't need to re-invoke sudo.
-            // For unprivileged operations (downloads, extractions), privilege
-            // separation is handled by Worker processes that drop to an
-            // unprivileged user (see src/worker/mod.rs).
-            .with_animation(config.loading_animation());
-            if config.dry_run() {
+                // NOTE: .with_sudo() is intentionally NOT called here.
+                //
+                // Strict privilege model: The user must run `sudo ii` directly
+                // rather than having ii internally use sudo.
+                .with_animation(config.loading_animation());
+            if config.dry_run() || overrides.dry_run {
                 pm = pm.with_dry_run();
             }
 
@@ -399,11 +350,11 @@ fn run(cli: Cli) -> Result<()> {
                 } else if cli_flag {
                     Some(false)
                 } else {
-                    None // Ask interactively
+                    None
                 },
             };
             let install_options = ii::app::workflow::InstallOptions {
-                slot: cli.slot.clone(),
+                slot,
                 git: git_options,
                 prompt: prompt_behavior,
                 name,
@@ -414,8 +365,9 @@ fn run(cli: Cli) -> Result<()> {
                 &mut history,
                 packages,
                 pm,
-                cli.user,
-                cli.system,
+                overrides.user,
+                overrides.system,
+                refresh,
                 install_options,
             ))?;
         }
@@ -438,40 +390,34 @@ fn run(cli: Cli) -> Result<()> {
         }) => {
             rt.block_on(cmd_run(&app_state, &package, slot.as_deref(), background))?;
         }
-        Some(Commands::Purge { packages }) => {
-            rt.block_on(cmd_purge(config, &mut history, packages))?;
-        }
-        Some(Commands::Update { packages }) => {
-            rt.block_on(cmd_update(config, &mut history, packages, prompt_behavior))?;
-        }
-        Some(Commands::Refresh { type_filter }) => {
-            rt.block_on(cmd_refresh(config, prompt_behavior, type_filter))?;
-        }
-        Some(Commands::Ri { packages }) => {
-            let mut pm = PackageManagerExecutor::new(config)?
-                // NOTE: .with_sudo() intentionally not called: see Install command comment above
-                .with_animation(config.loading_animation());
-            if config.dry_run() {
-                pm = pm.with_dry_run();
-            }
-            rt.block_on(cmd_refresh(config, prompt_behavior, None))?;
-            rt.block_on(cmd_install(
+        Some(Commands::Purge {
+            packages,
+            all_slots,
+        }) => {
+            rt.block_on(cmd_purge(
                 config,
                 &mut history,
                 packages,
-                pm,
-                cli.user,
-                cli.system,
-                ii::app::workflow::InstallOptions {
-                    slot: cli.slot.clone(),
-                    git: ii::app::git::GitInstallOptions::default(),
-                    prompt: prompt_behavior,
-                    name: None,
-                },
+                all_slots,
+                prompt_behavior,
             ))?;
         }
-        Some(Commands::Ru { type_filter }) => {
-            rt.block_on(cmd_ru(config, &mut history, type_filter, prompt_behavior))?;
+        Some(Commands::Update {
+            packages,
+            refresh,
+            check,
+        }) => {
+            rt.block_on(cmd_update(
+                config,
+                &mut history,
+                packages,
+                refresh,
+                check,
+                prompt_behavior,
+            ))?;
+        }
+        Some(Commands::Refresh { type_filter }) => {
+            rt.block_on(cmd_refresh(config, prompt_behavior, type_filter))?;
         }
         Some(Commands::History {
             action,
@@ -483,7 +429,9 @@ fn run(cli: Cli) -> Result<()> {
             plain,
             json,
         }) => match action {
-            Some(ii::HistoryAction::Show { id }) => cmd_history_show(&history, id, cli.verbose)?,
+            Some(ii::HistoryAction::Show { id }) => {
+                cmd_history_show(&history, id, overrides.verbose)?
+            }
             None => cmd_history(
                 &history,
                 limit,
@@ -505,31 +453,42 @@ fn run(cli: Cli) -> Result<()> {
             cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
         }
         Some(Commands::Undo { id }) => {
-            rt.block_on(cmd_undo(config, &mut history, id, cli.yes, cli.no_confirm))?;
+            rt.block_on(cmd_undo(
+                config,
+                &mut history,
+                id,
+                overrides.yes,
+                overrides.non_interactive,
+            ))?;
         }
         Some(Commands::Redo { id }) => {
-            rt.block_on(cmd_redo(config, &mut history, id, cli.yes, cli.no_confirm))?;
+            rt.block_on(cmd_redo(
+                config,
+                &mut history,
+                id,
+                overrides.yes,
+                overrides.non_interactive,
+            ))?;
         }
         Some(Commands::Repo { action }) => {
-            rt.block_on(cmd_repo(&app_state, action, cli.verbose))?;
-        }
-        Some(Commands::Cross { action }) => {
-            rt.block_on(cmd_cross(&app_state, &mut history, action, prompt_behavior))?;
-        }
-        Some(Commands::Version) => {
-            cmd_version();
+            rt.block_on(cmd_repo(&app_state, action, overrides.verbose))?;
         }
         Some(Commands::Build { path, install }) => {
             cmd_build(config, &path, install)?;
         }
-        Some(Commands::Search { package }) => {
-            rt.block_on(cmd_search(&app_state, &package))?;
+        Some(Commands::Search {
+            package,
+            repo,
+            json,
+        }) => {
+            rt.block_on(cmd_search(&app_state, &package, repo, json))?;
         }
         Some(Commands::List {
             type_filter,
             name,
             updates,
             slots,
+            json,
         }) => {
             rt.block_on(cmd_list(
                 &app_state,
@@ -538,23 +497,36 @@ fn run(cli: Cli) -> Result<()> {
                 name.as_deref(),
                 updates,
                 slots,
+                json,
             ))?;
         }
-        Some(Commands::Tar { action }) => {
-            rt.block_on(cmd_tar(&app_state, action, prompt_behavior))?;
+        Some(Commands::Info { package, json }) => {
+            cmd_info(&history, &package, json)?;
+        }
+        Some(Commands::Status { json }) => {
+            cmd_status(&app_state, &history, json)?;
+        }
+        Some(Commands::Fix { action }) => match action {
+            ii::FixAction::Locks => {
+                cmd_fix_locks(overrides.dry_run, prompt_behavior)?;
+            }
+        },
+        Some(Commands::Tool { action }) => {
+            rt.block_on(cmd_tool(&app_state, action, prompt_behavior))?;
+        }
+        Some(Commands::Customize { action }) => {
+            rt.block_on(cmd_customize(config, action))?;
+        }
+        Some(Commands::Config { action }) => {
+            cmd_config(config, action)?;
         }
         Some(Commands::InternalWorker { task }) => {
-            // Worker commands don't use the standard config loading/logging path usually,
-            // but for now reusing them is fine.
             rt.block_on(cmd_worker(task))?;
-        }
-        Some(Commands::AppConfig { action }) => {
-            rt.block_on(cmd_app_config(config, action))?;
         }
         Some(Commands::SelfUninstall { yes, purge }) => {
             cmd_self_uninstall(config, yes, purge)?;
         }
-        Some(Commands::Completions { .. } | Commands::Config { .. }) => {
+        Some(Commands::Completions { .. } | Commands::Demo { .. }) => {
             unreachable!("handled before initialization")
         }
     }
@@ -564,13 +536,19 @@ fn run(cli: Cli) -> Result<()> {
 
 fn command_name(command: Option<&Commands>) -> Option<&'static str> {
     match command {
-        None | Some(Commands::Refresh { .. }) => Some("refresh"),
+        None => None,
+        Some(Commands::Refresh { .. }) => Some("refresh"),
         Some(Commands::Install { .. }) => Some("install"),
         Some(Commands::Remove { .. }) => Some("remove"),
         Some(Commands::Purge { .. }) => Some("purge"),
         Some(Commands::Update { .. }) => Some("update"),
-        Some(Commands::Ri { .. }) => Some("ri"),
-        Some(Commands::Ru { .. }) => Some("ru"),
+        Some(Commands::Run { .. }) => Some("run"),
+        Some(Commands::Info { .. }) => Some("info"),
+        Some(Commands::Status { .. }) => Some("status"),
+        Some(Commands::Fix { .. }) => Some("fix"),
+        Some(Commands::Tool { .. }) => Some("tool"),
+        Some(Commands::Customize { .. }) => Some("customize"),
+        Some(Commands::Config { .. }) => Some("config"),
         _ => None,
     }
 }

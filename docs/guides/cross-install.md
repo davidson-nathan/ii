@@ -84,7 +84,7 @@ sudo ii update deb:
 sudo ii update rpm:
 sudo ii deb:                       # shortcut: refresh + update DEB
 sudo ii rpm:
-sudo ii ru                         # refresh + update all
+sudo ii update --refresh            # refresh + update all
 
 sudo ii remove <package>           # via apt / dnf / pacman / zypper
 ```
@@ -101,4 +101,4 @@ sudo ii remove <package>           # via apt / dnf / pacman / zypper
 | :--- | ---: |
 | [Permissions](../reference/permissions.md) | [URL installation](url-install.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

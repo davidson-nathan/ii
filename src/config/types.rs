@@ -322,13 +322,23 @@ impl RepoConfig {
     }
 
     /// Convert to TOML string with proper table headers (e.g., [rpm] instead of rpm = {...})
+    ///
+    /// Root-level fields (`name`, `url`, `enabled`, …) MUST appear before any
+    /// `[type]` table header. In TOML, keys after `[rpm]` belong to that table,
+    /// so writing `url` after `[rpm]` made `from_toml` fail with "Missing URL".
     pub fn to_toml_string(&self) -> String {
         let mut output = String::new();
 
-        // Add name
-        output.push_str(&format!("name = \"{}\"\n\n", self.name));
+        // Root-level fields first (required for load/sync/enable).
+        output.push_str(&format!("name = \"{}\"\n", self.name));
+        output.push_str(&format!("url = \"{}\"\n", self.url));
+        output.push_str(&format!("enabled = {}\n", self.enabled));
+        if self.allow_unsigned {
+            output.push_str("allow_unsigned = true\n");
+        }
+        output.push('\n');
 
-        // Add repository type section
+        // Type-specific section after root keys.
         match &self.repo_type {
             RepoType::Deb {
                 dist,
@@ -364,13 +374,6 @@ impl RepoConfig {
                 output.push_str("type = \"zst\"\n");
                 output.push_str(&format!("arch = \"{}\"\n", arch));
             }
-        }
-
-        // Add common fields
-        output.push_str(&format!("url = \"{}\"\n", self.url));
-        output.push_str(&format!("enabled = {}\n", self.enabled));
-        if self.allow_unsigned {
-            output.push_str("allow_unsigned = true\n");
         }
 
         output

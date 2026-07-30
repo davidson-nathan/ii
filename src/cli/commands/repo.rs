@@ -2,9 +2,9 @@
 
 use crate::app::AppState;
 use crate::backends::cross::{
-    extract_repo_info_from_url_sync, has_deb_signature, has_repomd_signature, try_find_deb_key,
-    try_find_rpm_key,
+    has_deb_signature, has_repomd_signature, try_find_deb_key, try_find_rpm_key,
 };
+use crate::backends::cross::rpm::parser::extract_repo_info_from_url;
 use crate::cli::output::Output;
 use crate::cli::{RepoAction, RepoTypeArg};
 use crate::config::{RepoConfig, RepoType};
@@ -13,33 +13,6 @@ use crate::core::errors::{IiError, Result};
 use crate::infra::gpg;
 use crate::infra::progress::Spinner;
 use std::io::{self, Write};
-use std::path::Path;
-
-/// Quickly detect repo type by scanning file content without full TOML parsing
-/// This is much faster than loading and parsing the entire config
-fn quick_detect_repo_type(path: &Path) -> &'static str {
-    match std::fs::read_to_string(path) {
-        Ok(content) => {
-            // Quick keyword search without parsing
-            if content.contains("[tarball]") {
-                return "tarball";
-            } else if content.contains("[deb]") {
-                return "deb";
-            } else if content.contains("[rpm]") {
-                return "rpm";
-            } else if content.contains("type = \"tarball\"") || content.contains("type=\"tarball\"")
-            {
-                return "tarball";
-            } else if content.contains("type = \"deb\"") || content.contains("type=\"deb\"") {
-                return "deb";
-            } else if content.contains("type = \"rpm\"") || content.contains("type=\"rpm\"") {
-                return "rpm";
-            }
-            "unknown"
-        }
-        Err(_) => "error",
-    }
-}
 
 /// Repository management
 pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -> Result<()> {
@@ -100,7 +73,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                         "Detected .repo file URL, attempting to extract repository information...",
                     );
                 }
-                match extract_repo_info_from_url_sync(&url) {
+                // Await async extractor: cmd_repo already runs on the tokio runtime.
+                // Do not call *_sync helpers here (Handle::block_on panics inside runtime).
+                match extract_repo_info_from_url(&url).await {
                     Ok((baseurl, gpgkey)) => {
                         if verbose {
                             out.print(format!("Extracted baseurl: {}", baseurl));
@@ -214,7 +189,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if let Some(key_url_value) = &key_url {
                         spinner
                             .set_message(format!("Downloading GPG key from {}...", key_url_value));
-                        match gpg::download_key(key_url_value, &name).await {
+                        match gpg::download_key_to(key_url_value, &name, &config.keyrings_dir)
+                            .await
+                        {
                             Ok(key_path) => {
                                 out.print(format!("GPG key saved to: {:?}", key_path));
                             }
@@ -292,7 +269,9 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if let Some(key_url_value) = &key_url {
                         spinner
                             .set_message(format!("Downloading GPG key from {}...", key_url_value));
-                        match gpg::download_key(key_url_value, &name).await {
+                        match gpg::download_key_to(key_url_value, &name, &config.keyrings_dir)
+                            .await
+                        {
                             Ok(key_path) => {
                                 out.print(format!("GPG key saved to: {:?}", key_path));
                             }
@@ -347,36 +326,8 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
 
             tracing::info!("Added repository: {}", name);
         }
-        RepoAction::List => {
-            // Show header immediately for better perceived performance
-            out.subheader("Configured Repositories:");
-            out.separator();
-
-            let repos_dir = &config.repos_dir;
-            let mut count = 0;
-
-            // Check if repos directory exists
-            if repos_dir.exists() {
-                // Just list files without parsing - much faster
-                for entry in std::fs::read_dir(repos_dir).map_err(IiError::IoError)? {
-                    let entry = entry.map_err(IiError::IoError)?;
-                    let path = entry.path();
-
-                    // Only process .conf files
-                    if path.extension().and_then(|s| s.to_str()) == Some("conf") {
-                        if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
-                            // Quick type detection by scanning file content without full TOML parsing
-                            let repo_type = quick_detect_repo_type(&path);
-                            out.print(format!("- {} ({})", name, repo_type));
-                            // Flush output immediately
-                            io::stdout().flush().map_err(IiError::IoError)?;
-                            count += 1;
-                        }
-                    }
-                }
-            }
-
-            tracing::info!("Found {} configured repositories", count);
+        RepoAction::List { json } => {
+            return cmd_repo_list(app_state, json).await;
         }
         RepoAction::Remove { name } => {
             config.remove_repo(&name)?;
@@ -389,11 +340,75 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
         RepoAction::Sync => {
             return cmd_repo_sync(app_state).await;
         }
-        RepoAction::Status => {
-            return cmd_repo_status(app_state).await;
+        RepoAction::Status { json } => {
+            return cmd_repo_status(app_state, json).await;
+        }
+        RepoAction::Prune => {
+            let removed = app_state.with_db(ConfigSync::cleanup_orphans)?;
+            let out = Output::new();
+            if removed.is_empty() {
+                out.print("No orphaned repositories to prune.");
+            } else {
+                out.success(format!("Pruned {} orphaned repository(ies)", removed.len()));
+                for name in removed {
+                    out.print(format!("  - {}", name));
+                }
+            }
         }
     }
 
+    Ok(())
+}
+
+/// List configured repositories.
+async fn cmd_repo_list(app_state: &AppState, json: bool) -> Result<()> {
+    let repos = app_state.repository_service.list()?;
+    if json {
+        #[derive(serde::Serialize)]
+        struct RepoJson {
+            schema_version: u32,
+            repositories: Vec<RepoEntryJson>,
+        }
+        #[derive(serde::Serialize)]
+        struct RepoEntryJson {
+            name: String,
+            repo_type: String,
+            enabled: bool,
+            url: String,
+        }
+        let payload = RepoJson {
+            schema_version: 1,
+            repositories: repos
+                .iter()
+                .map(|r| RepoEntryJson {
+                    name: r.name.clone(),
+                    repo_type: r.repo_type.clone(),
+                    enabled: r.enabled,
+                    url: r.url.clone(),
+                })
+                .collect(),
+        };
+        let mut out = Output::new();
+        out.set_style(crate::cli::output::OutputStyle::Json);
+        out.print(serde_json::to_string_pretty(&payload).map_err(IiError::JsonError)?);
+        return Ok(());
+    }
+
+    let out = Output::new();
+    out.header("Repositories");
+    if repos.is_empty() {
+        out.print("No repositories configured.");
+        return Ok(());
+    }
+    for repo in repos {
+        out.print(format!(
+            "{}  {}  {}  {}",
+            repo.name,
+            repo.repo_type,
+            if repo.enabled { "enabled" } else { "disabled" },
+            repo.url
+        ));
+    }
     Ok(())
 }
 
@@ -411,11 +426,33 @@ async fn cmd_repo_sync(app_state: &AppState) -> Result<()> {
 }
 
 /// Show drift status between config and database
-async fn cmd_repo_status(app_state: &AppState) -> Result<()> {
+async fn cmd_repo_status(app_state: &AppState, json: bool) -> Result<()> {
     let config = &app_state.config;
 
     // Use the database connection from AppState
     let report = app_state.with_db(|db| ConfigSync::detect_drift(config, db))?;
+
+    if json {
+        #[derive(serde::Serialize)]
+        struct DriftJson {
+            schema_version: u32,
+            config_only: Vec<String>,
+            db_only: Vec<String>,
+            modified: Vec<(String, Vec<String>)>,
+            has_drift: bool,
+        }
+        let payload = DriftJson {
+            schema_version: 1,
+            config_only: report.config_only.clone(),
+            db_only: report.db_only.clone(),
+            modified: report.modified.clone(),
+            has_drift: report.has_drift(),
+        };
+        let mut out = Output::new();
+        out.set_style(crate::cli::output::OutputStyle::Json);
+        out.print(serde_json::to_string_pretty(&payload).map_err(IiError::JsonError)?);
+        return Ok(());
+    }
 
     // Print report
     print_drift_report(&report);

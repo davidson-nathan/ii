@@ -136,9 +136,16 @@ impl RefreshSpec {
 
 /// Refresh package manager cache workflow
 ///
-/// Native package manager cache (pacman -Syy, apt update, etc.) requires root.
-/// Cross-distro repository metadata refresh works without root.
-/// Running `sudo ii refresh` is the recommended way to refresh everything.
+/// Default `ii refresh` (no filter):
+/// 1. Always refresh **ii-managed** cross-distro repos (deb/rpm/tar/zst metadata).
+///    This does not need root.
+/// 2. Refresh the **native** package manager (pacman/apt/dnf/…) only when running
+///    as root. Without root, native is skipped with a clear message instead of
+///    failing the whole command (so `ii refresh` works after `ii repo add`).
+///
+/// Explicit filters:
+/// - `ii refresh rpm:` / `deb:` / `tar:` / `zst:` → ii repos only
+/// - `ii refresh sys:` → native PM only (still requires root)
 pub async fn refresh(
     config: &Config,
     _prompt_behavior: PromptBehavior,
@@ -158,30 +165,39 @@ pub async fn refresh(
         return refresh_by_kind(config, spec.kind).await;
     }
 
-    // Default: refresh native PM cache + all cross-distro repos
-    let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
-    if config.dry_run() {
-        pm = pm.with_dry_run();
-    }
+    // Default: ii repos first (no root), then native PM only if root.
+    tracing::info!("Refreshing ii repositories and optional native cache");
+    out.section_header("Refreshing ii repositories...");
 
-    tracing::info!("Refreshing package cache");
-    out.section_header("Refreshing package cache...");
+    refresh_cross_distro(config).await?;
 
-    match pm.refresh().await {
-        Ok(_) => {
-            tracing::info!("Successfully refreshed package cache");
-            out.success("Successfully refreshed package cache");
+    if crate::app::workflow::is_running_as_root() {
+        let mut pm =
+            PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+        if config.dry_run() {
+            pm = pm.with_dry_run();
         }
-        Err(e) => {
-            // Don't log debug message for user interrupts (Ctrl+C)
-            if !matches!(e, IiError::AbortedByUser) {
-                tracing::debug!("Failed to refresh: {}", e);
+
+        out.section_header("Refreshing native package cache...");
+        match pm.refresh().await {
+            Ok(_) => {
+                tracing::info!("Successfully refreshed native package cache");
+                out.success("Successfully refreshed native package cache");
             }
-            return Err(e);
+            Err(e) => {
+                if !matches!(e, IiError::AbortedByUser) {
+                    tracing::debug!("Failed to refresh native cache: {}", e);
+                }
+                return Err(e);
+            }
         }
+    } else {
+        out.info(
+            "Skipping native package cache (pacman/apt/dnf/…). Run 'sudo ii refresh' or 'sudo ii refresh sys:' to refresh it.",
+        );
     }
 
-    refresh_cross_distro(config).await
+    Ok(())
 }
 
 /// Refresh only a specific type of repository

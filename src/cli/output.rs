@@ -39,6 +39,7 @@ pub enum OutputStyle {
     Polished,
     Compact,
     Plain, // No colors or styling
+    Json,  // Machine-readable JSON on stdout
 }
 
 impl OutputStyle {
@@ -48,6 +49,7 @@ impl OutputStyle {
             Self::Polished => "polished",
             Self::Compact => "compact",
             Self::Plain => "plain",
+            Self::Json => "json",
         }
     }
 }
@@ -167,7 +169,7 @@ impl Output {
     }
 
     fn use_ansi(&self) -> bool {
-        self.use_colors && self.style != OutputStyle::Plain
+        self.use_colors && self.style != OutputStyle::Plain && self.style != OutputStyle::Json
     }
 
     fn emits_stdout(&self) -> bool {
@@ -294,20 +296,25 @@ impl Output {
         eprintln!("{}", formatted);
     }
 
-    /// Print a warning message
+    /// Print a warning message (stderr; presentation never changes transaction semantics)
     pub fn warning(&self, msg: impl AsRef<str>) {
         if self.verbosity != Verbosity::Quiet {
             let formatted = self.format_warning(msg.as_ref());
-            println!("{}", formatted);
+            eprintln!("{}", formatted);
         }
     }
 
-    /// Print a formatted warning message
+    /// Print a formatted warning message (stderr)
     pub fn warning_fmt(&self, fmt: fmt::Arguments<'_>) {
         if self.verbosity != Verbosity::Quiet {
             let msg = fmt.to_string();
-            println!("{}", self.format_warning(&msg));
+            eprintln!("{}", self.format_warning(&msg));
         }
+    }
+
+    /// Emit JSON payload exclusively on stdout.
+    pub fn print_json(&self, payload: &str) {
+        println!("{}", payload);
     }
 
     /// Print a success message

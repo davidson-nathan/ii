@@ -42,7 +42,7 @@ pub fn check_auto_cleanup(config: &Config, prompt_behavior: PromptBehavior) -> R
 
     let proceed = Prompt::new("Run expired cache cleanup now?")
         .default_yes()
-        .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+        .ask_behavior(prompt_behavior)?;
 
     if proceed {
         let cleaned = manager.clean_expired()?;

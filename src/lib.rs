@@ -29,7 +29,10 @@ pub mod infra;
 pub mod test_utils;
 
 // Re-export CLI types
-pub use cli::{Cli, Commands, ConfigAction, HistoryAction, RepoAction, RepoTypeArg, TarAction};
+pub use cli::{
+    Cli, Commands, ConfigAction, CustomizeAction, FixAction, HistoryAction, RepoAction,
+    RepoTypeArg, RuntimeOverrides, ToolAction,
+};
 
 // Re-export output API
 pub use crate::cli::output::{

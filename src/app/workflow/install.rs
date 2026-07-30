@@ -531,13 +531,9 @@ pub async fn install(
 
                     match install_result {
                         Ok(_) => {
+                            // Service / desktop / sandbox hooks run inside the
+                            // cross install path (including Arch DEB/RPM convert).
                             tracing::info!("Successfully installed cross package: {}", package);
-                            crate::app::common::service_detect::notify_if_service_required(
-                                package,
-                                Some(pkg_type),
-                                prompt_behavior,
-                                &out,
-                            );
                             continue;
                         }
                         Err(e) => {
@@ -646,7 +642,7 @@ pub async fn install(
 
             let proceed = Prompt::new("Do you want to continue?")
                 .default_no()
-                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+                .ask_behavior(prompt_behavior)?;
             if !proceed {
                 tracing::warn!("Installation cancelled by user.");
                 out.warning("Installation cancelled by user.");

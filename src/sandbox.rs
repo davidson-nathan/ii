@@ -216,19 +216,52 @@ impl Sandbox {
             }
         }
 
-        // User Drop: bwrap supports --uid/--gid natively for privilege dropping
-        // This is the preferred way to drop privileges in sandboxed builds
-        if let Some(uid) = self.uid {
-            cmd.arg("--uid").arg(uid.to_string());
-        }
-        if let Some(gid) = self.gid {
-            cmd.arg("--gid").arg(gid.to_string());
-        }
+        // Privilege drop inside the sandbox.
+        //
+        // Prefer `setpriv` as the payload wrapper: it works without creating a
+        // user namespace, which matters on kernels with
+        // `kernel.unprivileged_userns_clone=0` and avoids bwrap's requirement
+        // that `--uid`/`--gid` only work with `--unshare-user`/`--userns`.
+        //
+        // Fall back to bwrap-native mapping when setpriv is unavailable.
+        let (program, args) = if let Some(uid) = self.uid {
+            if let Ok(setpriv) = which::which("setpriv") {
+                let mut drop_args = Vec::new();
+                drop_args.push("--reuid".to_string());
+                drop_args.push(uid.to_string());
+                if let Some(gid) = self.gid {
+                    drop_args.push("--regid".to_string());
+                    drop_args.push(gid.to_string());
+                    drop_args.push("--clear-groups".to_string());
+                }
+                drop_args.push(self.program.clone());
+                drop_args.extend(self.args.clone());
+                tracing::debug!(
+                    "Using setpriv inside bwrap for privilege drop (uid={}, gid={:?})",
+                    uid,
+                    self.gid
+                );
+                (setpriv.to_string_lossy().to_string(), drop_args)
+            } else {
+                // Modern bubblewrap: "--uid requires --unshare-user or --userns"
+                cmd.arg("--unshare-user");
+                cmd.arg("--uid").arg(uid.to_string());
+                if let Some(gid) = self.gid {
+                    cmd.arg("--gid").arg(gid.to_string());
+                }
+                tracing::debug!(
+                    "setpriv unavailable; using bwrap --unshare-user with --uid/--gid"
+                );
+                (self.program.clone(), self.args.clone())
+            }
+        } else {
+            (self.program.clone(), self.args.clone())
+        };
 
         // Target Command
         cmd.arg("--");
-        cmd.arg(&self.program);
-        cmd.args(&self.args);
+        cmd.arg(program);
+        cmd.args(args);
 
         cmd
     }
@@ -502,5 +535,71 @@ mod tests {
             assert!(args_str.contains("echo"));
             assert!(args_str.contains("hello"));
         }
+    }
+
+    #[test]
+    fn test_bwrap_priv_drop_uses_setpriv_or_unshare_user() {
+        let Ok(bwrap_path) = which::which("bwrap") else {
+            return;
+        };
+
+        let cmd = Sandbox::new("echo")
+            .arg("hello")
+            .uid(1000)
+            .gid(1001)
+            .build_bwrap(bwrap_path);
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let joined = args.join(" ");
+
+        if which::which("setpriv").is_ok() {
+            // Preferred path: setpriv inside bwrap, no bwrap --uid required
+            assert!(
+                joined.contains("setpriv") || args.iter().any(|a| a.contains("setpriv")),
+                "expected setpriv in bwrap payload, got: {joined}"
+            );
+            assert!(
+                joined.contains("--reuid"),
+                "expected setpriv --reuid, got: {joined}"
+            );
+            assert!(
+                !args.iter().any(|a| a == "--uid"),
+                "setpriv path should not also pass bwrap --uid: {joined}"
+            );
+        } else {
+            // Fallback: bwrap-native mapping needs a user namespace
+            assert!(
+                args.iter().any(|a| a == "--unshare-user"),
+                "expected --unshare-user with --uid fallback, got: {joined}"
+            );
+            assert!(
+                args.windows(2).any(|w| w[0] == "--uid" && w[1] == "1000"),
+                "expected --uid 1000, got: {joined}"
+            );
+        }
+
+        assert!(joined.contains("echo"));
+        assert!(joined.contains("hello"));
+    }
+
+    #[test]
+    fn test_bwrap_without_uid_does_not_force_user_ns() {
+        let Ok(bwrap_path) = which::which("bwrap") else {
+            return;
+        };
+
+        let cmd = Sandbox::new("true").build_bwrap(bwrap_path);
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !args.iter().any(|a| a == "--unshare-user"),
+            "should not unshare user when no privilege drop: {:?}",
+            args
+        );
+        assert!(!args.iter().any(|a| a == "--uid"));
     }
 }

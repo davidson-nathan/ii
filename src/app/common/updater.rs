@@ -433,8 +433,13 @@ impl CrossUpdater {
                 .ok()
                 .map(|manager| manager.download_cache());
 
-        // Download the package
-        let download_path = downloads_dir.join(&update_info.package_info.filename);
+        // Download the package (basename only: metadata href may be "Packages/foo.rpm")
+        let artifact_name = std::path::Path::new(&update_info.package_info.filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(update_info.package_info.filename.as_str());
+        let download_path = downloads_dir.join(artifact_name);
 
         // Check if we need to download (either doesn't exist or is corrupt)
         let need_download = if download_path.exists() {
@@ -506,20 +511,19 @@ impl CrossUpdater {
             .join(format!("ii-cross-{}", update_info.name));
         std::fs::create_dir_all(&build_dir)?;
 
-        // Copy the downloaded package to build source directory
-        let src_dir = build_dir.join("src");
-        std::fs::create_dir_all(&src_dir)?;
-        let src_file = src_dir.join(&update_info.package_info.filename);
+        // Copy the downloaded package next to PKGBUILD (makepkg source=file://...)
+        let src_file = build_dir.join(artifact_name);
         if src_file.exists() {
             std::fs::remove_file(&src_file)?;
         }
         std::fs::copy(&download_path, &src_file)?;
 
-        // Generate PKGBUILD: pass src_dir so the source references the local file
+        // PKGBUILD source=file:// uses basename under build_dir
+        let mut pkg_for_build = update_info.package_info.clone();
+        pkg_for_build.filename = artifact_name.to_string();
         let pkgbuild_content =
-            crate::app::cross::generate_pkgbuild_for_cross(&update_info.package_info, &src_dir)?;
+            crate::app::cross::generate_pkgbuild_for_cross(&pkg_for_build, &build_dir)?;
 
-        // Write PKGBUILD (already references the correct local source path)
         let pkgbuild_path = build_dir.join("PKGBUILD");
         std::fs::write(&pkgbuild_path, pkgbuild_content)?;
 

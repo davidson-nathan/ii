@@ -31,7 +31,7 @@ sudo bash install.sh
 Verify:
 
 ```bash
-ii version
+ii -V
 ```
 
 ## 2. Install a native package
@@ -90,4 +90,4 @@ If the binary itself is broken, use `install.sh --uninstall` or `make uninstall`
 - [Configuration](reference/configuration.md): themes, cache TTLs, repos, app hooks
 - [Permissions](reference/permissions.md): when you need `sudo` and where files land
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

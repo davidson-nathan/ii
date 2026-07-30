@@ -461,8 +461,8 @@ impl RpmParser {
         {
             primary_location
         } else {
-            // Handle cases where repo.url might have a trailing slash or not
-            let base = repo.url.trim_end_matches('/');
+            // Expand $basearch/$releasever; handle trailing slash on repo.url
+            let base = substitute_url_vars(&repo.url).trim_end_matches('/').to_string();
             let path = primary_location.trim_start_matches('/');
             format!("{}/{}", base, path)
         };
@@ -513,6 +513,9 @@ impl RpmParser {
     }
 
     /// Extract primary.xml location from repomd.xml
+    ///
+    /// Real repos (including Mullvad) use self-closing `<location href="..."/>`
+    /// elements. quick-xml reports those as `Event::Empty`, not `Event::Start`.
     fn extract_primary_location(&self, repomd: &str) -> Result<String> {
         let mut reader = Reader::from_str(repomd);
         reader.config_mut().trim_text(true);
@@ -525,13 +528,13 @@ impl RpmParser {
 
         loop {
             match reader.read_event() {
-                Ok(Event::Start(ref e)) => {
-                    // Get the local name (without namespace prefix)
+                // Self-closing tags (common for <location href="..."/>) are Event::Empty.
+                Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
+                    // Local name without namespace prefix
                     let name_local = e.name().into_inner();
                     let name_str = String::from_utf8_lossy(name_local).to_lowercase();
 
                     if name_str == "data" {
-                        // Check if this is the primary data element
                         // Look for type="primary" attribute
                         for attr in e.attributes().flatten() {
                             let key_local = attr.key.into_inner();
@@ -548,7 +551,6 @@ impl RpmParser {
                     }
 
                     if in_primary && name_str == "location" {
-                        // Extract the href attribute
                         for attr in e.attributes().flatten() {
                             let key_local = attr.key.into_inner();
                             let key_str = String::from_utf8_lossy(key_local).to_lowercase();
@@ -603,6 +605,9 @@ impl RpmParser {
     }
 
     /// Parse all packages from primary.xml content
+    ///
+    /// Real primary.xml (createrepo_c) uses self-closing tags for
+    /// `<version .../>` and `<location href="..."/>`; those are `Event::Empty`.
     fn parse_all_packages(
         &self,
         content: &str,
@@ -614,120 +619,120 @@ impl RpmParser {
         let mut packages = Vec::new();
         let mut current_package: Option<PackageInfo> = None;
         let mut in_package = false;
+        let mut in_requires = false;
         let mut skipped_packages: Vec<SkippedPackage> = Vec::new();
+        let clean_base = substitute_url_vars(base_url)
+            .trim_end_matches('/')
+            .to_string();
 
         loop {
             match reader.read_event() {
                 Ok(Event::Start(ref e)) => {
-                    if e.name().into_inner() == b"package" {
+                    let local = e.name().into_inner();
+
+                    if local == b"package" {
                         in_package = true;
+                        in_requires = false;
                         current_package = Some(PackageInfo {
                             name: String::new(),
                             version: String::new(),
                             filename: String::new(),
                             sha256: None,
                             url: String::new(),
-                            repo_name: String::new(), // Will be set by caller
+                            repo_name: String::new(),
                             dependencies: Vec::new(),
                             install_dir: None,
                             launcher_path: None,
                             desktop_entry_path: None,
                         });
+                        continue;
                     }
-                    if in_package && e.name().into_inner() == b"name" {
+
+                    if !in_package {
+                        continue;
+                    }
+
+                    // Attribute-only tags may be Start or Empty; handle Start here too.
+                    Self::apply_version_attrs(e, &mut current_package);
+                    if Self::apply_location_attrs(
+                        e,
+                        &mut current_package,
+                        &mut in_package,
+                        &mut in_requires,
+                        &mut skipped_packages,
+                        &clean_base,
+                    ) {
+                        continue;
+                    }
+
+                    if local == b"name" {
                         if let Ok(Event::Text(text)) = reader.read_event() {
                             if let Some(ref mut pkg) = current_package {
                                 pkg.name = String::from_utf8_lossy(&text).to_string();
                             }
                         }
+                        continue;
                     }
-                    if in_package && e.name().into_inner() == b"version" {
-                        if let Some(attr) = e
-                            .attributes()
-                            .filter_map(|a| a.ok())
-                            .find(|a| a.key.into_inner() == b"ver")
-                        {
-                            if let Some(ref mut pkg) = current_package {
-                                pkg.version = String::from_utf8_lossy(&attr.value).to_string();
-                            }
-                        }
-                    }
-                    if in_package && e.name().into_inner() == b"location" {
-                        if let Some(attr) = e
-                            .attributes()
-                            .filter_map(|a| a.ok())
-                            .find(|a| a.key.into_inner() == b"href")
-                        {
-                            if let Some(ref mut pkg) = current_package {
-                                let filename = String::from_utf8_lossy(&attr.value).to_string();
 
-                                // Validate filename doesn't contain path traversal
-                                if filename.contains("..") || filename.starts_with('/') {
-                                    let pkg_name = pkg.name.clone();
-                                    tracing::warn!(
-                                        "Skipping package '{}' with suspicious filename: '{}'. This could indicate a malicious repository.",
-                                        pkg_name,
-                                        filename
-                                    );
-                                    skipped_packages.push(SkippedPackage::with_details(
-                                        pkg_name,
-                                        SkipReason::PathTraversal,
-                                        format!("suspicious filename: {}", filename),
-                                    ));
-                                    current_package = None;
-                                    in_package = false;
-                                    continue;
+                    if local == b"checksum" {
+                        let is_sha256 = e.attributes().filter_map(|a| a.ok()).any(|a| {
+                            a.key.into_inner() == b"type"
+                                && a.value.as_ref().eq_ignore_ascii_case(b"sha256")
+                        });
+                        if is_sha256 {
+                            if let Ok(Event::Text(text)) = reader.read_event() {
+                                if let Some(ref mut pkg) = current_package {
+                                    pkg.sha256 = Some(String::from_utf8_lossy(&text).to_string());
                                 }
+                            }
+                        }
+                        continue;
+                    }
 
-                                pkg.filename = filename.clone();
-                                // Handle relative paths properly
-                                let clean_base = base_url.trim_end_matches('/');
-                                pkg.url = format!("{}/{}", clean_base, filename);
-                            }
-                        }
+                    // Modern createrepo: <rpm:requires><rpm:entry name="..."/></rpm:requires>
+                    if local == b"requires" || local.ends_with(b":requires") {
+                        in_requires = true;
+                        continue;
                     }
-                    if in_package && e.name().into_inner() == b"checksum" {
-                        if let Some(attr) = e
-                            .attributes()
-                            .filter_map(|a| a.ok())
-                            .find(|a| a.key.into_inner() == b"type")
-                        {
-                            if attr.value.as_ref() == b"sha256" {
-                                if let Ok(Event::Text(text)) = reader.read_event() {
-                                    if let Some(ref mut pkg) = current_package {
-                                        pkg.sha256 =
-                                            Some(String::from_utf8_lossy(&text).to_string());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    if in_package && e.name().into_inner() == b"rpm:requires" {
-                        if let Ok(Event::Text(text)) = reader.read_event() {
-                            if let Some(ref mut pkg) = current_package {
-                                let dep_name = String::from_utf8_lossy(&text).to_string();
-                                // Filter out version constraints and keep only package names
-                                let dep = dep_name
-                                    .split_whitespace()
-                                    .next()
-                                    .unwrap_or(&dep_name)
-                                    .to_string();
-                                // Skip rpmlib dependencies and other system dependencies
-                                if !dep.starts_with("rpmlib(")
-                                    && !dep.starts_with("rtld(")
-                                    && !dep.starts_with("config(")
-                                {
-                                    pkg.dependencies.push(dep);
-                                }
-                            }
-                        }
+
+                    if in_requires && (local == b"entry" || local.ends_with(b":entry")) {
+                        Self::apply_require_entry(e, &mut current_package);
                     }
                 }
-                Ok(Event::End(ref e)) if e.name().into_inner() == b"package" => {
-                    if let Some(pkg) = current_package.take() {
-                        packages.push(pkg);
+                Ok(Event::Empty(ref e)) => {
+                    if !in_package {
+                        continue;
                     }
-                    in_package = false;
+                    let local = e.name().into_inner();
+
+                    Self::apply_version_attrs(e, &mut current_package);
+                    if Self::apply_location_attrs(
+                        e,
+                        &mut current_package,
+                        &mut in_package,
+                        &mut in_requires,
+                        &mut skipped_packages,
+                        &clean_base,
+                    ) {
+                        continue;
+                    }
+
+                    if in_requires && (local == b"entry" || local.ends_with(b":entry")) {
+                        Self::apply_require_entry(e, &mut current_package);
+                    }
+                }
+                Ok(Event::End(ref e)) => {
+                    let local = e.name().into_inner();
+                    if local == b"requires" || local.ends_with(b":requires") {
+                        in_requires = false;
+                    }
+                    if local == b"package" {
+                        if let Some(pkg) = current_package.take() {
+                            packages.push(pkg);
+                        }
+                        in_package = false;
+                        in_requires = false;
+                    }
                 }
                 Ok(Event::Eof) => break,
                 Err(e) => return Err(IiError::XmlParseError(e)),
@@ -736,6 +741,100 @@ impl RpmParser {
         }
 
         Ok((packages, skipped_packages))
+    }
+
+    fn apply_version_attrs(
+        e: &quick_xml::events::BytesStart<'_>,
+        current_package: &mut Option<PackageInfo>,
+    ) {
+        if e.name().into_inner() != b"version" {
+            return;
+        }
+        if let Some(attr) = e
+            .attributes()
+            .filter_map(|a| a.ok())
+            .find(|a| a.key.into_inner() == b"ver")
+        {
+            if let Some(ref mut pkg) = current_package {
+                pkg.version = String::from_utf8_lossy(&attr.value).to_string();
+            }
+        }
+    }
+
+    /// Returns true when the event was a location element (caller may `continue`).
+    fn apply_location_attrs(
+        e: &quick_xml::events::BytesStart<'_>,
+        current_package: &mut Option<PackageInfo>,
+        in_package: &mut bool,
+        in_requires: &mut bool,
+        skipped_packages: &mut Vec<SkippedPackage>,
+        clean_base: &str,
+    ) -> bool {
+        if e.name().into_inner() != b"location" {
+            return false;
+        }
+
+        let Some(attr) = e
+            .attributes()
+            .filter_map(|a| a.ok())
+            .find(|a| a.key.into_inner() == b"href")
+        else {
+            return true;
+        };
+
+        let Some(ref mut pkg) = current_package else {
+            return true;
+        };
+
+        let filename = String::from_utf8_lossy(&attr.value).to_string();
+
+        if filename.contains("..") || filename.starts_with('/') {
+            let pkg_name = pkg.name.clone();
+            tracing::warn!(
+                "Skipping package '{}' with suspicious filename: '{}'. This could indicate a malicious repository.",
+                pkg_name,
+                filename
+            );
+            skipped_packages.push(SkippedPackage::with_details(
+                pkg_name,
+                SkipReason::PathTraversal,
+                format!("suspicious filename: {}", filename),
+            ));
+            *current_package = None;
+            *in_package = false;
+            *in_requires = false;
+            return true;
+        }
+
+        pkg.filename = filename.clone();
+        pkg.url = format!("{}/{}", clean_base, filename);
+        true
+    }
+
+    fn apply_require_entry(
+        e: &quick_xml::events::BytesStart<'_>,
+        current_package: &mut Option<PackageInfo>,
+    ) {
+        if let Some(attr) = e
+            .attributes()
+            .filter_map(|a| a.ok())
+            .find(|a| a.key.into_inner() == b"name")
+        {
+            let dep = String::from_utf8_lossy(&attr.value).to_string();
+            if dep.starts_with("rpmlib(")
+                || dep.starts_with("rtld(")
+                || dep.starts_with("config(")
+                || dep.starts_with('/')
+                || dep.contains(".so")
+            {
+                return;
+            }
+            if let Some(ref mut pkg) = current_package {
+                if !pkg.dependencies.contains(&dep) {
+                    pkg.dependencies.push(dep);
+                }
+            }
+        }
     }
 }
 
@@ -800,14 +899,97 @@ mod tests {
 "#;
 
         let parser = RpmParser;
-        let (packages, skipped) = parser.parse_all_packages(content, "").unwrap();
+        let (packages, skipped) = parser
+            .parse_all_packages(content, "https://example.com/rpm")
+            .unwrap();
 
         assert_eq!(packages.len(), 2);
         assert_eq!(packages[0].name, "vim");
         assert_eq!(packages[0].version, "8.2");
+        assert_eq!(packages[0].filename, "Packages/vim-8.2.x86_64.rpm");
+        assert_eq!(
+            packages[0].url,
+            "https://example.com/rpm/Packages/vim-8.2.x86_64.rpm"
+        );
         assert_eq!(packages[1].name, "curl");
         assert_eq!(packages[1].version, "7.68");
         assert_eq!(skipped.len(), 0);
+    }
+
+    #[test]
+    fn test_extract_primary_location_self_closing_mullvad_style() {
+        // Real createrepo_c / Mullvad repomd uses self-closing <location .../>
+        // and a default XML namespace. Event::Empty must be handled.
+        let repomd = r#"<?xml version="1.0" encoding="UTF-8"?>
+<repomd xmlns="http://linux.duke.edu/metadata/repo" xmlns:rpm="http://linux.duke.edu/metadata/rpm">
+  <revision>1784811853</revision>
+  <data type="primary">
+    <checksum type="sha256">438908d835ca3d5044301920fa279060c79ffd13a132b9d20d5dbcc8f7d28277</checksum>
+    <open-checksum type="sha256">be58709f97e1dad27db4434d903b81fab318591cf9fd836dbc9aa5ab0f07a5d0</open-checksum>
+    <location href="repodata/438908d835ca3d5044301920fa279060c79ffd13a132b9d20d5dbcc8f7d28277-primary.xml.zst"/>
+    <timestamp>1784811853</timestamp>
+  </data>
+  <data type="filelists">
+    <location href="repodata/filelists.xml.zst"/>
+  </data>
+</repomd>"#;
+
+        let parser = RpmParser;
+        let loc = parser.extract_primary_location(repomd).unwrap();
+        assert_eq!(
+            loc,
+            "repodata/438908d835ca3d5044301920fa279060c79ffd13a132b9d20d5dbcc8f7d28277-primary.xml.zst"
+        );
+    }
+
+    #[test]
+    fn test_parse_primary_xml_self_closing_version_location_and_rpm_requires() {
+        // Matches createrepo_c output used by Mullvad and most modern RPM repos.
+        let content = r#"<?xml version="1.0" encoding="UTF-8"?>
+<metadata xmlns="http://linux.duke.edu/metadata/common" xmlns:rpm="http://linux.duke.edu/metadata/rpm" packages="1">
+<package type="rpm">
+  <name>mullvad-vpn</name>
+  <arch>x86_64</arch>
+  <version epoch="0" ver="2026.3" rel="1"/>
+  <checksum type="sha256" pkgid="YES">2e89f7fa5d1a9918c0f88bc348d5fac790e79405dfa3a90c7edab195c3c16ac2</checksum>
+  <location href="MullvadVPN-2026.3_x86_64.rpm"/>
+  <format>
+    <rpm:requires>
+      <rpm:entry name="/bin/sh" pre="1"/>
+      <rpm:entry name="dbus-libs"/>
+      <rpm:entry name="libnotify"/>
+    </rpm:requires>
+  </format>
+</package>
+</metadata>
+"#;
+
+        let parser = RpmParser;
+        let (packages, skipped) = parser
+            .parse_all_packages(
+                content,
+                "https://repository.mullvad.net/rpm/stable/x86_64",
+            )
+            .unwrap();
+
+        assert!(skipped.is_empty());
+        assert_eq!(packages.len(), 1);
+        let pkg = &packages[0];
+        assert_eq!(pkg.name, "mullvad-vpn");
+        assert_eq!(pkg.version, "2026.3");
+        assert_eq!(pkg.filename, "MullvadVPN-2026.3_x86_64.rpm");
+        assert_eq!(
+            pkg.url,
+            "https://repository.mullvad.net/rpm/stable/x86_64/MullvadVPN-2026.3_x86_64.rpm"
+        );
+        assert_eq!(
+            pkg.sha256.as_deref(),
+            Some("2e89f7fa5d1a9918c0f88bc348d5fac790e79405dfa3a90c7edab195c3c16ac2")
+        );
+        // Path-like requires (/bin/sh) filtered; package deps kept
+        assert!(pkg.dependencies.contains(&"dbus-libs".to_string()));
+        assert!(pkg.dependencies.contains(&"libnotify".to_string()));
+        assert!(!pkg.dependencies.iter().any(|d| d.starts_with('/')));
     }
 
     #[test]

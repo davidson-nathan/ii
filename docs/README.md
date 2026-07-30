@@ -27,4 +27,4 @@
 - [Completions](../completions/): Bash, Zsh, Fish shell completions
 - [Internal docs](../dev/docs/): architecture, status, roadmap, testing (maintainer-facing)
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

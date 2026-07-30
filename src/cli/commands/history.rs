@@ -76,10 +76,19 @@ impl From<&Operation> for HistoryJsonRecord {
     }
 }
 
-/// Serialize a stable JSON array without presentation text.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct HistoryJsonEnvelope {
+    schema_version: u32,
+    operations: Vec<HistoryJsonRecord>,
+}
+
+/// Serialize a stable JSON document without presentation text.
 pub fn serialize_history_json(operations: &[Operation]) -> Result<String> {
-    let records: Vec<HistoryJsonRecord> = operations.iter().map(HistoryJsonRecord::from).collect();
-    serde_json::to_string(&records).map_err(IiError::JsonError)
+    let envelope = HistoryJsonEnvelope {
+        schema_version: 1,
+        operations: operations.iter().map(HistoryJsonRecord::from).collect(),
+    };
+    serde_json::to_string(&envelope).map_err(IiError::JsonError)
 }
 
 /// Show filtered operation history.
@@ -321,12 +330,13 @@ mod tests {
     }
 
     #[test]
-    fn json_is_an_array_with_stable_scalar_fields() {
+    fn json_is_an_envelope_with_stable_scalar_fields() {
         let (_dir, history) = setup();
         history.record_install("bat").unwrap();
         let json = serialize_history_json(&history.list(None).unwrap()).unwrap();
-        let records: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(records.is_array());
+        let payload: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(payload["schema_version"], 1);
+        let records = payload["operations"].as_array().unwrap();
         assert!(records[0]["timestamp"].as_str().unwrap().contains('T'));
         assert_eq!(records[0]["package"], "bat");
     }

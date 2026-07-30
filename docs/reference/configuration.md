@@ -193,7 +193,7 @@ If a suitable unit is found and inactive, ii asks:
 
 - **Yes** (default): `systemctl enable --now` (with `sudo` when not root). Units only in an extract tree are copied to `/etc/systemd/system/` first.
 - **No**: install finishes without enabling.
-- `-y` / `--no-confirm`: auto-accepts enable (same as other prompts).
+- `-y` / `--yes`: auto-accepts enable. `--non-interactive` fails if a prompt would be required.
 
 Enable failures are warnings; they do not roll back the install.
 
@@ -283,4 +283,4 @@ II_CACHE_MAX_CACHE_SIZE=10GB ii htop
 
 Run `ii config check` to read and validate both `ii.conf` and `config.toml` in the selected configuration mode. The check is read-only: it does not create configuration directories, logs, or databases. Unknown keys are warnings. Invalid TOML, types, enum values, policy values, and cache sizes or durations are errors. The command exits zero for warnings-only or clean results and non-zero for errors.
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

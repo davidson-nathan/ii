@@ -200,7 +200,7 @@ pub fn offer_enable_services(
             )
         };
         let prompt = Prompt::new(prompt_msg).default_yes();
-        let should_enable = match prompt.ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm) {
+        let should_enable = match prompt.ask_behavior(prompt_behavior) {
             Ok(v) => v,
             Err(e) => {
                 // Non-interactive without -y: skip enabling rather than fail install
@@ -514,8 +514,16 @@ fn package_file_list_stdout(package_name: &str, pkg_type_hint: Option<&str>) -> 
     let name = package_name.to_string();
 
     match pkg_type_hint {
-        Some("deb") => cmds.push(("dpkg", vec!["-L".into(), name.clone()])),
-        Some("rpm") => cmds.push(("rpm", vec!["-ql".into(), name.clone()])),
+        Some("deb") => {
+            cmds.push(("dpkg", vec!["-L".into(), name.clone()]));
+            // Arch cross-converts DEB → pacman package; fall back to pacman inventory.
+            cmds.push(("pacman", vec!["-Ql".into(), name.clone()]));
+        }
+        Some("rpm") => {
+            cmds.push(("rpm", vec!["-ql".into(), name.clone()]));
+            // Arch cross-converts RPM → pacman package; fall back to pacman inventory.
+            cmds.push(("pacman", vec!["-Ql".into(), name.clone()]));
+        }
         Some("zst") => cmds.push(("pacman", vec!["-Ql".into(), name.clone()])),
         _ => {
             cmds.push(("dpkg", vec!["-L".into(), name.clone()]));

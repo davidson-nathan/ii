@@ -76,7 +76,7 @@ fn interactive_cleanup(
 
     let proceed = Prompt::new("Proceed with cleanup?")
         .default_yes()
-        .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+        .ask_behavior(prompt_behavior)?;
 
     if !proceed {
         out.info("Cleanup canceled.");

@@ -1,0 +1,143 @@
+//! Public CLI command grammar, output, and safety contract.
+//!
+//! These tests exercise parsing and safe bare-invocation behavior without
+//! mutating a host package manager.
+
+use clap::Parser;
+use ii::cli::shortcuts::expand_args;
+use ii::{Cli, Commands, RuntimeOverrides};
+
+#[test]
+fn bare_invocation_parses_as_no_command() {
+    let args = expand_args(["ii"]);
+    let cli = Cli::parse_from(args);
+    assert!(cli.command.is_none());
+}
+
+#[test]
+fn bare_package_routes_to_install() {
+    let args = expand_args(["ii", "ripgrep"]);
+    let cli = Cli::parse_from(args);
+    match cli.command.expect("install") {
+        Commands::Install { packages, .. } => assert_eq!(packages, vec!["ripgrep"]),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn bare_type_prefix_routes_to_update_refresh() {
+    let args = expand_args(["ii", "git:"]);
+    let cli = Cli::parse_from(args);
+    match cli.command.expect("update") {
+        Commands::Update {
+            packages, refresh, ..
+        } => {
+            assert_eq!(packages, vec!["git:"]);
+            assert!(refresh);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn system_and_user_conflict() {
+    assert!(Cli::try_parse_from(["ii", "--system", "--user", "list"]).is_err());
+}
+
+#[test]
+fn dry_run_override_is_typed() {
+    let cli = Cli::parse_from(["ii", "--dry-run", "list"]);
+    let overrides = RuntimeOverrides::from_cli(&cli).expect("overrides");
+    assert!(overrides.dry_run);
+}
+
+#[test]
+fn legacy_spellings_are_rejected() {
+    for args in [
+        ["ii", "cross", "list"].as_slice(),
+        ["ii", "ri", "curl"].as_slice(),
+        ["ii", "ru"].as_slice(),
+        ["ii", "version"].as_slice(),
+        ["ii", "tar", "list"].as_slice(),
+        ["ii", "app-config", "list"].as_slice(),
+        ["ii", "--no-confirm", "list"].as_slice(),
+        ["ii", "--no-parallel", "list"].as_slice(),
+    ] {
+        assert!(
+            Cli::try_parse_from(args).is_err(),
+            "expected rejection for {args:?}"
+        );
+    }
+}
+
+#[test]
+fn canonical_query_json_flags_parse() {
+    for args in [
+        ["ii", "list", "--json"].as_slice(),
+        ["ii", "info", "pkg", "--json"].as_slice(),
+        ["ii", "status", "--json"].as_slice(),
+        ["ii", "search", "q", "--json"].as_slice(),
+        ["ii", "history", "--json"].as_slice(),
+        ["ii", "repo", "list", "--json"].as_slice(),
+        ["ii", "repo", "status", "--json"].as_slice(),
+    ] {
+        assert!(
+            Cli::try_parse_from(args).is_ok(),
+            "expected parse ok for {args:?}"
+        );
+    }
+}
+
+#[test]
+fn tool_run_and_top_level_run_parse() {
+    let cli = Cli::parse_from(["ii", "run", "firefox", "--slot", "nightly", "--background"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Run {
+            background: true,
+            ..
+        })
+    ));
+
+    let cli = Cli::parse_from(["ii", "tool", "run", "node@20", "--", "--version"]);
+    match cli.command.expect("tool") {
+        Commands::Tool { action } => match action {
+            ii::ToolAction::Run { name, args } => {
+                assert_eq!(name, "node@20");
+                assert_eq!(args, vec!["--version"]);
+            }
+            other => panic!("unexpected {other:?}"),
+        },
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn fix_locks_parses() {
+    let cli = Cli::parse_from(["ii", "fix", "locks"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Fix {
+            action: ii::FixAction::Locks
+        })
+    ));
+
+    let cli = Cli::parse_from(["ii", "--dry-run", "fix", "locks"]);
+    assert!(cli.dry_run);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Fix {
+            action: ii::FixAction::Locks
+        })
+    ));
+}
+
+#[test]
+fn exit_codes_are_stable() {
+    use ii::IiError;
+    assert_eq!(IiError::ValidationError("x".into()).exit_code(), 2);
+    assert_eq!(IiError::PackageNotInstalled("x".into()).exit_code(), 3);
+    assert_eq!(IiError::BuildFailed("x".into()).exit_code(), 4);
+    assert_eq!(IiError::DownloadFailed("x".into()).exit_code(), 5);
+    assert_eq!(IiError::VerificationFailed("x".into()).exit_code(), 6);
+}

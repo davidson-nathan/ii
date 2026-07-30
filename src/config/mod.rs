@@ -115,6 +115,41 @@ mod tests {
     }
 
     #[test]
+    fn repo_config_to_toml_string_round_trip_keeps_url_at_root() {
+        // Regression: url/enabled written after [rpm] were parsed into the
+        // [rpm] table, causing "Missing URL" on load/sync/enable.
+        let repo = RepoConfig::new(
+            "mullvad".to_string(),
+            RepoType::Rpm {
+                key_url: Some("https://repository.mullvad.net/rpm/mullvad-keyring.asc".to_string()),
+            },
+            "https://repository.mullvad.net/rpm/stable/x86_64/".to_string(),
+        )
+        .unwrap();
+
+        let content = repo.to_toml_string();
+        // url must appear before any [section] header
+        let url_pos = content.find("url = ").expect("url field");
+        let section_pos = content.find("[rpm]").expect("[rpm] section");
+        assert!(
+            url_pos < section_pos,
+            "url must be a root key before [rpm], got:\n{}",
+            content
+        );
+
+        let value: toml::Value = toml::from_str(&content).unwrap();
+        let parsed = RepoConfig::from_toml("mullvad", &value).unwrap();
+        assert_eq!(parsed.url, repo.url);
+        assert!(parsed.enabled);
+        assert_eq!(
+            parsed.repo_type,
+            RepoType::Rpm {
+                key_url: Some("https://repository.mullvad.net/rpm/mullvad-keyring.asc".to_string()),
+            }
+        );
+    }
+
+    #[test]
     fn repo_config_round_trip_preserves_tarball_install_shape() {
         let repo = RepoConfig::new(
             "tar-tools".to_string(),
