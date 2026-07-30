@@ -14,17 +14,18 @@ use crate::app::tar::{TarInstallConfig, TarInstallError};
 use crate::app::AppState;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
-use crate::cli::TarAction;
+use crate::cli::ToolAction;
 use crate::core::errors::{IiError, Result};
 use crate::core::tar_manifest::TarManifest;
 
-pub async fn cmd_tar(
+/// Runtime tool management (replaces the former `tar` runtime command).
+pub async fn cmd_tool(
     app_state: &AppState,
-    action: TarAction,
+    action: ToolAction,
     _prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     match action {
-        TarAction::Install {
+        ToolAction::Install {
             package,
             version,
             slot,
@@ -44,10 +45,10 @@ pub async fn cmd_tar(
             };
             install_tar_package(app_state, request).await
         }
-        TarAction::List { package } => list_tar_packages(app_state, package.as_deref()),
-        TarAction::Run { package, args } => run_tar_package(app_state, &package, &args),
-        TarAction::Default { package, slot } => set_default_slot(app_state, &package, &slot),
-        TarAction::Cleanup { package, slot } => cleanup_tar_slots(app_state, package, slot),
+        ToolAction::List { package } => list_tar_packages(app_state, package.as_deref()),
+        ToolAction::Run { name, args } => run_tar_package(app_state, &name, &args),
+        ToolAction::Default { package, slot } => set_default_slot(app_state, &package, &slot),
+        ToolAction::Prune { package, slot } => cleanup_tar_slots(app_state, package, slot),
     }
 }
 
@@ -219,7 +220,7 @@ fn list_tar_packages(app_state: &AppState, package: Option<&str>) -> Result<()> 
     let db = crate::core::db::open(&app_state.config.db_path)?;
     let manifests = TarManifest::list_installed(&db, package)?;
     if manifests.is_empty() {
-        out.print("No tar packages installed.");
+        out.print("No tools installed.");
         return Ok(());
     }
 
@@ -242,7 +243,7 @@ fn run_tar_package(app_state: &AppState, package: &str, args: &[String]) -> Resu
     let exit_code = runner.run(package, args).map_err(convert_tar_error)?;
     if exit_code != 0 {
         return Err(IiError::CommandFailed(format!(
-            "tar package '{}' exited with status {}",
+            "tool '{}' exited with status {}",
             package, exit_code
         )));
     }

@@ -21,6 +21,7 @@
 use std::path::Path;
 
 use crate::backends::native::detect::Distro;
+use crate::cli::prompts::PromptBehavior;
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
 
@@ -35,6 +36,10 @@ pub struct CrossInstallParams<'a> {
     pub package_version: &'a str,
     pub format: &'a str,
     pub is_native_format: bool,
+    /// Controls replace/overwrite prompts when files are already installed.
+    pub prompt_behavior: PromptBehavior,
+    /// Optional full package metadata from the repo/caller (deps, url, checksum).
+    pub package_meta: Option<crate::core::models::package_info::PackageInfo>,
 }
 
 pub mod arch;
@@ -58,7 +63,13 @@ pub trait CrossDistroBackend: Send + Sync {
     /// # Arguments
     /// * `config` - Application configuration
     /// * `package_path` - Path to the package file
-    fn install_native(&self, config: &Config, package_path: &Path) -> Result<()>;
+    /// * `prompt_behavior` - Replace/overwrite confirmation policy
+    fn install_native(
+        &self,
+        config: &Config,
+        package_path: &Path,
+        prompt_behavior: PromptBehavior,
+    ) -> Result<()>;
 
     /// Install a cross-format package from a repository
     ///
@@ -71,6 +82,7 @@ pub trait CrossDistroBackend: Send + Sync {
     /// * `package_url` - URL to download the package from
     /// * `package_name` - Name of the package
     /// * `package_version` - Version of the package
+    /// * `prompt_behavior` - Replace/overwrite confirmation policy
     fn install_cross_repo(
         &self,
         config: &Config,
@@ -78,6 +90,7 @@ pub trait CrossDistroBackend: Send + Sync {
         package_url: &str,
         package_name: &str,
         package_version: &str,
+        prompt_behavior: PromptBehavior,
     ) -> Result<()>;
 
     /// Install a local DEB package (cross-format)
@@ -85,21 +98,50 @@ pub trait CrossDistroBackend: Send + Sync {
     /// # Arguments
     /// * `config` - Application configuration
     /// * `package_path` - Path to the local .deb file
-    fn install_cross_deb(&self, config: &Config, package_path: &Path) -> Result<()>;
+    /// * `package_name` - Preferred package name (from repo/spec; may be refined from file metadata)
+    /// * `package_version` - Preferred version string
+    /// * `prompt_behavior` - Replace/overwrite confirmation policy
+    fn install_cross_deb(
+        &self,
+        config: &Config,
+        package_path: &Path,
+        package_name: &str,
+        package_version: &str,
+        prompt_behavior: PromptBehavior,
+        package_meta: Option<&crate::core::models::package_info::PackageInfo>,
+    ) -> Result<()>;
 
     /// Install a local RPM package (cross-format)
     ///
     /// # Arguments
     /// * `config` - Application configuration
     /// * `package_path` - Path to the local .rpm file
-    fn install_cross_rpm(&self, config: &Config, package_path: &Path) -> Result<()>;
+    /// * `package_name` - Preferred package name (from repo/spec; may be refined from file metadata)
+    /// * `package_version` - Preferred version string
+    /// * `prompt_behavior` - Replace/overwrite confirmation policy
+    /// * `package_meta` - Optional full metadata (deps, url, checksum) from the repo
+    fn install_cross_rpm(
+        &self,
+        config: &Config,
+        package_path: &Path,
+        package_name: &str,
+        package_version: &str,
+        prompt_behavior: PromptBehavior,
+        package_meta: Option<&crate::core::models::package_info::PackageInfo>,
+    ) -> Result<()>;
 
     /// Install a local ZST package (native Arch format)
     ///
     /// # Arguments
     /// * `config` - Application configuration
     /// * `package_path` - Path to the local .pkg.tar.zst file
-    fn install_cross_zst(&self, config: &Config, package_path: &Path) -> Result<()>;
+    /// * `prompt_behavior` - Replace/overwrite confirmation policy
+    fn install_cross_zst(
+        &self,
+        config: &Config,
+        package_path: &Path,
+        prompt_behavior: PromptBehavior,
+    ) -> Result<()>;
 }
 
 /// Get the appropriate backend for the current distribution
@@ -163,7 +205,7 @@ pub fn install_with_distro_backend(params: CrossInstallParams) -> Result<()> {
                 params.format,
                 backend.distro_label()
             );
-            return backend.install_native(params.config, path);
+            return backend.install_native(params.config, path, params.prompt_behavior);
         }
     }
 
@@ -187,6 +229,7 @@ pub fn install_with_distro_backend(params: CrossInstallParams) -> Result<()> {
                 url,
                 params.package_name,
                 params.package_version,
+                params.prompt_behavior,
             )
         }
         // Local file installation (cross-format)
@@ -195,18 +238,32 @@ pub fn install_with_distro_backend(params: CrossInstallParams) -> Result<()> {
                 "Installing local DEB package on {} (cross-format)",
                 backend.distro_label()
             );
-            backend.install_cross_deb(params.config, path)
+            backend.install_cross_deb(
+                params.config,
+                path,
+                params.package_name,
+                params.package_version,
+                params.prompt_behavior,
+                params.package_meta.as_ref(),
+            )
         }
         (_, _, Some(path), "rpm") => {
             tracing::info!(
                 "Installing local RPM package on {} (cross-format)",
                 backend.distro_label()
             );
-            backend.install_cross_rpm(params.config, path)
+            backend.install_cross_rpm(
+                params.config,
+                path,
+                params.package_name,
+                params.package_version,
+                params.prompt_behavior,
+                params.package_meta.as_ref(),
+            )
         }
         (_, _, Some(path), "zst") => {
             tracing::info!("Installing local ZST package on {}", backend.distro_label());
-            backend.install_cross_zst(params.config, path)
+            backend.install_cross_zst(params.config, path, params.prompt_behavior)
         }
         _ => Err(IiError::InvalidOperation(format!(
             "Invalid installation parameters for {} format",

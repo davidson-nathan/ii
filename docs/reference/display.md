@@ -40,7 +40,7 @@ Use `--output-style` to override the saved style for one invocation. This
 command prints the demo greeting to stdout:
 
 ```bash
-ii --output-style compact --demo --name "Ada"
+ii --output-style compact demo --name "Ada"
 ```
 
 The accepted CLI values are `polished` and `compact`. The configuration value
@@ -62,18 +62,18 @@ The accepted CLI values are `polished` and `compact`. The configuration value
 | Random each run | `random` |
 
 ```bash
-ii htop --animation moon
+ii demo --animation moon
 # ii.conf: loading_animation = "moon"
 ```
 
 ### Demo mode
 
 ```bash
-ii --demo
-ii --demo --animation pacman
-ii --demo --process install
-ii --demo --process compute
-ii --demo --name "Alice"
+ii demo
+ii demo --animation pacman
+ii demo --process install
+ii demo --process compute
+ii demo --name "Alice"
 ```
 
 ## Non-native install and remove flow
@@ -129,11 +129,14 @@ ii htop --theme monochrome
 | --- | --- |
 | `--theme <name>` | Theme for this run |
 | `--output-style <style>` | Output style for this run: polished or compact |
-| `--animation <type>` | Loading animation |
+| `--no-color` | Disable ANSI colors for this run |
+| `--no-progress` | Disable progress indicators |
 | `-v`, `--verbose` | Verbose output |
-| `--demo` | Animation demo |
-| `--process <type>` | Demo process type: fetch, install, compute |
-| `--name <name>` | Demo greeting name |
+| `-q`, `--quiet` | Suppress normal stdout |
+| `ii demo` | Animation demo command |
+| `demo --animation <type>` | Loading animation (demo only) |
+| `demo --process <type>` | Demo process type: fetch, install, compute |
+| `demo --name <name>` | Demo greeting name |
 
 ---
 
@@ -163,4 +166,4 @@ columns. `ii history --json` is machine output and contains only a JSON array
 on stdout. Package text is truncated by Unicode codepoint, not terminal display
 width. CJK double-width alignment is therefore a known limitation.
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

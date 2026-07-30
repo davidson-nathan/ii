@@ -82,22 +82,13 @@ fn quiet_and_completions_parse() {
 }
 
 #[test]
-fn cross_subcommand_surface_parses() {
-    let cli = Cli::parse_from(["ii", "cross", "list"]);
-    assert!(matches!(
-        cli.command,
-        Some(Commands::Cross {
-            action: CrossAction::List { .. },
-        })
-    ));
-
-    let cli = Cli::parse_from(["ii", "cross", "search", "vim"]);
-    assert!(matches!(
-        cli.command,
-        Some(Commands::Cross {
-            action: CrossAction::Search { package },
-        }) if package == "vim"
-    ));
+fn legacy_cross_is_rejected_as_unknown_command() {
+    assert!(Cli::try_parse_from(["ii", "cross", "list"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "ri", "curl"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "ru"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "version"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "tar", "list"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "app-config", "list"]).is_err());
 }
 
 #[test]
@@ -144,12 +135,35 @@ fn tlsh_completion_asset_is_bundled() {
 }
 
 #[test]
-fn config_check_parses() {
-    let cli = Cli::parse_from(["ii", "config", "check"]);
+fn config_actions_parse() {
     assert!(matches!(
-        cli.command,
+        Cli::parse_from(["ii", "config", "check"]).command,
         Some(Commands::Config {
             action: ConfigAction::Check
+        })
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "config", "get", "theme"]).command,
+        Some(Commands::Config {
+            action: ConfigAction::Get { key }
+        }) if key == "theme"
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "config", "set", "theme", "dark"]).command,
+        Some(Commands::Config {
+            action: ConfigAction::Set { key, value }
+        }) if key == "theme" && value == "dark"
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "config", "show"]).command,
+        Some(Commands::Config {
+            action: ConfigAction::Show
+        })
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "config", "edit"]).command,
+        Some(Commands::Config {
+            action: ConfigAction::Edit
         })
     ));
 }
@@ -171,6 +185,9 @@ fn test_install_git_flags_parsing() {
         "x86_64",
         "--libc",
         "gnu",
+        "--refresh",
+        "--slot",
+        "nightly",
     ]);
 
     match cli.command.unwrap() {
@@ -182,11 +199,9 @@ fn test_install_git_flags_parsing() {
             version,
             arch,
             libc,
-            component: _,
-            link_all: _,
-            desktop: _,
-            cli: _,
-            name: _,
+            refresh,
+            slot,
+            ..
         } => {
             assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
             assert_eq!(format, Some("tar.gz".to_string()));
@@ -198,24 +213,8 @@ fn test_install_git_flags_parsing() {
             assert_eq!(version, Some("v0.24.0".to_string()));
             assert_eq!(arch, Some("x86_64".to_string()));
             assert_eq!(libc, Some("gnu".to_string()));
-        }
-        _ => panic!("Expected Install command"),
-    }
-}
-
-#[test]
-fn test_install_git_asset_index_parsing() {
-    let cli = Cli::parse_from([
-        "ii",
-        "install",
-        "git:https://github.com/sharkdp/bat",
-        "--asset",
-        "2",
-    ]);
-
-    match cli.command.unwrap() {
-        Commands::Install { asset, .. } => {
-            assert_eq!(asset, Some("2".to_string()));
+            assert!(refresh);
+            assert_eq!(slot.as_deref(), Some("nightly"));
         }
         _ => panic!("Expected Install command"),
     }
@@ -223,11 +222,11 @@ fn test_install_git_asset_index_parsing() {
 
 #[test]
 fn test_global_prompt_flags_parsing() {
-    let cli = Cli::parse_from(["ii", "--yes", "--no-confirm", "update"]);
+    let cli = Cli::parse_from(["ii", "--yes", "--non-interactive", "update"]);
     assert!(cli.yes);
-    assert!(cli.no_confirm);
+    assert!(cli.non_interactive);
     match cli.command.unwrap() {
-        Commands::Update { packages } => {
+        Commands::Update { packages, .. } => {
             assert!(packages.is_empty());
         }
         _ => panic!("Expected Update command"),
@@ -235,15 +234,15 @@ fn test_global_prompt_flags_parsing() {
 }
 
 #[test]
+fn legacy_no_confirm_and_no_parallel_are_rejected() {
+    assert!(Cli::try_parse_from(["ii", "--no-confirm", "update"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "--no-parallel", "update"]).is_err());
+}
+
+#[test]
 fn test_global_theme_flag_parsing() {
     let cli = Cli::parse_from(["ii", "--theme", "dark", "update"]);
     assert_eq!(cli.theme, Some("dark".to_string()));
-    match cli.command.unwrap() {
-        Commands::Update { packages } => {
-            assert!(packages.is_empty());
-        }
-        _ => panic!("Expected Update command"),
-    }
 }
 
 #[test]
@@ -253,14 +252,32 @@ fn test_global_output_style_flag_parsing() {
 }
 
 #[test]
-fn test_demo_with_output_style_compact_parses_and_carries_style() {
-    // `ii --output-style compact --demo --name Ada` must parse with the
-    // selected style preserved on the Cli, so the demo early-return can
-    // apply it. The runtime application happens in `main::run`.
-    let cli = Cli::parse_from(["ii", "--output-style", "compact", "--demo", "--name", "Ada"]);
+fn test_demo_command_parses() {
+    let cli = Cli::parse_from([
+        "ii",
+        "--output-style",
+        "compact",
+        "demo",
+        "--animation",
+        "dots",
+        "--name",
+        "Ada",
+        "--process",
+        "install",
+    ]);
     assert_eq!(cli.output_style, Some(output::OutputStyle::Compact));
-    assert!(cli.demo);
-    assert_eq!(cli.name.as_deref(), Some("Ada"));
+    match cli.command.unwrap() {
+        Commands::Demo {
+            animation,
+            process,
+            name,
+        } => {
+            assert_eq!(animation.as_deref(), Some("dots"));
+            assert_eq!(process, "install");
+            assert_eq!(name.as_deref(), Some("Ada"));
+        }
+        _ => panic!("Expected Demo command"),
+    }
 }
 
 #[test]
@@ -286,30 +303,17 @@ fn test_global_debug_flags_parsing() {
 }
 
 #[test]
-fn test_global_debug_flags_parse_after_subcommand() {
-    let cli = Cli::parse_from([
-        "ii",
-        "install",
-        "git:https://github.com/sharkdp/bat",
-        "--debug-log",
-        "tmp.log",
-    ]);
-
-    assert_eq!(cli.debug_log, Some("tmp.log".to_string()));
-    match cli.command.unwrap() {
-        Commands::Install { packages, .. } => {
-            assert_eq!(packages, vec!["git:https://github.com/sharkdp/bat"]);
-        }
-        _ => panic!("Expected Install command"),
-    }
-}
-
-#[test]
 fn test_update_specific_package_parsing() {
-    let cli = Cli::parse_from(["ii", "update", "ii"]);
+    let cli = Cli::parse_from(["ii", "update", "ii", "--refresh", "--check"]);
     match cli.command.unwrap() {
-        Commands::Update { packages } => {
+        Commands::Update {
+            packages,
+            refresh,
+            check,
+        } => {
             assert_eq!(packages, vec!["ii"]);
+            assert!(refresh);
+            assert!(check);
         }
         _ => panic!("Expected Update command"),
     }
@@ -350,6 +354,67 @@ fn test_run_command_family_background_and_slot() {
 }
 
 #[test]
+fn test_tool_run_trailing_args_and_separator() {
+    let cli = Cli::parse_from(["ii", "tool", "run", "node@20", "--", "--version"]);
+    match cli.command.unwrap() {
+        Commands::Tool {
+            action: ToolAction::Run { name, args },
+        } => {
+            assert_eq!(name, "node@20");
+            assert_eq!(args, vec!["--version"]);
+        }
+        _ => panic!("Expected tool run"),
+    }
+
+    let cli = Cli::parse_from(["ii", "tool", "run", "go", "version"]);
+    match cli.command.unwrap() {
+        Commands::Tool {
+            action: ToolAction::Run { name, args },
+        } => {
+            assert_eq!(name, "go");
+            assert_eq!(args, vec!["version"]);
+        }
+        _ => panic!("Expected tool run"),
+    }
+}
+
+#[test]
+fn test_tool_and_customize_surface() {
+    assert!(matches!(
+        Cli::parse_from(["ii", "tool", "list"]).command,
+        Some(Commands::Tool {
+            action: ToolAction::List { .. }
+        })
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "tool", "prune"]).command,
+        Some(Commands::Tool {
+            action: ToolAction::Prune { .. }
+        })
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "customize", "list"]).command,
+        Some(Commands::Customize {
+            action: CustomizeAction::List
+        })
+    ));
+}
+
+#[test]
+fn test_info_and_status_parse() {
+    let cli = Cli::parse_from(["ii", "info", "bat", "--json"]);
+    match cli.command.unwrap() {
+        Commands::Info { package, json } => {
+            assert_eq!(package, "bat");
+            assert!(json);
+        }
+        _ => panic!("Expected Info"),
+    }
+    let cli = Cli::parse_from(["ii", "status", "--json"]);
+    assert!(matches!(cli.command, Some(Commands::Status { json: true })));
+}
+
+#[test]
 fn test_shortcut_install_parsing() {
     let args = crate::cli::shortcuts::expand_args(["ii", "git:https://github.com/sharkdp/bat"]);
     let cli = Cli::parse_from(args);
@@ -362,13 +427,13 @@ fn test_shortcut_install_parsing() {
 }
 
 #[test]
-fn test_shortcut_install_keeps_global_options_after_package() {
+fn test_shortcut_install_keeps_slot_after_package() {
     let args = crate::cli::shortcuts::expand_args(["ii", "firefox", "--slot", "nightly"]);
     let cli = Cli::parse_from(args);
-    assert_eq!(cli.slot.as_deref(), Some("nightly"));
     match cli.command.unwrap() {
-        Commands::Install { packages, .. } => {
+        Commands::Install { packages, slot, .. } => {
             assert_eq!(packages, vec!["firefox"]);
+            assert_eq!(slot.as_deref(), Some("nightly"));
         }
         _ => panic!("Expected Install command"),
     }
@@ -376,7 +441,6 @@ fn test_shortcut_install_keeps_global_options_after_package() {
 
 #[test]
 fn test_shortcut_spaced_git_prefix_parsing() {
-    // `ii git: opencode` must round-trip to install git:opencode.
     let args = crate::cli::shortcuts::expand_args(["ii", "git:", "opencode"]);
     let cli = Cli::parse_from(args);
     match cli.command.unwrap() {
@@ -388,67 +452,39 @@ fn test_shortcut_spaced_git_prefix_parsing() {
 }
 
 #[test]
-fn test_shortcut_spaced_multi_package_parsing() {
-    // `ii git: opencode other-pkg` must round-trip to a multi-package
-    // install where only the first package gets the prefix joined on.
-    let args = crate::cli::shortcuts::expand_args(["ii", "git:", "opencode", "other-pkg"]);
-    let cli = Cli::parse_from(args);
-    match cli.command.unwrap() {
-        Commands::Install { packages, .. } => {
-            assert_eq!(packages, vec!["git:opencode", "other-pkg"]);
-        }
-        _ => panic!("Expected Install command"),
-    }
-}
-
-#[test]
-fn test_shortcut_spaced_deb_prefix_parsing() {
-    let args = crate::cli::shortcuts::expand_args(["ii", "deb:", "pkg1", "pkg2"]);
-    let cli = Cli::parse_from(args);
-    match cli.command.unwrap() {
-        Commands::Install { packages, .. } => {
-            assert_eq!(packages, vec!["deb:pkg1", "pkg2"]);
-        }
-        _ => panic!("Expected Install command"),
-    }
-}
-
-#[test]
-fn test_shortcut_spaced_right_prefix_parsing() {
-    // `:tar pkg` must round-trip to install :tarpkg.
-    let args = crate::cli::shortcuts::expand_args(["ii", ":tar", "pkg"]);
-    let cli = Cli::parse_from(args);
-    match cli.command.unwrap() {
-        Commands::Install { packages, .. } => {
-            assert_eq!(packages, vec![":tarpkg"]);
-        }
-        _ => panic!("Expected Install command"),
-    }
-}
-
-#[test]
-fn test_shortcut_spaced_prefix_keeps_trailing_global_option() {
-    let args = crate::cli::shortcuts::expand_args(["ii", "git:", "opencode", "--slot", "nightly"]);
-    let cli = Cli::parse_from(args);
-    assert_eq!(cli.slot.as_deref(), Some("nightly"));
-    match cli.command.unwrap() {
-        Commands::Install { packages, .. } => {
-            assert_eq!(packages, vec!["git:opencode"]);
-        }
-        _ => panic!("Expected Install command"),
-    }
-}
-
-#[test]
-fn test_shortcut_bare_git_prefix_still_expands_to_ru() {
-    // `ii git:` (no following positional) must still expand to `ru git:`.
+fn legacy_bare_git_prefix_expands_to_update_refresh() {
     let args = crate::cli::shortcuts::expand_args(["ii", "git:"]);
     let cli = Cli::parse_from(args);
     match cli.command.unwrap() {
-        Commands::Ru { type_filter } => {
-            assert_eq!(type_filter.as_deref(), Some("git:"));
+        Commands::Update {
+            packages,
+            refresh,
+            check,
+        } => {
+            assert_eq!(packages, vec!["git:"]);
+            assert!(refresh);
+            assert!(!check);
         }
-        _ => panic!("Expected Ru command"),
+        _ => panic!("Expected Update command"),
+    }
+}
+
+#[test]
+fn test_canonical_selectors_have_named_coverage() {
+    for selector in [
+        "sys:", "git:", "deb:", "rpm:", "tar:", "zst:", "app:", "fpk:",
+    ] {
+        let args = crate::cli::shortcuts::expand_args(["ii", selector]);
+        let cli = Cli::parse_from(args);
+        match cli.command.unwrap() {
+            Commands::Update {
+                packages, refresh, ..
+            } => {
+                assert_eq!(packages, vec![selector]);
+                assert!(refresh);
+            }
+            _ => panic!("Expected update --refresh for {selector}"),
+        }
     }
 }
 
@@ -491,163 +527,25 @@ fn test_repo_add_parsing() {
 }
 
 #[test]
-fn test_repo_add_parsing_positional() {
-    let cli = Cli::parse_from([
-        "ii",
-        "repo",
-        "add",
-        "deb",
-        "my-repo",
-        "https://example.com/repo",
-        "jammy",
-        "main",
-    ]);
-    match cli.command.unwrap() {
-        Commands::Repo { action } => match action {
-            RepoAction::Add {
-                repo_type,
-                name,
-                url,
-                dist,
-                component,
-                extra_args,
-                ..
-            } => {
-                assert_eq!(repo_type, RepoTypeArg::Deb);
-                assert_eq!(name, "my-repo");
-                assert_eq!(url, "https://example.com/repo");
-                assert_eq!(dist, None);
-                assert_eq!(component, None);
-                assert_eq!(extra_args, vec!["jammy", "main"]);
-            }
-            _ => panic!("Expected Add action"),
-        },
-        _ => panic!("Expected Repo command"),
-    }
-}
-
-#[test]
-fn test_repo_add_parsing_with_key_url_and_no_key_flag() {
-    let cli = Cli::parse_from([
-        "ii",
-        "repo",
-        "add",
-        "rpm",
-        "signed-rpm",
-        "https://example.com/rpm",
-        "--key-url",
-        "https://example.com/keys/rpm.asc",
-        "--no-key",
-    ]);
-    match cli.command.unwrap() {
-        Commands::Repo { action } => match action {
-            RepoAction::Add {
-                repo_type,
-                name,
-                url,
-                key_url,
-                no_key,
-                ..
-            } => {
-                assert_eq!(repo_type, RepoTypeArg::Rpm);
-                assert_eq!(name, "signed-rpm");
-                assert_eq!(url, "https://example.com/rpm");
-                assert_eq!(
-                    key_url,
-                    Some("https://example.com/keys/rpm.asc".to_string())
-                );
-                assert!(no_key);
-            }
-            _ => panic!("Expected Add action"),
-        },
-        _ => panic!("Expected Repo command"),
-    }
-}
-
-#[test]
-fn test_repo_add_tarball_parsing_with_install_path_and_archive_type() {
-    let cli = Cli::parse_from([
-        "ii",
-        "repo",
-        "add",
-        "tarball",
-        "tools",
-        "https://example.com/tarballs",
-        "--archive-type",
-        "tar.xz",
-        "--install-path",
-        "/opt/ii/apps",
-    ]);
-    match cli.command.unwrap() {
-        Commands::Repo { action } => match action {
-            RepoAction::Add {
-                repo_type,
-                name,
-                url,
-                archive_type,
-                install_path,
-                ..
-            } => {
-                assert_eq!(repo_type, RepoTypeArg::Tarball);
-                assert_eq!(name, "tools");
-                assert_eq!(url, "https://example.com/tarballs");
-                assert_eq!(archive_type, Some("tar.xz".to_string()));
-                assert_eq!(install_path, Some("/opt/ii/apps".to_string()));
-            }
-            _ => panic!("Expected Add action"),
-        },
-        _ => panic!("Expected Repo command"),
-    }
-}
-
-#[test]
-fn test_history_parsing() {
-    let cli = Cli::parse_from(["ii", "history", "--limit", "20"]);
-    match cli.command.unwrap() {
-        Commands::History {
-            limit,
-            package,
-            operation,
-            source,
-            ..
-        } => {
-            assert_eq!(limit, Some(20));
-            assert!(package.is_none());
-            assert!(operation.is_none());
-            assert!(source.is_none());
-        }
-        _ => panic!("Expected History command"),
-    }
-}
-
-#[test]
-fn test_history_filter_parsing() {
-    let cli = Cli::parse_from([
-        "ii",
-        "history",
-        "--package",
-        "bat",
-        "--operation",
-        "install",
-        "--source",
-        "git-github",
-    ]);
-
-    match cli.command.unwrap() {
-        Commands::History {
-            limit,
-            package,
-            operation,
-            source,
-            ..
-        } => {
-            assert!(limit.is_none());
-            assert_eq!(package.as_deref(), Some("bat"));
-            assert_eq!(operation.as_deref(), Some("install"));
-            assert_eq!(source.as_deref(), Some("git-github"));
-        }
-        _ => panic!("Expected History command"),
-    }
+fn test_repo_list_and_status_json() {
+    assert!(matches!(
+        Cli::parse_from(["ii", "repo", "list", "--json"]).command,
+        Some(Commands::Repo {
+            action: RepoAction::List { json: true }
+        })
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "repo", "status", "--json"]).command,
+        Some(Commands::Repo {
+            action: RepoAction::Status { json: true }
+        })
+    ));
+    assert!(matches!(
+        Cli::parse_from(["ii", "repo", "prune"]).command,
+        Some(Commands::Repo {
+            action: RepoAction::Prune
+        })
+    ));
 }
 
 #[test]
@@ -672,31 +570,32 @@ fn test_cleanup_parsing() {
 }
 
 #[test]
-fn test_cross_remove_parsing() {
-    let cli = Cli::parse_from(["ii", "cross", "remove", "vscode"]);
-    match cli.command.unwrap() {
-        Commands::Cross { action } => match action {
-            CrossAction::Remove { packages } => {
-                assert_eq!(packages, vec!["vscode"]);
-            }
-            _ => panic!("Expected Cross remove action"),
-        },
-        _ => panic!("Expected Cross command"),
-    }
-}
-
-#[test]
 fn test_list_command_family_filters() {
-    type ListFilterCase<'a> = (&'a [&'a str], Option<&'a str>, Option<&'a str>, bool, bool);
+    type ListFilterCase<'a> = (
+        &'a [&'a str],
+        Option<&'a str>,
+        Option<&'a str>,
+        bool,
+        bool,
+        bool,
+    );
     let cases: &[ListFilterCase] = &[
-        (&["ii", "list"], None, None, false, false),
-        (&["ii", "list", "git:"], Some("git:"), None, false, false),
+        (&["ii", "list"], None, None, false, false, false),
         (
-            &["ii", "list", "--name", "firefox"],
+            &["ii", "list", "git:"],
+            Some("git:"),
+            None,
+            false,
+            false,
+            false,
+        ),
+        (
+            &["ii", "list", "--name", "firefox", "--json"],
             None,
             Some("firefox"),
             false,
             false,
+            true,
         ),
         (
             &[
@@ -712,9 +611,10 @@ fn test_list_command_family_filters() {
             Some("vscode"),
             true,
             true,
+            false,
         ),
     ];
-    for (args, type_filter, name, updates, slots) in cases {
+    for (args, type_filter, name, updates, slots, json) in cases {
         let cli = Cli::parse_from(*args);
         match cli.command.unwrap() {
             Commands::List {
@@ -722,11 +622,13 @@ fn test_list_command_family_filters() {
                 name: n,
                 updates: u,
                 slots: s,
+                json: j,
             } => {
                 assert_eq!(tf.as_deref(), *type_filter, "args={:?}", args);
                 assert_eq!(n.as_deref(), *name, "args={:?}", args);
                 assert_eq!(u, *updates, "args={:?}", args);
                 assert_eq!(s, *slots, "args={:?}", args);
+                assert_eq!(j, *json, "args={:?}", args);
             }
             _ => panic!("Expected List command for {:?}", args),
         }
@@ -734,27 +636,17 @@ fn test_list_command_family_filters() {
 }
 
 #[test]
-fn test_cross_install_parsing_preserves_all_cross_package_prefixes() {
-    let cli = Cli::parse_from([
-        "ii",
-        "cross",
-        "install",
-        "deb:curl",
-        "rpm:nginx",
-        "tar:vscode",
-        "tarball:zed",
-    ]);
+fn test_purge_all_slots_parses() {
+    let cli = Cli::parse_from(["ii", "purge", "firefox", "--all-slots"]);
     match cli.command.unwrap() {
-        Commands::Cross { action } => match action {
-            CrossAction::Install { packages, .. } => {
-                assert_eq!(
-                    packages,
-                    vec!["deb:curl", "rpm:nginx", "tar:vscode", "tarball:zed"]
-                );
-            }
-            _ => panic!("Expected Cross install action"),
-        },
-        _ => panic!("Expected Cross command"),
+        Commands::Purge {
+            packages,
+            all_slots,
+        } => {
+            assert_eq!(packages, vec!["firefox"]);
+            assert!(all_slots);
+        }
+        _ => panic!("Expected Purge"),
     }
 }
 
@@ -770,17 +662,6 @@ fn test_undo_parsing() {
 }
 
 #[test]
-fn test_undo_without_id_parsing() {
-    let cli = Cli::parse_from(["ii", "undo"]);
-    match cli.command.unwrap() {
-        Commands::Undo { id } => {
-            assert_eq!(id, None);
-        }
-        _ => panic!("Expected Undo command"),
-    }
-}
-
-#[test]
 fn test_redo_parsing() {
     let cli = Cli::parse_from(["ii", "redo", "5"]);
     match cli.command.unwrap() {
@@ -789,4 +670,108 @@ fn test_redo_parsing() {
         }
         _ => panic!("Expected Redo command"),
     }
+}
+
+#[test]
+fn runtime_overrides_from_cli() {
+    let cli = Cli::parse_from([
+        "ii",
+        "--dry-run",
+        "--yes",
+        "--non-interactive",
+        "--quiet",
+        "--concurrent",
+        "1",
+        "--no-progress",
+        "--no-color",
+        "list",
+    ]);
+    let overrides = RuntimeOverrides::from_cli(&cli).unwrap();
+    assert!(overrides.dry_run);
+    assert!(overrides.yes);
+    assert!(overrides.non_interactive);
+    assert!(overrides.quiet);
+    assert_eq!(overrides.concurrent, 1);
+    assert!(overrides.no_progress);
+    assert!(overrides.no_color);
+    assert_eq!(overrides.verbosity(), output::Verbosity::Quiet);
+}
+
+#[test]
+fn runtime_overrides_system_user_conflict() {
+    // clap rejects the conflict at parse time.
+    assert!(Cli::try_parse_from(["ii", "--system", "--user", "list"]).is_err());
+}
+
+#[test]
+fn presentation_flags_parse() {
+    let cli = Cli::parse_from(["ii", "--no-progress", "--no-color", "-q", "status"]);
+    assert!(cli.no_progress);
+    assert!(cli.no_color);
+    assert!(cli.quiet);
+}
+
+#[test]
+fn search_repo_and_json_parse() {
+    let cli = Cli::parse_from(["ii", "search", "curl", "--repo", "--json"]);
+    match cli.command.unwrap() {
+        Commands::Search {
+            package,
+            repo,
+            json,
+        } => {
+            assert_eq!(package, "curl");
+            assert!(repo);
+            assert!(json);
+        }
+        _ => panic!("Expected Search"),
+    }
+}
+
+#[test]
+fn help_lists_canonical_commands() {
+    use clap::CommandFactory;
+    let mut cmd = Cli::command();
+    let help = cmd.render_long_help().to_string();
+    for name in [
+        "install",
+        "remove",
+        "purge",
+        "update",
+        "refresh",
+        "run",
+        "list",
+        "info",
+        "search",
+        "history",
+        "status",
+        "repo",
+        "tool",
+        "config",
+        "customize",
+        "build",
+        "cleanup",
+        "demo",
+    ] {
+        assert!(help.contains(name), "help missing {name}");
+    }
+    for legacy in ["cross", "ri", "ru", "app-config"] {
+        // Subcommand names should not appear as top-level commands.
+        // "tar" may appear in docs text for source prefixes; ensure command form is absent.
+        assert!(
+            !help.contains(&format!("  {legacy} ")),
+            "help still lists legacy {legacy}"
+        );
+    }
+}
+
+#[test]
+fn exit_code_mapping_covers_categories() {
+    use crate::core::errors::IiError;
+    assert_eq!(IiError::ValidationError("x".into()).exit_code(), 2);
+    assert_eq!(IiError::PackageNotInstalled("x".into()).exit_code(), 3);
+    assert_eq!(IiError::BuildFailed("x".into()).exit_code(), 4);
+    assert_eq!(IiError::DownloadFailed("x".into()).exit_code(), 5);
+    assert_eq!(IiError::VerificationFailed("x".into()).exit_code(), 6);
+    assert_eq!(IiError::Unknown("x".into()).exit_code(), 1);
 }

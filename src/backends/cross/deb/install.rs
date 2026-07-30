@@ -4,6 +4,9 @@
 //! and cross-format installation on different distributions.
 
 use crate::backends::cross::distro;
+use crate::cli::output::Output;
+use crate::cli::prompts::PromptBehavior;
+use crate::cli::render::non_native::{phase, OpPhase};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::infra::download::Downloader;
@@ -39,13 +42,28 @@ use std::path::{Path, PathBuf};
 /// # }
 /// ```
 pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()> {
-    let spinner =
-        Spinner::start_with_options("Preparing .deb installation...", config.spinner_options());
+    install_deb_file_with_identity(config, package_path, None, None, PromptBehavior::default())
+        .await
+}
+
+/// Install a .deb with an optional known package identity from the caller.
+pub async fn install_deb_file_with_identity(
+    config: &Config,
+    package_path: &str,
+    preferred_name: Option<&str>,
+    preferred_version: Option<&str>,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let out = Output::new();
+    let spinner_opts = config.spinner_options();
 
     // Check if this is a URL or local file
     let download_temp =
         if package_path.starts_with("http://") || package_path.starts_with("https://") {
-            // Download to temp location
+            phase(&out, OpPhase::Downloading, Some("DEB package"));
+            let spinner =
+                Spinner::start_with_options("Downloading DEB package...", spinner_opts);
+
             let temp_dir = tempfile::Builder::new()
                 .prefix("ii-deb-download-")
                 .tempdir()
@@ -56,12 +74,17 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
             let local_path = temp_dir.path().join(filename);
 
             tracing::info!("Downloading .deb file from: {}", package_path);
-            spinner.set_message("Downloading .deb package...");
-            let mut downloader = Downloader::new();
-            downloader.download(package_path, &local_path).await?;
+            let download_result = {
+                let mut downloader = Downloader::new();
+                downloader.download(package_path, &local_path).await
+            };
+            if let Err(e) = download_result {
+                spinner.fail("Download failed");
+                return Err(e);
+            }
+            spinner.clear();
             Some((temp_dir, local_path))
         } else {
-            // Use local file
             None
         };
 
@@ -78,24 +101,37 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
         )));
     }
 
-    // Get the package name for logging
-    let package_name = match extract_package_name(&local_path) {
-        Ok(name) => name,
-        Err(_) => "unknown".to_string(),
-    };
+    phase(&out, OpPhase::Verifying, Some("package metadata"));
+    // Prefer the caller's package name (repo/spec); fall back to DEB metadata.
+    let package_name = preferred_name
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && *n != "unknown")
+        .map(|s| s.to_string())
+        .or_else(|| extract_package_name(&local_path).ok())
+        .unwrap_or_else(|| "unknown".to_string());
 
-    spinner.set_message(format!("Installing '{}' from DEB package...", package_name));
+    let package_version = preferred_version
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "pending")
+        .unwrap_or("1.0");
 
-    // Route to appropriate backend based on current distribution
+    out.info(format!(
+        "Package: {} {} (DEB)",
+        package_name, package_version
+    ));
+
+    // No long-lived "Installing..." spinner: prompts and makepkg need a clean TTY.
     let result = distro::install_with_distro_backend(distro::CrossInstallParams {
         config,
-        repo: None,        // No repo (local file)
-        package_url: None, // No URL (local file)
+        repo: None,
+        package_url: None,
         package_path: Some(&local_path),
         package_name: &package_name,
-        package_version: "1.0", // Version (not used for local install)
+        package_version,
         format: "deb",
-        is_native_format: false, // Not native (we'll let the backend decide)
+        is_native_format: false,
+        prompt_behavior,
+        package_meta: None,
     });
 
     // Clean up temp directory if we created one
@@ -104,7 +140,7 @@ pub async fn install_deb_file(config: &Config, package_path: &str) -> Result<()>
     }
 
     if result.is_ok() {
-        spinner.success(format!("Successfully installed '{}'", package_name));
+        out.success(format!("Installed {} {} (deb)", package_name, package_version));
     }
 
     result
@@ -138,6 +174,8 @@ pub async fn install_deb_file_native(config: &Config, package_path: &Path) -> Re
         package_version: "1.0",
         format: "deb",
         is_native_format: false,
+        prompt_behavior: PromptBehavior::default(),
+        package_meta: None,
     })
 }
 

@@ -27,7 +27,18 @@ pub const SOURCE_TYPE: EnumSpec = EnumSpec {
         "cross-rpm",
         "cross-zst",
     ],
-    aliases: &[("github", "git-github"), ("gitlab", "git-gitlab")],
+    // Short CLI / operations tags map to packages-table long forms.
+    aliases: &[
+        ("github", "git-github"),
+        ("gitlab", "git-gitlab"),
+        ("sys", "native"),
+        ("deb", "cross-deb"),
+        ("rpm", "cross-rpm"),
+        ("zst", "cross-zst"),
+        ("app", "appimage"),
+        ("fpk", "flatpak"),
+        ("tarball", "tar"),
+    ],
 };
 
 /// `packages.install_mode`.
@@ -191,5 +202,11 @@ mod tests {
     fn source_type_aliases() {
         assert_eq!(canonicalize(&SOURCE_TYPE, "github"), Some("git-github"));
         assert_eq!(canonicalize(&SOURCE_TYPE, "git-github"), Some("git-github"));
+        assert_eq!(canonicalize(&SOURCE_TYPE, "rpm"), Some("cross-rpm"));
+        assert_eq!(canonicalize(&SOURCE_TYPE, "deb"), Some("cross-deb"));
+        assert_eq!(canonicalize(&SOURCE_TYPE, "zst"), Some("cross-zst"));
+        assert_eq!(canonicalize(&SOURCE_TYPE, "sys"), Some("native"));
+        assert_eq!(canonicalize(&SOURCE_TYPE, "app"), Some("appimage"));
+        assert_eq!(canonicalize(&SOURCE_TYPE, "fpk"), Some("flatpak"));
     }
 }

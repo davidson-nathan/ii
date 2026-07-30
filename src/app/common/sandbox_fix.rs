@@ -236,10 +236,6 @@ pub fn detect_and_prompt_sandbox_fix(
     install_dir: &Path,
     prompt_behavior: crate::cli::prompts::PromptBehavior,
 ) -> Result<()> {
-    use crate::cli::prompts::Prompt;
-    use crate::security::Security;
-
-    // Step 1: Find sandbox binary
     let sandbox_path = match find_sandbox_binary(install_dir) {
         Some(path) => path,
         None => {
@@ -247,13 +243,105 @@ pub fn detect_and_prompt_sandbox_fix(
             return Ok(());
         }
     };
+    prompt_and_fix_sandbox(&sandbox_path, prompt_behavior)
+}
 
-    // Step 2: Check if permissions need fixing
-    let needs_fix = match check_sandbox_permissions(&sandbox_path) {
+/// Detect chrome-sandbox from files owned by an installed package (PM inventory).
+///
+/// Used after native / cross-format installs where files land under system paths
+/// rather than an ii extract tree. Silent when the package owns no sandbox binary.
+///
+/// Tries each candidate package name until inventory succeeds.
+pub fn detect_and_prompt_sandbox_for_package(
+    package_names: &[&str],
+    pkg_type_hint: Option<&str>,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
+) {
+    for name in package_names {
+        if name.is_empty() {
+            continue;
+        }
+        if let Some(sandbox_path) = find_sandbox_in_package_files(name, pkg_type_hint) {
+            let _ = prompt_and_fix_sandbox(&sandbox_path, prompt_behavior);
+            return;
+        }
+    }
+}
+
+fn find_sandbox_in_package_files(package_name: &str, pkg_type_hint: Option<&str>) -> Option<PathBuf> {
+    for stdout in package_file_list_stdout(package_name, pkg_type_hint) {
+        for line in String::from_utf8_lossy(&stdout).lines() {
+            let path_str = normalize_pm_file_line(line);
+            let path = Path::new(path_str);
+            let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if SANDBOX_NAMES.contains(&file_name) && path.is_file() {
+                return Some(path.to_path_buf());
+            }
+        }
+    }
+    None
+}
+
+/// List package files via dpkg / rpm / pacman (same strategy as service detection).
+fn package_file_list_stdout(package_name: &str, pkg_type_hint: Option<&str>) -> Vec<Vec<u8>> {
+    let mut cmds: Vec<(&str, Vec<String>)> = Vec::new();
+    let name = package_name.to_string();
+
+    match pkg_type_hint {
+        Some("deb") => {
+            cmds.push(("dpkg", vec!["-L".into(), name.clone()]));
+            cmds.push(("pacman", vec!["-Ql".into(), name.clone()]));
+        }
+        Some("rpm") => {
+            cmds.push(("rpm", vec!["-ql".into(), name.clone()]));
+            cmds.push(("pacman", vec!["-Ql".into(), name.clone()]));
+        }
+        Some("zst") => cmds.push(("pacman", vec!["-Ql".into(), name.clone()])),
+        _ => {
+            cmds.push(("dpkg", vec!["-L".into(), name.clone()]));
+            cmds.push(("rpm", vec!["-ql".into(), name.clone()]));
+            cmds.push(("pacman", vec!["-Ql".into(), name]));
+        }
+    }
+
+    let mut results = Vec::new();
+    for (bin, args) in cmds {
+        if let Ok(output) = Command::new(bin).args(&args).output() {
+            if output.status.success() && !output.stdout.is_empty() {
+                results.push(output.stdout);
+                break;
+            }
+        }
+    }
+    results
+}
+
+/// pacman -Ql prints `pkgname /path`; dpkg/rpm print bare paths.
+fn normalize_pm_file_line(line: &str) -> &str {
+    let line = line.trim();
+    if line.starts_with('/') {
+        return line;
+    }
+    if let Some((_left, right)) = line.split_once(' ') {
+        if right.starts_with('/') {
+            return right.trim();
+        }
+    }
+    line
+}
+
+fn prompt_and_fix_sandbox(
+    sandbox_path: &Path,
+    prompt_behavior: crate::cli::prompts::PromptBehavior,
+) -> Result<()> {
+    use crate::cli::prompts::Prompt;
+    use crate::security::Security;
+
+    let needs_fix = match check_sandbox_permissions(sandbox_path) {
         Ok(needs_fix) => needs_fix,
         Err(e) => {
             tracing::warn!("Failed to check sandbox permissions: {}", e);
-            return Ok(()); // Don't fail the installation
+            return Ok(());
         }
     };
 
@@ -262,7 +350,6 @@ pub fn detect_and_prompt_sandbox_fix(
         return Ok(());
     }
 
-    // Step 3: Show interactive prompt (default YES, because without this fix the app crashes)
     let is_root = Security::is_root();
     let prompt_msg = if is_root {
         format!(
@@ -283,7 +370,16 @@ pub fn detect_and_prompt_sandbox_fix(
     };
     let prompt = Prompt::new(prompt_msg).default_yes();
 
-    let should_fix = prompt.ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+    let should_fix = match prompt.ask_behavior(prompt_behavior) {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::debug!("Sandbox fix prompt skipped: {}", e);
+            println!(
+                "    Skipped chrome-sandbox permission fix (non-interactive; use -y to auto-fix)."
+            );
+            return Ok(());
+        }
+    };
 
     if !should_fix {
         println!("    Skipped chrome-sandbox permission fix.");
@@ -291,8 +387,7 @@ pub fn detect_and_prompt_sandbox_fix(
         return Ok(());
     }
 
-    // Step 4: Fix permissions
-    match fix_sandbox_permissions(&sandbox_path) {
+    match fix_sandbox_permissions(sandbox_path) {
         Ok(()) => println!(
             "    Fixed chrome-sandbox: {} (root:root 4755)",
             sandbox_path.display()

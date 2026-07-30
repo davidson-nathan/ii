@@ -25,16 +25,19 @@
 
 pub mod deb;
 pub mod distro;
+pub mod foreign_meta;
 pub mod gpg_policy;
 pub mod manager;
 pub mod rpm;
 pub mod zst;
 
 // Re-exports for backward compatibility
-pub use deb::install::install_deb_file;
+pub use deb::install::{install_deb_file, install_deb_file_with_identity};
 pub use deb::{has_deb_signature, try_find_deb_key};
 pub use manager::RepoManager;
-pub use rpm::install::install_rpm_file;
+pub use rpm::install::{
+    install_rpm_file, install_rpm_file_with_identity, install_rpm_file_with_meta,
+};
 pub use rpm::{has_repomd_signature, try_find_rpm_key};
 
 use crate::config::Config;
@@ -42,55 +45,49 @@ use crate::core::errors::Result;
 use std::path::Path;
 
 // Synchronous wrappers for async functions
+//
+// IMPORTANT: Never call Handle::block_on directly from inside an async task.
+// That panics with "Cannot start a runtime from within a runtime".
+// When a multi-thread runtime is already running, use block_in_place + block_on.
+// Prefer .await from async call sites (e.g. cmd_repo) instead of these wrappers.
+
+fn block_on_async<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(fut)),
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("failed to create tokio runtime for sync cross-backend call")
+            .block_on(fut),
+    }
+}
 
 /// Synchronous wrapper for try_find_deb_key
 pub fn try_find_deb_key_sync(base_url: &str, dist: &str) -> Option<String> {
-    tokio::runtime::Handle::try_current()
-        .ok()
-        .and_then(|handle| handle.block_on(try_find_deb_key(base_url, dist)))
+    block_on_async(try_find_deb_key(base_url, dist))
 }
 
 /// Synchronous wrapper for has_deb_signature
 pub fn has_deb_signature_sync(base_url: &str, dist: &str) -> bool {
-    tokio::runtime::Handle::try_current()
-        .ok()
-        .map(|handle| handle.block_on(has_deb_signature(base_url, dist)))
-        .unwrap_or(false)
+    block_on_async(has_deb_signature(base_url, dist))
 }
 
 /// Synchronous wrapper for try_find_rpm_key
 pub fn try_find_rpm_key_sync(base_url: &str) -> Option<String> {
-    tokio::runtime::Handle::try_current()
-        .ok()
-        .and_then(|handle| handle.block_on(try_find_rpm_key(base_url)))
+    block_on_async(try_find_rpm_key(base_url))
 }
 
 /// Synchronous wrapper for has_repomd_signature
 pub fn has_repomd_signature_sync(base_url: &str) -> bool {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            tracing::debug!(
-                "has_repomd_signature_sync: Found tokio runtime handle, executing async function"
-            );
-            handle.block_on(has_repomd_signature(base_url))
-        }
-        Err(_) => {
-            tracing::warn!(
-                "has_repomd_signature_sync: No tokio runtime handle available, returning false"
-            );
-            false
-        }
-    }
+    block_on_async(has_repomd_signature(base_url))
 }
 
 /// Synchronous wrapper for extract_repo_info_from_url
 pub fn extract_repo_info_from_url_sync(url: &str) -> Result<(String, Option<String>)> {
-    tokio::runtime::Handle::try_current()
-        .ok()
-        .ok_or_else(|| {
-            crate::core::errors::IiError::Unknown("No tokio runtime available".to_string())
-        })?
-        .block_on(rpm::parser::extract_repo_info_from_url(url))
+    block_on_async(rpm::parser::extract_repo_info_from_url(url))
 }
 
 /// Reason why a package was skipped during parsing

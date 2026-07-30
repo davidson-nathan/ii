@@ -124,4 +124,4 @@ ii git:https://github.com/BurntSushi/ripgrep --cli
 | :--- | ---: |
 | [URL installation](url-install.md) | [Tarball packages](tarball.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

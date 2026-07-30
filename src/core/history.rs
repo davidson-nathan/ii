@@ -11,34 +11,58 @@ use crate::core::DbResultExt;
 const DEFAULT_SLOT: &str = "default";
 use crate::core::db::columns::OPERATION_COLUMNS;
 
-/// Default empty `source_name` from a canonical `source_type`.
+/// Normalize `packages.source_type` / `source_name` for write.
 ///
-/// Callers must already pass a current write-form `source_type`. Empty
-/// `source_name` is filled from known types; non-empty names are preserved.
+/// Accepts CLI short prefixes (`rpm`, `deb`, `zst`, `sys`, `app`, `fpk`) and
+/// maps them to the canonical long forms required by the packages table
+/// (and by legacy DBs that still have a `source_type` CHECK). Empty
+/// `source_name` is filled from the resolved type; non-empty names are kept.
 ///
-/// Returns: (source_type lowercase, resolved source_name)
+/// Returns: (canonical source_type, resolved source_name)
 pub fn normalize_source_values(source_type: &str, source_name: &str) -> (String, String) {
-    let norm_type = source_type.to_lowercase();
+    let norm_type = canonicalize_package_source_type(source_type);
 
     let norm_name: String = if source_name.is_empty() {
-        match norm_type.as_str() {
-            "git-github" => "git-github".to_string(),
-            "git-gitlab" => "git-gitlab".to_string(),
-            "tar" => "tar".to_string(),
-            "url" => "url".to_string(),
-            "appimage" => "appimage".to_string(),
-            "native" => "native".to_string(),
-            "flatpak" => "flatpak".to_string(),
-            "cross-deb" => "cross-deb".to_string(),
-            "cross-rpm" => "cross-rpm".to_string(),
-            "cross-zst" => "cross-zst".to_string(),
-            _ => norm_type.clone(),
-        }
+        norm_type.clone()
     } else {
         source_name.to_string()
     };
 
     (norm_type, norm_name)
+}
+
+/// Map short CLI / operations source tags to packages-table source_type values.
+fn canonicalize_package_source_type(source_type: &str) -> String {
+    match source_type.to_ascii_lowercase().as_str() {
+        "sys" | "native" => "native".to_string(),
+        "deb" | "cross-deb" => "cross-deb".to_string(),
+        "rpm" | "cross-rpm" => "cross-rpm".to_string(),
+        "zst" | "cross-zst" => "cross-zst".to_string(),
+        "app" | "appimage" => "appimage".to_string(),
+        "fpk" | "flatpak" => "flatpak".to_string(),
+        "github" | "git-github" => "git-github".to_string(),
+        "gitlab" | "git-gitlab" => "git-gitlab".to_string(),
+        "git" => "git".to_string(),
+        "tar" | "tarball" => "tar".to_string(),
+        "url" => "url".to_string(),
+        "local" => "local".to_string(),
+        "manual" => "manual".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Resolve `packages.install_path` for inserts when the caller has no single root.
+///
+/// Prefer a non-empty caller path. Otherwise use `/usr` for system-wide installs
+/// (matches native tracker) and `~/.local` for user installs.
+fn default_install_path(install_mode: &str, install_dir: Option<&str>) -> String {
+    if let Some(path) = install_dir.map(str::trim).filter(|p| !p.is_empty()) {
+        return path.to_string();
+    }
+    match install_mode {
+        "user" => "~/.local".to_string(),
+        _ => "/usr".to_string(),
+    }
 }
 
 /// Action types for history tracking.
@@ -1167,6 +1191,10 @@ impl History {
     }
 
     /// Record an installed package with repo_name FK.
+    ///
+    /// `install_dir` may be `None` for PM-installed packages (native/cross DEB/RPM)
+    /// whose files land in multiple paths. In that case a mode-based default is
+    /// stored so `packages.install_path` (NOT NULL) is always satisfied.
     #[allow(unused_variables)]
     #[allow(clippy::too_many_arguments)]
     pub fn record_package(
@@ -1187,6 +1215,10 @@ impl History {
         // Normalize source_type and source_name to prevent duplicate entries
         let (norm_source_type, norm_source_name) = normalize_source_values(source, repo_name);
 
+        // packages.install_path is NOT NULL. Cross/native PM installs often have no
+        // single install root; use a stable default rather than failing the row.
+        let install_path = default_install_path(install_mode, install_dir);
+
         let mut stmt = self.db.prepare(
         "INSERT INTO packages (name, version, source_name, install_mode, install_path, launcher_path, source_type, slot, status)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')
@@ -1203,7 +1235,7 @@ impl History {
             version,
             norm_source_name,
             install_mode,
-            install_dir,
+            install_path,
             launcher_path,
             norm_source_type,
             slot,
@@ -2146,6 +2178,136 @@ mod tests {
             Some("1.17.13")
         );
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_record_package_defaults_null_install_path() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let history = setup_test_history(&dir)?;
+
+        // Cross/RPM installs often pass no install_dir; install_path is NOT NULL.
+        let id = history.record_package(
+            "mullvad",
+            "mullvad-vpn",
+            "2026.3",
+            "system",
+            None,
+            None,
+            None,
+            "rpm",
+            "default",
+        )?;
+        assert!(id > 0);
+
+        let pkg = history.get_package("mullvad-vpn")?.unwrap();
+        assert_eq!(pkg.install_dir.as_deref(), Some("/usr"));
+        // Short "rpm" must land as packages-table canonical "cross-rpm".
+        assert_eq!(pkg.source.as_str(), "cross-rpm");
+
+        let id_user = history.record_package(
+            "local",
+            "user-app",
+            "1.0",
+            "user",
+            Some(""),
+            None,
+            None,
+            "deb",
+            "default",
+        )?;
+        assert!(id_user > 0);
+        let user_pkg = history.get_package("user-app")?.unwrap();
+        assert_eq!(user_pkg.install_dir.as_deref(), Some("~/.local"));
+        assert_eq!(user_pkg.source.as_str(), "cross-deb");
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_normalize_source_values_maps_short_cli_types() {
+        assert_eq!(
+            normalize_source_values("rpm", ""),
+            ("cross-rpm".to_string(), "cross-rpm".to_string())
+        );
+        assert_eq!(
+            normalize_source_values("deb", "mullvad"),
+            ("cross-deb".to_string(), "mullvad".to_string())
+        );
+        assert_eq!(
+            normalize_source_values("zst", ""),
+            ("cross-zst".to_string(), "cross-zst".to_string())
+        );
+        assert_eq!(
+            normalize_source_values("sys", ""),
+            ("native".to_string(), "native".to_string())
+        );
+        assert_eq!(
+            normalize_source_values("cross-rpm", "my-repo"),
+            ("cross-rpm".to_string(), "my-repo".to_string())
+        );
+    }
+
+    /// Legacy DBs still enforce a packages.source_type CHECK of long forms only.
+    /// Ensure short CLI tags from cross install (rpm/deb/zst) still insert.
+    #[test]
+    fn test_record_package_survives_legacy_source_type_check(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempdir()?;
+        let db_path = dir.path().join("legacy.db");
+        // Pre-create packages with the live CHECK (CREATE IF NOT EXISTS will not replace it).
+        {
+            let conn = Connection::open(&db_path)?;
+            conn.execute_batch(
+                "CREATE TABLE packages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    version TEXT NOT NULL,
+                    source_type TEXT NOT NULL CHECK (
+                        source_type IN (
+                            'native', 'git', 'github', 'gitlab', 'git-github', 'git-gitlab',
+                            'tar', 'url', 'local', 'manual', 'appimage', 'flatpak',
+                            'cross-deb', 'cross-rpm', 'cross-zst'
+                        )
+                    ),
+                    source_name TEXT NOT NULL,
+                    repository_id INTEGER,
+                    install_mode TEXT NOT NULL,
+                    slot TEXT NOT NULL DEFAULT 'default',
+                    install_path TEXT NOT NULL,
+                    launcher_path TEXT,
+                    installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    last_checked_at TEXT,
+                    latest_available TEXT,
+                    is_default INTEGER NOT NULL DEFAULT 0,
+                    is_self INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'installed',
+                    UNIQUE(name, source_type, source_name, slot)
+                );",
+            )?;
+        }
+
+        let history = History::new(&db_path)?;
+        let id = history.record_package(
+            "mullvad",
+            "mullvad-vpn",
+            "2026.3",
+            "system",
+            None,
+            None,
+            None,
+            "rpm", // short form that would fail the CHECK without normalization
+            "default",
+        )?;
+        assert!(id > 0);
+
+        let stored: String = history.db.query_row(
+            "SELECT source_type FROM packages WHERE name = ?",
+            ["mullvad-vpn"],
+            |row| row.get(0),
+        )?;
+        assert_eq!(stored, "cross-rpm");
         Ok(())
     }
 

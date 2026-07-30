@@ -5,11 +5,12 @@
 
 use crate::backends::cross::manager::RepoManager;
 use crate::backends::tarball::TarballHandler;
-use crate::config::{Config, RepoConfig, RepoType};
+use crate::config::{Config, RepoConfig};
 use crate::core::dal::repository::RepositoryManager;
 use crate::core::dal::Repository;
 use crate::core::errors::Result;
 use crate::core::history::History;
+use crate::core::repository_service::resolve_repo_config;
 use crate::infra::progress::Spinner;
 use crate::infra::rate_limit::RateLimiter;
 use chrono::{DateTime, Duration, Utc};
@@ -141,37 +142,9 @@ impl CrossRefresher {
         })
     }
 
-    /// Convert a database Repository to a config RepoConfig
-    fn repository_to_repo_config(repo: &Repository) -> Result<RepoConfig> {
-        let repo_type = match repo.repo_type.as_str() {
-            "deb" => RepoType::Deb {
-                dist: "main".to_string(),
-                component: "main".to_string(),
-                key_url: None,
-            },
-            "rpm" => RepoType::Rpm { key_url: None },
-            "tarball" | "tar" => RepoType::Tarball {
-                archive_type: "tar.gz".to_string(),
-                install_path: "/usr/local".to_string(),
-            },
-            "zst" | "zstd" => RepoType::Zst {
-                arch: "x86_64".to_string(),
-            },
-            _ => {
-                return Err(crate::core::errors::IiError::ConfigParseError(format!(
-                    "Unknown repository type: {}",
-                    repo.repo_type
-                )))
-            }
-        };
-
-        Ok(RepoConfig {
-            name: repo.name.clone(),
-            repo_type,
-            url: repo.url.clone(),
-            enabled: repo.enabled,
-            allow_unsigned: repo.allow_unsigned,
-        })
+    /// Convert a database Repository to a config RepoConfig (loads key_url from repos.d).
+    fn repository_to_repo_config(&self, repo: &Repository) -> Result<RepoConfig> {
+        resolve_repo_config(&self.config, repo)
     }
 
     /// Refresh metadata from all configured repositories
@@ -382,7 +355,7 @@ impl CrossRefresher {
 
                 // Check latest version using HEAD request only
                 let handler = TarballHandler;
-                let repo_config = Self::repository_to_repo_config(repo)?;
+                let repo_config = self.repository_to_repo_config(repo)?;
                 let version = handler.check_latest_version(&repo_config).await?;
 
                 // Cache the version

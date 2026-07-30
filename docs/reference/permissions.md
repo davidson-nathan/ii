@@ -18,15 +18,16 @@ Which commands need `sudo`, user vs system mode, and install paths.
 | `ii update` | Fails at native | Updates all |
 | `ii update git:` / `tar:` / `app:` / `fpk:` | Yes | System dirs when root |
 | `ii update deb:` / `rpm:` | No (makepkg + pacman -U on Arch) | System |
-| `ii refresh` | Fails at native | All repos |
+| `ii refresh` | ii repos (deb/rpm/tar/zst); skips native | ii repos + native PM |
 | `ii refresh deb:` / `rpm:` / `tar:` | Metadata download only | Same |
-| `ii ru` | Fails at native | Refresh + update all |
+| `ii refresh sys:` | Needs root | Native PM cache |
+| `ii update --refresh` | Fails at native | Refresh + update all |
 | `ii search` / `ii list` | Read-only | Same |
 | `ii history` | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
 | `ii cleanup` | `~/.cache/ii` | `/var/cache/ii` |
 | `ii undo` / `ii redo` | Depends on original op | Same |
 | `ii repo <action>` | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
-| `ii tar <action>` | `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
+| `ii tool <action>` | `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
 | `ii run` / `ii build` | Yes | Same |
 | `ii` (no args) | Fails at native | Refresh + update all |
 
@@ -72,7 +73,7 @@ Native packages and DEB/RPM/ZST cross-format always need system-wide mode. User 
 
 ## Type filters
 
-Canonical empty selectors expand to `ii ru <type>:`:
+Canonical empty selectors expand to `ii update --refresh <type>:`:
 
 | Filter | Meaning |
 | --- | --- |
@@ -88,12 +89,15 @@ Canonical empty selectors expand to `ii ru <type>:`:
 ## Common workflows
 
 ```bash
-sudo ii ru                          # Full refresh + update
+sudo ii update --refresh             # Full refresh + update
 sudo ii install vim                 # Native package
 ii git:https://github.com/sharkdp/bat
 ii url:https://example.com/tool-1.0.tar.gz
 ii update git:                      # No sudo
-ii refresh deb:                     # Metadata only, no sudo
+ii refresh                          # ii repos, no sudo
+ii refresh rpm:                     # RPM ii repos only, no sudo
+ii refresh deb:                     # DEB metadata only, no sudo
+sudo ii refresh sys:                # native PM only
 ii update --dry-run
 ```
 
@@ -109,4 +113,4 @@ ii update --dry-run
 | :--- | ---: |
 | [Display and themes](display.md) | [Cross-distro installation](../guides/cross-install.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-30
