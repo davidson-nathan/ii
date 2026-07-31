@@ -45,11 +45,7 @@ pub fn cmd_fix_locks(dry_run: bool, prompt_behavior: PromptBehavior) -> Result<(
             }
             LockStatus::Held { holders } => {
                 held_count += 1;
-                out.print(format!(
-                    "  {}  {}  HELD",
-                    lock.manager,
-                    lock.path.display()
-                ));
+                out.print(format!("  {}  {}  HELD", lock.manager, lock.path.display()));
                 for holder in holders {
                     out.print(format_holder(holder));
                 }

@@ -175,15 +175,15 @@ pub fn parse_foreign_filename(
     let lower = filename.to_ascii_lowercase();
     let stem = match format {
         ForeignFormat::Rpm => lower.strip_suffix(".rpm")?,
-        ForeignFormat::Deb => {
-            lower
-                .strip_suffix(".deb")
-                .or_else(|| lower.strip_suffix(".udeb"))?
-        }
+        ForeignFormat::Deb => lower
+            .strip_suffix(".deb")
+            .or_else(|| lower.strip_suffix(".udeb"))?,
     };
     // Keep original stem casing from filename for name/version tokens.
     let stem_orig = match format {
-        ForeignFormat::Rpm => filename.strip_suffix(".rpm").or_else(|| filename.strip_suffix(".RPM"))?,
+        ForeignFormat::Rpm => filename
+            .strip_suffix(".rpm")
+            .or_else(|| filename.strip_suffix(".RPM"))?,
         ForeignFormat::Deb => filename
             .strip_suffix(".deb")
             .or_else(|| filename.strip_suffix(".DEB"))
@@ -241,9 +241,7 @@ pub fn parse_foreign_filename(
 }
 
 fn strip_suffix_ci<'a>(s: &'a str, suffix: &str) -> Option<&'a str> {
-    if s.len() >= suffix.len()
-        && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-    {
+    if s.len() >= suffix.len() && s[s.len() - suffix.len()..].eq_ignore_ascii_case(suffix) {
         Some(&s[..s.len() - suffix.len()])
     } else {
         None
@@ -420,7 +418,16 @@ fn run_rpm_query(path: &Path, queryformat: &str) -> Option<String> {
 fn read_deb_control(path: &Path) -> Option<String> {
     // Prefer dpkg-deb
     if let Ok(output) = Command::new("dpkg-deb")
-        .args(["-f", path.to_str()?, "Package", "Version", "Description", "Homepage", "Architecture", "Depends"])
+        .args([
+            "-f",
+            path.to_str()?,
+            "Package",
+            "Version",
+            "Description",
+            "Homepage",
+            "Architecture",
+            "Depends",
+        ])
         .output()
     {
         if output.status.success() {
@@ -428,7 +435,10 @@ fn read_deb_control(path: &Path) -> Option<String> {
         }
     }
 
-    if let Ok(output) = Command::new("dpkg-deb").args(["-I", path.to_str()?]).output() {
+    if let Ok(output) = Command::new("dpkg-deb")
+        .args(["-I", path.to_str()?])
+        .output()
+    {
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout);
             // dpkg-deb -I prefixes lines with " " in control section
@@ -458,7 +468,7 @@ fn read_deb_control(path: &Path) -> Option<String> {
     }
     // Nested: extract control file from control archive bytes via bsdtar -f -
     // Simpler path: many debs allow `bsdtar -xOf deb.deb control` not available.
-    // Use ar + bsdtar when needed — skip if empty.
+    // Use ar + bsdtar when needed, skip if empty.
     let _ = tar_out;
     None
 }

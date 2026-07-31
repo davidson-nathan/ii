@@ -252,8 +252,6 @@ impl ErrorReporter {
             Some("update") => "sudo ii update".to_string(),
             Some("purge") => "sudo ii purge <package>".to_string(),
             Some("fix") => "sudo ii fix locks".to_string(),
-            Some("ri") => "sudo ii ri <package>".to_string(),
-            Some("ru") => "sudo ii ru".to_string(),
             _ => "Run this system operation as root, for example: sudo ii <command>".to_string(),
         }
     }
@@ -737,10 +735,10 @@ mod tests {
             user_error.suggestions.first().map(String::as_str),
             Some("sudo ii fix locks")
         );
-        assert!(user_error
-            .description
-            .contains("interrupted operation")
-            || user_error.description.contains("Ctrl+C"));
+        assert!(
+            user_error.description.contains("interrupted operation")
+                || user_error.description.contains("Ctrl+C")
+        );
     }
 
     #[test]
@@ -836,9 +834,10 @@ mod tests {
     fn refresh_recognizes_common_privilege_phrases() {
         // Each phrase comes from real-world backend output (apt, dnf,
         // pacman, zypper) seen when a refresh is run without root.
+        // Lock phrases (could not get lock / lock-frontend) are covered by
+        // dedicated lock-routing tests; they take priority over privilege.
         let phrases = [
             "error: you cannot perform this operation unless you are root.",
-            "E: Could not get lock /var/lib/dpkg/lock-frontend. Are you root?",
             "Error: Failed to load repositories: access denied",
             "you must be root to run this command",
             "Are you root?",

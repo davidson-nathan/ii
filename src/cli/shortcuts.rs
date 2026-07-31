@@ -1,3 +1,4 @@
+use crate::core::source::{canonical_source_token, parse_source_selector, SourceSelector};
 use std::ffi::{OsStr, OsString};
 
 /// User-facing shortcut command selected by the argument normalizer.
@@ -258,16 +259,9 @@ fn split_selector(token: &str) -> Option<(&'static str, bool)> {
 }
 
 fn canonical_prefix(value: &str) -> Option<&'static str> {
-    match value {
-        "sys" | "system" | "native" => Some("sys"),
-        "git" => Some("git"),
-        "deb" => Some("deb"),
-        "rpm" => Some("rpm"),
-        "tar" => Some("tar"),
-        "zst" => Some("zst"),
-        "app" | "appimage" => Some("app"),
-        "fpk" | "flatpak" => Some("fpk"),
-        _ => None,
+    match parse_source_selector(&format!("{value}:"))? {
+        SourceSelector::SourceOnly(source) => Some(canonical_source_token(source)),
+        SourceSelector::Package { .. } => None,
     }
 }
 
@@ -276,6 +270,7 @@ fn synonym_forms(prefix: &str) -> &'static [&'static str] {
         "sys" => &["system", "native"],
         "app" => &["appimage"],
         "fpk" => &["flatpak"],
+        "tar" => &["tarball"],
         _ => &[],
     }
 }
@@ -411,13 +406,14 @@ mod tests {
     #[test]
     fn ordinary_package_names_are_not_reinterpreted() {
         // Tokens that merely resemble old selectors without a trailing colon
-        // remain package names.
+        // remain package names. PM-specific aliases (apt:) are not selectors.
         assert_eq!(expand(&["ii", "system"]), vec!["ii", "install", "system"]);
         assert_eq!(expand(&["ii", "flatpak"]), vec!["ii", "install", "flatpak"]);
         assert_eq!(expand(&["ii", "apt:"]), vec!["ii", "install", "apt:"]);
+        // Documented synonym empty selectors normalize to the canonical form.
         assert_eq!(
             expand(&["ii", "tarball:"]),
-            vec!["ii", "install", "tarball:"]
+            vec!["ii", "update", "--refresh", "tar:"]
         );
     }
 

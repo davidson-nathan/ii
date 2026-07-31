@@ -112,19 +112,23 @@ pub struct RefreshSpec {
 
 impl RefreshSpec {
     pub fn parse(raw: &str) -> Option<Self> {
-        let value = raw
-            .strip_prefix(':')
-            .or_else(|| raw.strip_suffix(':'))
-            .unwrap_or(raw);
-
-        let kind = match value.to_ascii_lowercase().as_str() {
-            "sys" | "nat" | "distro" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" => {
-                RefreshKind::Native
-            }
-            "deb" => RefreshKind::CrossDeb,
-            "rpm" => RefreshKind::CrossRpm,
-            "tar" | "tarball" => RefreshKind::Tar,
-            "zst" => RefreshKind::CrossZst,
+        use crate::core::source::{parse_source_selector, CanonicalSource, SourceSelector};
+        let normalized;
+        let raw = if raw.contains(':') {
+            raw
+        } else {
+            normalized = format!("{raw}:");
+            &normalized
+        };
+        let SourceSelector::SourceOnly(source) = parse_source_selector(raw)? else {
+            return None;
+        };
+        let kind = match source {
+            CanonicalSource::Native => RefreshKind::Native,
+            CanonicalSource::CrossDeb => RefreshKind::CrossDeb,
+            CanonicalSource::CrossRpm => RefreshKind::CrossRpm,
+            CanonicalSource::Tar => RefreshKind::Tar,
+            CanonicalSource::CrossZst => RefreshKind::CrossZst,
             _ => return None,
         };
 
@@ -157,7 +161,7 @@ pub async fn refresh(
     if let Some(filter) = &type_filter {
         let spec = RefreshSpec::parse(filter).ok_or_else(|| {
             crate::core::errors::IiError::InvalidOperation(format!(
-                "Unknown refresh type filter: '{}'. Supported: deb, rpm, tar, tarball, zst, sys (or: nat, distro, system, native, apt, dnf, pac, pacman)",
+                "Unknown refresh type filter: '{}'. Supported: deb, rpm, tar, tarball, zst, sys, system, native",
                 filter
             ))
         })?;
@@ -309,17 +313,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refresh_spec_parse_native_aliases() {
+    fn refresh_spec_parse_native_selectors() {
         assert_eq!(
             RefreshSpec::parse("sys:").unwrap().kind,
-            RefreshKind::Native
-        );
-        assert_eq!(
-            RefreshSpec::parse("nat:").unwrap().kind,
-            RefreshKind::Native
-        );
-        assert_eq!(
-            RefreshSpec::parse("distro:").unwrap().kind,
             RefreshKind::Native
         );
         assert_eq!(
@@ -330,22 +326,9 @@ mod tests {
             RefreshSpec::parse("native:").unwrap().kind,
             RefreshKind::Native
         );
-        assert_eq!(
-            RefreshSpec::parse("apt:").unwrap().kind,
-            RefreshKind::Native
-        );
-        assert_eq!(
-            RefreshSpec::parse("dnf:").unwrap().kind,
-            RefreshKind::Native
-        );
-        assert_eq!(
-            RefreshSpec::parse("pac:").unwrap().kind,
-            RefreshKind::Native
-        );
-        assert_eq!(
-            RefreshSpec::parse("pacman:").unwrap().kind,
-            RefreshKind::Native
-        );
+        for rejected in ["nat:", "distro:", "apt:", "dnf:", "pac:", "pacman:"] {
+            assert!(RefreshSpec::parse(rejected).is_none(), "{rejected}");
+        }
     }
 
     #[test]

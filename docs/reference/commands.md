@@ -14,8 +14,9 @@ CLI reference for ii. See also [configuration](configuration.md) and [permission
 | Install cross-distro | `sudo ii deb:firefox` |
 | Remove | `ii remove <package>` |
 | Remove all slots | `ii remove <package> --all-slots` |
-| Update all | `ii update` |
-| Refresh then update | `ii update --refresh` |
+| Update native system | `sudo ii update` |
+| Update every source | `sudo ii update --all` |
+| Check for updates | `ii update --refresh --check` |
 | Update by type | `ii update git:` or `ii git:` |
 | Search | `ii search <query>` |
 | List | `ii list` |
@@ -134,15 +135,27 @@ ii purge <package> [package...] [--all-slots]
 
 ```bash
 ii update [package...|type:] [--refresh] [--check]
+ii update --all [--refresh] [--check]
 ```
 
 ```bash
-ii update
-ii update --refresh
+sudo ii update             # native system only
+sudo ii update --all       # every supported source
+ii update --all --check    # read-only discovery
 ii update ii
 ii update git:
 ii git:                 # shorthand for update --refresh git:
 ```
+
+`update` defaults to the native system only. `--all` is required to select
+every source and cannot be combined with package names. A source selector
+updates only that source. `--check` discovers pending updates without applying
+them. Native `--check` is read-only and reports against the last refreshed
+package databases; use `ii update --refresh --check` (or `sudo ii refresh sys:`
+first) for the latest remote state. Native and cross-format transactions are
+confirmed by the native package manager, Flatpak owns its transaction, and ii
+confirms ii-managed replacements. With `--non-interactive`, pass `-y`/`--yes`
+so the native package manager can proceed without prompting.
 
 ### refresh
 
@@ -170,7 +183,7 @@ ii run firefox@nightly
 
 Canonical selectors: `sys`, `git`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`.
 
-Additive long-form synonyms (normalized to canonical): `system`/`native` -> `sys`, `appimage` -> `app`, `flatpak` -> `fpk`.
+Additive long-form synonyms (normalized to canonical): `system`/`native` -> `sys`, `tarball` -> `tar`, `appimage` -> `app`, `flatpak` -> `fpk`. Package-manager-specific selectors such as `apt:` and `dnf:` are rejected.
 
 | Prefix | Install | Bulk update |
 | --- | --- | --- |
@@ -335,4 +348,4 @@ Full list: [configuration](configuration.md#environment-variables).
 `ii completions bash|zsh|fish|tlsh` writes the bundled script to stdout.
 `ii completions tlsh --workspace <WORKSPACE>` installs workspace-scoped tlsh completion.
 
-Last reviewed: 2026-07-30
+Last reviewed: 2026-07-31

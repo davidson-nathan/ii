@@ -405,6 +405,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Commands::Update {
             packages,
             refresh,
+            all,
             check,
         }) => {
             rt.block_on(cmd_update(
@@ -412,6 +413,7 @@ fn run(cli: Cli) -> Result<()> {
                 &mut history,
                 packages,
                 refresh,
+                all,
                 check,
                 prompt_behavior,
             ))?;

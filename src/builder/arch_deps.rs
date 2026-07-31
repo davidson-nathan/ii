@@ -74,7 +74,7 @@ fn normalize_dep_token(raw: &str) -> Option<String> {
     }
 
     // Version constraints: `foo (>= 1.0)`, `foo > 1`, `foo = 1.0-1`
-    if let Some(idx) = s.find(|c: char| c == '(' || c == '<' || c == '>' || c == '=') {
+    if let Some(idx) = s.find(['(', '<', '>', '=']) {
         s = s[..idx].trim();
     } else if let Some(sp) = s.find(char::is_whitespace) {
         s = s[..sp].trim();
@@ -83,7 +83,11 @@ fn normalize_dep_token(raw: &str) -> Option<String> {
     // Debian multiarch: `libfoo:amd64`
     if let Some((name, _arch)) = s.rsplit_once(':') {
         // Keep epoch-free package name; versions use `1:2.3` only in version field.
-        if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '+') {
+        if !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '+')
+        {
             s = name;
         }
     }
@@ -116,13 +120,7 @@ fn should_drop_unmapped(dep: &str) -> bool {
     // Common always-present base that Arch expresses differently.
     matches!(
         dep,
-        "libc6"
-            | "libstdc++6"
-            | "libgcc-s1"
-            | "libgcc1"
-            | "multiarch-support"
-            | "dpkg"
-            | "rpm"
+        "libc6" | "libstdc++6" | "libgcc-s1" | "libgcc1" | "multiarch-support" | "dpkg" | "rpm"
     )
 }
 

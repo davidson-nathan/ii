@@ -103,8 +103,10 @@ ii app:https://example.com/App.AppImage  # AppImage
 ii                                # Print help (non-mutating)
 ii remove <package>               # Remove package
 ii remove <package> --all-slots   # Remove all versions
-ii update                         # Update all packages
-ii update --refresh               # Refresh metadata, then update
+sudo ii update                    # Update native system packages only
+sudo ii update --all              # Update every supported source
+ii update --all --check           # Discover updates without applying
+sudo ii update --refresh          # Refresh metadata, then update native
 ii update <package>               # Update one package
 ii update git:                    # Update all git packages
 ii git:                           # Shorthand: update --refresh git:

@@ -6,6 +6,73 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Canonical package source used by CLI selectors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CanonicalSource {
+    Native,
+    Git,
+    CrossDeb,
+    CrossRpm,
+    CrossZst,
+    Tar,
+    AppImage,
+    Flatpak,
+}
+
+/// A source-only selector or a package qualified by a source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceSelector {
+    SourceOnly(CanonicalSource),
+    Package {
+        source: CanonicalSource,
+        name: String,
+    },
+}
+
+/// Parse canonical source selectors and the documented additive synonyms.
+///
+/// Canonical names are `sys`, `git`, `deb`, `rpm`, `zst`, `tar`, `app`, and
+/// `fpk`. The synonyms `system`, `native`, `tarball`, `appimage`, and `flatpak`
+/// are normalized to their canonical source. Package-manager-specific names
+/// such as `apt` and `dnf` are intentionally rejected.
+pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
+    let raw = raw.strip_prefix(':').unwrap_or(raw);
+    let (prefix, name) = raw.split_once(':')?;
+    let source = match prefix.to_ascii_lowercase().as_str() {
+        "sys" | "system" | "native" => CanonicalSource::Native,
+        "git" => CanonicalSource::Git,
+        "deb" => CanonicalSource::CrossDeb,
+        "rpm" => CanonicalSource::CrossRpm,
+        "zst" => CanonicalSource::CrossZst,
+        "tar" | "tarball" => CanonicalSource::Tar,
+        "app" | "appimage" => CanonicalSource::AppImage,
+        "fpk" | "flatpak" => CanonicalSource::Flatpak,
+        _ => return None,
+    };
+    if name.is_empty() {
+        Some(SourceSelector::SourceOnly(source))
+    } else {
+        Some(SourceSelector::Package {
+            source,
+            name: name.to_string(),
+        })
+    }
+}
+
+/// Return the canonical selector token for a source.
+pub const fn canonical_source_token(source: CanonicalSource) -> &'static str {
+    match source {
+        CanonicalSource::Native => "sys",
+        CanonicalSource::Git => "git",
+        CanonicalSource::CrossDeb => "deb",
+        CanonicalSource::CrossRpm => "rpm",
+        CanonicalSource::CrossZst => "zst",
+        CanonicalSource::Tar => "tar",
+        CanonicalSource::AppImage => "app",
+        CanonicalSource::Flatpak => "fpk",
+    }
+}
+
 /// Package source enumeration
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PackageSource {
@@ -232,6 +299,40 @@ pub fn detect_package_source(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_selector_parser_normalizes_documented_tokens() {
+        for (token, source) in [
+            ("sys:", CanonicalSource::Native),
+            ("git:", CanonicalSource::Git),
+            ("deb:", CanonicalSource::CrossDeb),
+            ("rpm:", CanonicalSource::CrossRpm),
+            ("zst:", CanonicalSource::CrossZst),
+            ("tar:", CanonicalSource::Tar),
+            ("app:", CanonicalSource::AppImage),
+            ("fpk:", CanonicalSource::Flatpak),
+            ("native:", CanonicalSource::Native),
+            ("tarball:", CanonicalSource::Tar),
+            ("appimage:", CanonicalSource::AppImage),
+            ("flatpak:", CanonicalSource::Flatpak),
+        ] {
+            assert_eq!(
+                parse_source_selector(token),
+                Some(SourceSelector::SourceOnly(source)),
+                "{token}"
+            );
+        }
+        assert_eq!(
+            parse_source_selector("git:bat"),
+            Some(SourceSelector::Package {
+                source: CanonicalSource::Git,
+                name: "bat".to_string()
+            })
+        );
+        for rejected in ["apt:", "dnf:", "pacman:", "unknown:"] {
+            assert!(parse_source_selector(rejected).is_none(), "{rejected}");
+        }
+    }
 
     #[test]
     fn test_validate_slot_name() {

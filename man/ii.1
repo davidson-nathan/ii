@@ -1,4 +1,4 @@
-.TH II 1 "2026-07-18" "ii" "User Commands"
+.TH II 1 "2026-07-31" "ii" "User Commands"
 .SH NAME
 ii \- unified Linux package management command
 .SH SYNOPSIS
@@ -13,8 +13,13 @@ This page is maintained alongside the CLI.
 .B install [PACKAGE ...]
 Install packages.
 .TP
-.B remove [PACKAGE ...], purge [PACKAGE ...], update [PACKAGE ...]
-Remove, purge, or update packages.
+.B remove [PACKAGE ...], purge [PACKAGE ...]
+Remove or purge packages.
+.TP
+.B update [PACKAGE ...|TYPE:] [--all] [--check] [--refresh]
+Update native system packages by default. Use --all to select every source, a
+TYPE: selector for one source, or --check for read-only discovery. --all
+conflicts with package targets.
 .TP
 .B refresh [TYPE], list, search PACKAGE, history, undo [ID], redo [ID]
 Refresh metadata, inspect packages and history, or replay tracked operations.
@@ -40,8 +45,11 @@ in the main configuration.
 .B --user, --system
 Choose the configuration and installation mode.
 .TP
-.B -y, --yes, --no-confirm
-Control confirmations for scripted use.
+.B -y, --yes
+Pass non-interactive confirmation to delegated package managers and approve ii-managed prompts.
+.TP
+.B --non-interactive
+Fail if ii would need to prompt.
 .SH FILES
 .TP
 .I ii.conf, config.toml
@@ -53,8 +61,9 @@ Bundled completion assets installed by
 into configurable conventional shell completion directories.
 .SH EXAMPLE
 .nf
-ii completions bash
+ii --help
+ii update --help
 .fi
-." Last reviewed: 2026-07-18
+." Last reviewed: 2026-07-31
 .SH SEE ALSO
 .BR ii (1)

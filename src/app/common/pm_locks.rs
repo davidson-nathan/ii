@@ -239,9 +239,7 @@ mod tests {
     fn allowlist_includes_pacman_and_dpkg() {
         let locks = known_locks();
         assert!(locks.iter().any(|l| l.path.ends_with("pacman/db.lck")));
-        assert!(locks
-            .iter()
-            .any(|l| l.path.ends_with("dpkg/lock-frontend")));
+        assert!(locks.iter().any(|l| l.path.ends_with("dpkg/lock-frontend")));
     }
 
     #[test]

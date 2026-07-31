@@ -163,8 +163,7 @@ pub async fn install_cross_packages(
                         .dry_run(config.dry_run()),
                 );
 
-                let repo_config =
-                    repository_service.to_repo_config_with(config.as_ref(), repo)?;
+                let repo_config = repository_service.to_repo_config_with(config.as_ref(), repo)?;
 
                 match install_cross_package(
                     &config,
@@ -397,19 +396,17 @@ pub async fn install_cross_package(
     let distro = Distro::detect().ok();
     let is_native_compatible = match (&distro, &repo_config.repo_type) {
         // Debian-based systems can install .deb natively
-        (Some(Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop), RepoType::Deb { .. }) => {
-            true
-        }
+        (
+            Some(Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop),
+            RepoType::Deb { .. },
+        ) => true,
         // Fedora/RHEL can install .rpm natively
         (
             Some(Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma),
             RepoType::Rpm { .. },
         ) => true,
         // Arch/Manjaro can install .zst natively via pacman
-        (
-            Some(Distro::Arch | Distro::Manjaro | Distro::EndeavourOS),
-            RepoType::Zst { .. },
-        ) => true,
+        (Some(Distro::Arch | Distro::Manjaro | Distro::EndeavourOS), RepoType::Zst { .. }) => true,
         _ => false,
     };
 
@@ -446,8 +443,7 @@ pub async fn install_cross_package(
             .await?;
     }
 
-    let desktop_entry_path =
-        finish_cross_install_hooks(pkg_info, pkg_type, None, prompt_behavior)?;
+    let desktop_entry_path = finish_cross_install_hooks(pkg_info, pkg_type, None, prompt_behavior)?;
 
     let source = source_from_repo_type(&repo_config.repo_type);
     let mut tracked = pkg_info.clone();
@@ -787,7 +783,10 @@ mod tests {
 
     #[test]
     fn arch_converted_names() {
-        assert_eq!(arch_converted_pkgname("mullvad-vpn", "rpm"), "mullvad-vpn-rpm");
+        assert_eq!(
+            arch_converted_pkgname("mullvad-vpn", "rpm"),
+            "mullvad-vpn-rpm"
+        );
         assert_eq!(arch_converted_pkgname("firefox", "deb"), "firefox-deb");
         assert_eq!(arch_converted_pkgname("pkg", "zst"), "pkg");
     }

@@ -788,12 +788,40 @@ impl PackageManagerExecutor {
         if matches!(self.pm, PackageManager::Pacman) {
             self.ensure_arch_keyring_if_needed(true).await?;
             // DB already synced in the precheck; upgrade without re-syncing.
-            let args = self.pm.upgrade_command();
+            let args = self.pm.upgrade_command(self.auto_yes);
             return self.execute_command(&args).await;
         }
 
-        let args = self.pm.update_command();
+        let args = self.pm.update_command(self.auto_yes);
         self.execute_command(&args).await
+    }
+
+    /// Update exactly one native package without widening the operation.
+    pub async fn update_package(&self, name: &str) -> Result<()> {
+        validate_package_name(name)?;
+        let args = self
+            .pm
+            .update_package_command(name, self.auto_yes)
+            .ok_or_else(|| {
+                IiError::InvalidOperation(format!(
+                    "Targeted native update of '{}' is unsupported by {:?}: partial upgrades are unsupported",
+                    name, self.pm
+                ))
+            })?;
+        self.execute_command(&args).await
+    }
+
+    /// Report whether this backend can update one package safely.
+    pub fn supports_targeted_update(&self) -> bool {
+        self.pm.supports_targeted_update()
+    }
+
+    /// Discover pending native updates using a read-only package-manager query.
+    pub async fn available_updates(&self) -> Result<Vec<String>> {
+        let command = self.pm.available_updates_command();
+        let args: Vec<&str> = command.iter().map(String::as_str).collect();
+        let output = self.executor.execute_capture(args[0], &args[1..]).await?;
+        Ok(self.pm.parse_available_update_names(&output))
     }
 
     /// Precheck pending upgrades and, only if needed, upgrade Arch keyring
@@ -866,7 +894,7 @@ impl PackageManagerExecutor {
 
     /// Upgrade all packages via the native package manager.
     pub async fn upgrade(&self) -> Result<()> {
-        let args = self.pm.upgrade_command();
+        let args = self.pm.upgrade_command(self.auto_yes);
         self.execute_command(&args).await
     }
 

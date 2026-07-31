@@ -268,7 +268,10 @@ pub fn detect_and_prompt_sandbox_for_package(
     }
 }
 
-fn find_sandbox_in_package_files(package_name: &str, pkg_type_hint: Option<&str>) -> Option<PathBuf> {
+fn find_sandbox_in_package_files(
+    package_name: &str,
+    pkg_type_hint: Option<&str>,
+) -> Option<PathBuf> {
     for stdout in package_file_list_stdout(package_name, pkg_type_hint) {
         for line in String::from_utf8_lossy(&stdout).lines() {
             let path_str = normalize_pm_file_line(line);
