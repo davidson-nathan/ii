@@ -462,7 +462,9 @@ impl RpmParser {
             primary_location
         } else {
             // Expand $basearch/$releasever; handle trailing slash on repo.url
-            let base = substitute_url_vars(&repo.url).trim_end_matches('/').to_string();
+            let base = substitute_url_vars(&repo.url)
+                .trim_end_matches('/')
+                .to_string();
             let path = primary_location.trim_start_matches('/');
             format!("{}/{}", base, path)
         };
@@ -966,10 +968,7 @@ mod tests {
 
         let parser = RpmParser;
         let (packages, skipped) = parser
-            .parse_all_packages(
-                content,
-                "https://repository.mullvad.net/rpm/stable/x86_64",
-            )
+            .parse_all_packages(content, "https://repository.mullvad.net/rpm/stable/x86_64")
             .unwrap();
 
         assert!(skipped.is_empty());

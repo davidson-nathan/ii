@@ -86,11 +86,7 @@ impl RepositoryService {
     }
 
     /// Convert a database Repository to RepoConfig, loading `repos.d` when present.
-    pub fn to_repo_config_with(
-        &self,
-        config: &Config,
-        repo: &Repository,
-    ) -> Result<RepoConfig> {
+    pub fn to_repo_config_with(&self, config: &Config, repo: &Repository) -> Result<RepoConfig> {
         resolve_repo_config(config, repo)
     }
 

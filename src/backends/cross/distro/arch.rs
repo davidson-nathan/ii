@@ -25,8 +25,8 @@
 //! - Consistent with the repository installation flow
 
 use super::CrossDistroBackend;
-use crate::cli::prompts::{Prompt, PromptBehavior};
 use crate::cli::output::Output;
+use crate::cli::prompts::{Prompt, PromptBehavior};
 use crate::config::{Config, RepoConfig};
 use crate::core::errors::{IiError, Result};
 use crate::core::models::package_info::PackageInfo;
@@ -74,10 +74,8 @@ fn pacman_install_local(
 
             let owners = parse_conflicting_package_owners(&detail);
             // Owners that are not the package we are installing.
-            let foreign_owners: Vec<String> = owners
-                .into_iter()
-                .filter(|o| o != package_name)
-                .collect();
+            let foreign_owners: Vec<String> =
+                owners.into_iter().filter(|o| o != package_name).collect();
 
             resolve_file_ownership_conflict(
                 package_path,
@@ -118,10 +116,7 @@ fn handle_same_package_prompt(
                 "Package '{}' is installed as {}. New package is {} (update).",
                 package_name, installed_version, new_version
             ),
-            vec![
-                format!("Update to {}", new_version),
-                "Cancel".to_string(),
-            ],
+            vec![format!("Update to {}", new_version), "Cancel".to_string()],
             0usize,
         ),
         _ => (
@@ -142,8 +137,11 @@ fn handle_same_package_prompt(
     let choice = if prompt_behavior.assumes_yes() {
         0
     } else {
-        Prompt::new("What do you want to do?")
-            .select_behavior(&options, prompt_behavior, default_idx)?
+        Prompt::new("What do you want to do?").select_behavior(
+            &options,
+            prompt_behavior,
+            default_idx,
+        )?
     };
 
     if choice >= options.len() - 1 {
@@ -167,8 +165,7 @@ fn resolve_file_ownership_conflict(
     if foreign_owners.is_empty() {
         out.warning(
             "Package files conflict with files already present on the filesystem \
-             (not owned by another package, or ownership could not be parsed)."
-                .to_string(),
+             (not owned by another package, or ownership could not be parsed).",
         );
         let proceed = Prompt::new("Overwrite conflicting files and continue install?")
             .default_yes()
@@ -211,8 +208,11 @@ fn resolve_file_ownership_conflict(
         "Cancel".to_string(),
     ];
 
-    let choice = Prompt::new("How should this conflict be resolved?")
-        .select_behavior(&options, prompt_behavior, 0)?;
+    let choice = Prompt::new("How should this conflict be resolved?").select_behavior(
+        &options,
+        prompt_behavior,
+        0,
+    )?;
 
     match choice {
         0 => {
@@ -225,7 +225,7 @@ fn resolve_file_ownership_conflict(
             pacman_u(package_path, true)
         }
         1 => {
-            out.info("Installing with file overwrite...".to_string());
+            out.info("Installing with file overwrite...");
             pacman_u(package_path, true)
         }
         _ => Err(IiError::AbortedByUser),
@@ -466,7 +466,7 @@ fn makepkg_build_or_reuse(
                 return Ok(existing_path.clone());
             }
             1 => {
-                out.info("Rebuilding package with makepkg -f...".to_string());
+                out.info("Rebuilding package with makepkg -f...");
                 true
             }
             _ => return Err(IiError::AbortedByUser),
@@ -489,7 +489,10 @@ fn makepkg_build_or_reuse(
 }
 
 /// Prefer a non-placeholder name from the install request; otherwise fall back.
-fn resolve_package_name(preferred: &str, fallback: impl FnOnce() -> Result<String>) -> Result<String> {
+fn resolve_package_name(
+    preferred: &str,
+    fallback: impl FnOnce() -> Result<String>,
+) -> Result<String> {
     let preferred = preferred.trim();
     if !crate::backends::cross::foreign_meta::is_placeholder_name(preferred) {
         return Ok(preferred.to_string());
@@ -578,8 +581,6 @@ fn package_info_from_meta(
         desktop_entry_path: None,
     }
 }
-
-
 
 /// Arch Linux backend implementation
 ///
@@ -689,12 +690,7 @@ impl CrossDistroBackend for ArchBackend {
         )?;
 
         out.info(format!("Package ready: {}", built_pkg.display()));
-        pacman_install_local(
-            &built_pkg,
-            package_name,
-            package_version,
-            prompt_behavior,
-        )
+        pacman_install_local(&built_pkg, package_name, package_version, prompt_behavior)
     }
 
     fn install_cross_deb(
@@ -713,8 +709,7 @@ impl CrossDistroBackend for ArchBackend {
         let preferred = package_meta.cloned().unwrap_or_else(|| {
             seed_package_info(preferred_name, preferred_version, package_path, "local-deb")
         });
-        let meta =
-            ForeignPackageMeta::resolve(package_path, Some(&preferred), ForeignFormat::Deb);
+        let meta = ForeignPackageMeta::resolve(package_path, Some(&preferred), ForeignFormat::Deb);
         let package_name = resolve_package_name(preferred_name, || Ok(meta.name.clone()))?;
 
         let build_dir = config
@@ -789,8 +784,7 @@ impl CrossDistroBackend for ArchBackend {
         let preferred = package_meta.cloned().unwrap_or_else(|| {
             seed_package_info(preferred_name, preferred_version, package_path, "local-rpm")
         });
-        let meta =
-            ForeignPackageMeta::resolve(package_path, Some(&preferred), ForeignFormat::Rpm);
+        let meta = ForeignPackageMeta::resolve(package_path, Some(&preferred), ForeignFormat::Rpm);
         let package_name = resolve_package_name(preferred_name, || Ok(meta.name.clone()))?;
 
         let build_dir = config
@@ -1312,10 +1306,7 @@ fn extract_package_name_from_rpm(rpm_path: &Path) -> Result<String> {
         let stem = stem.trim_end_matches(".rpm");
         if let Some(name) = stem.split('-').next() {
             if !name.is_empty() {
-                tracing::warn!(
-                    "rpm query failed; using filename-derived name '{}'",
-                    name
-                );
+                tracing::warn!("rpm query failed; using filename-derived name '{}'", name);
                 // Prefer longest dash-separated prefix before a version-like token
                 let parts: Vec<&str> = stem.split('-').collect();
                 let mut name_parts = Vec::new();
@@ -1402,14 +1393,16 @@ MullvadVPN-rpm: /usr/bin/mullvad exists in filesystem (owned by mullvadvpn)
 other-pkg: /usr/bin/foo exists in filesystem (owned by foo-app)
 "#;
         let owners = parse_conflicting_package_owners(detail);
-        assert_eq!(owners, vec!["foo-app".to_string(), "mullvadvpn".to_string()]);
+        assert_eq!(
+            owners,
+            vec!["foo-app".to_string(), "mullvadvpn".to_string()]
+        );
         assert!(is_pacman_file_conflict(detail));
     }
 
     #[test]
     fn test_parse_owned_by_installed_packages_warning() {
-        let detail =
-            "warning: Package files are already owned by installed package(s): mullvadvpn";
+        let detail = "warning: Package files are already owned by installed package(s): mullvadvpn";
         let owners = parse_conflicting_package_owners(detail);
         assert_eq!(owners, vec!["mullvadvpn".to_string()]);
         assert!(is_pacman_file_conflict(detail));

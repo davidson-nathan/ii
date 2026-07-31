@@ -1,8 +1,8 @@
 #compdef ii
 _ii() {
   local -a commands globals shells styles
-  commands=(install remove purge run update refresh ri ru history cleanup undo redo repo cross version build search list tar app-config self-uninstall config completions)
-  globals=(--quiet -q --verbose -v --output-style --theme --user --system --yes --no-confirm)
+  commands=(install remove purge run update refresh history cleanup undo redo repo build search list info status fix tool customize self-uninstall config completions)
+  globals=(--quiet -q --verbose -v --output-style --theme --user --system --yes --non-interactive --dry-run)
   shells=(bash zsh fish tlsh)
   styles=(polished compact)
   if [[ $words[2] == completions ]]; then
@@ -11,6 +11,8 @@ _ii() {
     elif [[ $words[3] == tlsh ]]; then
       _arguments '--workspace[install in a tlsh workspace]:workspace directory:_directories' '--force[replace a different tlsh completion]'
     fi
+  elif [[ $words[2] == update ]]; then
+    _values 'update option or selector' --all --check --refresh sys: git: deb: rpm: zst: tar: app: fpk:
   elif (( CURRENT == 2 )) && [[ $words[2] == config ]]; then
     _values action check
   else

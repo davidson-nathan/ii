@@ -84,8 +84,7 @@ pub async fn install_rpm_file_with_meta(
     let download_temp =
         if package_path.starts_with("http://") || package_path.starts_with("https://") {
             phase(&out, OpPhase::Downloading, Some("RPM package"));
-            let spinner =
-                Spinner::start_with_options("Downloading RPM package...", spinner_opts);
+            let spinner = Spinner::start_with_options("Downloading RPM package...", spinner_opts);
 
             let temp_dir = tempfile::Builder::new()
                 .prefix("ii-rpm-download-")
@@ -95,11 +94,7 @@ pub async fn install_rpm_file_with_meta(
                 .map(|p| p.filename.as_str())
                 .filter(|f| !f.is_empty())
                 .map(PathBuf::from)
-                .or_else(|| {
-                    Path::new(package_path)
-                        .file_name()
-                        .map(PathBuf::from)
-                })
+                .or_else(|| Path::new(package_path).file_name().map(PathBuf::from))
                 .ok_or_else(|| IiError::InvalidPackagePath(package_path.to_string()))?;
             let local_path = temp_dir.path().join(
                 filename
@@ -175,9 +170,7 @@ pub async fn install_rpm_file_with_meta(
                     .unwrap_or_default(),
                 sha256: meta.sha256.clone(),
                 url: meta.source_url.clone().unwrap_or_default(),
-                repo_name: preferred
-                    .map(|p| p.repo_name.clone())
-                    .unwrap_or_default(),
+                repo_name: preferred.map(|p| p.repo_name.clone()).unwrap_or_default(),
                 dependencies: meta.dependencies.clone(),
                 install_dir: None,
                 launcher_path: None,
@@ -242,9 +235,7 @@ fn extract_package_name(path: &Path) -> Result<String> {
         .ok_or_else(|| IiError::InvalidPackagePath(path.display().to_string()))?;
 
     // Common: name-version-release.arch.rpm
-    let stem = filename
-        .trim_end_matches(".rpm")
-        .trim_end_matches(".RPM");
+    let stem = filename.trim_end_matches(".rpm").trim_end_matches(".RPM");
     let name = stem.split('-').next().unwrap_or(stem);
     Ok(name.to_string())
 }

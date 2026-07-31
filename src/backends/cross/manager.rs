@@ -61,8 +61,7 @@ impl RepoManager {
     /// List all configured repositories
     pub fn list(&self) -> Result<Vec<RepoConfig>> {
         let repos = self.repo_service.list()?;
-        self.repo_service
-            .to_repo_configs_with(&self.config, &repos)
+        self.repo_service.to_repo_configs_with(&self.config, &repos)
     }
 
     /// Get a specific repository by name

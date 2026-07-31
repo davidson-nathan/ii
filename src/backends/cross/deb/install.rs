@@ -61,8 +61,7 @@ pub async fn install_deb_file_with_identity(
     let download_temp =
         if package_path.starts_with("http://") || package_path.starts_with("https://") {
             phase(&out, OpPhase::Downloading, Some("DEB package"));
-            let spinner =
-                Spinner::start_with_options("Downloading DEB package...", spinner_opts);
+            let spinner = Spinner::start_with_options("Downloading DEB package...", spinner_opts);
 
             let temp_dir = tempfile::Builder::new()
                 .prefix("ii-deb-download-")
@@ -140,7 +139,10 @@ pub async fn install_deb_file_with_identity(
     }
 
     if result.is_ok() {
-        out.success(format!("Installed {} {} (deb)", package_name, package_version));
+        out.success(format!(
+            "Installed {} {} (deb)",
+            package_name, package_version
+        ));
     }
 
     result

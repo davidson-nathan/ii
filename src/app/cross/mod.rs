@@ -20,8 +20,8 @@ pub use types::{CrossInstallResult, DirectInstallOptions, PackageFormat, ZstPack
 
 // Re-export installation functions
 pub use install::{
-    arch_converted_pkgname, cross_spinner_options, details_for_cross_install, find_package_in_repos,
-    install_cross_package, install_cross_package_direct,
+    arch_converted_pkgname, cross_spinner_options, details_for_cross_install,
+    find_package_in_repos, install_cross_package, install_cross_package_direct,
     install_cross_package_direct_internal_with_desktop, install_cross_packages, parse_package_spec,
     resolve_cross_artifact, source_from_pkg_type, source_from_repo_type,
 };

@@ -249,9 +249,7 @@ impl Sandbox {
                 if let Some(gid) = self.gid {
                     cmd.arg("--gid").arg(gid.to_string());
                 }
-                tracing::debug!(
-                    "setpriv unavailable; using bwrap --unshare-user with --uid/--gid"
-                );
+                tracing::debug!("setpriv unavailable; using bwrap --unshare-user with --uid/--gid");
                 (self.program.clone(), self.args.clone())
             }
         } else {

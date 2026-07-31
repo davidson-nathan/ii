@@ -84,7 +84,7 @@ sudo ii update deb:
 sudo ii update rpm:
 sudo ii deb:                       # shortcut: refresh + update DEB
 sudo ii rpm:
-sudo ii update --refresh            # refresh + update all
+sudo ii update --all --refresh      # refresh + update all sources
 
 sudo ii remove <package>           # via apt / dnf / pacman / zypper
 ```

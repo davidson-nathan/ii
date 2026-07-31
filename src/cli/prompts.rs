@@ -48,6 +48,24 @@ impl PromptBehavior {
     pub fn assumes_yes(self) -> bool {
         self.auto_yes || self.no_confirm
     }
+
+    /// Resolve whether the native package manager may pass its auto-confirm flag.
+    ///
+    /// Returns an error when a prompt would be required but non-interactive mode
+    /// forbids it. Matches the contract of [`Prompt::ask_behavior`].
+    pub fn pm_auto_yes(self) -> Result<bool> {
+        if self.auto_yes || self.no_confirm {
+            Ok(true)
+        } else if self.non_interactive {
+            Err(IiError::UnsupportedOperation(
+                "Native system update requires confirmation; \
+                 pass -y/--yes to proceed in non-interactive mode."
+                    .to_string(),
+            ))
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 /// Default answer for prompts
@@ -506,6 +524,23 @@ pub fn read_line() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pm_auto_yes_resolves_flag_combinations() {
+        assert!(PromptBehavior::new(true, false).pm_auto_yes().unwrap());
+        assert!(PromptBehavior::new(false, true).pm_auto_yes().unwrap());
+        assert!(!PromptBehavior::default().pm_auto_yes().unwrap());
+
+        let non_interactive = PromptBehavior::from_cli(false, true);
+        let err = non_interactive.pm_auto_yes().expect_err("must fail");
+        assert!(
+            err.to_string().contains("-y") || err.to_string().contains("--yes"),
+            "{err}"
+        );
+
+        // -y wins over --non-interactive.
+        assert!(PromptBehavior::from_cli(true, true).pm_auto_yes().unwrap());
+    }
 
     #[test]
     fn test_prompt_default_yes() {

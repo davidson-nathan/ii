@@ -309,14 +309,50 @@ fn test_update_specific_package_parsing() {
         Commands::Update {
             packages,
             refresh,
+            all,
             check,
         } => {
             assert_eq!(packages, vec!["ii"]);
             assert!(refresh);
+            assert!(!all);
             assert!(check);
         }
         _ => panic!("Expected Update command"),
     }
+}
+
+#[test]
+fn update_scope_flags_parse_and_conflict() {
+    for args in [
+        ["ii", "update", "--all"].as_slice(),
+        ["ii", "update", "--check"].as_slice(),
+        ["ii", "update", "--all", "--check"].as_slice(),
+    ] {
+        assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+    }
+    assert!(Cli::try_parse_from(["ii", "update", "--all", "foo"]).is_err());
+
+    let cli = Cli::parse_from(["ii", "update", "--all", "--check"]);
+    assert!(matches!(
+        cli.command,
+        Some(Commands::Update {
+            all: true,
+            check: true,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn update_help_names_native_default() {
+    use clap::CommandFactory;
+    let mut command = Cli::command();
+    let update = command
+        .find_subcommand_mut("update")
+        .expect("update subcommand");
+    let help = update.render_long_help().to_string();
+    assert!(help.contains("Default: native system update"), "{help}");
+    assert!(help.contains("--all"), "{help}");
 }
 
 #[test]
@@ -459,10 +495,12 @@ fn legacy_bare_git_prefix_expands_to_update_refresh() {
         Commands::Update {
             packages,
             refresh,
+            all,
             check,
         } => {
             assert_eq!(packages, vec!["git:"]);
             assert!(refresh);
+            assert!(!all);
             assert!(!check);
         }
         _ => panic!("Expected Update command"),

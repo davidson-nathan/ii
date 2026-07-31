@@ -83,6 +83,62 @@ fn install_and_remove_commands_noninteractive_with_assume_yes() {
 }
 
 #[test]
+fn update_and_upgrade_commands_propagate_assume_yes() {
+    let cases = [
+        (
+            PackageManager::Apt,
+            vec!["apt-get", "-y", "update"],
+            vec!["apt-get", "-y", "upgrade"],
+        ),
+        (
+            PackageManager::Dnf,
+            vec!["dnf", "-y", "update"],
+            vec!["dnf", "-y", "upgrade"],
+        ),
+        (
+            PackageManager::Pacman,
+            vec!["pacman", "-Syu", "--noconfirm"],
+            vec!["pacman", "-Su", "--noconfirm"],
+        ),
+        (
+            PackageManager::Zypper,
+            vec!["zypper", "-y", "update"],
+            vec!["zypper", "-y", "update"],
+        ),
+        (
+            PackageManager::Apk,
+            vec!["apk", "update"],
+            vec!["apk", "upgrade"],
+        ),
+    ];
+    for (pm, update, upgrade) in cases {
+        assert_eq!(pm.update_command(true), update, "update for {pm:?}");
+        assert_eq!(pm.upgrade_command(true), upgrade, "upgrade for {pm:?}");
+        assert!(!pm
+            .update_command(false)
+            .iter()
+            .any(|arg| arg == "-y" || arg == "--noconfirm"));
+    }
+}
+
+#[test]
+fn targeted_update_capability_and_commands_are_explicit() {
+    for pm in [
+        PackageManager::Apt,
+        PackageManager::Dnf,
+        PackageManager::Zypper,
+        PackageManager::Apk,
+    ] {
+        assert!(pm.supports_targeted_update(), "{pm:?}");
+        assert!(pm.update_package_command("vim", true).is_some(), "{pm:?}");
+    }
+    assert!(!PackageManager::Pacman.supports_targeted_update());
+    assert!(PackageManager::Pacman
+        .update_package_command("vim", true)
+        .is_none());
+}
+
+#[test]
 fn recording_executor_captures_vectors_without_running_host_commands() {
     use ii::traits::{CommandExecutor, RecordingCommandExecutor};
     let executor = RecordingCommandExecutor::new();

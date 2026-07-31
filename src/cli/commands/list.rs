@@ -177,26 +177,33 @@ pub async fn cmd_list(
 
 /// Parse type filter string (e.g., "git:", "tar:", "deb:")
 fn parse_type_filter(filter: &str) -> Result<PackageSource> {
-    let filter_lower = filter.to_lowercase();
-
-    // Remove trailing colon if present
-    let filter_type = filter_lower.strip_suffix(':').unwrap_or(&filter_lower);
-
-    match filter_type {
-        "git" | "git-github" | "git-gitlab" => Ok(PackageSource::GitHub), // GitHub as representative
-        "tar" => Ok(PackageSource::Tar),
-        "zst" => Ok(PackageSource::CrossZst),
-        "deb" => Ok(PackageSource::CrossDeb),
-        "rpm" => Ok(PackageSource::CrossRpm),
-        "app" | "appi" | "appimage" => Ok(PackageSource::AppImage),
-        "fpk" | "flatpak" => Ok(PackageSource::Flatpak),
-        "native" | "sys" | "system" | "nat" => Ok(PackageSource::Native),
-        "url" => Ok(PackageSource::Url),
-        _ => Err(IiError::ValidationError(format!(
-            "Unknown package source type: {}",
-            filter
-        ))),
-    }
+    use crate::core::source::{parse_source_selector, CanonicalSource, SourceSelector};
+    let normalized;
+    let filter = if filter.contains(':') {
+        filter
+    } else {
+        normalized = format!("{filter}:");
+        &normalized
+    };
+    let source = match parse_source_selector(filter) {
+        Some(SourceSelector::SourceOnly(source)) => source,
+        _ => {
+            return Err(IiError::ValidationError(format!(
+                "Unknown package source type: {}",
+                filter
+            )))
+        }
+    };
+    Ok(match source {
+        CanonicalSource::Native => PackageSource::Native,
+        CanonicalSource::Git => PackageSource::GitHub,
+        CanonicalSource::CrossDeb => PackageSource::CrossDeb,
+        CanonicalSource::CrossRpm => PackageSource::CrossRpm,
+        CanonicalSource::CrossZst => PackageSource::CrossZst,
+        CanonicalSource::Tar => PackageSource::Tar,
+        CanonicalSource::AppImage => PackageSource::AppImage,
+        CanonicalSource::Flatpak => PackageSource::Flatpak,
+    })
 }
 
 /// Display packages in standard format

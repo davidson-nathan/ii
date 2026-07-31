@@ -296,6 +296,9 @@ pub enum Commands {
     },
 
     /// Update installed packages
+    ///
+    /// Default: native system update. Use --all for every source, or a type
+    /// selector (sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:) for one source.
     #[command(alias = "up")]
     Update {
         /// Optional package names or type selectors (for example: ii update ii)
@@ -304,6 +307,10 @@ pub enum Commands {
         /// Refresh relevant metadata before updating
         #[arg(long)]
         refresh: bool,
+
+        /// Update every supported source (conflicts with package targets)
+        #[arg(long, conflicts_with = "packages")]
+        all: bool,
 
         /// Check for updates without applying them
         #[arg(long)]

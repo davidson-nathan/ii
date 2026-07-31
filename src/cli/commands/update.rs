@@ -11,6 +11,7 @@ pub async fn cmd_update(
     history: &mut History,
     packages: Vec<String>,
     refresh_first: bool,
+    all: bool,
     check_only: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
@@ -24,10 +25,19 @@ pub async fn cmd_update(
     }
 
     if check_only {
-        // Check path reuses update with dry-run semantics via config when set.
-        // Workflow still performs discovery; dry_run on config prevents mutation.
+        // Check path is read-only discovery via check_source_group (no dry_run
+        // toggle). Native results reflect the last refresh unless --refresh ran.
         tracing::info!("Update check requested for {:?}", packages);
     }
 
-    crate::app::workflow::update(config, history, packages, prompt_behavior).await
+    crate::app::workflow::update(
+        config,
+        history,
+        packages,
+        all,
+        check_only,
+        refresh_first,
+        prompt_behavior,
+    )
+    .await
 }

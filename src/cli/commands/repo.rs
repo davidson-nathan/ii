@@ -1,10 +1,10 @@
 //! Repository management command handler
 
 use crate::app::AppState;
+use crate::backends::cross::rpm::parser::extract_repo_info_from_url;
 use crate::backends::cross::{
     has_deb_signature, has_repomd_signature, try_find_deb_key, try_find_rpm_key,
 };
-use crate::backends::cross::rpm::parser::extract_repo_info_from_url;
 use crate::cli::output::Output;
 use crate::cli::{RepoAction, RepoTypeArg};
 use crate::config::{RepoConfig, RepoType};
@@ -189,8 +189,7 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if let Some(key_url_value) = &key_url {
                         spinner
                             .set_message(format!("Downloading GPG key from {}...", key_url_value));
-                        match gpg::download_key_to(key_url_value, &name, &config.keyrings_dir)
-                            .await
+                        match gpg::download_key_to(key_url_value, &name, &config.keyrings_dir).await
                         {
                             Ok(key_path) => {
                                 out.print(format!("GPG key saved to: {:?}", key_path));
@@ -269,8 +268,7 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     if let Some(key_url_value) = &key_url {
                         spinner
                             .set_message(format!("Downloading GPG key from {}...", key_url_value));
-                        match gpg::download_key_to(key_url_value, &name, &config.keyrings_dir)
-                            .await
+                        match gpg::download_key_to(key_url_value, &name, &config.keyrings_dir).await
                         {
                             Ok(key_path) => {
                                 out.print(format!("GPG key saved to: {:?}", key_path));
