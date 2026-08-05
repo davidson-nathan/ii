@@ -14,6 +14,7 @@ use crate::core::dal::repository::RepositoryManager;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{compare_versions, History, VersionCompare};
 use crate::core::models::package_info::PackageInfo;
+use crate::core::transaction::Transaction;
 use crate::infra::progress::Spinner;
 
 use super::common::{
@@ -128,14 +129,31 @@ pub async fn update_tar_package(
     ));
 
     // ── 4. Perform the tarball update ────────────────────────────────
-    perform_tarball_update(config, &latest, prompt_behavior).await?;
+    let transaction = perform_tarball_update(config, &latest, prompt_behavior).await?;
 
-    // ── 5. Update history database ───────────────────────────────────
-    history.update_package_version(package_name, &installed_pkg.slot, &latest.version)?;
-    history.record_update(
-        package_name,
-        Some(&format!("{} -> {}", installed_pkg.version, latest.version)),
-    )?;
+    // ── 5. Update history database before committing the swap ────────
+    // A database failure rolls the transaction back instead of leaving the
+    // new version installed without a history entry.
+    let record_result = (|| -> Result<()> {
+        history.update_package_version(package_name, &installed_pkg.slot, &latest.version)?;
+        history.record_update_with_context(
+            package_name,
+            crate::core::source::PackageSource::Tar,
+            &installed_pkg.slot,
+            &installed_pkg.version,
+            &latest.version,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = record_result {
+        transaction.rollback()?;
+        return Err(error);
+    }
+    transaction.commit()?;
 
     out.success(format!("Updated {} to {}", package_name, latest.version));
 
@@ -157,8 +175,95 @@ pub async fn reinstall_tar_package(
     pkg_info: &PackageInfo,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    perform_tarball_update(config, pkg_info, prompt_behavior).await?;
-    history.update_package_version(package_name, slot, &pkg_info.version)?;
+    let transaction = perform_tarball_update(config, pkg_info, prompt_behavior).await?;
+    if let Err(error) = history.update_package_version(package_name, slot, &pkg_info.version) {
+        transaction.rollback()?;
+        return Err(error);
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Reinstall a tar package at a specific recorded version.
+///
+/// Replay entry point used by update undo/redo. Constructs the version-pinned
+/// download URL for the tarball repository and re-extracts it into the
+/// existing slot. Records no update operation, so history stays linear.
+pub async fn reinstall_tar_version(
+    config: &Config,
+    history: &mut History,
+    package_name: &str,
+    slot: &str,
+    version: &str,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    let repo_mgr = RepositoryManager::new(&history.db);
+    let repo = repo_mgr
+        .get_by_name(
+            &history
+                .get_package(package_name)?
+                .map(|pkg| pkg.repo_name)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_default(),
+        )
+        .ok()
+        .flatten()
+        .filter(|repo| repo.enabled)
+        .ok_or_else(|| {
+            IiError::InvalidOperation(format!(
+                "Cannot replay '{}': its tarball repository is not available or disabled",
+                package_name
+            ))
+        })?;
+
+    let repo_config = repo_to_config(&repo)?;
+    let (archive_type, _install_path) = match &repo_config.repo_type {
+        crate::config::RepoType::Tarball {
+            archive_type,
+            install_path,
+        } => (archive_type, install_path),
+        _ => {
+            return Err(IiError::InvalidOperation(format!(
+                "Cannot replay '{}': repository '{}' is not a tarball repository",
+                package_name, repo.name
+            )))
+        }
+    };
+
+    // A direct-download repository URL cannot be pinned to a version.
+    let tarball_handler = TarballHandler;
+    if tarball_handler
+        .get_final_download_url(&repo_config.url)
+        .await
+        .is_ok()
+    {
+        return Err(IiError::UnsupportedOperation(format!(
+            "Cannot replay '{}' at version {}: repository '{}' uses a rolling direct download URL. Reinstall the required version manually from a version-pinned URL.",
+            package_name, version, repo.name
+        )));
+    }
+
+    let base_url = repo_config.url.trim_end_matches('/');
+    let url = format!("{}/{}-{}.{}", base_url, repo.name, version, archive_type);
+    let pkg_info = PackageInfo {
+        name: repo.name.clone(),
+        version: version.to_string(),
+        filename: format!("{}-{}.{}", repo.name, version, archive_type),
+        sha256: None,
+        url,
+        repo_name: repo.name.clone(),
+        dependencies: Vec::new(),
+        install_dir: None,
+        launcher_path: None,
+        desktop_entry_path: None,
+    };
+
+    let transaction = perform_tarball_update(config, &pkg_info, prompt_behavior).await?;
+    if let Err(error) = history.update_package_version(package_name, slot, version) {
+        transaction.rollback()?;
+        return Err(error);
+    }
+    transaction.commit()?;
     Ok(())
 }
 
@@ -169,12 +274,15 @@ pub async fn reinstall_tar_package(
 /// Download, extract, and atomically swap the tarball package.
 ///
 /// This is the "engine" that does the heavy lifting. It is intentionally
-/// kept as a private function so the public API surface stays small.
+/// kept as a private function so the public API surface stays small. The
+/// returned transaction is kept open so callers can record history before
+/// committing; a database failure rolls the file swap back instead of
+/// leaving the new version installed without a history entry.
 async fn perform_tarball_update(
     config: &Config,
     pkg_info: &PackageInfo,
     prompt_behavior: PromptBehavior,
-) -> Result<()> {
+) -> Result<Transaction> {
     let is_root = crate::security::Security::is_root();
 
     // ── Resolve paths ────────────────────────────────────────────────
@@ -222,18 +330,15 @@ async fn perform_tarball_update(
     })?;
 
     // ================================================================
-    // STEP 3: Backup current version
+    // STEP 3: Backup current version to a temp sibling path
     // ================================================================
-    let backup_dir = if install_dir.exists() {
-        let backup = install_dir.with_extension("old");
-        if backup.exists() {
-            std::fs::remove_dir_all(&backup)?;
-        }
-        std::fs::rename(&install_dir, &backup)?;
-        Some(backup)
-    } else {
-        None
-    };
+    let id = crate::infra::random::random_uuid_v4()?;
+    let transaction_id = format!("update-tar-{id}");
+    let backup_dir = install_dir.with_extension(format!("ii-prev-{id}"));
+    let mut transaction = Transaction::new(&transaction_id, &config.journal_dir)?;
+    if install_dir.exists() {
+        transaction.backup_existing(&install_dir, &backup_dir)?;
+    }
 
     // ================================================================
     // STEP 4: Install new version (atomic rename)
@@ -243,8 +348,8 @@ async fn perform_tarball_update(
         &install_dir,
         &pkg_info.name,
         is_root,
-        backup_dir.as_ref(),
         prompt_behavior,
+        &mut transaction,
     );
 
     // ================================================================
@@ -252,29 +357,17 @@ async fn perform_tarball_update(
     // ================================================================
     match install_result {
         Ok(()) => {
-            // Clean up backup
-            if let Some(ref backup) = backup_dir {
-                let _ = std::fs::remove_dir_all(backup);
-            }
-
             // Clean up temp dir if it somehow still exists
             if temp_extract_dir.exists() {
                 let _ = std::fs::remove_dir_all(&temp_extract_dir);
             }
-
-            Ok(())
+            Ok(transaction)
         }
         Err(e) => {
             let out = crate::cli::output::Output::new();
             out.error(format!("{}", e));
-            if let Some(backup) = backup_dir {
-                if install_dir.exists() {
-                    let _ = std::fs::remove_dir_all(&install_dir);
-                }
-                if let Err(restore_err) = std::fs::rename(&backup, &install_dir) {
-                    out.error(format!("failed to restore backup: {}", restore_err));
-                    return Err(e);
-                }
+            if let Err(restore_err) = transaction.rollback() {
+                out.error(format!("failed to restore backup: {}", restore_err));
             }
 
             if temp_extract_dir.exists() {
@@ -292,13 +385,13 @@ fn install_new_version(
     install_dir: &Path,
     package_name: &str,
     is_root: bool,
-    backup_dir: Option<&std::path::PathBuf>,
     prompt_behavior: PromptBehavior,
+    transaction: &mut Transaction,
 ) -> Result<()> {
     use crate::app::git::install as git_install;
 
     // Atomic rename
-    std::fs::rename(temp_extract_dir, install_dir).map_err(IiError::IoError)?;
+    transaction.move_path(temp_extract_dir, install_dir)?;
 
     // ── Detect and prompt to fix chrome-sandbox (Electron / Chromium apps) ──
     // Only prompts when the binary exists and permissions are incorrect.
@@ -308,15 +401,8 @@ fn install_new_version(
     );
 
     // ── Find executable ──────────────────────────────────────
-    let executable =
-        git_install::find_executable(install_dir, package_name, None).ok_or_else(|| {
-            // Restore backup on failure
-            if let Some(backup) = backup_dir {
-                let _ = std::fs::remove_dir_all(install_dir);
-                let _ = std::fs::rename(backup, install_dir);
-            }
-            IiError::PackageOperationFailed("No executable found".to_string())
-        })?;
+    let executable = git_install::find_executable(install_dir, package_name, None)
+        .ok_or_else(|| IiError::PackageOperationFailed("No executable found".to_string()))?;
 
     // ── Create launcher symlink ──────────────────────────────────
     let bin_dir = tar_launcher_bin_dir(is_root)?;

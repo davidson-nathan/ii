@@ -8,11 +8,12 @@ use crate::core::IoResultExt;
 use crate::infra::download::Downloader;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-/// Get the keyring directory for storing GPG keys
+/// Get the default user keyring directory for storing GPG keys.
+/// Prefer [`download_key_to`] with `config.keyrings_dir` so system mode
+/// writes under `/etc/ii/keyrings` instead of root's home.
 pub fn get_keyring_dir() -> PathBuf {
-    // Use the same config directory as the rest of ii
     let config_dir = dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("~/.config"))
         .join("ii");
@@ -20,40 +21,35 @@ pub fn get_keyring_dir() -> PathBuf {
     config_dir.join("keyrings")
 }
 
-/// Ensure the keyring directory exists
-pub fn ensure_keyring_dir() -> Result<PathBuf> {
-    let keyring_dir = get_keyring_dir();
-    fs::create_dir_all(&keyring_dir).map_err(IiError::IoError)?;
-    Ok(keyring_dir)
+/// Ensure the given keyring directory exists
+pub fn ensure_keyring_dir_at(keyring_dir: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(keyring_dir).map_err(IiError::IoError)?;
+    Ok(keyring_dir.to_path_buf())
 }
 
-/// Download a GPG key from a URL and save it to the keyring directory
+/// Ensure the default user keyring directory exists
+pub fn ensure_keyring_dir() -> Result<PathBuf> {
+    ensure_keyring_dir_at(&get_keyring_dir())
+}
+
+/// Download a GPG key into the default user keyring directory.
+///
+/// Prefer [`download_key_to`] with the active config's `keyrings_dir`.
+pub async fn download_key(url: &str, name: &str) -> Result<PathBuf> {
+    download_key_to(url, name, &get_keyring_dir()).await
+}
+
+/// Download a GPG key from a URL into a specific keyring directory.
 ///
 /// # Arguments
 /// * `url` - The URL to download the GPG key from
 /// * `name` - The name to use for the saved key file (without extension)
+/// * `keyrings_dir` - Target directory (e.g. `config.keyrings_dir`)
 ///
 /// # Returns
 /// The path to the downloaded key file
-///
-/// # Example
-/// ```no_run
-/// use ii::infra::gpg::download_key;
-///
-/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// # tokio::runtime::Runtime::new().unwrap().block_on(async {
-/// let key_path = download_key(
-///     "https://example.com/key.gpg",
-///     "my-repo"
-/// ).await?;
-/// println!("Key saved to: {:?}", key_path);
-/// # Ok(())
-/// # })
-/// # }
-/// ```
-pub async fn download_key(url: &str, name: &str) -> Result<PathBuf> {
-    // Ensure keyring directory exists
-    let keyring_dir = ensure_keyring_dir()?;
+pub async fn download_key_to(url: &str, name: &str, keyrings_dir: &Path) -> Result<PathBuf> {
+    let keyring_dir = ensure_keyring_dir_at(keyrings_dir)?;
 
     // Create a safe filename from repository name
     let safe_name = sanitize_filename(name);

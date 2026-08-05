@@ -213,6 +213,7 @@ impl ErrorReporter {
         let msg_lower = msg.to_lowercase();
         // Broader explicit root/permission phrases from real apt/dnf/pacman/
         // zypper/apk output seen when a privileged operation runs unprivileged.
+        // Lock failures are handled separately (see is_lock_error).
         msg_lower.contains("you cannot perform this operation")
             || msg_lower.contains("permission denied")
             || msg_lower.contains("permissions denied")
@@ -223,18 +224,24 @@ impl ErrorReporter {
             || msg_lower.contains("need root")
             || msg_lower.contains("need to be root")
             || msg_lower.contains("insufficient permission")
-            // Package-manager lock failures. Only match the verbatim lock
-            // phrases produced by apt/dpkg/pacman when they cannot acquire or
-            // open their lock files (which requires root). A bare "lock"
-            // substring would false-positive on package names like `flock`,
-            // file-locking libraries, or unrelated messages such as
-            // `deadlock detected`.
-            || msg_lower.contains("could not get lock")
+    }
+
+    /// Package-manager database lock failures (stale lock after Ctrl+C, or
+    /// another PM process is running). Matched with verbatim phrases only so
+    /// package names like `flock` and messages like `deadlock detected` do not
+    /// false-positive.
+    fn is_lock_error(msg: &str) -> bool {
+        let msg_lower = msg.to_lowercase();
+        msg_lower.contains("could not get lock")
             || msg_lower.contains("unable to lock")
             || msg_lower.contains("could not open lock")
             || msg_lower.contains("failed to lock")
+            || msg_lower.contains("failed to synchronize all databases")
             || msg_lower.contains("lock-frontend")
             || msg_lower.contains("acquire the dpkg frontend lock")
+            || msg_lower.contains("db.lck")
+            || msg_lower.contains("unable to lock database")
+            || msg_lower.contains("unable to lock the administration directory")
     }
 
     fn privilege_fix(command: Option<&str>) -> String {
@@ -244,10 +251,13 @@ impl ErrorReporter {
             Some("remove") => "sudo ii remove <package>".to_string(),
             Some("update") => "sudo ii update".to_string(),
             Some("purge") => "sudo ii purge <package>".to_string(),
-            Some("ri") => "sudo ii ri <package>".to_string(),
-            Some("ru") => "sudo ii ru".to_string(),
+            Some("fix") => "sudo ii fix locks".to_string(),
             _ => "Run this system operation as root, for example: sudo ii <command>".to_string(),
         }
+    }
+
+    fn lock_fix() -> String {
+        "sudo ii fix locks".to_string()
     }
 
     fn raw_backend_error(message: &str) -> Option<String> {
@@ -311,6 +321,26 @@ impl ErrorReporter {
                 user_error
             }
             IiError::CommandFailed(msg) => {
+                if Self::is_lock_error(msg) {
+                    let raw_error = Self::raw_backend_error(msg);
+                    let title = Self::command_failure_title(msg, raw_error.as_deref());
+                    let title = if title == "Package manager command failed." {
+                        "Package manager database is locked.".to_string()
+                    } else {
+                        title
+                    };
+                    let mut user_error = UserError::new(
+                        title,
+                        "Another package manager process may be running, or a lock was left after an interrupted operation (for example Ctrl+C).",
+                    )
+                    .with_suggestion(Self::lock_fix())
+                    .with_internal(error.to_string());
+                    if let Some(raw) = raw_error {
+                        user_error = user_error.with_raw_error(raw);
+                    }
+                    return user_error;
+                }
+
                 let fix = if Self::is_privilege_error(msg) {
                     Self::privilege_fix(command)
                 } else {
@@ -692,21 +722,23 @@ mod tests {
     }
 
     #[test]
-    fn test_command_failed_lock_error_is_privilege_error() {
-        // Lock-file failures from apt/dpkg/pacman almost always indicate a
-        // missing privilege (the lock file lives under /var/lib and cannot
-        // be opened without root), so they route to the privilege fix.
+    fn test_command_failed_lock_error_routes_to_fix_locks() {
+        // Lock-file failures from apt/dpkg/pacman after Ctrl+C (or a busy PM)
+        // should suggest the safe unlock path, not a generic sudo install.
         let ii_error = IiError::CommandFailed(
             "E: Could not get lock /var/lib/dpkg/lock-frontend. Are you root?".to_string(),
         );
         let user_error = ErrorReporter::report_error_for_command(&ii_error, Some("install"));
 
-        // Lock-as-privilege errors should have raw_error set and route to sudo.
         assert!(user_error.raw_error.is_some());
-        assert!(user_error
-            .suggestions
-            .iter()
-            .any(|s| s.contains("sudo ii install")));
+        assert_eq!(
+            user_error.suggestions.first().map(String::as_str),
+            Some("sudo ii fix locks")
+        );
+        assert!(
+            user_error.description.contains("interrupted operation")
+                || user_error.description.contains("Ctrl+C")
+        );
     }
 
     #[test]
@@ -802,9 +834,10 @@ mod tests {
     fn refresh_recognizes_common_privilege_phrases() {
         // Each phrase comes from real-world backend output (apt, dnf,
         // pacman, zypper) seen when a refresh is run without root.
+        // Lock phrases (could not get lock / lock-frontend) are covered by
+        // dedicated lock-routing tests; they take priority over privilege.
         let phrases = [
             "error: you cannot perform this operation unless you are root.",
-            "E: Could not get lock /var/lib/dpkg/lock-frontend. Are you root?",
             "Error: Failed to load repositories: access denied",
             "you must be root to run this command",
             "Are you root?",
@@ -827,19 +860,19 @@ mod tests {
     }
 
     #[test]
-    fn refresh_lock_error_routes_to_sudo_refresh() {
+    fn refresh_lock_error_routes_to_fix_locks() {
         let error =
             IiError::CommandFailed("E: Could not get lock /var/lib/dpkg/lock-frontend".to_string());
         let user_error = ErrorReporter::report_error_for_command(&error, Some("refresh"));
         assert_eq!(
             user_error.suggestions.first().map(String::as_str),
-            Some("sudo ii refresh"),
+            Some("sudo ii fix locks"),
         );
         assert!(user_error.raw_error.is_some());
     }
 
     #[test]
-    fn captured_lock_diagnostic_keeps_context_and_sudo_fix() {
+    fn captured_lock_diagnostic_keeps_context_and_fix_locks() {
         let error = IiError::CommandFailed(
             "apt exited with exit status: 100\nE: Could not get lock /var/lib/dpkg/lock-frontend. Are you root?"
                 .to_string(),
@@ -853,8 +886,24 @@ mod tests {
         assert_eq!(user_error.title, "apt exited with exit status: 100");
         assert_eq!(
             user_error.suggestions.first().map(String::as_str),
-            Some("sudo ii refresh")
+            Some("sudo ii fix locks")
         );
+    }
+
+    #[test]
+    fn pacman_unable_to_lock_database_routes_to_fix_locks() {
+        let error = IiError::CommandFailed(
+            "pacman exited with exit status: 1\nerror: failed to synchronize all databases (unable to lock database)"
+                .to_string(),
+        );
+        let user_error = ErrorReporter::report_error_for_command(&error, Some("refresh"));
+        assert_eq!(
+            user_error.suggestions.first().map(String::as_str),
+            Some("sudo ii fix locks")
+        );
+        assert!(user_error.raw_error.as_deref().is_some_and(|r| {
+            r.contains("unable to lock") || r.contains("failed to synchronize")
+        }));
     }
 
     #[test]
@@ -1073,14 +1122,19 @@ mod tests {
                 "message incorrectly routed to sudo fix: {}",
                 case,
             );
+            assert_ne!(
+                user_error.suggestions.first().map(String::as_str),
+                Some("sudo ii fix locks"),
+                "message incorrectly routed to lock fix: {}",
+                case,
+            );
         }
     }
 
-    // Regression: the documented package-manager lock phrases (apt/dpkg)
-    // remain recognized as privilege errors after dropping the bare
-    // `contains("lock")` fast path.
+    // Regression: the documented package-manager lock phrases (apt/dpkg/pacman)
+    // route to `sudo ii fix locks`, not a generic privilege install fix.
     #[test]
-    fn recognized_lock_phrases_still_route_to_privilege_fix() {
+    fn recognized_lock_phrases_route_to_fix_locks() {
         let phrases = [
             "E: Could not get lock /var/lib/dpkg/lock-frontend",
             "Unable to lock the administration directory (/var/lib/dpkg/)",
@@ -1088,17 +1142,30 @@ mod tests {
             "Failed to lock /var/lib/pacman/db.lck",
             "dpkg was interrupted, you must manually run lock-frontend",
             "Could not acquire the dpkg frontend lock",
+            "error: failed to synchronize all databases (unable to lock database)",
         ];
         for phrase in phrases {
             let error = IiError::CommandFailed(phrase.to_string());
             let user_error = ErrorReporter::report_error_for_command(&error, Some("install"));
             assert_eq!(
                 user_error.suggestions.first().map(String::as_str),
-                Some("sudo ii install <package>"),
-                "phrase not recognized as privilege lock failure: {}",
+                Some("sudo ii fix locks"),
+                "phrase not recognized as lock failure: {}",
                 phrase,
             );
         }
+    }
+
+    #[test]
+    fn fix_command_privilege_error_suggests_sudo_fix_locks() {
+        let error = IiError::PrivilegeError(
+            "Removing package manager locks requires root privileges.".to_string(),
+        );
+        let user_error = ErrorReporter::report_error_for_command(&error, Some("fix"));
+        assert_eq!(
+            user_error.suggestions.first().map(String::as_str),
+            Some("sudo ii fix locks"),
+        );
     }
 
     // Regression: failed remove detail must remain visible after the

@@ -8,6 +8,7 @@ pub mod conflict;
 pub mod desktop;
 pub mod elf_arch;
 pub mod output_capture;
+pub mod pm_locks;
 pub mod refresher;
 pub mod resolver;
 pub mod sandbox_fix;

@@ -46,6 +46,4 @@ pub use utils::SigLevel;
 
 #[cfg(test)]
 #[cfg(feature = "alpm")]
-mod tests {
-    use super::*;
-}
+mod tests {}

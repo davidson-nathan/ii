@@ -12,16 +12,31 @@ pub struct MakepkgBuilder;
 impl MakepkgBuilder {
     /// Build a package using makepkg (sandboxed)
     pub fn build(pkgbuild_path: &Path, noconfirm: bool) -> Result<PathBuf> {
-        Self::build_internal(pkgbuild_path, noconfirm, true)
+        Self::build_internal(pkgbuild_path, noconfirm, true, false)
+    }
+
+    /// Build a package using makepkg (sandboxed), optionally forcing overwrite of an
+    /// existing package artifact (`makepkg -f`).
+    pub fn build_force(pkgbuild_path: &Path, noconfirm: bool, force: bool) -> Result<PathBuf> {
+        Self::build_internal(pkgbuild_path, noconfirm, true, force)
     }
 
     /// Build a package using makepkg without sandboxing
     pub fn build_unsandboxed(pkgbuild_path: &Path, noconfirm: bool) -> Result<PathBuf> {
-        Self::build_internal(pkgbuild_path, noconfirm, false)
+        Self::build_internal(pkgbuild_path, noconfirm, false, false)
     }
 
-    fn build_internal(pkgbuild_path: &Path, noconfirm: bool, use_sandbox: bool) -> Result<PathBuf> {
-        tracing::info!("Building package from: {}", pkgbuild_path.display());
+    fn build_internal(
+        pkgbuild_path: &Path,
+        noconfirm: bool,
+        use_sandbox: bool,
+        force: bool,
+    ) -> Result<PathBuf> {
+        tracing::info!(
+            "Building package from: {} (force={})",
+            pkgbuild_path.display(),
+            force
+        );
 
         let build_dir = pkgbuild_path.parent().ok_or_else(|| {
             IiError::MakepkgFailed("PKGBUILD path has no parent directory".to_string())
@@ -51,6 +66,9 @@ impl MakepkgBuilder {
             if noconfirm {
                 sandbox = sandbox.arg("--noconfirm");
             }
+            if force {
+                sandbox = sandbox.arg("-f");
+            }
 
             sandbox = sandbox.current_dir(build_dir);
 
@@ -63,6 +81,9 @@ impl MakepkgBuilder {
 
             if noconfirm {
                 cmd.arg("--noconfirm");
+            }
+            if force {
+                cmd.arg("-f");
             }
 
             cmd.current_dir(build_dir);
@@ -90,6 +111,11 @@ impl MakepkgBuilder {
         tracing::info!("Package built: {}", pkg_path.display());
 
         Ok(pkg_path)
+    }
+
+    /// Find an already-built package artifact in a build directory, if any.
+    pub fn find_existing_package(dir: &Path) -> Option<PathBuf> {
+        Self::find_built_package(dir).ok()
     }
 
     /// Build and install a package using makepkg

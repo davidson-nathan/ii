@@ -53,6 +53,7 @@ The top-level `tests/*_contract.rs` and `tests/workflow_*.rs` layout is **blesse
 ```text
 tests/
 ├── contracts/          # preferred for new contract tests
+│   # preferred for new contracts; also: tests/cli_command_surface.rs (public CLI grammar)
 ├── workflows/          # preferred for new multi-step workflows
 ├── system/             # preferred for Distrobox suites
 ├── integration/        # legacy helpers

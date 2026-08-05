@@ -19,6 +19,7 @@ pub async fn cmd_list(
     name_filter: Option<&str>,
     updates_only: bool,
     show_slots: bool,
+    json: bool,
 ) -> Result<()> {
     let out = Output::new();
     let config = &app_state.config;
@@ -54,6 +55,55 @@ pub async fn cmd_list(
     let mut native_packages = Vec::new();
     if source_filter.as_ref().is_none_or(|s| s.is_native()) {
         native_packages = get_native_packages(config)?;
+    }
+
+    if json {
+        #[derive(serde::Serialize)]
+        struct ListJson {
+            schema_version: u32,
+            packages: Vec<ListEntryJson>,
+        }
+        #[derive(serde::Serialize)]
+        struct ListEntryJson {
+            name: String,
+            version: String,
+            source: String,
+            slot: String,
+            install_path: Option<String>,
+            has_update: bool,
+            latest_available: Option<String>,
+        }
+        let mut packages: Vec<ListEntryJson> = ii_packages
+            .iter()
+            .map(|pkg| ListEntryJson {
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                source: pkg.source.clone(),
+                slot: pkg.slot.clone(),
+                install_path: pkg.install_dir.clone(),
+                has_update: pkg.has_update(),
+                latest_available: pkg.latest_available.clone(),
+            })
+            .collect();
+        for pkg in &native_packages {
+            packages.push(ListEntryJson {
+                name: pkg.name.clone(),
+                version: pkg.version.clone(),
+                source: "native".to_string(),
+                slot: "default".to_string(),
+                install_path: None,
+                has_update: false,
+                latest_available: None,
+            });
+        }
+        let payload = ListJson {
+            schema_version: 1,
+            packages,
+        };
+        let mut json_out = Output::new();
+        json_out.set_style(OutputStyle::Json);
+        json_out.print(serde_json::to_string_pretty(&payload).map_err(IiError::JsonError)?);
+        return Ok(());
     }
 
     // Display results
@@ -127,26 +177,33 @@ pub async fn cmd_list(
 
 /// Parse type filter string (e.g., "git:", "tar:", "deb:")
 fn parse_type_filter(filter: &str) -> Result<PackageSource> {
-    let filter_lower = filter.to_lowercase();
-
-    // Remove trailing colon if present
-    let filter_type = filter_lower.strip_suffix(':').unwrap_or(&filter_lower);
-
-    match filter_type {
-        "git" | "git-github" | "git-gitlab" => Ok(PackageSource::GitHub), // GitHub as representative
-        "tar" => Ok(PackageSource::Tar),
-        "zst" => Ok(PackageSource::CrossZst),
-        "deb" => Ok(PackageSource::CrossDeb),
-        "rpm" => Ok(PackageSource::CrossRpm),
-        "appi" | "appimage" => Ok(PackageSource::AppImage),
-        "flatpak" => Ok(PackageSource::Flatpak),
-        "native" | "sys" | "system" | "nat" => Ok(PackageSource::Native),
-        "url" => Ok(PackageSource::Url),
-        _ => Err(IiError::ValidationError(format!(
-            "Unknown package source type: {}",
-            filter
-        ))),
-    }
+    use crate::core::source::{parse_source_selector, CanonicalSource, SourceSelector};
+    let normalized;
+    let filter = if filter.contains(':') {
+        filter
+    } else {
+        normalized = format!("{filter}:");
+        &normalized
+    };
+    let source = match parse_source_selector(filter) {
+        Some(SourceSelector::SourceOnly(source)) => source,
+        _ => {
+            return Err(IiError::ValidationError(format!(
+                "Unknown package source type: {}",
+                filter
+            )))
+        }
+    };
+    Ok(match source {
+        CanonicalSource::Native => PackageSource::Native,
+        CanonicalSource::Git => PackageSource::GitHub,
+        CanonicalSource::CrossDeb => PackageSource::CrossDeb,
+        CanonicalSource::CrossRpm => PackageSource::CrossRpm,
+        CanonicalSource::CrossZst => PackageSource::CrossZst,
+        CanonicalSource::Tar => PackageSource::Tar,
+        CanonicalSource::AppImage => PackageSource::AppImage,
+        CanonicalSource::Flatpak => PackageSource::Flatpak,
+    })
 }
 
 /// Display packages in standard format

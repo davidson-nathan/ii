@@ -114,7 +114,7 @@ pub fn prompt_for_desktop_creation(
     }
 
     let prompt = Prompt::new(format!("Create desktop entry for '{}'?", package_name)).default_yes();
-    prompt.ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)
+    prompt.ask_behavior(prompt_behavior)
 }
 
 /// Optionally create a desktop entry for an ii-managed install.

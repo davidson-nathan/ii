@@ -348,6 +348,53 @@ impl IiError {
     pub fn integrity(msg: impl Into<String>) -> Self {
         IiError::IntegrityError(msg.into())
     }
+
+    /// Map an error category to a stable process exit code.
+    ///
+    /// | Code | Meaning |
+    /// | 0 | Success (not used here) |
+    /// | 1 | General error |
+    /// | 2 | Invalid usage / validation |
+    /// | 3 | Package not found |
+    /// | 4 | Build failed |
+    /// | 5 | Download failed |
+    /// | 6 | Verification failed |
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            IiError::ValidationError(_)
+            | IiError::InvalidOperation(_)
+            | IiError::InvalidPackageName(_)
+            | IiError::InvalidSize(_)
+            | IiError::InvalidDuration(_)
+            | IiError::InvalidPath(_)
+            | IiError::InvalidPackagePath(_)
+            | IiError::InvalidRepoUrl(_)
+            | IiError::InvalidDebFile(_)
+            | IiError::InvalidRpmFile(_)
+            | IiError::ConfigParseError(_)
+            | IiError::UnsupportedOperation(_)
+            | IiError::CommandNotAllowed(_)
+            | IiError::AbortedByUser => 2,
+
+            IiError::PackageNotInstalled(_)
+            | IiError::PackageNotFoundInRepo(_, _)
+            | IiError::RepoNotFound(_)
+            | IiError::FileNotFound(_)
+            | IiError::ConfigNotFound(_) => 3,
+
+            IiError::BuildFailed(_)
+            | IiError::MakepkgFailed(_)
+            | IiError::PkgbuildGenerationFailed(_) => 4,
+
+            IiError::DownloadFailed(_)
+            | IiError::MetadataDownloadFailed(_)
+            | IiError::HttpError(_) => 5,
+
+            IiError::VerificationFailed(_) | IiError::IntegrityError(_) => 6,
+
+            _ => 1,
+        }
+    }
 }
 
 /// Result type alias for ii operations

@@ -34,7 +34,7 @@ sudo ii rpm:google-chrome-stable
 sudo ii zst:package-name
 ```
 
-Install flow: **plan** (package, version, repo, asset) → convert/build (when needed) → install → `Installed <name> <version> (cross)`.
+Install flow: **operation** (package, version, repo, asset) → convert/build (when needed) → install → `Installed <name> <version> (cross)`.
 
 ## Add repositories
 
@@ -84,7 +84,7 @@ sudo ii update deb:
 sudo ii update rpm:
 sudo ii deb:                       # shortcut: refresh + update DEB
 sudo ii rpm:
-sudo ii ru                         # refresh + update all
+sudo ii update --all --refresh      # refresh + update all sources
 
 sudo ii remove <package>           # via apt / dnf / pacman / zypper
 ```
@@ -101,4 +101,4 @@ sudo ii remove <package>           # via apt / dnf / pacman / zypper
 | :--- | ---: |
 | [Permissions](../reference/permissions.md) | [URL installation](url-install.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

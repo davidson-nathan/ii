@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 pub mod commands;
@@ -10,34 +10,18 @@ pub mod shortcuts;
 pub mod theme;
 pub mod user_messages;
 
-/// CLI argument parser for ii
+/// CLI argument parser for ii.
 #[derive(Parser, Debug)]
 #[command(name = "ii")]
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
-    /// Loading animation type (dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random)
-    #[arg(short, long, value_name = "ANIMATION")]
-    pub animation: Option<String>,
-
-    /// Run loading animation demo
-    #[arg(long)]
-    pub demo: bool,
-
-    /// Choose process type for demo: fetch, install, compute
-    #[arg(short = 'p', long, default_value = "fetch")]
-    pub process: String,
-
-    /// Set a custom name for demo greeting
-    #[arg(short = 'n', long)]
-    pub name: Option<String>,
-
-    /// Verbose output
-    #[arg(short, long)]
-    pub verbose: bool,
-
     /// Suppress normal stdout output. Errors still go to stderr.
     #[arg(short = 'q', long, global = true)]
     pub quiet: bool,
+
+    /// Verbose output
+    #[arg(short, long, global = true)]
+    pub verbose: bool,
 
     /// Enable global debug diagnostics logging
     #[arg(long, global = true)]
@@ -61,7 +45,7 @@ pub struct Cli {
     ///
     /// Privilege model: When running as root, ii uses privilege separation
     /// for unsafe operations (downloads, extractions) via unprivileged workers.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with = "user")]
     pub system: bool,
 
     /// Force user-local mode (no sudo required)
@@ -71,16 +55,16 @@ pub struct Cli {
     ///
     /// Note: Not valid for native packages (apt/pacman/dnf) which require root.
     /// Supported for: Flatpak, AppImage, Tarball, Build, Cross-distro, Git.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, conflicts_with = "system")]
     pub user: bool,
 
     /// Auto-answer yes to all prompts
     #[arg(short = 'y', long, global = true)]
     pub yes: bool,
 
-    /// Skip all prompts (for scripts)
+    /// Fail when a prompt would be required (for scripts)
     #[arg(long, global = true)]
-    pub no_confirm: bool,
+    pub non_interactive: bool,
 
     /// Override cache directory for this run
     #[arg(long, value_name = "PATH", global = true)]
@@ -102,20 +86,17 @@ pub struct Cli {
     #[arg(long, value_name = "STYLE", global = true, value_parser = parse_output_style)]
     pub output_style: Option<output::OutputStyle>,
 
+    /// Disable progress indicators for this run
+    #[arg(long, global = true)]
+    pub no_progress: bool,
+
+    /// Disable ANSI colors for this run
+    #[arg(long, global = true)]
+    pub no_color: bool,
+
     /// Max concurrent downloads (1-16, default: 4)
     #[arg(long, value_name = "N", default_value = "4", global = true)]
     pub concurrent: usize,
-
-    /// Disable parallel downloads (same as --concurrent 1)
-    #[arg(long, global = true)]
-    pub no_parallel: bool,
-
-    /// Install to a specific slot (for multiple versions)
-    ///
-    /// Use this flag to install a specific version of a package in a named slot.
-    /// Example: ii firefox --slot nightly
-    #[arg(long, value_name = "SLOT", global = true)]
-    pub slot: Option<String>,
 
     #[command(subcommand)]
     pub command: Option<Commands>,
@@ -125,7 +106,78 @@ fn parse_output_style(value: &str) -> Result<output::OutputStyle, String> {
     value.parse()
 }
 
-/// Main commands for ii
+/// Typed runtime overrides derived once from parsed CLI fields.
+///
+/// Handlers receive this value instead of inspecting raw argument strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeOverrides {
+    pub system: bool,
+    pub user: bool,
+    pub dry_run: bool,
+    pub yes: bool,
+    pub non_interactive: bool,
+    pub quiet: bool,
+    pub verbose: bool,
+    pub debug: bool,
+    pub debug_log: Option<String>,
+    pub theme: Option<String>,
+    pub output_style: Option<output::OutputStyle>,
+    pub no_progress: bool,
+    pub no_color: bool,
+    pub concurrent: usize,
+    pub cache_dir: Option<PathBuf>,
+    pub no_auto_cleanup: bool,
+    pub cache_threshold: Option<String>,
+}
+
+impl RuntimeOverrides {
+    /// Build runtime overrides from a parsed CLI value.
+    pub fn from_cli(cli: &Cli) -> crate::core::errors::Result<Self> {
+        if cli.system && cli.user {
+            return Err(crate::core::errors::IiError::ConfigParseError(
+                "Cannot specify both --system and --user flags".to_string(),
+            ));
+        }
+        let concurrent = cli.concurrent.clamp(1, 16);
+        Ok(Self {
+            system: cli.system,
+            user: cli.user,
+            dry_run: cli.dry_run,
+            yes: cli.yes,
+            non_interactive: cli.non_interactive,
+            quiet: cli.quiet,
+            verbose: cli.verbose,
+            debug: cli.debug,
+            debug_log: cli.debug_log.clone(),
+            theme: cli.theme.clone(),
+            output_style: cli.output_style,
+            no_progress: cli.no_progress,
+            no_color: cli.no_color,
+            concurrent,
+            cache_dir: cli.cache_dir.clone(),
+            no_auto_cleanup: cli.no_auto_cleanup,
+            cache_threshold: cli.cache_threshold.clone(),
+        })
+    }
+
+    /// Convert overrides into prompt behavior for interactive workflows.
+    pub fn prompt_behavior(&self) -> prompts::PromptBehavior {
+        prompts::PromptBehavior::from_cli(self.yes, self.non_interactive)
+    }
+
+    /// Resolve output verbosity from quiet/verbose flags.
+    pub fn verbosity(&self) -> output::Verbosity {
+        if self.quiet {
+            output::Verbosity::Quiet
+        } else if self.verbose {
+            output::Verbosity::Verbose
+        } else {
+            output::Verbosity::Normal
+        }
+    }
+}
+
+/// Main commands for ii.
 #[derive(Subcommand, Debug)]
 pub enum Commands {
     /// Print a bundled shell completion script
@@ -142,15 +194,24 @@ pub enum Commands {
         force: bool,
     },
 
-    /// Inspect ii configuration without creating files or directories
+    /// Inspect and mutate persistent ii configuration
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
+
     /// Install one or more packages
     #[command(alias = "add", alias = "i")]
     Install {
         packages: Vec<String>,
+
+        /// Refresh relevant metadata before installing
+        #[arg(long)]
+        refresh: bool,
+
+        /// Install to a specific slot (for multiple versions)
+        #[arg(long, value_name = "SLOT")]
+        slot: Option<String>,
 
         /// Preferred release asset format for git installs
         ///
@@ -210,7 +271,13 @@ pub enum Commands {
     },
 
     /// Purge one or more packages (remove including configuration files)
-    Purge { packages: Vec<String> },
+    Purge {
+        packages: Vec<String>,
+
+        /// Purge all slots for the package(s)
+        #[arg(long)]
+        all_slots: bool,
+    },
 
     /// Run an installed package
     ///
@@ -229,10 +296,25 @@ pub enum Commands {
     },
 
     /// Update installed packages
+    ///
+    /// Default: native system update. Use --all for every source, or a type
+    /// selector (sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:) for one source.
     #[command(alias = "up")]
     Update {
-        /// Optional package names (for example: ii update ii)
+        /// Optional package names or type selectors (for example: ii update ii)
         packages: Vec<String>,
+
+        /// Refresh relevant metadata before updating
+        #[arg(long)]
+        refresh: bool,
+
+        /// Update every supported source (conflicts with package targets)
+        #[arg(long, conflicts_with = "packages")]
+        all: bool,
+
+        /// Check for updates without applying them
+        #[arg(long)]
+        check: bool,
     },
 
     /// Refresh package manager cache
@@ -241,30 +323,6 @@ pub enum Commands {
         /// Optional type filter to refresh only specific repository types
         ///
         /// Supported types: sys, git, deb, rpm, zst, tar, app, fpk
-        ///
-        /// Examples:
-        ///   ii refresh sys:    : Refresh only native package manager cache
-        ///   ii refresh deb:    : Refresh only DEB repositories
-        ///   ii refresh tar:    : Refresh only tarball repositories
-        type_filter: Option<String>,
-    },
-
-    /// Refresh and install
-    Ri { packages: Vec<String> },
-
-    /// Refresh and update
-    ///
-    /// Refreshes repositories then updates packages. With a type filter,
-    /// refreshes only that type's repos and updates only that type.
-    ///
-    /// Examples:
-    ///   ii ru         : Refresh all repos, then update all packages
-    ///   ii ru sys:    : Refresh native cache, then update sys packages
-    ///   ii ru deb:    : Refresh DEB repos, then update DEB packages
-    ///   ii ru tar:    : Refresh tar repos, then update tar packages
-    ///   ii ru git:    : Update git packages (no repo refresh needed)
-    Ru {
-        /// Optional type filter (e.g., sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:)
         type_filter: Option<String>,
     },
 
@@ -338,15 +396,6 @@ pub enum Commands {
         action: RepoAction,
     },
 
-    /// Deprecated: use type: shortcuts such as deb:, rpm:, tar:, zst:, and git:
-    Cross {
-        #[command(subcommand)]
-        action: CrossAction,
-    },
-
-    /// Show version information
-    Version,
-
     /// Build a package from source
     Build {
         /// PKGBUILD source path
@@ -362,6 +411,14 @@ pub enum Commands {
     Search {
         /// Package name to search for
         package: String,
+
+        /// Search only configured repositories
+        #[arg(long)]
+        repo: bool,
+
+        /// Print stable JSON to stdout
+        #[arg(long)]
+        json: bool,
     },
 
     /// List installed packages
@@ -370,16 +427,6 @@ pub enum Commands {
         /// Optional source type filter
         ///
         /// Supported: sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:
-        ///
-        /// Examples:
-        ///   ii list          : List all packages
-        ///   ii list sys:     : List only native/system packages
-        ///   ii list git:     : List only git-installed packages
-        ///   ii list deb:     : List only DEB packages
-        ///   ii list rpm:     : List only RPM packages
-        ///   ii list tar:     : List only tarball packages
-        ///   ii list app:     : List only AppImage packages
-        ///   ii list fpk:     : List only Flatpak packages
         type_filter: Option<String>,
 
         /// Filter by package name (case-insensitive substring match)
@@ -393,12 +440,60 @@ pub enum Commands {
         /// Show slots for packages (display multiple versions)
         #[arg(long)]
         slots: bool,
+
+        /// Print stable JSON to stdout
+        #[arg(long)]
+        json: bool,
     },
 
-    /// Tarball tool management (slot-aware installs)
-    Tar {
+    /// Show detail for one installed package
+    Info {
+        /// Package name
+        package: String,
+
+        /// Print stable JSON to stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Show system overview and health
+    Status {
+        /// Print stable JSON to stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Recover from common local package-manager problems
+    Fix {
         #[command(subcommand)]
-        action: TarAction,
+        action: FixAction,
+    },
+
+    /// Runtime tool management (slot-aware installs)
+    Tool {
+        #[command(subcommand)]
+        action: ToolAction,
+    },
+
+    /// Application customization for installed packages
+    Customize {
+        #[command(subcommand)]
+        action: CustomizeAction,
+    },
+
+    /// Run loading animation demo
+    Demo {
+        /// Loading animation type (dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random)
+        #[arg(short, long, value_name = "ANIMATION")]
+        animation: Option<String>,
+
+        /// Choose process type for demo: fetch, install, compute
+        #[arg(short = 'p', long, default_value = "fetch")]
+        process: String,
+
+        /// Set a custom name for demo greeting
+        #[arg(short = 'n', long)]
+        name: Option<String>,
     },
 
     /// Internal worker process (Hidden)
@@ -412,15 +507,6 @@ pub enum Commands {
     InternalWorker {
         #[command(subcommand)]
         task: WorkerTask,
-    },
-
-    /// App configuration management for cross-distro packages
-    ///
-    /// Manage customizations for installed cross-distro packages including
-    /// custom names, desktop files, and hooks.
-    AppConfig {
-        #[command(subcommand)]
-        action: AppConfigAction,
     },
 
     /// Uninstall ii itself from the system
@@ -447,6 +533,72 @@ pub enum HistoryAction {
     Show { id: i64 },
 }
 
+impl Commands {
+    /// Whether the command can mutate installed packages, history, or
+    /// persistent state.
+    ///
+    /// Read-only commands skip transaction recovery so a pure inspection
+    /// command (for example `ii history`) cannot trigger a side-effecting
+    /// rollback of an interrupted file transaction.
+    pub fn mutates_state(&self) -> bool {
+        match self {
+            Commands::Completions { .. } | Commands::Run { .. } | Commands::Demo { .. } => false,
+            Commands::Config { action } => {
+                matches!(action, ConfigAction::Set { .. } | ConfigAction::Edit)
+            }
+            Commands::Install { .. }
+            | Commands::Remove { .. }
+            | Commands::Purge { .. }
+            | Commands::Refresh { .. }
+            | Commands::Cleanup { .. }
+            | Commands::Undo { .. }
+            | Commands::Redo { .. }
+            | Commands::Build { .. }
+            | Commands::Fix { .. }
+            | Commands::InternalWorker { .. }
+            | Commands::SelfUninstall { .. } => true,
+            Commands::Update { check: true, .. } => false,
+            Commands::Update { .. } => true,
+            Commands::History { .. }
+            | Commands::Search { .. }
+            | Commands::List { .. }
+            | Commands::Info { .. }
+            | Commands::Status { .. } => false,
+            Commands::Repo { action } => matches!(
+                action,
+                RepoAction::Add { .. }
+                    | RepoAction::Remove { .. }
+                    | RepoAction::Sync
+                    | RepoAction::Prune
+            ),
+            Commands::Tool { action } => matches!(
+                action,
+                ToolAction::Install { .. } | ToolAction::Default { .. } | ToolAction::Prune { .. }
+            ),
+            Commands::Customize { action } => matches!(
+                action,
+                CustomizeAction::Set { .. }
+                    | CustomizeAction::Edit { .. }
+                    | CustomizeAction::Delete { .. }
+            ),
+        }
+    }
+}
+
+/// Recovery subcommands (`ii fix ...`).
+#[derive(Subcommand, Debug)]
+pub enum FixAction {
+    /// Inspect and clear stale package-manager database locks
+    ///
+    /// After an interrupted pacman/apt/dpkg run (for example Ctrl+C), a lock
+    /// file can remain even though no process holds it. This command only
+    /// removes allowlisted lock paths when no process has them open.
+    ///
+    /// Removal requires root. Use global `--dry-run` to inspect only, and
+    /// `-y` to skip the confirmation prompt.
+    Locks,
+}
+
 #[derive(Clone, Copy, Debug, ValueEnum, PartialEq, Eq)]
 pub enum CompletionShell {
     Bash,
@@ -455,9 +607,27 @@ pub enum CompletionShell {
     Tlsh,
 }
 
+/// Persistent configuration subcommands.
 #[derive(Subcommand, Debug)]
 pub enum ConfigAction {
+    /// Read one configuration key
+    Get {
+        /// Allowlisted configuration key
+        key: String,
+    },
+    /// Set one configuration key
+    Set {
+        /// Allowlisted configuration key
+        key: String,
+        /// New value
+        value: String,
+    },
+    /// Open the configuration file in $EDITOR
+    Edit,
+    /// Validate configuration without writing
     Check,
+    /// Show effective configuration with source labels
+    Show,
 }
 
 impl CompletionShell {
@@ -565,7 +735,11 @@ pub enum RepoAction {
     },
 
     /// List repositories
-    List,
+    List {
+        /// Print stable JSON to stdout
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Remove a repository
     Remove { name: String },
@@ -583,79 +757,20 @@ pub enum RepoAction {
     ///
     /// This command displays any differences between the repository configuration
     /// files and the database state without making any changes.
-    Status,
+    Status {
+        /// Print stable JSON to stdout
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Prune orphaned repository metadata
+    Prune,
 }
 
-/// Deprecated cross-distro subcommands retained for compatibility.
+/// Tool management subcommands
 #[derive(Subcommand, Debug)]
-pub enum CrossAction {
-    /// List all installed cross-distro packages and their update status
-    List {
-        /// Show slots for packages
-        #[arg(long)]
-        slots: bool,
-
-        /// Filter by package name
-        #[arg(long)]
-        package: Option<String>,
-    },
-
-    /// Deprecated: use `ii refresh`
-    Refresh,
-
-    /// Deprecated: use `ii update <type:>` or `ii <type:>`
-    Update {
-        /// Package name to update
-        package: Option<String>,
-
-        /// Reinstall even if already at the latest version
-        #[arg(long)]
-        overwrite: bool,
-
-        /// Re-select the release asset instead of using the saved selection
-        #[arg(long)]
-        reselect: bool,
-    },
-
-    /// Search for a package in configured repositories
-    Search {
-        /// Package name to search for
-        package: String,
-    },
-
-    /// Deprecated: install with type: shortcuts instead
-    ///
-    /// Packages can be specified with a prefix to explicitly select the repository type:
-    /// - rpm:package-name - Search only RPM repositories
-    /// - deb:package-name - Search only DEB repositories
-    /// - tar:package-name - Search only tarball repositories
-    /// - package-name - Search all repository types (default)
-    ///
-    /// Examples:
-    /// ii rpm:nginx - Search only RPM repos for nginx
-    /// ii deb:curl - Search only DEB repos for curl
-    Install {
-        /// Package(s) to install (with optional rpm:/deb:/tar: prefix)
-        packages: Vec<String>,
-
-        /// Build and install using makepkg instead of direct extraction (for tarball packages)
-        #[arg(long)]
-        makepkg: bool,
-    },
-
-    /// Remove one or more installed cross-distro packages
-    ///
-    /// You can pass either the installed package name or the repository name.
-    Remove {
-        /// Cross package(s) to remove
-        packages: Vec<String>,
-    },
-}
-
-/// Tar install subcommands
-#[derive(Subcommand, Debug)]
-pub enum TarAction {
-    /// Install a tar-managed tool
+pub enum ToolAction {
+    /// Install a tool-managed runtime
     Install {
         /// Tool name (go, nodejs, rust, python)
         package: String,
@@ -685,18 +800,19 @@ pub enum TarAction {
         no_default: bool,
     },
 
-    /// List installed tar-managed tools
+    /// List installed tools
     List {
         /// Optional package filter
         package: Option<String>,
     },
 
-    /// Run a tar-managed tool from default slot or package@slot
+    /// Run a tool from default slot or name@slot
     Run {
         /// Package name or package@slot
-        package: String,
+        name: String,
 
         /// Arguments passed to the tool
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
 
@@ -708,8 +824,8 @@ pub enum TarAction {
         slot: String,
     },
 
-    /// Cleanup orphaned tar slot artifacts or a specific slot
-    Cleanup {
+    /// Prune orphaned tool slot artifacts or a specific slot
+    Prune {
         /// Optional package name
         package: Option<String>,
         /// Optional slot name (requires package)
@@ -717,9 +833,9 @@ pub enum TarAction {
     },
 }
 
-/// App configuration subcommands
+/// Application customization subcommands
 #[derive(Subcommand, Debug)]
-pub enum AppConfigAction {
+pub enum CustomizeAction {
     /// List all packages with customizations
     List,
 
@@ -781,6 +897,15 @@ impl std::fmt::Display for RepoTypeArg {
             RepoTypeArg::Tarball => write!(f, "tarball"),
         }
     }
+}
+
+/// Print top-level clap help to stdout.
+pub fn print_root_help() -> crate::core::errors::Result<()> {
+    let mut cmd = Cli::command();
+    cmd.print_help()
+        .map_err(crate::core::errors::IiError::IoError)?;
+    println!();
+    Ok(())
 }
 
 #[cfg(test)]

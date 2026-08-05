@@ -31,7 +31,7 @@ ii url:https://example.com/app.tar.gz --desktop
 ii url:https://example.com/app.tar.gz --cli
 ```
 
-Install flow: **plan** (package, URL, slot, target, mode) → download → detect format →
+Install flow: **operation** (package, URL, slot, target, mode) → download → detect format →
 extract / place → launcher → optional desktop entry → history → `Installed <name> (url)`.
 
 Phases print as `:: Downloading...`, `:: Extracting...`, `:: Linking...`, and so on.
@@ -99,4 +99,4 @@ II_ALLOW_HTTP=1 ii url:http://mirror.local/package.tar.gz
 | :--- | ---: |
 | [Cross-distro installation](cross-install.md) | [Git releases](git-releases.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

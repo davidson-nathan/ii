@@ -1,6 +1,6 @@
 # Tarball Packages
 
-Pre-built binaries from tarball archives, plus language toolchain management via `ii tar`.
+Pre-built binaries from tarball archives, plus language toolchain management via `ii tool`.
 
 | Format | Extension |
 | --- | --- |
@@ -13,7 +13,7 @@ Pre-built binaries from tarball archives, plus language toolchain management via
 ii tar:package-name
 ```
 
-What you see: install plan (package, version, repo, slot, target, archive name),
+What you see: install operation (package, version, repo, slot, target, archive name),
 then phase lines (`:: Downloading...`, `:: Extracting...`, `:: Linking...`,
 `:: Recording...`), ending with `Installed <name> <version> (tar)`.
 
@@ -55,20 +55,20 @@ Desktop entries: `~/.local/share/applications/` (user) or `/usr/local/share/appl
 ## App customization
 
 ```bash
-ii app-config set vscode --custom-name "Visual Studio Code" --post-hook ~/.config/ii/hooks/vscode-post.sh
+ii customize set vscode --custom-name "Visual Studio Code" --post-hook ~/.config/ii/hooks/vscode-post.sh
 ii tar:vscode
 ```
 
-Format details: [configuration](../reference/configuration.md#app-configuration).
+Format details: [configuration](../reference/configuration.md#application-customization).
 
-## Language toolchains (`ii tar`)
+## Language toolchains (`ii tool`)
 
 Built-in registries: Go (`go.dev`), Node.js (`nodejs.org`), Rust (`static.rust-lang.org`), Python (`python.org`).
 
 ```bash
-ii tar install go --version 1.22.5
-ii tar install nodejs --version 20.10.0 --slot lts
-ii tar install rust --version 1.75.0 --slot stable --no-default
+ii tool install go --version 1.22.5
+ii tool install nodejs --version 20.10.0 --slot lts
+ii tool install rust --version 1.75.0 --slot stable --no-default
 ```
 
 | Option | Description |
@@ -80,22 +80,22 @@ ii tar install rust --version 1.75.0 --slot stable --no-default
 | `--no-default` | Do not set default slot |
 
 ```bash
-ii tar list
-ii tar list go
-ii tar run go version
-ii tar run go@1.21 version
-ii tar default go 1.22
-ii tar cleanup
-ii tar cleanup go --slot 1.21
+ii tool list
+ii tool list go
+ii tool run go version
+ii tool run go@1.21 version
+ii tool default go 1.22
+ii tool prune
+ii tool prune go --slot 1.21
 ```
 
 ### Multi-version Go example
 
 ```bash
-ii tar install go --version 1.21.0 --slot 1.21
-ii tar install go --version 1.22.5 --slot 1.22
-ii tar default go 1.22
-ii tar run go@1.21 build -o app main.go
+ii tool install go --version 1.21.0 --slot 1.21
+ii tool install go --version 1.22.5 --slot 1.22
+ii tool default go 1.22
+ii tool run go@1.21 build -o app main.go
 ```
 
 ## Update and remove
@@ -123,4 +123,4 @@ update-desktop-database ~/.local/share/applications/
 | :--- | ---: |
 | [Git releases](git-releases.md) | [AppImage](appimage.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::cli::render::non_native::{
-    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+    phase, print_install_operation, print_install_result, InstallOperation, OpPhase,
 };
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -119,9 +119,9 @@ pub async fn install_git_release_package_direct(
         selected_asset.name.clone()
     };
 
-    print_install_plan(
+    print_install_operation(
         &out,
-        &InstallPlan::new("git", &package_name)
+        &InstallOperation::new("git", &package_name)
             .version(release.version.clone())
             .source(source_label)
             .slot(slot_name)

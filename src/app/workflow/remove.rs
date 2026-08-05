@@ -4,7 +4,7 @@ use crate::app::common::slots::SlotManager;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
-use crate::cli::render::non_native::{print_batch_tally, RemovePlan};
+use crate::cli::render::non_native::{print_batch_tally, RemoveOperation};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
@@ -298,11 +298,11 @@ pub async fn remove(
 
     // ii confirmation is only needed for non-native packages.
     // For native-only removals the native PM handles its own prompts.
-    // Build path-aware remove plans from the install database when available.
+    // Build path-aware remove operations from the install database when available.
     if has_non_native {
-        let remove_plans = build_remove_plans(history, &non_native_packages);
+        let remove_operations = build_remove_operations(history, &non_native_packages);
         if !prompts::confirm_remove_detailed(
-            &remove_plans,
+            &remove_operations,
             prompt_behavior.auto_yes,
             prompt_behavior.no_confirm,
         )? {
@@ -382,7 +382,7 @@ pub async fn remove(
             out.warning(format!("Reinstall with: {}", reinstall_cmd));
             let confirmed = Prompt::new("Continue removing ii?")
                 .default_no()
-                .ask(prompt_behavior.auto_yes, prompt_behavior.no_confirm)?;
+                .ask_behavior(prompt_behavior)?;
             if !confirmed {
                 out.warning("Skipping ii removal.");
                 continue;
@@ -733,6 +733,20 @@ pub async fn remove(
                     }
                     continue;
                 }
+            } else if remove_non_native_slots(
+                config,
+                history,
+                &package_name,
+                is_root,
+                &mut successfully_removed,
+                &mut failed_packages,
+            )
+            .await
+            {
+                // No default slot exists, but the package is installed in
+                // non-native slots (e.g. git/url/appimage with --slot).
+                // Those are user-local removals and must not require root.
+                continue;
             }
 
             if !is_root {
@@ -808,10 +822,10 @@ pub async fn remove(
     Ok(())
 }
 
-/// Build remove plans for confirmation (paths, slot, source when known).
-fn build_remove_plans(history: &History, packages: &[String]) -> Vec<RemovePlan> {
+/// Build remove operations for confirmation (paths, slot, source when known).
+fn build_remove_operations(history: &History, packages: &[String]) -> Vec<RemoveOperation> {
     let installed = history.list_packages().unwrap_or_default();
-    let mut plans = Vec::with_capacity(packages.len());
+    let mut operations = Vec::with_capacity(packages.len());
 
     for package in packages {
         let (prefix, rest) = parse_cross_package_prefix(package);
@@ -834,29 +848,29 @@ fn build_remove_plans(history: &History, packages: &[String]) -> Vec<RemovePlan>
                         .contains(&source_kind.to_lowercase()))
         });
 
-        let mut plan = RemovePlan::new(source_kind, &pkg_name)
+        let mut operation = RemoveOperation::new(source_kind, &pkg_name)
             .slot(&slot_name)
             .note("history will record remove");
 
         if let Some(info) = match_pkg {
-            plan = plan.source(info.source.clone());
+            operation = operation.source(info.source.clone());
             if let Some(ref dir) = info.install_dir {
-                plan = plan.path(dir.clone());
+                operation = operation.path(dir.clone());
             }
             if let Some(ref launcher) = info.launcher_path {
-                plan = plan.path(launcher.clone());
+                operation = operation.path(launcher.clone());
             }
             if let Some(ref desktop) = info.desktop_entry_path {
-                plan = plan.path(format!("desktop: {}", desktop));
+                operation = operation.path(format!("desktop: {}", desktop));
             }
         } else {
-            plan = plan.note(format!("no install record found for '{}'", package));
+            operation = operation.note(format!("no install record found for '{}'", package));
         }
 
-        plans.push(plan);
+        operations.push(operation);
     }
 
-    plans
+    operations
 }
 
 /// Remove a URL-installed package (cleanup install dir, launcher, history)
@@ -921,11 +935,79 @@ fn remove_url_package(
     Ok(())
 }
 
+/// Remove all non-native (user-local) slots for a package when no default slot
+/// exists (e.g. a package installed only via `--slot <name>`). Returns true if
+/// at least one slot was removed. Native slots are left for the package manager.
+async fn remove_non_native_slots(
+    config: &Config,
+    history: &mut History,
+    package_name: &str,
+    is_root: bool,
+    successfully_removed: &mut usize,
+    failed_packages: &mut Vec<(String, String)>,
+) -> bool {
+    let db_conn = match crate::core::db::open(&config.db_path) {
+        Ok(conn) => conn,
+        Err(_) => return false,
+    };
+    let slot_manager = SlotManager::new(db_conn);
+    let slots = match slot_manager.get_slots(package_name) {
+        Ok(slots) => slots,
+        Err(_) => return false,
+    };
+
+    let mut removed_any = false;
+    for slot_info in slots {
+        let result = if matches!(
+            slot_info.source,
+            PackageSource::GitHub | PackageSource::GitLab
+        ) {
+            crate::app::git::remove_git_package(history, package_name, Some(&slot_info.slot))
+        } else if slot_info.source == PackageSource::AppImage {
+            crate::app::appimage::AppImageHandler::remove_installed_slot(
+                history,
+                package_name,
+                Some(&slot_info.slot),
+            )
+        } else if slot_info.source == PackageSource::Url {
+            remove_url_package(history, package_name, &slot_info.slot, is_root)
+        } else {
+            // Native slot - leave for the package manager.
+            continue;
+        };
+
+        match result {
+            Ok(_) => {
+                removed_any = true;
+                *successfully_removed += 1;
+            }
+            Err(e) => {
+                if !matches!(e, IiError::AbortedByUser) {
+                    tracing::error!(
+                        "Failed to remove {} (slot: {}): {}",
+                        package_name,
+                        slot_info.slot,
+                        e
+                    );
+                }
+                failed_packages.push((package_name.to_string(), "slot removal failed".to_string()));
+            }
+        }
+    }
+    removed_any
+}
+
 /// Purge packages workflow (remove + delete configs)
-pub async fn purge(config: &Config, history: &mut History, packages: Vec<String>) -> Result<()> {
+pub async fn purge(
+    config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+    all_slots: bool,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     tracing::info!("Purging packages: {:?}", packages);
     // Purge is currently aliased to remove - configs are handled by individual package managers
-    remove(config, history, packages, false, PromptBehavior::default()).await
+    remove(config, history, packages, all_slots, prompt_behavior).await
 }
 
 #[cfg(test)]

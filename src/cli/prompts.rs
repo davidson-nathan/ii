@@ -1,26 +1,69 @@
 //! Interactive Prompts for CLI Operations
 //!
 //! This module handles all user interaction, ensuring consistent formatting
-//! and behavior across the application. Supports `-y` flag for auto-yes
-//! and `--no-confirm` for skipping prompts.
+//! and behavior across the application. Supports `-y`/`--yes` for auto-yes
+//! and `--non-interactive` to fail when a prompt would be required.
 
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
 use crate::infra::cursor::Cursor;
 use std::io::{self, IsTerminal, Write};
 
-/// Global prompt behavior controlled by CLI flags.
+/// Global prompt behavior controlled by CLI flags and internal callers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PromptBehavior {
     pub auto_yes: bool,
+    /// When true, fail if a prompt would be required instead of reading stdin.
+    pub non_interactive: bool,
+    /// When true, skip the prompt and proceed (internal auto-proceed paths).
     pub no_confirm: bool,
 }
 
 impl PromptBehavior {
+    /// Construct prompt behavior for internal callers.
+    ///
+    /// * `auto_yes` answers yes without prompting.
+    /// * `no_confirm` skips prompts and proceeds (legacy internal semantics).
     pub fn new(auto_yes: bool, no_confirm: bool) -> Self {
         Self {
             auto_yes,
+            non_interactive: false,
             no_confirm,
+        }
+    }
+
+    /// Construct prompt behavior from CLI flags.
+    ///
+    /// * `yes` answers yes without prompting.
+    /// * `non_interactive` fails when input would be required (does not auto-proceed).
+    pub fn from_cli(yes: bool, non_interactive: bool) -> Self {
+        Self {
+            auto_yes: yes,
+            non_interactive,
+            no_confirm: false,
+        }
+    }
+
+    /// Return true when confirmation should be assumed without prompting.
+    pub fn assumes_yes(self) -> bool {
+        self.auto_yes || self.no_confirm
+    }
+
+    /// Resolve whether the native package manager may pass its auto-confirm flag.
+    ///
+    /// Returns an error when a prompt would be required but non-interactive mode
+    /// forbids it. Matches the contract of [`Prompt::ask_behavior`].
+    pub fn pm_auto_yes(self) -> Result<bool> {
+        if self.auto_yes || self.no_confirm {
+            Ok(true)
+        } else if self.non_interactive {
+            Err(IiError::UnsupportedOperation(
+                "Native system update requires confirmation; \
+                 pass -y/--yes to proceed in non-interactive mode."
+                    .to_string(),
+            ))
+        } else {
+            Ok(false)
         }
     }
 }
@@ -104,20 +147,20 @@ impl Prompt {
     }
 
     fn ask_with_tty(&self, auto_yes: bool, no_confirm: bool, is_tty: bool) -> Result<bool> {
-        // If no_confirm is set, skip the prompt and proceed
-        if no_confirm {
-            return Ok(true);
-        }
-
         // If auto_yes is set, automatically answer yes
         if auto_yes {
             return Ok(true);
         }
 
-        // Check if we're in a TTY
+        // Legacy no_confirm path: skip and proceed (used by internal call sites).
+        if no_confirm {
+            return Ok(true);
+        }
+
+        // Non-TTY: fail rather than block on stdin.
         if !is_tty {
             return Err(IiError::UnsupportedOperation(
-                "Cannot prompt for confirmation in non-interactive mode. Use -y to auto-confirm or --no-confirm to skip.".to_string()
+                "Cannot prompt for confirmation in non-interactive mode. Use -y/--yes to auto-confirm.".to_string()
             ));
         }
 
@@ -156,6 +199,46 @@ impl Prompt {
     /// Ask for confirmation with a simple interface
     pub fn confirm(&self) -> Result<bool> {
         self.ask(false, false)
+    }
+
+    /// Ask using typed prompt behavior from the CLI or internal callers.
+    pub fn ask_behavior(&self, behavior: PromptBehavior) -> Result<bool> {
+        if behavior.assumes_yes() {
+            return Ok(true);
+        }
+        if behavior.non_interactive {
+            return Err(IiError::UnsupportedOperation(
+                "Cannot prompt for confirmation in non-interactive mode. Use -y/--yes to auto-confirm."
+                    .to_string(),
+            ));
+        }
+        self.ask_with_tty(false, false, Self::is_tty())
+    }
+
+    /// Numbered selection using typed prompt behavior.
+    ///
+    /// With `-y` / auto-yes, returns `default_index` without prompting.
+    pub fn select_behavior<T: AsRef<str>>(
+        &self,
+        items: &[T],
+        behavior: PromptBehavior,
+        default_index: usize,
+    ) -> Result<usize> {
+        if behavior.assumes_yes() {
+            if items.is_empty() {
+                return Err(IiError::InvalidPackageName(
+                    "Selection list cannot be empty".to_string(),
+                ));
+            }
+            return Ok(default_index.min(items.len() - 1));
+        }
+        if behavior.non_interactive {
+            return Err(IiError::UnsupportedOperation(
+                "Cannot prompt for selection in non-interactive mode. Use -y/--yes to auto-select."
+                    .to_string(),
+            ));
+        }
+        self.select_with_tty(items, false, false, Self::is_tty(), default_index)
     }
 
     /// Ask for numbered selection from a list
@@ -221,7 +304,8 @@ impl Prompt {
         // Check if we're in a TTY
         if !is_tty {
             return Err(IiError::UnsupportedOperation(
-                "Cannot prompt for selection in non-interactive mode. Use -y to auto-select or --no-confirm to skip.".to_string()
+                "Cannot prompt for selection in non-interactive mode. Use -y/--yes to auto-select."
+                    .to_string(),
             ));
         }
 
@@ -319,38 +403,38 @@ pub fn confirm_remove(packages: &[String], auto_yes: bool, no_confirm: bool) -> 
         .ask(auto_yes, no_confirm)
 }
 
-/// Confirm non-native remove with plan blocks (paths, slot, source).
+/// Confirm non-native remove with operation blocks (paths, slot, source).
 ///
-/// Path lists are already capped by each [`RemovePlan`]'s `max_paths`.
-/// Falls back to package-name-only display when `plans` is empty.
+/// Path lists are already capped by each [`RemoveOperation`]'s `max_paths`.
+/// Falls back to package-name-only display when `operations` is empty.
 pub fn confirm_remove_detailed(
-    plans: &[crate::cli::render::non_native::RemovePlan],
+    operations: &[crate::cli::render::non_native::RemoveOperation],
     auto_yes: bool,
     no_confirm: bool,
 ) -> Result<bool> {
     use crate::cli::output::Output;
-    use crate::cli::render::non_native::print_remove_plan;
+    use crate::cli::render::non_native::print_remove_operation;
     use crate::cli::render::transaction::{PackageInfo, TransactionDisplay};
 
     let out = Output::new();
-    if plans.is_empty() {
+    if operations.is_empty() {
         return confirm_remove(&[], auto_yes, no_confirm);
     }
 
-    if plans.len() == 1 {
-        print_remove_plan(&out, &plans[0]);
+    if operations.len() == 1 {
+        print_remove_operation(&out, &operations[0]);
     } else {
         let mut display = TransactionDisplay::new();
-        for plan in plans {
-            let label = match &plan.slot {
-                Some(slot) if slot != "default" => format!("{}@{}", plan.package, slot),
-                _ => plan.package.clone(),
+        for operation in operations {
+            let label = match &operation.slot {
+                Some(slot) if slot != "default" => format!("{}@{}", operation.package, slot),
+                _ => operation.package.clone(),
             };
-            display = display.add_remove(PackageInfo::new(label, plan.source_kind.as_str()));
+            display = display.add_remove(PackageInfo::new(label, operation.source_kind.as_str()));
         }
         out.transaction(&display);
-        for plan in plans {
-            print_remove_plan(&out, plan);
+        for operation in operations {
+            print_remove_operation(&out, operation);
         }
     }
 
@@ -440,6 +524,23 @@ pub fn read_line() -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pm_auto_yes_resolves_flag_combinations() {
+        assert!(PromptBehavior::new(true, false).pm_auto_yes().unwrap());
+        assert!(PromptBehavior::new(false, true).pm_auto_yes().unwrap());
+        assert!(!PromptBehavior::default().pm_auto_yes().unwrap());
+
+        let non_interactive = PromptBehavior::from_cli(false, true);
+        let err = non_interactive.pm_auto_yes().expect_err("must fail");
+        assert!(
+            err.to_string().contains("-y") || err.to_string().contains("--yes"),
+            "{err}"
+        );
+
+        // -y wins over --non-interactive.
+        assert!(PromptBehavior::from_cli(true, true).pm_auto_yes().unwrap());
+    }
 
     #[test]
     fn test_prompt_default_yes() {

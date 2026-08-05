@@ -7,7 +7,7 @@
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex};
 
-use crate::config::{RepoConfig, RepoType};
+use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::{Repository, RepositoryManager};
 use crate::core::errors::{IiError, Result};
 
@@ -76,24 +76,35 @@ impl RepositoryService {
         Ok(self.get_by_name(name)?.is_some())
     }
 
-    /// Convert a database Repository to a config RepoConfig
+    /// Convert a database Repository to a config RepoConfig.
     ///
-    /// This is useful when interfacing with existing code that expects RepoConfig.
+    /// Prefer [`resolve_repo_config`] when a [`Config`] is available so type
+    /// details from `repos.d` (including `key_url`) are preserved. This method
+    /// only rebuilds a stub from the DB row and therefore drops GPG key URLs.
     pub fn to_repo_config(&self, repo: &Repository) -> Result<RepoConfig> {
-        let repo_type = parse_repo_type(&repo.repo_type, repo.url.as_str())?;
-
-        Ok(RepoConfig {
-            name: repo.name.clone(),
-            repo_type,
-            url: repo.url.clone(),
-            enabled: repo.enabled,
-            allow_unsigned: repo.allow_unsigned,
-        })
+        repo_config_from_db_row(repo)
     }
 
-    /// Convert multiple Repository models to RepoConfig models
+    /// Convert a database Repository to RepoConfig, loading `repos.d` when present.
+    pub fn to_repo_config_with(&self, config: &Config, repo: &Repository) -> Result<RepoConfig> {
+        resolve_repo_config(config, repo)
+    }
+
+    /// Convert multiple Repository models to RepoConfig models (DB stubs only).
     pub fn to_repo_configs(&self, repos: &[Repository]) -> Result<Vec<RepoConfig>> {
         repos.iter().map(|r| self.to_repo_config(r)).collect()
+    }
+
+    /// Convert multiple repositories using config files for type details.
+    pub fn to_repo_configs_with(
+        &self,
+        config: &Config,
+        repos: &[Repository],
+    ) -> Result<Vec<RepoConfig>> {
+        repos
+            .iter()
+            .map(|r| self.to_repo_config_with(config, r))
+            .collect()
     }
 
     /// Get or create a repository in the database
@@ -167,6 +178,40 @@ impl RepositoryService {
             manager.update_refresh_status(name, status)
         })
     }
+}
+
+/// Resolve a full [`RepoConfig`] for a DB repository row.
+///
+/// Config files under `repos.d` are the source of truth for type-specific
+/// fields (`key_url`, DEB dist/component, tarball options). The DB row supplies
+/// enablement and is used as a fallback when no conf file exists (tests, orphans).
+pub fn resolve_repo_config(config: &Config, repo: &Repository) -> Result<RepoConfig> {
+    match config.load_repo(&repo.name) {
+        Ok(mut file_cfg) => {
+            // `ii repo enable/disable` updates the DB; keep that live.
+            file_cfg.enabled = repo.enabled;
+            // Either side may opt into unsigned metadata.
+            if repo.allow_unsigned {
+                file_cfg.allow_unsigned = true;
+            }
+            Ok(file_cfg)
+        }
+        Err(_) => repo_config_from_db_row(repo),
+    }
+}
+
+/// Rebuild a minimal RepoConfig from the database row only.
+///
+/// Does not recover GPG key URLs or DEB dist/component from config files.
+fn repo_config_from_db_row(repo: &Repository) -> Result<RepoConfig> {
+    let repo_type = parse_repo_type(&repo.repo_type, repo.url.as_str())?;
+    Ok(RepoConfig {
+        name: repo.name.clone(),
+        repo_type,
+        url: repo.url.clone(),
+        enabled: repo.enabled,
+        allow_unsigned: repo.allow_unsigned,
+    })
 }
 
 /// Parse a repository type string into a RepoType enum
@@ -293,6 +338,95 @@ mod tests {
             assert_eq!(config.name, repo.name);
             assert_eq!(config.url, repo.url);
             assert!(config.enabled);
+        }
+    }
+
+    #[test]
+    fn test_resolve_repo_config_preserves_rpm_key_url_from_repos_d() {
+        use crate::config::RepoConfig;
+        use tempfile::TempDir;
+
+        let temp = TempDir::new().unwrap();
+        let mut config = crate::test_utils::temp_config(temp.path());
+        config.db_path = temp.path().join("data/ii.db");
+        std::fs::create_dir_all(config.db_path.parent().unwrap()).unwrap();
+
+        let key_url = "https://repository.mullvad.net/rpm/mullvad-keyring.asc";
+        let file_repo = RepoConfig {
+            name: "mullvad".to_string(),
+            url: "https://repository.mullvad.net/rpm/stable/x86_64".to_string(),
+            repo_type: RepoType::Rpm {
+                key_url: Some(key_url.to_string()),
+            },
+            enabled: true,
+            allow_unsigned: false,
+        };
+        config.save_repo(&file_repo).unwrap();
+
+        let (service, _db_temp) = create_test_service();
+        service
+            .upsert(
+                "mullvad",
+                "https://repository.mullvad.net/rpm/stable/x86_64",
+                "rpm",
+                100,
+                None,
+            )
+            .unwrap();
+        let db_repo = service.get_by_name("mullvad").unwrap().unwrap();
+
+        // DB stub alone drops the key (historical bug path for refresh).
+        let stub = service.to_repo_config(&db_repo).unwrap();
+        match stub.repo_type {
+            RepoType::Rpm { key_url: None } => {}
+            other => panic!("expected RPM stub without key, got {:?}", other),
+        }
+
+        // File-backed resolve must keep key_url so refresh/install pass GPG gate.
+        let resolved = resolve_repo_config(&config, &db_repo).unwrap();
+        match resolved.repo_type {
+            RepoType::Rpm {
+                key_url: Some(ref k),
+            } => assert_eq!(k, key_url),
+            other => panic!("expected RPM with key_url, got {:?}", other),
+        }
+        assert!(resolved.enabled);
+    }
+
+    #[test]
+    fn test_resolve_repo_config_prefers_db_enabled_flag() {
+        use crate::config::RepoConfig;
+        use tempfile::TempDir;
+
+        let temp = TempDir::new().unwrap();
+        let config = crate::test_utils::temp_config(temp.path());
+
+        let file_repo = RepoConfig {
+            name: "keyed".to_string(),
+            url: "https://example.com/rpm".to_string(),
+            repo_type: RepoType::Rpm {
+                key_url: Some("https://example.com/key.asc".to_string()),
+            },
+            enabled: true,
+            allow_unsigned: false,
+        };
+        config.save_repo(&file_repo).unwrap();
+
+        let (service, _db_temp) = create_test_service();
+        service
+            .upsert("keyed", "https://example.com/rpm", "rpm", 100, None)
+            .unwrap();
+        service.disable("keyed").unwrap();
+        let db_repo = service.get_by_name("keyed").unwrap().unwrap();
+        assert!(!db_repo.enabled);
+
+        let resolved = resolve_repo_config(&config, &db_repo).unwrap();
+        assert!(!resolved.enabled);
+        match resolved.repo_type {
+            RepoType::Rpm {
+                key_url: Some(ref k),
+            } => assert_eq!(k, "https://example.com/key.asc"),
+            other => panic!("expected keyed RPM, got {:?}", other),
         }
     }
 

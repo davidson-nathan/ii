@@ -1,6 +1,6 @@
 //! Non-native install/remove display helpers.
 //!
-//! Shared plan → phase → result language for ii-managed sources
+//! Shared operation → phase → result language for ii-managed sources
 //! (git, url, appimage, tar, flatpak, cross). Formatters are pure
 //! strings so unit tests do not need a terminal.
 
@@ -10,10 +10,13 @@ use crate::cli::output::{Output, Verbosity};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpPhase {
     Resolving,
+    Checking,
     Downloading,
     Verifying,
     Extracting,
     Converting,
+    Building,
+    Installing,
     Linking,
     Desktop,
     Recording,
@@ -26,10 +29,13 @@ impl OpPhase {
     pub fn label(self) -> &'static str {
         match self {
             Self::Resolving => "Resolving",
+            Self::Checking => "Checking",
             Self::Downloading => "Downloading",
             Self::Verifying => "Verifying",
             Self::Extracting => "Extracting",
             Self::Converting => "Converting",
+            Self::Building => "Building",
+            Self::Installing => "Installing",
             Self::Linking => "Linking",
             Self::Desktop => "Desktop",
             Self::Recording => "Recording",
@@ -41,7 +47,7 @@ impl OpPhase {
 
 /// Preflight summary for a non-native install.
 #[derive(Debug, Clone, Default)]
-pub struct InstallPlan {
+pub struct InstallOperation {
     /// Source kind shown in the header (`git`, `url`, `tar`, ...).
     pub source_kind: String,
     pub package: String,
@@ -55,7 +61,7 @@ pub struct InstallPlan {
     pub dry_run: bool,
 }
 
-impl InstallPlan {
+impl InstallOperation {
     pub fn new(source_kind: impl Into<String>, package: impl Into<String>) -> Self {
         Self {
             source_kind: source_kind.into(),
@@ -100,12 +106,12 @@ impl InstallPlan {
     }
 }
 
-/// Default cap for paths listed in a remove plan (extra paths become a count).
+/// Default cap for paths listed in a remove operation (extra paths become a count).
 pub const DEFAULT_REMOVE_PATH_CAP: usize = 12;
 
 /// Preflight summary for a non-native remove.
 #[derive(Debug, Clone)]
-pub struct RemovePlan {
+pub struct RemoveOperation {
     pub source_kind: String,
     pub package: String,
     pub slot: Option<String>,
@@ -118,7 +124,7 @@ pub struct RemovePlan {
     pub max_paths: usize,
 }
 
-impl RemovePlan {
+impl RemoveOperation {
     pub fn new(source_kind: impl Into<String>, package: impl Into<String>) -> Self {
         Self {
             source_kind: source_kind.into(),
@@ -166,61 +172,61 @@ impl RemovePlan {
     }
 }
 
-/// Format an install plan block (no trailing newline).
-pub fn format_install_plan(plan: &InstallPlan) -> String {
+/// Format an install operation block (no trailing newline).
+pub fn format_install_operation(operation: &InstallOperation) -> String {
     let mut lines = Vec::new();
-    let header = if plan.dry_run {
-        format!("Install ({}) [dry-run]", plan.source_kind)
+    let header = if operation.dry_run {
+        format!("Install ({}) [dry-run]", operation.source_kind)
     } else {
-        format!("Install ({})", plan.source_kind)
+        format!("Install ({})", operation.source_kind)
     };
     lines.push(header);
-    lines.push(format!("  Package:   {}", plan.package));
-    if let Some(ref version) = plan.version {
+    lines.push(format!("  Package:   {}", operation.package));
+    if let Some(ref version) = operation.version {
         lines.push(format!("  Version:   {}", version));
     }
-    if let Some(ref source) = plan.source {
+    if let Some(ref source) = operation.source {
         lines.push(format!("  Source:    {}", source));
     }
-    if let Some(ref slot) = plan.slot {
+    if let Some(ref slot) = operation.slot {
         lines.push(format!("  Slot:      {}", slot));
     }
-    if let Some(ref target) = plan.target {
+    if let Some(ref target) = operation.target {
         lines.push(format!("  Target:    {}", target));
     }
-    if let Some(ref asset) = plan.asset {
+    if let Some(ref asset) = operation.asset {
         lines.push(format!("  Asset:     {}", asset));
     }
-    if let Some(ref mode) = plan.mode {
+    if let Some(ref mode) = operation.mode {
         lines.push(format!("  Mode:      {}", mode));
     }
     lines.join("\n")
 }
 
-/// Format a remove plan block (no trailing newline).
-pub fn format_remove_plan(plan: &RemovePlan) -> String {
+/// Format a remove operation block (no trailing newline).
+pub fn format_remove_operation(operation: &RemoveOperation) -> String {
     let mut lines = Vec::new();
-    lines.push(format!("Remove ({})", plan.source_kind));
-    lines.push(format!("  Package:   {}", plan.package));
-    if let Some(ref slot) = plan.slot {
+    lines.push(format!("Remove ({})", operation.source_kind));
+    lines.push(format!("  Package:   {}", operation.package));
+    if let Some(ref slot) = operation.slot {
         lines.push(format!("  Slot:      {}", slot));
     }
-    if let Some(ref source) = plan.source {
+    if let Some(ref source) = operation.source {
         lines.push(format!("  Source:    {}", source));
     }
-    if !plan.paths.is_empty() {
+    if !operation.paths.is_empty() {
         lines.push("  Remove:".to_string());
-        let cap = plan.max_paths;
-        let shown = plan.paths.len().min(cap);
-        for path in plan.paths.iter().take(shown) {
+        let cap = operation.max_paths;
+        let shown = operation.paths.len().min(cap);
+        for path in operation.paths.iter().take(shown) {
             lines.push(format!("    - {}", path));
         }
-        let remaining = plan.paths.len().saturating_sub(shown);
+        let remaining = operation.paths.len().saturating_sub(shown);
         if remaining > 0 {
             lines.push(format!("    - ... and {} more", remaining));
         }
     }
-    for note in &plan.notes {
+    for note in &operation.notes {
         lines.push(format!("  Note:      {}", note));
     }
     lines.join("\n")
@@ -268,21 +274,21 @@ pub fn format_batch_tally(op: &str, success: usize, total: usize, failed: usize)
     }
 }
 
-/// Print install plan through `Output` (suppressed when quiet).
-pub fn print_install_plan(out: &Output, plan: &InstallPlan) {
+/// Print install operation through `Output` (suppressed when quiet).
+pub fn print_install_operation(out: &Output, operation: &InstallOperation) {
     if out.verbosity() == Verbosity::Quiet {
         return;
     }
-    out.print(format_install_plan(plan));
+    out.print(format_install_operation(operation));
     out.blank();
 }
 
-/// Print remove plan through `Output` (suppressed when quiet).
-pub fn print_remove_plan(out: &Output, plan: &RemovePlan) {
+/// Print remove operation through `Output` (suppressed when quiet).
+pub fn print_remove_operation(out: &Output, operation: &RemoveOperation) {
     if out.verbosity() == Verbosity::Quiet {
         return;
     }
-    out.print(format_remove_plan(plan));
+    out.print(format_remove_operation(operation));
     out.blank();
 }
 
@@ -326,15 +332,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn install_plan_includes_core_fields() {
-        let plan = InstallPlan::new("git", "foo")
+    fn install_operation_includes_core_fields() {
+        let operation = InstallOperation::new("git", "foo")
             .version("v1.2.3")
             .source("github:owner/foo")
             .slot("default")
             .target("/home/u/.local/share/ii/apps/foo")
             .asset("foo-x86_64.tar.gz (12.4 MiB)")
             .mode("user");
-        let text = format_install_plan(&plan);
+        let text = format_install_operation(&operation);
         assert!(text.starts_with("Install (git)"));
         assert!(text.contains("Package:   foo"));
         assert!(text.contains("Version:   v1.2.3"));
@@ -346,23 +352,23 @@ mod tests {
     }
 
     #[test]
-    fn install_plan_marks_dry_run() {
-        let plan = InstallPlan::new("tar", "go").dry_run(true);
-        let text = format_install_plan(&plan);
+    fn install_operation_marks_dry_run() {
+        let operation = InstallOperation::new("tar", "go").dry_run(true);
+        let text = format_install_operation(&operation);
         assert!(text.starts_with("Install (tar) [dry-run]"));
     }
 
     #[test]
-    fn remove_plan_caps_long_path_lists() {
-        let mut plan = RemovePlan::new("appimage", "bar")
+    fn remove_operation_caps_long_path_lists() {
+        let mut operation = RemoveOperation::new("appimage", "bar")
             .slot("default")
             .source("appimage")
             .note("history will record remove")
             .max_paths(3);
         for i in 0..5 {
-            plan = plan.path(format!("/tmp/path-{}", i));
+            operation = operation.path(format!("/tmp/path-{}", i));
         }
-        let text = format_remove_plan(&plan);
+        let text = format_remove_operation(&operation);
         assert!(text.starts_with("Remove (appimage)"));
         assert!(text.contains("Package:   bar"));
         assert!(text.contains("Slot:      default"));
@@ -381,7 +387,10 @@ mod tests {
             "Linking launcher -> /bin/foo"
         );
         assert_eq!(OpPhase::Resolving.label(), "Resolving");
+        assert_eq!(OpPhase::Checking.label(), "Checking");
         assert_eq!(OpPhase::Extracting.label(), "Extracting");
+        assert_eq!(OpPhase::Building.label(), "Building");
+        assert_eq!(OpPhase::Installing.label(), "Installing");
         assert_eq!(OpPhase::Recording.label(), "Recording");
     }
 

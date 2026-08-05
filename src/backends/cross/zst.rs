@@ -115,6 +115,8 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
         package_version: "1.0", // Version (not used for local install)
         format: "zst",
         is_native_format: false, // Not native (we'll let the backend decide)
+        prompt_behavior: crate::cli::prompts::PromptBehavior::default(),
+        package_meta: None,
     });
 
     // Clean up temp directory if we created one
@@ -164,6 +166,8 @@ pub async fn install_zst_file_native(config: &Config, package_path: &Path) -> Re
         package_version: "1.0",
         format: "zst",
         is_native_format: false,
+        prompt_behavior: crate::cli::prompts::PromptBehavior::default(),
+        package_meta: None,
     })
 }
 

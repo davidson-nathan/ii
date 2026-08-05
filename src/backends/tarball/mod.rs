@@ -120,7 +120,7 @@ impl TarballHandler {
 
     /// Get the final download URL after following redirects
     /// This is used for tarball repos where the URL is a direct download link
-    async fn get_final_download_url(&self, url: &str) -> Result<String> {
+    pub(crate) async fn get_final_download_url(&self, url: &str) -> Result<String> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::limited(5))

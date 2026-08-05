@@ -238,6 +238,23 @@ pub const ARCH_KEYRING_PACKAGES: &[&str] = &[
     "cachyos-keyring",
 ];
 
+fn command_with_global_yes(program: &str, action: &str, assume_yes: bool) -> Vec<String> {
+    let mut command = vec![program.to_string()];
+    if assume_yes {
+        command.push("-y".to_string());
+    }
+    command.push(action.to_string());
+    command
+}
+
+fn command_with_pacman_yes(action: &str, assume_yes: bool) -> Vec<String> {
+    let mut command = vec!["pacman".to_string(), action.to_string()];
+    if assume_yes {
+        command.push("--noconfirm".to_string());
+    }
+    command
+}
+
 impl PackageManager {
     /// Whether `name` is a known Arch-family keyring package.
     pub fn is_arch_keyring_package(name: &str) -> bool {
@@ -275,6 +292,56 @@ impl PackageManager {
             PackageManager::Pacman => Some(vec!["pacman".to_string(), "-Qu".to_string()]),
             _ => None,
         }
+    }
+
+    /// Read-only command that lists packages with available updates.
+    pub fn available_updates_command(&self) -> Vec<String> {
+        match self {
+            PackageManager::Apt => vec!["apt".into(), "list".into(), "--upgradable".into()],
+            PackageManager::Dnf => vec![
+                "dnf".into(),
+                "repoquery".into(),
+                "--upgrades".into(),
+                "--qf".into(),
+                "%{name}".into(),
+            ],
+            PackageManager::Pacman => vec!["pacman".into(), "-Qu".into()],
+            PackageManager::Zypper => {
+                vec![
+                    "zypper".into(),
+                    "--non-interactive".into(),
+                    "list-updates".into(),
+                ]
+            }
+            PackageManager::Apk => {
+                vec!["apk".into(), "version".into(), "-l".into(), "<".into()]
+            }
+        }
+    }
+
+    /// Parse package names from the manager's read-only update listing.
+    pub fn parse_available_update_names(&self, output: &str) -> Vec<String> {
+        output
+            .lines()
+            .filter_map(|line| {
+                let line = line.trim();
+                if line.is_empty()
+                    || line.starts_with("Listing")
+                    || line.starts_with("Loading")
+                    || line.starts_with("Repository")
+                    || line.starts_with("S |")
+                    || line.starts_with("--")
+                {
+                    return None;
+                }
+                let name = match self {
+                    PackageManager::Apt => line.split('/').next(),
+                    PackageManager::Zypper => line.split('|').nth(2).map(str::trim),
+                    _ => line.split_whitespace().next(),
+                }?;
+                (!name.is_empty()).then(|| name.to_string())
+            })
+            .collect()
     }
 
     /// Command to sync package databases only (`pacman -Sy`).
@@ -417,15 +484,90 @@ impl PackageManager {
     }
 
     /// Generate the command to update all packages.
-    /// Confirmation flags are omitted so the package manager prompts interactively.
-    pub fn update_command(&self) -> Vec<String> {
+    pub fn update_command(&self, assume_yes: bool) -> Vec<String> {
         match self {
-            PackageManager::Apt => vec!["apt-get".to_string(), "update".to_string()],
-            PackageManager::Dnf => vec!["dnf".to_string(), "update".to_string()],
-            PackageManager::Pacman => vec!["pacman".to_string(), "-Syu".to_string()],
-            PackageManager::Zypper => vec!["zypper".to_string(), "update".to_string()],
+            PackageManager::Apt => command_with_global_yes("apt-get", "update", assume_yes),
+            PackageManager::Dnf => command_with_global_yes("dnf", "update", assume_yes),
+            PackageManager::Pacman => command_with_pacman_yes("-Syu", assume_yes),
+            PackageManager::Zypper => command_with_global_yes("zypper", "update", assume_yes),
             PackageManager::Apk => vec!["apk".to_string(), "update".to_string()],
         }
+    }
+
+    /// Whether this package manager safely supports updating one package.
+    pub fn supports_targeted_update(&self) -> bool {
+        !matches!(self, PackageManager::Pacman)
+    }
+
+    /// Stable command name used in history and diagnostics.
+    pub fn name(&self) -> &'static str {
+        match self {
+            PackageManager::Apt => "apt",
+            PackageManager::Dnf => "dnf",
+            PackageManager::Pacman => "pacman",
+            PackageManager::Zypper => "zypper",
+            PackageManager::Apk => "apk",
+        }
+    }
+
+    /// Build a version-specific install command when the manager can safely
+    /// request a repository-provided older version without a local artifact.
+    pub fn install_version_command(
+        &self,
+        package: &str,
+        version: &str,
+        assume_yes: bool,
+        downgrade: bool,
+    ) -> Option<Vec<String>> {
+        match self {
+            PackageManager::Apt => {
+                let mut command = command_with_global_yes("apt-get", "install", assume_yes);
+                if downgrade {
+                    command.push("--allow-downgrades".to_string());
+                }
+                command.push(format!("{package}={version}"));
+                Some(command)
+            }
+            PackageManager::Dnf => {
+                let action = if downgrade { "downgrade" } else { "install" };
+                let mut command = command_with_global_yes("dnf", action, assume_yes);
+                command.push(format!("{package}-{version}"));
+                Some(command)
+            }
+            PackageManager::Zypper => {
+                let mut command = command_with_global_yes("zypper", "install", assume_yes);
+                if downgrade {
+                    command.push("--oldpackage".to_string());
+                }
+                command.push(format!("{package}={version}"));
+                Some(command)
+            }
+            PackageManager::Apk => {
+                let mut command = vec!["apk".to_string(), "add".to_string()];
+                if downgrade {
+                    command.push("--force-downgrade".to_string());
+                }
+                command.push(format!("{package}={version}"));
+                Some(command)
+            }
+            PackageManager::Pacman => None,
+        }
+    }
+
+    /// Generate a command that updates exactly one package.
+    pub fn update_package_command(&self, name: &str, assume_yes: bool) -> Option<Vec<String>> {
+        if !self.supports_targeted_update() {
+            return None;
+        }
+        let mut command = match self {
+            PackageManager::Apt => command_with_global_yes("apt-get", "install", assume_yes),
+            PackageManager::Dnf => command_with_global_yes("dnf", "upgrade", assume_yes),
+            PackageManager::Zypper => command_with_global_yes("zypper", "update", assume_yes),
+            PackageManager::Apk => vec!["apk".to_string(), "upgrade".to_string()],
+            PackageManager::Pacman => unreachable!(),
+        };
+        command.push(name.to_string());
+        Some(command)
     }
 
     /// Generate the command to refresh package cache
@@ -440,13 +582,12 @@ impl PackageManager {
     }
 
     /// Generate the command to upgrade all packages.
-    /// Confirmation flags are omitted so the package manager prompts interactively.
-    pub fn upgrade_command(&self) -> Vec<String> {
+    pub fn upgrade_command(&self, assume_yes: bool) -> Vec<String> {
         match self {
-            PackageManager::Apt => vec!["apt-get".to_string(), "upgrade".to_string()],
-            PackageManager::Dnf => vec!["dnf".to_string(), "upgrade".to_string()],
-            PackageManager::Pacman => vec!["pacman".to_string(), "-Su".to_string()],
-            PackageManager::Zypper => vec!["zypper".to_string(), "update".to_string()],
+            PackageManager::Apt => command_with_global_yes("apt-get", "upgrade", assume_yes),
+            PackageManager::Dnf => command_with_global_yes("dnf", "upgrade", assume_yes),
+            PackageManager::Pacman => command_with_pacman_yes("-Su", assume_yes),
+            PackageManager::Zypper => command_with_global_yes("zypper", "update", assume_yes),
             PackageManager::Apk => vec!["apk".to_string(), "upgrade".to_string()],
         }
     }
@@ -588,8 +729,8 @@ mod tests {
             vec!["apt-get", "purge", "vim"]
         );
         assert_eq!(apt.refresh_command(), vec!["apt-get", "update"]);
-        assert_eq!(apt.update_command(), vec!["apt-get", "update"]);
-        assert_eq!(apt.upgrade_command(), vec!["apt-get", "upgrade"]);
+        assert_eq!(apt.update_command(false), vec!["apt-get", "update"]);
+        assert_eq!(apt.upgrade_command(false), vec!["apt-get", "upgrade"]);
         assert_eq!(
             apt.check_installed_command("vim"),
             vec!["dpkg", "-s", "vim"]
@@ -618,8 +759,8 @@ mod tests {
             vec!["dnf", "-y", "remove", "vim"]
         );
         assert_eq!(dnf.refresh_command(), vec!["dnf", "makecache"]);
-        assert_eq!(dnf.update_command(), vec!["dnf", "update"]);
-        assert_eq!(dnf.upgrade_command(), vec!["dnf", "upgrade"]);
+        assert_eq!(dnf.update_command(false), vec!["dnf", "update"]);
+        assert_eq!(dnf.upgrade_command(false), vec!["dnf", "upgrade"]);
         assert_eq!(dnf.check_installed_command("vim"), vec!["rpm", "-q", "vim"]);
         assert!(dnf.update_includes_upgrade());
 
@@ -641,8 +782,8 @@ mod tests {
             vec!["zypper", "remove", "--clean-deps", "vim"]
         );
         assert_eq!(zypper.refresh_command(), vec!["zypper", "refresh"]);
-        assert_eq!(zypper.update_command(), vec!["zypper", "update"]);
-        assert_eq!(zypper.upgrade_command(), vec!["zypper", "update"]);
+        assert_eq!(zypper.update_command(false), vec!["zypper", "update"]);
+        assert_eq!(zypper.upgrade_command(false), vec!["zypper", "update"]);
         assert_eq!(
             zypper.check_installed_command("vim"),
             vec!["rpm", "-q", "vim"]
@@ -678,13 +819,49 @@ mod tests {
             vec!["apk", "del", "--purge", "vim"]
         );
         assert_eq!(apk.refresh_command(), vec!["apk", "update"]);
-        assert_eq!(apk.update_command(), vec!["apk", "update"]);
-        assert_eq!(apk.upgrade_command(), vec!["apk", "upgrade"]);
+        assert_eq!(apk.update_command(false), vec!["apk", "update"]);
+        assert_eq!(apk.upgrade_command(false), vec!["apk", "upgrade"]);
         assert_eq!(
             apk.check_installed_command("vim"),
             vec!["apk", "info", "-e", "vim"]
         );
         assert!(!apk.update_includes_upgrade());
+
+        assert_eq!(
+            apt.install_version_command("vim", "2:9.0-1", true, true),
+            Some(vec![
+                "apt-get".into(),
+                "-y".into(),
+                "install".into(),
+                "--allow-downgrades".into(),
+                "vim=2:9.0-1".into(),
+            ])
+        );
+        assert_eq!(
+            dnf.install_version_command("vim", "9.0-1", false, true),
+            Some(vec!["dnf".into(), "downgrade".into(), "vim-9.0-1".into()])
+        );
+        assert_eq!(
+            zypper.install_version_command("vim", "9.0-1", false, true),
+            Some(vec![
+                "zypper".into(),
+                "install".into(),
+                "--oldpackage".into(),
+                "vim=9.0-1".into(),
+            ])
+        );
+        assert_eq!(
+            apk.install_version_command("vim", "9.0-r0", false, true),
+            Some(vec![
+                "apk".into(),
+                "add".into(),
+                "--force-downgrade".into(),
+                "vim=9.0-r0".into(),
+            ])
+        );
+        assert!(pacman
+            .install_version_command("vim", "9.0-1", false, true)
+            .is_none());
     }
 
     #[test]

@@ -3,13 +3,14 @@
 use crate::backends::native::detect::Distro;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
-use crate::cli::prompts::{self, PromptBehavior};
+use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{Action, History, OperationDetails, PackageInfo};
-use crate::core::source::PackageSource;
+use crate::core::source::{parse_source_selector, CanonicalSource, PackageSource, SourceSelector};
 use crate::infra::progress::formatter::format_size;
 use rusqlite::OptionalExtension;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -157,24 +158,169 @@ fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> Str
 
 // ---- Workflow ----
 
-/// Update all packages workflow
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum UpdateKind {
+    Native,
+    Git,
+    Tar,
+    CrossDeb,
+    CrossRpm,
+    CrossZst,
+    AppImage,
+    Flatpak,
+}
+
+impl UpdateKind {
+    pub fn label(self) -> &'static str {
+        update_kind_label(self)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateScope {
+    Default,
+    All,
+    Sources(BTreeSet<UpdateKind>),
+    Packages(Vec<PackageTarget>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateMode {
+    Apply,
+    CheckOnly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageTarget {
+    pub kind: Option<UpdateKind>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateRequest {
+    pub scope: UpdateScope,
+    pub mode: UpdateMode,
+    pub prompt: PromptBehavior,
+    /// True when `--refresh` already ran before this update/check.
+    pub refreshed: bool,
+}
+
+pub fn build_update_request(
+    packages: Vec<String>,
+    all: bool,
+    check: bool,
+    refreshed: bool,
+    prompt: PromptBehavior,
+) -> Result<UpdateRequest> {
+    if all && !packages.is_empty() {
+        return Err(IiError::InvalidOperation(format!(
+            "Package target '{}' cannot be combined with --all",
+            packages[0]
+        )));
+    }
+
+    let mut sources = BTreeSet::new();
+    let mut targets = Vec::new();
+    let mut first_source_token: Option<String> = None;
+    for token in packages {
+        match parse_source_selector(&token) {
+            Some(SourceSelector::SourceOnly(source)) => {
+                let kind = update_kind_for_source(source);
+                if !sources.insert(kind) {
+                    return Err(IiError::InvalidOperation(format!(
+                        "Duplicate update source selector '{}'",
+                        token
+                    )));
+                }
+                if !targets.is_empty() {
+                    return Err(IiError::InvalidOperation(format!(
+                        "Whole-source selector '{}' cannot be mixed with package targets",
+                        token
+                    )));
+                }
+                first_source_token.get_or_insert(token);
+            }
+            Some(SourceSelector::Package { source, name }) => {
+                if let Some(source_token) = &first_source_token {
+                    return Err(IiError::InvalidOperation(format!(
+                        "Package target '{}' cannot be mixed with whole-source selector '{}'",
+                        token, source_token
+                    )));
+                }
+                targets.push(PackageTarget {
+                    kind: Some(update_kind_for_source(source)),
+                    name,
+                });
+            }
+            None if token.contains(':') => {
+                return Err(IiError::InvalidOperation(format!(
+                    "Unrecognized update selector '{}'",
+                    token
+                )));
+            }
+            None => {
+                if let Some(source_token) = &first_source_token {
+                    return Err(IiError::InvalidOperation(format!(
+                        "Package target '{}' cannot be mixed with whole-source selector '{}'",
+                        token, source_token
+                    )));
+                }
+                targets.push(PackageTarget {
+                    kind: None,
+                    name: token,
+                });
+            }
+        }
+    }
+
+    let scope = if all {
+        UpdateScope::All
+    } else if !sources.is_empty() {
+        UpdateScope::Sources(sources)
+    } else if !targets.is_empty() {
+        UpdateScope::Packages(targets)
+    } else {
+        UpdateScope::Default
+    };
+    Ok(UpdateRequest {
+        scope,
+        mode: if check {
+            UpdateMode::CheckOnly
+        } else {
+            UpdateMode::Apply
+        },
+        prompt,
+        refreshed,
+    })
+}
+
+fn update_kind_for_source(source: CanonicalSource) -> UpdateKind {
+    match source {
+        CanonicalSource::Native => UpdateKind::Native,
+        CanonicalSource::Git => UpdateKind::Git,
+        CanonicalSource::CrossDeb => UpdateKind::CrossDeb,
+        CanonicalSource::CrossRpm => UpdateKind::CrossRpm,
+        CanonicalSource::CrossZst => UpdateKind::CrossZst,
+        CanonicalSource::Tar => UpdateKind::Tar,
+        CanonicalSource::AppImage => UpdateKind::AppImage,
+        CanonicalSource::Flatpak => UpdateKind::Flatpak,
+    }
+}
+
+/// Update packages according to an explicit, validated request.
 pub async fn update(
     config: &Config,
     history: &mut History,
     packages: Vec<String>,
+    all: bool,
+    check: bool,
+    refreshed: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    // Pre-flight package policy: refuse to update banned packages
-    if !config.policy.is_empty() && !packages.is_empty() {
-        let specs: Vec<&str> = packages.iter().map(|s| s.as_str()).collect();
-        config.policy.check_plan(&specs, &[])?;
-    }
-
-    if !packages.is_empty() {
-        return update_selected_packages(config, history, packages, prompt_behavior).await;
-    }
-
-    update_all_package_types(config, history, prompt_behavior).await
+    let request = build_update_request(packages, all, check, refreshed, prompt_behavior)?;
+    let operation = build_update_operation(history, &request)?;
+    preflight_update(config, &operation)?;
+    execute_update_operation(config, history, &operation, &request).await
 }
 
 async fn update_native_system(
@@ -191,25 +337,17 @@ async fn update_native_system(
         ));
     }
 
-    let mut pm = PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
+    let mut pm = PackageManagerExecutor::new(config)?
+        .with_animation(config.loading_animation())
+        .with_auto_yes(prompt_behavior.pm_auto_yes()?);
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
+    let manager = pm.package_manager_name().to_string();
 
-    tracing::info!("Updating all packages");
-    out.section_header("Updating all packages");
+    tracing::info!("Updating native system packages");
+    out.section_header("Updating native system packages");
     out.info("Starting full system upgrade...");
-
-    let update_targets = vec!["all installed packages".to_string()];
-    if !prompts::confirm_update(
-        &update_targets,
-        prompt_behavior.auto_yes,
-        prompt_behavior.no_confirm,
-    )? {
-        tracing::warn!("Update cancelled by user.");
-        out.warning("Update cancelled by user.");
-        return Ok(());
-    }
 
     match pm.update().await {
         Ok(_) => {
@@ -228,7 +366,17 @@ async fn update_native_system(
     if !pm.update_includes_upgrade() {
         match pm.upgrade().await {
             Ok(_) => {
-                history.record_update("system-upgrade", None)?;
+                history.record_update_with_context(
+                    "system-upgrade",
+                    PackageSource::Native,
+                    "default",
+                    "multiple pre-update versions",
+                    "multiple updated versions",
+                    None,
+                    None,
+                    None,
+                    Some(manager.clone()),
+                )?;
                 tracing::info!("Successfully upgraded all packages");
                 out.success("Successfully upgraded all packages");
             }
@@ -240,7 +388,17 @@ async fn update_native_system(
             }
         }
     } else {
-        history.record_update("system-upgrade", None)?;
+        history.record_update_with_context(
+            "system-upgrade",
+            PackageSource::Native,
+            "default",
+            "multiple pre-update versions",
+            "multiple updated versions",
+            None,
+            None,
+            None,
+            Some(manager),
+        )?;
         tracing::info!("Successfully upgraded all packages");
         out.success("Successfully upgraded all packages");
     }
@@ -248,43 +406,51 @@ async fn update_native_system(
     Ok(())
 }
 
-async fn update_selected_packages(
+async fn update_native_target(
     config: &Config,
     history: &mut History,
-    packages: Vec<String>,
+    package: &str,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    let out = Output::new();
-    if !prompts::confirm_update(
-        &packages,
-        prompt_behavior.auto_yes,
-        prompt_behavior.no_confirm,
-    )? {
-        out.warning("Update cancelled by user.");
+    let mut pm = PackageManagerExecutor::new(config)?
+        .with_animation(config.loading_animation())
+        .with_auto_yes(prompt_behavior.pm_auto_yes()?);
+    if config.dry_run() {
+        pm = pm.with_dry_run();
+    }
+    let old_version = pm
+        .get_installed_version(package)
+        .await?
+        .ok_or_else(|| IiError::PackageNotInstalled(package.to_string()))?;
+    let manager = pm.package_manager_name().to_string();
+    pm.update_package(package).await?;
+    let new_version = pm.get_installed_version(package).await?.ok_or_else(|| {
+        IiError::PackageOperationFailed(format!(
+            "Updated '{}' but could not read its installed version; no undoable update was recorded",
+            package
+        ))
+    })?;
+    let slot = history
+        .get_package(package)?
+        .map(|installed| installed.slot)
+        .unwrap_or_else(|| "default".to_string());
+    if new_version == old_version {
+        // No-op: the package manager reported no version change, so recording
+        // an update would pollute history with an un-undoable no-op entry.
         return Ok(());
     }
-
-    for package in packages {
-        match UpdateSpec::parse(&package) {
-            Some(spec) => update_by_spec(config, history, spec, prompt_behavior).await?,
-            None if package == "ii" => update_self_package(config, history).await?,
-            None => update_installed_package(config, history, &package, prompt_behavior).await?,
-        }
-    }
-
+    history.record_update_with_context(
+        package,
+        PackageSource::Native,
+        &slot,
+        &old_version,
+        &new_version,
+        None,
+        None,
+        None,
+        Some(manager),
+    )?;
     Ok(())
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UpdateKind {
-    Native,
-    Git,
-    Tar,
-    CrossDeb,
-    CrossRpm,
-    CrossZst,
-    AppImage,
-    Flatpak,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -295,93 +461,287 @@ pub struct UpdateSpec {
 
 impl UpdateSpec {
     pub fn parse(raw: &str) -> Option<Self> {
-        let (kind_raw, package) = if let Some(kind) = raw.strip_prefix(':') {
-            (kind, "")
-        } else {
-            raw.split_once(':')?
-        };
-
-        let kind = match kind_raw.to_ascii_lowercase().as_str() {
-            "sys" => UpdateKind::Native,
-            "git" => UpdateKind::Git,
-            "deb" => UpdateKind::CrossDeb,
-            "rpm" => UpdateKind::CrossRpm,
-            "tar" => UpdateKind::Tar,
-            "zst" => UpdateKind::CrossZst,
-            "app" => UpdateKind::AppImage,
-            "fpk" => UpdateKind::Flatpak,
-            _ => return None,
-        };
-
-        Some(Self {
-            kind,
-            package: if package.is_empty() {
-                None
-            } else {
-                Some(package.to_string())
-            },
-        })
+        match parse_source_selector(raw)? {
+            SourceSelector::SourceOnly(source) => Some(Self {
+                kind: update_kind_for_source(source),
+                package: None,
+            }),
+            SourceSelector::Package { source, name } => Some(Self {
+                kind: update_kind_for_source(source),
+                package: Some(name),
+            }),
+        }
     }
 }
 
-async fn update_all_package_types(
-    config: &Config,
-    history: &mut History,
-    prompt_behavior: PromptBehavior,
-) -> Result<()> {
-    let out = Output::new();
-    out.section_header("Updating all package types");
+fn build_update_operation(
+    history: &History,
+    request: &UpdateRequest,
+) -> Result<crate::app::workflow::update_operation::UpdateOperation> {
+    use crate::app::workflow::update_operation::{Owner, SourceOperation, UpdateOperation};
 
-    let targets = vec![
-        "git packages".to_string(),
-        "app packages".to_string(),
-        "tar/zst packages".to_string(),
-        "deb packages".to_string(),
-        "rpm packages".to_string(),
-        "fpk packages".to_string(),
-        "sys packages".to_string(),
-    ];
-    if !prompts::confirm_update(
-        &targets,
-        prompt_behavior.auto_yes,
-        prompt_behavior.no_confirm,
-    )? {
-        out.warning("Update cancelled by user.");
-        return Ok(());
+    let mut requested: BTreeMap<UpdateKind, Vec<PackageTarget>> = BTreeMap::new();
+    match &request.scope {
+        UpdateScope::Default => {
+            requested.insert(UpdateKind::Native, Vec::new());
+        }
+        UpdateScope::All => {
+            for kind in all_update_kinds() {
+                requested.insert(kind, Vec::new());
+            }
+        }
+        UpdateScope::Sources(sources) => {
+            for kind in sources {
+                requested.insert(*kind, Vec::new());
+            }
+        }
+        UpdateScope::Packages(targets) => {
+            for target in targets {
+                let kind = match target.kind {
+                    Some(kind) => {
+                        let installed = history
+                            .get_package(&target.name)?
+                            .ok_or_else(|| IiError::PackageNotInstalled(target.name.to_string()))?;
+                        let recorded = kind_for_installed_package(history, &installed)?;
+                        if recorded != Some(kind) {
+                            return Err(IiError::InvalidOperation(format!(
+                                "Package target '{}' is not installed from source '{}'",
+                                target.name,
+                                kind.label()
+                            )));
+                        }
+                        kind
+                    }
+                    None => {
+                        let installed = history
+                            .get_package(&target.name)?
+                            .ok_or_else(|| IiError::PackageNotInstalled(target.name.to_string()))?;
+                        kind_for_installed_package(history, &installed)?.ok_or_else(|| {
+                            IiError::InvalidOperation(format!(
+                                "Package '{}' cannot be updated from its recorded source '{}'",
+                                target.name, installed.source
+                            ))
+                        })?
+                    }
+                };
+                requested.entry(kind).or_default().push(PackageTarget {
+                    kind: Some(kind),
+                    name: target.name.clone(),
+                });
+            }
+        }
     }
 
-    update_kind(config, history, UpdateKind::Git, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::AppImage, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::Tar, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::CrossZst, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::CrossDeb, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::CrossRpm, None, prompt_behavior).await?;
-    update_kind(config, history, UpdateKind::Flatpak, None, prompt_behavior).await?;
-    update_native_system(config, history, PromptBehavior::new(true, false)).await?;
+    let source_wide = matches!(&request.scope, UpdateScope::All | UpdateScope::Sources(_));
+    let mut groups = Vec::new();
+    for (kind, mut targets) in requested {
+        if source_wide && !matches!(kind, UpdateKind::Native | UpdateKind::Flatpak) {
+            targets = matching_installed_packages(history, kind, None)?
+                .into_iter()
+                .map(|package| PackageTarget {
+                    kind: Some(kind),
+                    name: package.name,
+                })
+                .collect();
+        }
+        groups.push(SourceOperation {
+            kind,
+            targets,
+            owner: match kind {
+                UpdateKind::Native
+                | UpdateKind::CrossDeb
+                | UpdateKind::CrossRpm
+                | UpdateKind::CrossZst => Owner::NativePm,
+                UpdateKind::Flatpak => Owner::Flatpak,
+                _ => Owner::Ii,
+            },
+            requires_root: matches!(
+                kind,
+                UpdateKind::Native
+                    | UpdateKind::CrossDeb
+                    | UpdateKind::CrossRpm
+                    | UpdateKind::CrossZst
+            ),
+        });
+    }
+    Ok(UpdateOperation {
+        groups,
+        mode: request.mode,
+    })
+}
 
+fn all_update_kinds() -> [UpdateKind; 8] {
+    [
+        UpdateKind::Native,
+        UpdateKind::Git,
+        UpdateKind::Tar,
+        UpdateKind::CrossDeb,
+        UpdateKind::CrossRpm,
+        UpdateKind::CrossZst,
+        UpdateKind::AppImage,
+        UpdateKind::Flatpak,
+    ]
+}
+
+fn preflight_update(
+    config: &Config,
+    operation: &crate::app::workflow::update_operation::UpdateOperation,
+) -> Result<()> {
+    if operation.mode == UpdateMode::Apply
+        && operation.groups.iter().any(|group| group.requires_root)
+        && !crate::app::workflow::is_running_as_root()
+    {
+        return Err(IiError::PrivilegeError(
+            "The selected native or cross-package update scope requires root privileges."
+                .to_string(),
+        ));
+    }
+
+    for group in &operation.groups {
+        for target in &group.targets {
+            config.policy.check_package(&target.name)?;
+        }
+    }
+
+    if operation
+        .groups
+        .iter()
+        .any(|group| group.kind == UpdateKind::Native && !group.targets.is_empty())
+    {
+        let pm = PackageManagerExecutor::new(config)?;
+        if !pm.supports_targeted_update() {
+            let target = &operation
+                .groups
+                .iter()
+                .find(|group| group.kind == UpdateKind::Native && !group.targets.is_empty())
+                .expect("native target group")
+                .targets[0]
+                .name;
+            return Err(IiError::InvalidOperation(format!(
+                "Targeted native update of '{}' is unsupported: pacman partial upgrades are unsupported",
+                target
+            )));
+        }
+    }
     Ok(())
 }
 
-async fn update_by_spec(
+async fn execute_update_operation(
     config: &Config,
     history: &mut History,
-    spec: UpdateSpec,
-    prompt_behavior: PromptBehavior,
+    operation: &crate::app::workflow::update_operation::UpdateOperation,
+    request: &UpdateRequest,
 ) -> Result<()> {
-    let prompt_behavior = if spec.kind == UpdateKind::Native {
-        PromptBehavior::new(true, false)
-    } else {
-        prompt_behavior
+    use crate::app::workflow::update_operation::{
+        source_result_from_count, SourceResult, UpdateOutcome,
     };
 
-    update_kind(
-        config,
-        history,
-        spec.kind,
-        spec.package.as_deref(),
-        prompt_behavior,
-    )
-    .await
+    let mut outcome = UpdateOutcome::default();
+    for group in &operation.groups {
+        let result = if operation.mode == UpdateMode::CheckOnly {
+            check_source_group(config, history, group, request.refreshed).await
+        } else {
+            apply_source_group(config, history, group, request.prompt).await
+        };
+        match result {
+            Ok(count) => {
+                outcome.by_source.insert(
+                    group.kind,
+                    source_result_from_count(operation.mode, count, group.targets.is_empty()),
+                );
+            }
+            Err(error) => {
+                outcome.by_source.insert(
+                    group.kind,
+                    SourceResult {
+                        failed: group.targets.len().max(1),
+                        error: Some(error.to_string()),
+                        ..SourceResult::default()
+                    },
+                );
+            }
+        }
+    }
+    outcome.render_summary();
+    if outcome.has_failures() {
+        return Err(IiError::InvalidOperation(
+            "One or more selected update sources failed; see the update summary.".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+async fn apply_source_group(
+    config: &Config,
+    history: &mut History,
+    group: &crate::app::workflow::update_operation::SourceOperation,
+    prompt_behavior: PromptBehavior,
+) -> Result<usize> {
+    if group.targets.is_empty() {
+        // Whole-source native/flatpak runs do not expose a reliable package count.
+        update_kind(config, history, group.kind, None, prompt_behavior).await?;
+        return Ok(0);
+    }
+    for target in &group.targets {
+        if target.name == "ii" && group.kind == UpdateKind::Git {
+            update_self_package(config, history).await?;
+            continue;
+        }
+        update_kind(
+            config,
+            history,
+            group.kind,
+            Some(&target.name),
+            prompt_behavior,
+        )
+        .await?;
+    }
+    Ok(group.targets.len())
+}
+
+async fn check_source_group(
+    config: &Config,
+    history: &History,
+    group: &crate::app::workflow::update_operation::SourceOperation,
+    refreshed: bool,
+) -> Result<usize> {
+    let packages = if group.kind == UpdateKind::Native {
+        if !refreshed {
+            Output::new()
+                .info("Showing updates from the last refresh; use --refresh for the latest state.");
+        }
+        let pm = PackageManagerExecutor::new(config)?;
+        pm.available_updates()
+            .await?
+            .into_iter()
+            .map(|name| UpdatePackage {
+                name,
+                current_version: "installed".to_string(),
+                new_version: "available".to_string(),
+                ..UpdatePackage::default()
+            })
+            .collect()
+    } else {
+        let mut packages = Vec::new();
+        for target in &group.targets {
+            let Some(package) = history.get_package(&target.name)? else {
+                continue;
+            };
+            if package.has_update() {
+                packages.push(UpdatePackage {
+                    name: package.name,
+                    current_version: package.version,
+                    new_version: package
+                        .latest_available
+                        .unwrap_or_else(|| "available".to_string()),
+                    ..UpdatePackage::default()
+                });
+            }
+        }
+        packages
+    };
+    UpdateOutput::new().show_available_updates(&packages);
+    Ok(packages.len())
 }
 
 async fn update_kind(
@@ -392,7 +752,10 @@ async fn update_kind(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     if kind == UpdateKind::Native {
-        return update_native_system(config, history, prompt_behavior).await;
+        return match package {
+            Some(package) => update_native_target(config, history, package, prompt_behavior).await,
+            None => update_native_system(config, history, prompt_behavior).await,
+        };
     }
 
     if kind == UpdateKind::Flatpak {
@@ -457,26 +820,6 @@ async fn update_kind(
     }
 
     Ok(())
-}
-
-async fn update_installed_package(
-    config: &Config,
-    history: &mut History,
-    package: &str,
-    prompt_behavior: PromptBehavior,
-) -> Result<()> {
-    let installed = history
-        .get_package(package)?
-        .ok_or_else(|| IiError::PackageNotInstalled(package.to_string()))?;
-
-    let kind = kind_for_installed_package(history, &installed)?.ok_or_else(|| {
-        IiError::InvalidOperation(format!(
-            "Package '{}' cannot be updated by ii from its recorded source '{}'.",
-            package, installed.source
-        ))
-    })?;
-
-    update_kind(config, history, kind, Some(package), prompt_behavior).await
 }
 
 fn matching_installed_packages(
@@ -546,9 +889,38 @@ async fn update_cross_package(
 ) -> Result<()> {
     let config = std::sync::Arc::new(config.clone());
     let updater = crate::app::common::updater::CrossUpdater::new(config);
+    // Resolve the target artifact before updating so its version-pinned URL
+    // can be recorded for replay of the update.
+    let artifact_url = updater
+        .check_update_for_package(history, &pkg.name)
+        .await?
+        .map(|info| info.package_info.url.clone());
     let result = updater.update_package(history, &pkg.name).await?;
     let out = Output::new();
     if result.success {
+        let new_version = history
+            .get_package(&pkg.name)?
+            .map(|installed| installed.version)
+            .unwrap_or_else(|| "unknown".to_string());
+        let source = pkg.source.parse::<PackageSource>().map_err(|error| {
+            IiError::InvalidOperation(format!(
+                "Invalid recorded source '{}': {}",
+                pkg.source, error
+            ))
+        })?;
+        if new_version != pkg.version {
+            history.record_update_with_context(
+                &pkg.name,
+                source,
+                &pkg.slot,
+                &pkg.version,
+                &new_version,
+                artifact_url,
+                None,
+                None,
+                Some("native package manager".to_string()),
+            )?;
+        }
         out.success(result.message);
     } else {
         out.error(result.message);
@@ -570,8 +942,25 @@ async fn update_flatpak_packages(
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
+    let package_name = package.unwrap_or("flatpak");
+    let old_version = history
+        .get_package(package_name)?
+        .map(|installed| installed.version)
+        .unwrap_or_else(|| "unknown pre-update version".to_string());
+    let from_commit = pm.flatpak_show_commit(package_name).await?;
     pm.update_flatpak(package, None).await?;
-    history.record_update(package.unwrap_or("flatpak"), None)?;
+    let to_commit = pm.flatpak_show_commit(package_name).await?;
+    history.record_update_with_context(
+        package_name,
+        PackageSource::Flatpak,
+        "default",
+        &old_version,
+        "updated Flatpak commit",
+        None,
+        to_commit,
+        from_commit,
+        Some("flatpak".to_string()),
+    )?;
     Ok(())
 }
 
@@ -614,13 +1003,19 @@ async fn update_appimage_package(
         .await?;
 
     if let Some(update) = update {
+        // The handler already swapped the file atomically; record the
+        // resolved artifact URL so undo can re-fetch this exact version.
         history.update_package_version(&pkg.name, &pkg.slot, &update.latest_version)?;
-        history.record_update(
+        history.record_update_with_context(
             &pkg.name,
-            Some(&format!(
-                "{} -> {}",
-                update.current_version, update.latest_version
-            )),
+            PackageSource::AppImage,
+            &pkg.slot,
+            &update.current_version,
+            &update.latest_version,
+            Some(update.download_url.clone()),
+            None,
+            None,
+            None,
         )?;
         out.success(format!(
             "Updated '{}' from {} to {}",
@@ -776,33 +1171,51 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     } else {
         std::env::current_exe().map_err(IiError::IoError)?
     };
-    replace_binary_atomically(&target_binary, &extracted_binary)?;
+    let transaction = replace_binary_atomically(config, &target_binary, &extracted_binary)?;
 
-    history.update_package_version("ii", "default", &latest.version)?;
-    let install_path = target_binary
-        .parent()
-        .map(|path| path.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let binary_path = target_binary.to_string_lossy().to_string();
-    history.upsert_git_package_metadata(
-        "ii",
-        "git-github",
-        &repository_url,
-        &latest.version,
-        None,
-        &install_path,
-        &binary_path,
-        None,
-        Some(&checksum),
-        true,
-        None,
-        None,
-        "default",
-    )?;
-    history.record_update(
-        "ii",
-        Some(&format!("{} -> {}", current_version, latest.version)),
-    )?;
+    // Record history before committing the binary swap so a database failure
+    // rolls the transaction back instead of leaving the new binary installed
+    // without a matching history entry.
+    let record_result = (|| -> Result<()> {
+        history.update_package_version("ii", "default", &latest.version)?;
+        let install_path = target_binary
+            .parent()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let binary_path = target_binary.to_string_lossy().to_string();
+        history.upsert_git_package_metadata(
+            "ii",
+            "git-github",
+            &repository_url,
+            &latest.version,
+            None,
+            &install_path,
+            &binary_path,
+            None,
+            Some(&checksum),
+            true,
+            None,
+            None,
+            "default",
+        )?;
+        history.record_update_with_context(
+            "ii",
+            PackageSource::GitHub,
+            "default",
+            &current_version,
+            &latest.version,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = record_result {
+        transaction.rollback()?;
+        return Err(error);
+    }
+    transaction.commit()?;
 
     out.success(format!(
         "Updated ii from {} to {}",
@@ -883,9 +1296,14 @@ fn find_file_recursive(root: &Path, file_name: &str, depth: usize) -> Option<Pat
     None
 }
 
-fn replace_binary_atomically(target_binary: &Path, new_binary: &Path) -> Result<()> {
-    let temp_target = target_binary.with_extension("ii.new");
-    let backup_target = target_binary.with_extension("ii.backup");
+fn replace_binary_atomically(
+    config: &Config,
+    target_binary: &Path,
+    new_binary: &Path,
+) -> Result<crate::core::transaction::Transaction> {
+    let id = crate::infra::random::random_uuid_v4()?;
+    let temp_target = target_binary.with_extension(format!("ii-new-{id}"));
+    let backup_target = target_binary.with_extension(format!("ii-prev-{id}"));
 
     fs::copy(new_binary, &temp_target).map_err(IiError::IoError)?;
     let mut perms = fs::metadata(&temp_target)
@@ -894,21 +1312,12 @@ fn replace_binary_atomically(target_binary: &Path, new_binary: &Path) -> Result<
     perms.set_mode(0o755);
     fs::set_permissions(&temp_target, perms).map_err(IiError::IoError)?;
 
-    if target_binary.exists() {
-        fs::copy(target_binary, &backup_target).map_err(IiError::IoError)?;
-    }
-
-    if let Err(error) = fs::rename(&temp_target, target_binary) {
-        if backup_target.exists() {
-            let _ = fs::rename(&backup_target, target_binary);
-        }
-        return Err(IiError::IoError(error));
-    }
-
-    if backup_target.exists() {
-        let _ = fs::remove_file(backup_target);
-    }
-    Ok(())
+    let transaction_id = format!("update-self-{id}");
+    let mut transaction =
+        crate::core::transaction::Transaction::new(&transaction_id, &config.journal_dir)?;
+    transaction.backup_existing(target_binary, &backup_target)?;
+    transaction.move_path(&temp_target, target_binary)?;
+    Ok(transaction)
 }
 
 fn convert_tar_error(error: crate::app::tar::TarInstallError) -> IiError {
@@ -927,6 +1336,59 @@ fn convert_tar_error(error: crate::app::tar::TarInstallError) -> IiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(tokens: &[&str], all: bool) -> Result<UpdateRequest> {
+        build_update_request(
+            tokens.iter().map(|token| (*token).to_string()).collect(),
+            all,
+            false,
+            false,
+            PromptBehavior::default(),
+        )
+    }
+
+    #[test]
+    fn build_update_request_assigns_safe_scopes() {
+        assert!(matches!(
+            request(&[], false).unwrap().scope,
+            UpdateScope::Default
+        ));
+        assert!(matches!(
+            request(&[], true).unwrap().scope,
+            UpdateScope::All
+        ));
+        assert!(matches!(
+            request(&["git:bat"], false).unwrap().scope,
+            UpdateScope::Packages(_)
+        ));
+        assert!(matches!(
+            request(&["git:", "tar:"], false).unwrap().scope,
+            UpdateScope::Sources(_)
+        ));
+    }
+
+    #[test]
+    fn build_update_request_rejects_ambiguous_or_unknown_tokens() {
+        for (tokens, all, offending) in [
+            (vec!["foo"], true, "foo"),
+            (vec!["git:", "git:"], false, "git:"),
+            (vec!["unknown:"], false, "unknown:"),
+            (vec!["git:", "foo"], false, "foo"),
+            (vec!["foo", "git:"], false, "git:"),
+        ] {
+            let error = request(&tokens, all).expect_err("request must be rejected");
+            assert!(error.to_string().contains(offending), "{error}");
+        }
+    }
+
+    #[test]
+    fn build_update_request_preserves_check_and_prompt_modes() {
+        let prompt = PromptBehavior::new(true, false);
+        let request = build_update_request(Vec::new(), false, true, true, prompt).unwrap();
+        assert_eq!(request.mode, UpdateMode::CheckOnly);
+        assert_eq!(request.prompt, prompt);
+        assert!(request.refreshed);
+    }
 
     #[test]
     fn test_update_spec_parse_new_prefixes() {
@@ -960,17 +1422,29 @@ mod tests {
         let spec = UpdateSpec::parse("fpk:").unwrap();
         assert!(spec.package.is_none());
 
-        // Test old aliases are rejected
+        // Common long forms are normalized by the shared parser.
         assert!(UpdateSpec::parse("appi:").is_none());
-        assert!(UpdateSpec::parse("appimage:").is_none());
-        assert!(UpdateSpec::parse("flatpak:").is_none());
+        assert_eq!(
+            UpdateSpec::parse("appimage:").unwrap().kind,
+            UpdateKind::AppImage
+        );
+        assert_eq!(
+            UpdateSpec::parse("flatpak:").unwrap().kind,
+            UpdateKind::Flatpak
+        );
         assert!(UpdateSpec::parse("fp:").is_none());
-        assert!(UpdateSpec::parse("system:").is_none());
-        assert!(UpdateSpec::parse("native:").is_none());
+        assert_eq!(
+            UpdateSpec::parse("system:").unwrap().kind,
+            UpdateKind::Native
+        );
+        assert_eq!(
+            UpdateSpec::parse("native:").unwrap().kind,
+            UpdateKind::Native
+        );
         assert!(UpdateSpec::parse("apt:").is_none());
         assert!(UpdateSpec::parse("dnf:").is_none());
         assert!(UpdateSpec::parse("pacman:").is_none());
-        assert!(UpdateSpec::parse("tarball:").is_none());
+        assert_eq!(UpdateSpec::parse("tarball:").unwrap().kind, UpdateKind::Tar);
     }
 }
 

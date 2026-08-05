@@ -93,6 +93,7 @@ pub struct PkgBuildOptions {
     pub sha256sums: Vec<String>,
     pub provides: Vec<String>,
     pub conflicts: Vec<String>,
+    pub replaces: Vec<String>,
     pub depends: Vec<String>,
 }
 
@@ -111,6 +112,7 @@ impl Default for PkgBuildOptions {
             sha256sums: Vec::new(),
             provides: Vec::new(),
             conflicts: Vec::new(),
+            replaces: Vec::new(),
             depends: Vec::new(),
         }
     }
@@ -123,26 +125,58 @@ impl PkgBuildGenerator {
         pkg_info: &crate::core::models::package_info::PackageInfo,
         deb_path: &Path,
     ) -> Result<String> {
-        validate_pkgbuild_name(pkg_name)?;
-        validate_pkgbuild_version(&pkg_info.version)?;
+        use crate::backends::cross::foreign_meta::{ForeignFormat, ForeignPackageMeta};
+
+        let meta = ForeignPackageMeta::resolve(deb_path, Some(pkg_info), ForeignFormat::Deb);
+        // Prefer caller name (repo/spec) when valid; otherwise resolved file name.
+        let name = if crate::backends::cross::foreign_meta::is_placeholder_name(pkg_name) {
+            meta.name.clone()
+        } else {
+            pkg_name.to_string()
+        };
+        validate_pkgbuild_name(&name)?;
+        validate_pkgbuild_version(&meta.version)?;
+
+        let sha256sums = match &meta.sha256 {
+            Some(sum) if !sum.is_empty() => vec![sum.clone()],
+            _ => vec!["SKIP".to_string()],
+        };
+        let arch = meta
+            .arch
+            .clone()
+            .map(|a| vec![a])
+            .unwrap_or_else(|| vec!["x86_64".to_string()]);
+        let license = meta
+            .license
+            .clone()
+            .map(|l| vec![l])
+            .unwrap_or_else(|| vec!["custom".to_string()]);
+
+        let depends = crate::builder::map_foreign_deps_for_arch(
+            &meta.dependencies,
+            crate::builder::ForeignDepSource::Deb,
+        );
+
         let options = PkgBuildOptions {
-            pkgname: format!("{}-deb", pkg_name),
-            pkgver: extract_version(&pkg_info.version),
-            pkgdesc: format!("DEB package: {} (converted from DEB)", pkg_name),
-            url: pkg_info.url.clone(),
+            pkgname: name.clone(),
+            pkgver: meta.version.clone(),
+            pkgdesc: meta.pkgdesc(ForeignFormat::Deb),
+            url: meta.pkgbuild_url(),
+            arch,
+            license,
             source: vec![format!("file://{}", deb_path.display())],
-            sha256sums: vec!["SKIP".to_string()],
-            depends: pkg_info.dependencies.clone(),
+            sha256sums,
+            depends,
+            provides: vec![name.clone()],
+            conflicts: vec![name.clone()],
+            replaces: vec![name.clone()],
             ..PkgBuildOptions::default()
         };
 
-        // Warn if no dependencies are specified
         if options.depends.is_empty() {
             tracing::warn!(
-                "No dependencies specified for package {}. This may cause runtime issues. \
-                Consider using tools like 'dpkg -I {}' to extract real dependencies.",
-                pkg_name,
-                deb_path.display()
+                "No dependencies specified for package {}. Runtime libraries may be missing.",
+                name
             );
         }
 
@@ -155,28 +189,67 @@ impl PkgBuildGenerator {
         pkg_info: &crate::core::models::package_info::PackageInfo,
         rpm_path: &Path,
     ) -> Result<String> {
-        validate_pkgbuild_name(pkg_name)?;
-        validate_pkgbuild_version(&pkg_info.version)?;
+        use crate::backends::cross::foreign_meta::{ForeignFormat, ForeignPackageMeta};
+
+        let meta = ForeignPackageMeta::resolve(rpm_path, Some(pkg_info), ForeignFormat::Rpm);
+        let name = if crate::backends::cross::foreign_meta::is_placeholder_name(pkg_name) {
+            meta.name.clone()
+        } else {
+            pkg_name.to_string()
+        };
+        validate_pkgbuild_name(&name)?;
+        validate_pkgbuild_version(&meta.version)?;
+
+        let sha256sums = match &meta.sha256 {
+            Some(sum) if !sum.is_empty() => vec![sum.clone()],
+            _ => vec!["SKIP".to_string()],
+        };
+        let arch = meta
+            .arch
+            .clone()
+            .map(|a| vec![a])
+            .unwrap_or_else(|| vec!["x86_64".to_string()]);
+        let license = meta
+            .license
+            .clone()
+            .map(|l| vec![l])
+            .unwrap_or_else(|| vec!["custom".to_string()]);
+
+        let depends = crate::builder::map_foreign_deps_for_arch(
+            &meta.dependencies,
+            crate::builder::ForeignDepSource::Rpm,
+        );
+
         let options = PkgBuildOptions {
-            pkgname: format!("{}-rpm", pkg_name),
-            pkgver: extract_version(&pkg_info.version),
-            pkgdesc: format!("RPM package: {} (converted from RPM)", pkg_name),
-            url: pkg_info.url.clone(),
+            pkgname: name.clone(),
+            pkgver: meta.version.clone(),
+            pkgdesc: meta.pkgdesc(ForeignFormat::Rpm),
+            url: meta.pkgbuild_url(),
+            arch,
+            license,
             source: vec![format!("file://{}", rpm_path.display())],
-            sha256sums: vec!["SKIP".to_string()],
-            depends: pkg_info.dependencies.clone(),
+            sha256sums,
+            depends,
+            provides: vec![name.clone()],
+            conflicts: vec![name.clone()],
+            replaces: vec![name.clone()],
             ..PkgBuildOptions::default()
         };
 
-        // Warn if no dependencies are specified
         if options.depends.is_empty() {
             tracing::warn!(
-                "No dependencies specified for package {}. This may cause runtime issues. \
-                Consider using tools like 'rpm -qpR {}' to extract real dependencies.",
-                pkg_name,
-                rpm_path.display()
+                "No dependencies specified for package {}. Runtime libraries may be missing.",
+                name
             );
         }
+
+        tracing::info!(
+            "PKGBUILD for {}: pkgver={}, desc={:?}, deps={}",
+            options.pkgname,
+            options.pkgver,
+            options.pkgdesc,
+            options.depends.len()
+        );
 
         Ok(options.render())
     }
@@ -266,9 +339,9 @@ impl PkgBuildGenerator {
         options.source = vec![format!("file://{}", pkg_path.display())];
         options.sha256sums = vec!["SKIP".to_string()];
 
-        // Add provides to allow replacing the original package
-        options.provides = vec![format!("{}", pkg_name)];
-        options.conflicts = vec![format!("{}", pkg_name)];
+        options.provides = vec![pkg_name.to_string()];
+        options.conflicts = vec![pkg_name.to_string()];
+        options.replaces = vec![pkg_name.to_string()];
 
         // Add package source info to pkgdesc
         options.pkgdesc = format!(
@@ -323,6 +396,10 @@ impl PkgBuildOptions {
 
         if !self.conflicts.is_empty() {
             pkgbuild.push_str(&format!("conflicts={}\n", format_array(&self.conflicts)));
+        }
+
+        if !self.replaces.is_empty() {
+            pkgbuild.push_str(&format!("replaces={}\n", format_array(&self.replaces)));
         }
 
         if !self.depends.is_empty() {
@@ -456,6 +533,7 @@ mod tests {
             sha256sums: vec!["abc123".to_string()],
             provides: vec![],
             conflicts: vec![],
+            replaces: vec![],
             depends: vec!["dep1".to_string(), "dep2".to_string()],
         };
 
@@ -482,6 +560,7 @@ mod tests {
             sha256sums: vec!["SKIP".to_string()],
             provides: vec![],
             conflicts: vec![],
+            replaces: vec![],
             depends: vec!["dep\"; id".to_string()],
         };
 
@@ -574,9 +653,9 @@ mod tests {
         )
         .unwrap();
 
-        assert!(pkgbuild.contains("pkgname=test-package-deb"));
+        assert!(pkgbuild.contains("pkgname=test-package"));
         assert!(pkgbuild.contains("pkgver=1.2.3"));
-        assert!(pkgbuild.contains("DEB package: test-package"));
+        assert!(pkgbuild.contains("pkgdesc="));
         assert!(pkgbuild.contains("file:///tmp/test.deb"));
         assert!(pkgbuild.contains("depends=(dep1 dep2)"));
     }
@@ -597,10 +676,54 @@ mod tests {
         )
         .unwrap();
 
-        assert!(pkgbuild.contains("pkgname=test-rpm-rpm"));
+        assert!(pkgbuild.contains("pkgname=test-rpm"));
         assert!(pkgbuild.contains("pkgver=2.0.0"));
-        assert!(pkgbuild.contains("RPM package: test-rpm"));
+        // Description comes from original package metadata when available.
+        assert!(
+            pkgbuild.contains("pkgdesc=")
+                && (pkgbuild.contains("test-rpm") || pkgbuild.contains("converted from RPM"))
+        );
         assert!(pkgbuild.contains("file:///tmp/test.rpm"));
+        assert!(pkgbuild.contains("provides=(test-rpm)"));
+        assert!(pkgbuild.contains("conflicts=(test-rpm)"));
+        assert!(pkgbuild.contains("replaces=(test-rpm)"));
+    }
+
+    #[test]
+    fn generate_rpm_pkgbuild_uses_repo_version_url_checksum_and_deps() {
+        let dir = tempfile::tempdir().unwrap();
+        let rpm = dir.path().join("MullvadVPN-2026.3_x86_64.rpm");
+        std::fs::write(&rpm, b"fake-rpm").unwrap();
+
+        let mut pkg_info = sample_package_info(
+            "mullvad-vpn",
+            "2026.3",
+            "MullvadVPN-2026.3_x86_64.rpm",
+            "https://repository.mullvad.net/rpm/stable/x86_64/MullvadVPN-2026.3_x86_64.rpm",
+        );
+        pkg_info.sha256 = Some("deadbeef".to_string());
+        pkg_info.dependencies = vec![
+            "libnotify".to_string(),
+            "dbus-libs".to_string(),
+            "libXScrnSaver".to_string(),
+        ];
+
+        let pkgbuild =
+            PkgBuildGenerator::generate_rpm_pkgbuild("mullvad-vpn", &pkg_info, &rpm).unwrap();
+
+        assert!(pkgbuild.contains("pkgname=mullvad-vpn"));
+        assert!(pkgbuild.contains("pkgver=2026.3"));
+        assert!(pkgbuild.contains("sha256sums=(deadbeef)"));
+        // Foreign RPM names mapped to Arch packages (not raw Fedora names).
+        assert!(pkgbuild.contains("depends=(libnotify dbus libxss)"));
+        assert!(!pkgbuild.contains("dbus-libs"));
+        assert!(!pkgbuild.contains("libXScrnSaver"));
+        assert!(pkgbuild.contains(
+            "url='https://repository.mullvad.net/rpm/stable/x86_64/MullvadVPN-2026.3_x86_64.rpm'"
+        ));
+        assert!(pkgbuild.contains("provides=(mullvad-vpn)"));
+        assert!(pkgbuild.contains("conflicts=(mullvad-vpn)"));
+        assert!(pkgbuild.contains("replaces=(mullvad-vpn)"));
     }
 
     #[test]

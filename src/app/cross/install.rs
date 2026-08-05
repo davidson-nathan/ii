@@ -154,19 +154,26 @@ pub async fn install_cross_packages(
                     crate::cli::render::non_native::OpPhase::Resolving,
                     Some(&format!("found in repository [{}]", repo.name)),
                 );
-                crate::cli::render::non_native::print_install_plan(
+                crate::cli::render::non_native::print_install_operation(
                     &out,
-                    &crate::cli::render::non_native::InstallPlan::new("cross", &package_name)
+                    &crate::cli::render::non_native::InstallOperation::new("cross", &package_name)
                         .version(pkg_info.version.clone())
                         .source(format!("{}:{}", repo.repo_type, repo.name))
                         .asset(pkg_info.filename.clone())
                         .dry_run(config.dry_run()),
                 );
 
-                let repo_config = repository_service.to_repo_config(repo)?;
+                let repo_config = repository_service.to_repo_config_with(config.as_ref(), repo)?;
 
-                match install_cross_package(&config, history, &repo_config, &pkg_info, makepkg)
-                    .await
+                match install_cross_package(
+                    &config,
+                    history,
+                    &repo_config,
+                    &pkg_info,
+                    makepkg,
+                    prompt_behavior,
+                )
+                .await
                 {
                     Ok(()) => {
                         crate::cli::render::non_native::print_install_result(
@@ -192,132 +199,251 @@ pub async fn install_cross_packages(
     Ok(())
 }
 
+/// Resolve the download URL or local path for a cross package artifact.
+///
+/// Repository packages set `url` to the full HTTPS download URL and `filename`
+/// to a relative href basename. Local-file flows may put a filesystem path in
+/// either field. Prefer URL, then an existing local path.
+pub fn resolve_cross_artifact(pkg_info: &PackageInfo) -> String {
+    let url = pkg_info.url.trim();
+    if url.starts_with("https://") || url.starts_with("http://") {
+        return url.to_string();
+    }
+    if !url.is_empty() && std::path::Path::new(url).exists() {
+        return url.to_string();
+    }
+
+    let filename = pkg_info.filename.trim();
+    if filename.starts_with("https://") || filename.starts_with("http://") {
+        return filename.to_string();
+    }
+    if !filename.is_empty() && std::path::Path::new(filename).exists() {
+        return filename.to_string();
+    }
+
+    // Prefer URL when both look relative (download helpers need the full URL).
+    if !url.is_empty() {
+        return url.to_string();
+    }
+    filename.to_string()
+}
+
+/// Pacman package name after Arch DEB/RPM → PKGBUILD conversion.
+///
+/// PKGBUILD generators use `{name}-deb` / `{name}-rpm` to avoid clashing with
+/// native Arch package names while still installing system files via pacman.
+pub fn arch_converted_pkgname(package_name: &str, pkg_type: &str) -> String {
+    match pkg_type {
+        "deb" => format!("{}-deb", package_name),
+        "rpm" => format!("{}-rpm", package_name),
+        _ => package_name.to_string(),
+    }
+}
+
+/// Whether the current host will convert this format via Arch PKGBUILD.
+fn is_arch_family() -> bool {
+    use crate::backends::native::detect::Distro;
+    matches!(
+        Distro::detect().ok(),
+        Some(Distro::Arch | Distro::Manjaro | Distro::EndeavourOS)
+    )
+}
+
+/// Post-install hooks for DEB/RPM/ZST after files are on the system.
+///
+/// Runs desktop discovery, service enable prompt, and chrome-sandbox fix.
+/// On Arch cross-convert installs, also queries the converted pacman name.
+fn finish_cross_install_hooks(
+    pkg_info: &PackageInfo,
+    pkg_type: &str,
+    create_desktop: Option<bool>,
+    prompt_behavior: PromptBehavior,
+) -> Result<Option<std::path::PathBuf>> {
+    let converted = arch_converted_pkgname(&pkg_info.name, pkg_type);
+    let inventory_names: Vec<&str> = if converted != pkg_info.name {
+        vec![converted.as_str(), pkg_info.name.as_str()]
+    } else {
+        vec![pkg_info.name.as_str()]
+    };
+
+    // Prefer pacman inventory after Arch conversion; still try original type.
+    let inventory_hint = if is_arch_family() && matches!(pkg_type, "deb" | "rpm") {
+        Some("zst")
+    } else {
+        Some(pkg_type)
+    };
+
+    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
+    let hint = inventory_hint.unwrap_or(pkg_type);
+    // Prompt at most once (primary inventory name), then silent discovery fallbacks.
+    let mut desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
+        inventory_names[0],
+        hint,
+        create_desktop,
+        is_likely_gui,
+        prompt_behavior,
+    )?;
+    if desktop_entry_path.is_none() {
+        for name in inventory_names.iter().skip(1) {
+            desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
+                name,
+                hint,
+                Some(false),
+                false,
+                prompt_behavior,
+            )?;
+            if desktop_entry_path.is_some() {
+                break;
+            }
+        }
+    }
+
+    let out = Output::new();
+    let mut service_notified = false;
+    for name in &inventory_names {
+        if crate::app::common::service_detect::detect_service_dependencies(name, inventory_hint)
+            .is_some()
+        {
+            crate::app::common::service_detect::notify_if_service_required(
+                name,
+                inventory_hint,
+                prompt_behavior,
+                &out,
+            );
+            service_notified = true;
+            break;
+        }
+    }
+    if !service_notified {
+        // Last resort: original name + original type (native host installs).
+        crate::app::common::service_detect::notify_if_service_required(
+            &pkg_info.name,
+            Some(pkg_type),
+            prompt_behavior,
+            &out,
+        );
+    }
+
+    crate::app::common::sandbox_fix::detect_and_prompt_sandbox_for_package(
+        &inventory_names,
+        inventory_hint,
+        prompt_behavior,
+    );
+
+    Ok(desktop_entry_path)
+}
+
+/// Download/install artifact for a DEB or RPM package using existing backends.
+///
+/// On Arch: downloads the foreign package, converts via PKGBUILD/makepkg, and
+/// installs the resulting `.pkg.tar.zst` with `pacman -U` (requires sudo).
+pub(crate) async fn install_deb_or_rpm_artifact(
+    config: &Config,
+    pkg_type: &str,
+    artifact: &str,
+    pkg_info: &PackageInfo,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    match pkg_type {
+        "deb" => {
+            crate::backends::cross::install_deb_file_with_identity(
+                config,
+                artifact,
+                Some(&pkg_info.name),
+                Some(&pkg_info.version),
+                prompt_behavior,
+            )
+            .await?;
+        }
+        "rpm" => {
+            crate::backends::cross::install_rpm_file_with_meta(
+                config,
+                artifact,
+                Some(pkg_info),
+                prompt_behavior,
+            )
+            .await?;
+        }
+        _ => {
+            return Err(IiError::UnsupportedOperation(format!(
+                "Expected deb or rpm, got '{}'",
+                pkg_type
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Install a cross-distro package from a repository
 ///
 /// Smart routing: If the package is native-compatible with the current system,
 /// uses the native package manager instead of cross-install conversion.
+/// On Arch, DEB/RPM always convert via PKGBUILD → makepkg → pacman -U.
 pub async fn install_cross_package(
     config: &Config,
     history: &mut History,
     repo_config: &RepoConfig,
     pkg_info: &PackageInfo,
     _makepkg: bool,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     use crate::backends::native::detect::Distro;
 
     let config_ref: &Config = config;
+    let artifact = resolve_cross_artifact(pkg_info);
 
     // Smart routing: Check if package is native-compatible
     let distro = Distro::detect().ok();
     let is_native_compatible = match (&distro, &repo_config.repo_type) {
         // Debian-based systems can install .deb natively
-        (Some(Distro::Debian | Distro::Ubuntu), RepoType::Deb { .. }) => true,
+        (
+            Some(Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop),
+            RepoType::Deb { .. },
+        ) => true,
         // Fedora/RHEL can install .rpm natively
-        (Some(Distro::Fedora | Distro::RHEL | Distro::CentOS), RepoType::Rpm { .. }) => true,
+        (
+            Some(Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma),
+            RepoType::Rpm { .. },
+        ) => true,
         // Arch/Manjaro can install .zst natively via pacman
-        (Some(Distro::Arch | Distro::Manjaro), RepoType::Zst { .. }) => true,
-        // Arch can install some packages natively
-        (Some(Distro::Arch), RepoType::Tarball { .. }) => false, // Arch uses pacman, not tar
+        (Some(Distro::Arch | Distro::Manjaro | Distro::EndeavourOS), RepoType::Zst { .. }) => true,
         _ => false,
     };
+
+    let pkg_type = match &repo_config.repo_type {
+        RepoType::Deb { .. } => "deb",
+        RepoType::Rpm { .. } => "rpm",
+        RepoType::Zst { .. } => "zst",
+        RepoType::Tarball { .. } => {
+            return Err(IiError::UnsupportedOperation(
+                "Tarball packages should be installed via 'tar:' prefix".to_string(),
+            ));
+        }
+    };
+
+    if pkg_type == "zst" && !is_native_compatible {
+        return install_zst_package(config_ref, history, pkg_info).await;
+    }
 
     if is_native_compatible {
         tracing::info!(
             "Package {} is native-compatible, using native package manager",
             pkg_info.name
         );
-        // Use native package manager for compatible packages
-        install_native_compatible(config_ref, repo_config, pkg_info).await?;
-
-        let pkg_type = match &repo_config.repo_type {
-            RepoType::Deb { .. } => "deb",
-            RepoType::Rpm { .. } => "rpm",
-            RepoType::Zst { .. } => "zst",
-            _ => "deb",
-        };
-        let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
-        let desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
-            &pkg_info.name,
+        install_native_compatible(config_ref, repo_config, pkg_info, prompt_behavior).await?;
+    } else {
+        // Cross-format: Arch converts DEB/RPM → .pkg.tar.zst via makepkg.
+        tracing::info!(
+            "Installing {} as cross-format {} from {}",
+            pkg_info.name,
             pkg_type,
-            None,
-            is_likely_gui,
-            PromptBehavior::default(),
-        )?;
-
-        let source = source_from_repo_type(&repo_config.repo_type);
-        let mut tracked = pkg_info.clone();
-        tracked.desktop_entry_path = desktop_entry_path
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_string());
-        let details = details_for_cross_install(&source, &tracked);
-
-        history.record_install_cross(
-            crate::core::history::Action::Install,
-            &pkg_info.name,
-            source,
-            Some("default"),
-            Some(&pkg_info.version),
-            Some(details),
-        )?;
-
-        history.record_package(
-            &repo_config.name,
-            &pkg_info.name,
-            &pkg_info.version,
-            "system",
-            pkg_info.install_dir.as_deref(),
-            pkg_info.launcher_path.as_deref(),
-            desktop_entry_path
-                .as_ref()
-                .map(|p| p.to_string_lossy())
-                .as_deref(),
-            pkg_type,
-            "default",
-        )?;
-
-        let out = Output::new();
-        crate::app::common::service_detect::notify_if_service_required(
-            &pkg_info.name,
-            Some(pkg_type),
-            PromptBehavior::default(),
-            &out,
+            artifact
         );
-
-        return Ok(());
+        install_deb_or_rpm_artifact(config_ref, pkg_type, &artifact, pkg_info, prompt_behavior)
+            .await?;
     }
 
-    // Route to appropriate cross-distro backend
-    let pkg_type = match &repo_config.repo_type {
-        RepoType::Deb { .. } => {
-            use crate::backends::cross::deb;
-            deb::install_deb_file(config_ref, &pkg_info.filename).await?;
-            "deb"
-        }
-        RepoType::Rpm { .. } => {
-            crate::backends::cross::install_rpm_file(config_ref, &pkg_info.filename).await?;
-            "rpm"
-        }
-        RepoType::Tarball { .. } => {
-            // Tarball packages are now handled independently via tar::install()
-            return Err(IiError::UnsupportedOperation(
-                "Tarball packages should be installed via 'tar:' prefix".to_string(),
-            ));
-        }
-        RepoType::Zst { .. } => {
-            // Zst packages need their own handler
-            return install_zst_package(config_ref, history, pkg_info).await;
-        }
-    };
-
-    // Discover package-shipped desktop entries after native / converted install
-    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
-    let desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
-        &pkg_info.name,
-        pkg_type,
-        None,
-        is_likely_gui,
-        PromptBehavior::default(),
-    )?;
+    let desktop_entry_path = finish_cross_install_hooks(pkg_info, pkg_type, None, prompt_behavior)?;
 
     let source = source_from_repo_type(&repo_config.repo_type);
     let mut tracked = pkg_info.clone();
@@ -335,6 +461,13 @@ pub async fn install_cross_package(
         Some(details),
     )?;
 
+    // packages.source_type uses long forms (cross-rpm); pkg_type is the short CLI tag.
+    let package_source_type = match pkg_type {
+        "deb" => "cross-deb",
+        "rpm" => "cross-rpm",
+        "zst" => "cross-zst",
+        other => other,
+    };
     history.record_package(
         &repo_config.name,
         &pkg_info.name,
@@ -346,17 +479,9 @@ pub async fn install_cross_package(
             .as_ref()
             .map(|p| p.to_string_lossy())
             .as_deref(),
-        pkg_type,
+        package_source_type,
         "default",
     )?;
-
-    let out = Output::new();
-    crate::app::common::service_detect::notify_if_service_required(
-        &pkg_info.name,
-        Some(pkg_type),
-        PromptBehavior::default(),
-        &out,
-    );
 
     Ok(())
 }
@@ -378,24 +503,34 @@ async fn install_native_compatible(
     config: &Config,
     repo_config: &RepoConfig,
     pkg_info: &PackageInfo,
+    prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    let artifact = resolve_cross_artifact(pkg_info);
     match &repo_config.repo_type {
         RepoType::Deb { .. } => {
-            // Use apt/dpkg for .deb packages on Debian-based systems
             tracing::info!("Installing {} with native dpkg/apt", pkg_info.name);
-            crate::backends::cross::deb::install_deb_file(config, &pkg_info.filename).await?;
+            crate::backends::cross::install_deb_file_with_identity(
+                config,
+                &artifact,
+                Some(&pkg_info.name),
+                Some(&pkg_info.version),
+                prompt_behavior,
+            )
+            .await?;
         }
         RepoType::Rpm { .. } => {
-            // Use dnf/yum/rpm for .rpm packages on Fedora/RHEL
             tracing::info!("Installing {} with native rpm/dnf", pkg_info.name);
-            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+            crate::backends::cross::install_rpm_file_with_meta(
+                config,
+                &artifact,
+                Some(pkg_info),
+                prompt_behavior,
+            )
+            .await?;
         }
         RepoType::Zst { .. } => {
-            // Use pacman for .zst packages on Arch Linux
             tracing::info!("Installing {} with native pacman", pkg_info.name);
-            crate::backends::cross::manager::RepoManager::new(std::sync::Arc::new(config.clone()));
-            // For now, route through tarball handler - will use pacman -U internally
-            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+            crate::backends::cross::zst::install_zst_file(config, &artifact).await?;
         }
         _ => {
             return Err(IiError::UnsupportedOperation(
@@ -441,8 +576,8 @@ pub async fn install_cross_package_direct(
     )
     .await?;
 
-    // Convert repo to RepoConfig
-    let _repo_config = repository_service.to_repo_config(repo)?;
+    // Convert repo to RepoConfig (load key_url from repos.d when present)
+    let _repo_config = repository_service.to_repo_config_with(config, repo)?;
 
     // Call the internal implementation
     install_cross_package_direct_internal_with_desktop(
@@ -471,10 +606,9 @@ async fn install_git_package_direct(
 
 /// Internal function to install a cross package with desktop entry creation.
 ///
-/// DEB/RPM/ZST packages are installed via the native package manager. Desktop
-/// entries typically ship inside the package; we discover and track them after
-/// install. When none are found for a GUI app, we surface a clear note instead
-/// of inventing an unsafe `Exec=` line.
+/// DEB/RPM on Arch: download → PKGBUILD → makepkg → `pacman -U` (sudo).
+/// Desktop entries, systemd units, and chrome-sandbox are handled after install
+/// from package-owned files.
 pub async fn install_cross_package_direct_internal_with_desktop(
     config: &Config,
     history: &mut History,
@@ -482,21 +616,21 @@ pub async fn install_cross_package_direct_internal_with_desktop(
     pkg_type: &str,
     options: DirectInstallOptions<'_>,
 ) -> Result<()> {
-    use crate::backends::cross::deb;
+    let artifact = resolve_cross_artifact(pkg_info);
 
-    let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(&pkg_info.name, None);
-
-    // Install based on package type first (PM may drop its own .desktop files)
     match pkg_type {
-        "deb" => {
-            deb::install_deb_file(config, &pkg_info.filename).await?;
-        }
-        "rpm" => {
-            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+        "deb" | "rpm" => {
+            install_deb_or_rpm_artifact(
+                config,
+                pkg_type,
+                &artifact,
+                pkg_info,
+                options.prompt_behavior,
+            )
+            .await?;
         }
         "zst" => {
-            // Zst via pacman -U when available; otherwise reject
-            crate::backends::cross::install_rpm_file(config, &pkg_info.filename).await?;
+            crate::backends::cross::zst::install_zst_file(config, &artifact).await?;
         }
         "tar" => {
             return Err(IiError::UnsupportedOperation(
@@ -511,16 +645,13 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         }
     }
 
-    // Discover or note missing desktop entry after native install
-    let desktop_entry_path = crate::app::common::desktop::post_native_install_desktop(
-        &pkg_info.name,
+    let desktop_entry_path = finish_cross_install_hooks(
+        pkg_info,
         pkg_type,
         options.create_desktop,
-        is_likely_gui,
         options.prompt_behavior,
     )?;
 
-    // Record install with discovered desktop path when present
     let source = source_from_pkg_type(pkg_type)?;
     let details = details_for_cross_install(
         &source,
@@ -541,6 +672,13 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         Some(details),
     )?;
 
+    // packages.source_type uses long forms (cross-rpm); pkg_type is the short CLI tag.
+    let package_source_type = match pkg_type {
+        "deb" => "cross-deb",
+        "rpm" => "cross-rpm",
+        "zst" => "cross-zst",
+        other => other,
+    };
     history.record_package(
         &pkg_info.repo_name,
         &pkg_info.name,
@@ -552,18 +690,9 @@ pub async fn install_cross_package_direct_internal_with_desktop(
             .as_ref()
             .map(|p| p.to_string_lossy())
             .as_deref(),
-        pkg_type,
+        package_source_type,
         "default",
     )?;
-
-    // Service enable guidance only (never auto-start)
-    let out = Output::new();
-    crate::app::common::service_detect::notify_if_service_required(
-        &pkg_info.name,
-        Some(pkg_type),
-        options.prompt_behavior,
-        &out,
-    );
 
     Ok(())
 }
@@ -576,21 +705,28 @@ pub async fn find_package_in_repos<'b>(
     repo_type_filter: Option<&str>,
     _prompt_behavior: PromptBehavior,
 ) -> Result<(&'b crate::core::dal::Repository, PackageInfo)> {
-    // Search through repositories
+    // Search matching repositories (type filter applied first).
     for repo in repos {
-        // Apply repo type filter if specified
         if let Some(filter) = repo_type_filter {
             if !super::repo_types_match(&repo.repo_type, filter) {
                 continue;
             }
         }
 
-        // Try to find the package in this repository
-        match repo_manager.find_package(package_name).await {
-            Ok((_repo, pkg_info)) => {
+        match repo_manager.search_repo(repo, package_name).await {
+            Ok(Some(pkg_info)) => {
                 return Ok((repo, pkg_info));
             }
-            _ => continue,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::debug!(
+                    "Search in repo '{}' for '{}': {}",
+                    repo.name,
+                    package_name,
+                    e
+                );
+                continue;
+            }
         }
     }
 
@@ -602,8 +738,58 @@ pub async fn find_package_in_repos<'b>(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::backends::native::detect::Distro;
     use crate::config::RepoType;
+
+    #[test]
+    fn resolve_prefers_https_url_over_filename() {
+        let pkg = PackageInfo {
+            name: "mullvad-vpn".into(),
+            version: "1.0".into(),
+            filename: "Packages/mullvad-vpn-1.0.x86_64.rpm".into(),
+            sha256: None,
+            url: "https://repository.mullvad.net/rpm/stable/x86_64/Packages/mullvad-vpn-1.0.x86_64.rpm"
+                .into(),
+            repo_name: "mullvad".into(),
+            dependencies: vec![],
+            install_dir: None,
+            launcher_path: None,
+            desktop_entry_path: None,
+        };
+        let resolved = resolve_cross_artifact(&pkg);
+        assert!(resolved.starts_with("https://"));
+        assert!(resolved.ends_with(".rpm"));
+    }
+
+    #[test]
+    fn resolve_uses_local_filename_when_present() {
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let path = tmp.path().to_string_lossy().to_string();
+        let pkg = PackageInfo {
+            name: "local".into(),
+            version: "1.0".into(),
+            filename: path.clone(),
+            sha256: None,
+            url: String::new(),
+            repo_name: "local".into(),
+            dependencies: vec![],
+            install_dir: None,
+            launcher_path: None,
+            desktop_entry_path: None,
+        };
+        assert_eq!(resolve_cross_artifact(&pkg), path);
+    }
+
+    #[test]
+    fn arch_converted_names() {
+        assert_eq!(
+            arch_converted_pkgname("mullvad-vpn", "rpm"),
+            "mullvad-vpn-rpm"
+        );
+        assert_eq!(arch_converted_pkgname("firefox", "deb"), "firefox-deb");
+        assert_eq!(arch_converted_pkgname("pkg", "zst"), "pkg");
+    }
 
     #[test]
     fn test_zst_on_arch_is_native_compatible() {

@@ -13,7 +13,7 @@ pub async fn cmd_undo(
     history: &mut History,
     id: Option<i64>,
     auto_yes: bool,
-    no_confirm: bool,
+    non_interactive: bool,
 ) -> Result<()> {
     let out = Output::new();
     let operation = history.get_undo_operation(id)?;
@@ -28,10 +28,15 @@ pub async fn cmd_undo(
     out.print("  This creates a new history transaction.");
     out.blank();
 
+    if non_interactive && !auto_yes {
+        return Err(crate::core::errors::IiError::UnsupportedOperation(
+            "Cannot prompt for confirmation in non-interactive mode. Use -y/--yes to auto-confirm."
+                .to_string(),
+        ));
+    }
+
     // Ask for confirmation
-    let confirmed = Prompt::new("Proceed?")
-        .default_no()
-        .ask(auto_yes, no_confirm)?;
+    let confirmed = Prompt::new("Proceed?").default_no().ask(auto_yes, false)?;
 
     if !confirmed {
         out.print("Undo cancelled.");
@@ -45,7 +50,13 @@ pub async fn cmd_undo(
         operation.package
     );
 
-    crate::app::workflow::undo(config, history, &operation).await?;
+    crate::app::workflow::undo(
+        config,
+        history,
+        &operation,
+        crate::cli::prompts::PromptBehavior::from_cli(auto_yes, non_interactive),
+    )
+    .await?;
     let undo_id = history.record_undo(&operation)?;
 
     tracing::info!(

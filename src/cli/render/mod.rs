@@ -15,9 +15,10 @@ pub mod transaction;
 
 // Re-export main types for convenience
 pub use non_native::{
-    format_batch_tally, format_install_plan, format_install_result, format_phase,
-    format_remove_plan, format_remove_result, phase, print_batch_tally, print_install_plan,
-    print_install_result, print_remove_plan, print_remove_result, InstallPlan, OpPhase, RemovePlan,
+    format_batch_tally, format_install_operation, format_install_result, format_phase,
+    format_remove_operation, format_remove_result, phase, print_batch_tally,
+    print_install_operation, print_install_result, print_remove_operation, print_remove_result,
+    InstallOperation, OpPhase, RemoveOperation,
 };
 pub use progress::{BarStyle, HybridProgress, PacmanProgress, ProgressConfig};
 pub use table::{Alignment, Cell, CellColor, Column, Row, Table};

@@ -100,17 +100,26 @@ ii app:https://example.com/App.AppImage  # AppImage
 ## Common operations
 
 ```bash
+ii                                # Print help (non-mutating)
 ii remove <package>               # Remove package
 ii remove <package> --all-slots   # Remove all versions
-ii update                         # Update all packages
+sudo ii update                    # Update native system packages only
+sudo ii update --all              # Update every supported source
+ii update --all --check           # Discover updates without applying
+sudo ii update --refresh          # Refresh metadata, then update native
 ii update <package>               # Update one package
 ii update git:                    # Update all git packages
-ii                                # Refresh + update everything
+ii git:                           # Shorthand: update --refresh git:
 ii search <query>
 ii list --updates
+ii info <package>                 # Installed package detail
+ii status                         # System overview
+sudo ii fix locks                 # Clear stale pacman/apt/dpkg locks safely
 ii history                        # Operation log
 ii undo                           # Undo last operation
 ii redo                           # Redo last undone operation
+ii tool install go --version 1.22.5
+ii config show
 ```
 
 ## Slots

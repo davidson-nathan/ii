@@ -75,7 +75,7 @@ impl UndoHandler for FlatpakUndoHandler {
                     }
                 }
                 Action::Update => Err(IiError::UnsupportedOperation(
-                    "Undo/redo for Flatpak update operations is not supported yet".to_string(),
+                    "Flatpak update undo/redo is handled by the replay workflow in app::workflow::undo; this handler only serves install/remove actions.".to_string(),
                 )),
                 Action::Unknown(ref s) => Err(IiError::UnsupportedOperation(format!(
                     "Cannot undo unknown action '{}'",

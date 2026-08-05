@@ -1,8 +1,8 @@
 _ii() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="install remove purge run update refresh ri ru history cleanup undo redo repo cross version build search list tar app-config self-uninstall config completions"
-    local globals="--quiet -q --verbose -v --output-style --theme --user --system --yes --no-confirm --help --version"
+    local commands="install remove purge run update refresh history cleanup undo redo repo build search list info status fix tool customize self-uninstall config completions"
+    local globals="--quiet -q --verbose -v --output-style --theme --user --system --yes --non-interactive --dry-run --help --version"
     case "${COMP_WORDS[1]}" in
         completions)
             if [[ "$prev" == "--workspace" ]]; then
@@ -14,6 +14,7 @@ _ii() {
             fi
             ;;
         config) COMPREPLY=( $(compgen -W "check" -- "$cur") ) ;;
+        update) COMPREPLY=( $(compgen -W "--all --check --refresh sys: git: deb: rpm: zst: tar: app: fpk: $globals" -- "$cur") ) ;;
         *) COMPREPLY=( $(compgen -W "$commands $globals" -- "$cur") ) ;;
     esac
 }

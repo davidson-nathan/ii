@@ -15,20 +15,24 @@ Which commands need `sudo`, user vs system mode, and install paths.
 | `ii tar:<pkg>` | User directories | System directories |
 | `ii remove <native>` | No | Via native PM |
 | `ii remove <pkg>` | ii-managed packages | System directories |
-| `ii update` | Fails at native | Updates all |
+| `ii update` | Needs root | Native system only |
+| `ii update --all` | Needs root before any update starts | Every source |
+| `ii update --check` | Read-only; reflects last refresh | Same |
 | `ii update git:` / `tar:` / `app:` / `fpk:` | Yes | System dirs when root |
 | `ii update deb:` / `rpm:` | No (makepkg + pacman -U on Arch) | System |
-| `ii refresh` | Fails at native | All repos |
+| `ii refresh` | ii repos (deb/rpm/tar/zst); skips native | ii repos + native PM |
 | `ii refresh deb:` / `rpm:` / `tar:` | Metadata download only | Same |
-| `ii ru` | Fails at native | Refresh + update all |
+| `ii refresh sys:` | Needs root | Native PM cache |
+| `ii update --refresh` | Needs root | Refresh + native update |
+| `ii update --all --refresh` | Needs root before any update starts | Refresh + every source |
 | `ii search` / `ii list` | Read-only | Same |
 | `ii history` | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
 | `ii cleanup` | `~/.cache/ii` | `/var/cache/ii` |
 | `ii undo` / `ii redo` | Depends on original op | Same |
 | `ii repo <action>` | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
-| `ii tar <action>` | `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
+| `ii tool <action>` | `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
 | `ii run` / `ii build` | Yes | Same |
-| `ii` (no args) | Fails at native | Refresh + update all |
+| `ii` (no args) | Prints help only | Prints help only |
 
 ## Package categories
 
@@ -72,7 +76,7 @@ Native packages and DEB/RPM/ZST cross-format always need system-wide mode. User 
 
 ## Type filters
 
-Canonical empty selectors expand to `ii ru <type>:`:
+Canonical empty selectors expand to `ii update --refresh <type>:`:
 
 | Filter | Meaning |
 | --- | --- |
@@ -88,13 +92,17 @@ Canonical empty selectors expand to `ii ru <type>:`:
 ## Common workflows
 
 ```bash
-sudo ii ru                          # Full refresh + update
+sudo ii update --all --refresh       # Full refresh + update
 sudo ii install vim                 # Native package
 ii git:https://github.com/sharkdp/bat
 ii url:https://example.com/tool-1.0.tar.gz
 ii update git:                      # No sudo
-ii refresh deb:                     # Metadata only, no sudo
-ii update --dry-run
+ii refresh                          # ii repos, no sudo
+ii refresh rpm:                     # RPM ii repos only, no sudo
+ii refresh deb:                     # DEB metadata only, no sudo
+sudo ii refresh sys:                # native PM only
+ii update --check                    # Read-only; reflects last refresh
+ii update --refresh --check          # refresh metadata, then check
 ```
 
 ## Troubleshooting
@@ -109,4 +117,4 @@ ii update --dry-run
 | :--- | ---: |
 | [Display and themes](display.md) | [Cross-distro installation](../guides/cross-install.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-31

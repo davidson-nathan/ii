@@ -2,7 +2,7 @@ use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::Repository;
 use crate::core::errors::{IiError, Result};
 use crate::core::models::package_info::PackageInfo;
-use crate::core::repository_service::RepositoryService;
+use crate::core::repository_service::{resolve_repo_config, RepositoryService};
 use std::sync::{Arc, Mutex};
 
 use super::deb::DebParser;
@@ -14,6 +14,7 @@ use crate::core::history::VersionCompare;
 /// Repository manager for handling package operations
 #[derive(Debug, Clone)]
 pub struct RepoManager {
+    config: Arc<Config>,
     repo_service: RepositoryService,
 }
 
@@ -23,7 +24,15 @@ impl RepoManager {
         let db_conn =
             crate::core::db::open(&config.db_path).expect("Failed to open database connection");
         let repo_service = RepositoryService::new(Arc::new(Mutex::new(db_conn)));
-        Self { repo_service }
+        Self {
+            config,
+            repo_service,
+        }
+    }
+
+    /// Build a RepoConfig for a DB row, loading type details (e.g. key_url) from repos.d.
+    fn repo_config_for(&self, repo: &Repository) -> Result<RepoConfig> {
+        resolve_repo_config(&self.config, repo)
     }
 
     /// Add a new repository
@@ -52,7 +61,7 @@ impl RepoManager {
     /// List all configured repositories
     pub fn list(&self) -> Result<Vec<RepoConfig>> {
         let repos = self.repo_service.list()?;
-        self.repo_service.to_repo_configs(&repos)
+        self.repo_service.to_repo_configs_with(&self.config, &repos)
     }
 
     /// Get a specific repository by name
@@ -61,7 +70,7 @@ impl RepoManager {
             .repo_service
             .get_by_name(name)?
             .ok_or_else(|| IiError::RepoNotFound(name.to_string()))?;
-        self.repo_service.to_repo_config(&repo)
+        self.repo_config_for(&repo)
     }
 
     /// Get a specific repository by ID
@@ -124,8 +133,8 @@ impl RepoManager {
         repo: &Repository,
         package: &str,
     ) -> Result<Option<PackageInfo>> {
-        // Convert Repository to RepoConfig for the parsers
-        let repo_config = self.repo_service.to_repo_config(repo)?;
+        // Convert Repository to RepoConfig for the parsers (load key_url from repos.d)
+        let repo_config = self.repo_config_for(repo)?;
 
         match &repo_config.repo_type {
             RepoType::Deb { .. } => {
@@ -183,7 +192,7 @@ impl RepoManager {
 
     /// List all packages in a repository
     pub async fn list_packages(&self, repo: &Repository) -> Result<Vec<PackageInfo>> {
-        let repo_config = self.repo_service.to_repo_config(repo)?;
+        let repo_config = self.repo_config_for(repo)?;
         let (mut packages, skipped): (Vec<PackageInfo>, Vec<SkippedPackage>) =
             match &repo_config.repo_type {
                 RepoType::Deb { .. } => {
@@ -283,7 +292,7 @@ impl RepoManager {
 
     /// Refresh repository metadata (download Packages.gz for DEB, repodata for RPM, check tarball latest)
     pub async fn refresh_repo(&self, repo: &Repository) -> Result<()> {
-        let repo_config = self.repo_service.to_repo_config(repo)?;
+        let repo_config = self.repo_config_for(repo)?;
         match &repo_config.repo_type {
             RepoType::Deb { .. } => {
                 let parser = DebParser;

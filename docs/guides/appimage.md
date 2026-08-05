@@ -11,7 +11,7 @@ ii app:https://example.com/MyTool-x86_64.AppImage
 ii app:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
-During install, ii shows a plan (package, source, slot, target, mode), then:
+During install, ii shows an operation summary (package, source, slot, target, mode), then:
 
 1. Downloads the AppImage to managed storage
 2. Sets executable permissions
@@ -87,4 +87,4 @@ Architectures: `x86_64`, `amd64`, `aarch64`, `arm64`, `armv7l`, `i386`, `ppc64le
 | :--- | ---: |
 | [Tarball packages](tarball.md) | [Slots](slots.md) |
 
-Last reviewed: 2026-07-20
+Last reviewed: 2026-07-29

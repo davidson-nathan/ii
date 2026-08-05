@@ -63,7 +63,7 @@ impl TarUndoHandler {
 
         // For now, return an error indicating this needs to be implemented
         Err(crate::core::errors::IiError::UnsupportedOperation(
-            "Tar package reinstall is not yet supported - please re-install from the original tar file".to_string(),
+            "Tar package reinstall cannot be undone because ii does not retain the original archive. Reinstall from the original archive or repository.".to_string(),
         ))
     }
 
