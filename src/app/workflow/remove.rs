@@ -4,7 +4,7 @@ use crate::app::common::slots::SlotManager;
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
-use crate::cli::render::non_native::{print_batch_tally, RemovePlan};
+use crate::cli::render::non_native::{print_batch_tally, RemoveOperation};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
@@ -298,11 +298,11 @@ pub async fn remove(
 
     // ii confirmation is only needed for non-native packages.
     // For native-only removals the native PM handles its own prompts.
-    // Build path-aware remove plans from the install database when available.
+    // Build path-aware remove operations from the install database when available.
     if has_non_native {
-        let remove_plans = build_remove_plans(history, &non_native_packages);
+        let remove_operations = build_remove_operations(history, &non_native_packages);
         if !prompts::confirm_remove_detailed(
-            &remove_plans,
+            &remove_operations,
             prompt_behavior.auto_yes,
             prompt_behavior.no_confirm,
         )? {
@@ -822,10 +822,10 @@ pub async fn remove(
     Ok(())
 }
 
-/// Build remove plans for confirmation (paths, slot, source when known).
-fn build_remove_plans(history: &History, packages: &[String]) -> Vec<RemovePlan> {
+/// Build remove operations for confirmation (paths, slot, source when known).
+fn build_remove_operations(history: &History, packages: &[String]) -> Vec<RemoveOperation> {
     let installed = history.list_packages().unwrap_or_default();
-    let mut plans = Vec::with_capacity(packages.len());
+    let mut operations = Vec::with_capacity(packages.len());
 
     for package in packages {
         let (prefix, rest) = parse_cross_package_prefix(package);
@@ -848,29 +848,29 @@ fn build_remove_plans(history: &History, packages: &[String]) -> Vec<RemovePlan>
                         .contains(&source_kind.to_lowercase()))
         });
 
-        let mut plan = RemovePlan::new(source_kind, &pkg_name)
+        let mut operation = RemoveOperation::new(source_kind, &pkg_name)
             .slot(&slot_name)
             .note("history will record remove");
 
         if let Some(info) = match_pkg {
-            plan = plan.source(info.source.clone());
+            operation = operation.source(info.source.clone());
             if let Some(ref dir) = info.install_dir {
-                plan = plan.path(dir.clone());
+                operation = operation.path(dir.clone());
             }
             if let Some(ref launcher) = info.launcher_path {
-                plan = plan.path(launcher.clone());
+                operation = operation.path(launcher.clone());
             }
             if let Some(ref desktop) = info.desktop_entry_path {
-                plan = plan.path(format!("desktop: {}", desktop));
+                operation = operation.path(format!("desktop: {}", desktop));
             }
         } else {
-            plan = plan.note(format!("no install record found for '{}'", package));
+            operation = operation.note(format!("no install record found for '{}'", package));
         }
 
-        plans.push(plan);
+        operations.push(operation);
     }
 
-    plans
+    operations
 }
 
 /// Remove a URL-installed package (cleanup install dir, launcher, history)

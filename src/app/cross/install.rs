@@ -154,9 +154,9 @@ pub async fn install_cross_packages(
                     crate::cli::render::non_native::OpPhase::Resolving,
                     Some(&format!("found in repository [{}]", repo.name)),
                 );
-                crate::cli::render::non_native::print_install_plan(
+                crate::cli::render::non_native::print_install_operation(
                     &out,
-                    &crate::cli::render::non_native::InstallPlan::new("cross", &package_name)
+                    &crate::cli::render::non_native::InstallOperation::new("cross", &package_name)
                         .version(pkg_info.version.clone())
                         .source(format!("{}:{}", repo.repo_type, repo.name))
                         .asset(pkg_info.filename.clone())

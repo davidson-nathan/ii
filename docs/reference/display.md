@@ -87,7 +87,7 @@ visual language:
 4. **Multi-package tally**: `Installed 2/2` or `Removed 2, failed 1`
 
 Remove confirmation lists install path, launcher, and desktop entries when known
-(path lists are capped; remainder shown as a count). Quiet mode suppresses plan
+(path lists are capped; remainder shown as a count). Quiet mode suppresses operation
 and phase lines but keeps the final success/error line. Spinners already skip
 animation when stdout is not a TTY.
 

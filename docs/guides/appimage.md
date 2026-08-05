@@ -11,7 +11,7 @@ ii app:https://example.com/MyTool-x86_64.AppImage
 ii app:https://example.com/MyTool-x86_64.AppImage --slot nightly
 ```
 
-During install, ii shows a plan (package, source, slot, target, mode), then:
+During install, ii shows an operation summary (package, source, slot, target, mode), then:
 
 1. Downloads the AppImage to managed storage
 2. Sets executable permissions

@@ -13,7 +13,7 @@ ii git:https://github.com/sharkdp/bat --version v0.26.1
 ii git:https://github.com/OWNER/REPO --prerelease
 ```
 
-What you see: a short install plan (package, version, source, slot, target, asset),
+What you see: a short install operation (package, version, source, slot, target, asset),
 then phase lines (`:: Downloading...`, extract/link/record as needed), and a stable
 final line `Installed <name> <version> (git)`.
 

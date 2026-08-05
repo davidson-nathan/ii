@@ -34,7 +34,7 @@ sudo ii rpm:google-chrome-stable
 sudo ii zst:package-name
 ```
 
-Install flow: **plan** (package, version, repo, asset) → convert/build (when needed) → install → `Installed <name> <version> (cross)`.
+Install flow: **operation** (package, version, repo, asset) → convert/build (when needed) → install → `Installed <name> <version> (cross)`.
 
 ## Add repositories
 

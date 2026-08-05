@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
 use crate::cli::render::non_native::{
-    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+    phase, print_install_operation, print_install_result, InstallOperation, OpPhase,
 };
 use crate::config::Config;
 use crate::core::cache::CacheManager;
@@ -293,9 +293,9 @@ pub async fn install(
     };
     let mode = if is_root { "system" } else { "user" };
     spinner.clear();
-    print_install_plan(
+    print_install_operation(
         &out,
-        &InstallPlan::new("url", &package_name)
+        &InstallOperation::new("url", &package_name)
             .source(url.clone())
             .slot(&slot_name)
             .target(install_dir.display().to_string())

@@ -6,7 +6,7 @@
 use crate::backends::native::PackageManagerExecutor;
 use crate::cli::output::Output;
 use crate::cli::render::non_native::{
-    phase, print_install_plan, print_install_result, InstallPlan, OpPhase,
+    phase, print_install_operation, print_install_result, InstallOperation, OpPhase,
 };
 use crate::core::errors::Result;
 use crate::core::history::{History, OperationDetails};
@@ -38,9 +38,9 @@ pub async fn install_flatpak_packages(
 ) -> Result<()> {
     let out = Output::new();
     let mode = if user_mode { "user" } else { "system" };
-    print_install_plan(
+    print_install_operation(
         &out,
-        &InstallPlan::new("flatpak", package)
+        &InstallOperation::new("flatpak", package)
             .source("flathub")
             .mode(mode),
     );
