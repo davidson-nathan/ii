@@ -50,7 +50,13 @@ pub async fn cmd_undo(
         operation.package
     );
 
-    crate::app::workflow::undo(config, history, &operation).await?;
+    crate::app::workflow::undo(
+        config,
+        history,
+        &operation,
+        crate::cli::prompts::PromptBehavior::from_cli(auto_yes, non_interactive),
+    )
+    .await?;
     let undo_id = history.record_undo(&operation)?;
 
     tracing::info!(

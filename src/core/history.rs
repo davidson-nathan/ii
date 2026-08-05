@@ -100,12 +100,8 @@ impl Action {
 
     /// Check if this action type can be undone.
     ///
-    /// Only install and remove operations can be undone safely.
-    /// Updates are recorded for history but cannot be undone due to:
-    /// - Unavailability of old version artifacts
-    /// - Potential configuration changes during updates
-    /// - Dependency changes that cannot be safely reversed
-    /// - Data migrations that may have occurred
+    /// Update operations are validated against their retained artifact or
+    /// package-manager downgrade metadata when undo executes.
     pub fn is_undoable(&self) -> bool {
         matches!(
             self,
@@ -116,13 +112,14 @@ impl Action {
                 | Action::InstallGit
                 | Action::InstallAppImage
                 | Action::InstallFlatpak
+                | Action::Update
                 | Action::Purge
         )
     }
 
     /// Get the reverse action for undo planning.
     ///
-    /// Returns an error for non-undoable actions like Update.
+    /// Update is its own inverse because undo and redo select opposite versions.
     pub fn reverse(&self) -> Result<Self, IiError> {
         match self {
             Action::Install
@@ -132,9 +129,7 @@ impl Action {
             | Action::InstallAppImage
             | Action::InstallFlatpak => Ok(Action::Remove),
             Action::Remove | Action::Purge => Ok(Action::Install),
-            Action::Update => Err(IiError::InvalidOperation(
-                "Update operations cannot be undone. They are recorded for history only, as reverting an update would require access to old version artifacts and could not safely reverse configuration or data migrations. Use system snapshots if you need to rollback to a previous state.".to_string()
-            )),
+            Action::Update => Ok(Action::Update),
             Action::Unknown(s) => Err(IiError::InvalidOperation(format!(
                 "Unknown action '{}' cannot be undone",
                 s
@@ -181,6 +176,30 @@ pub enum OperationDetails {
     Git(GitDetails),
     AppImage(AppImageDetails),
     Flatpak(FlatpakDetails),
+    Update(UpdateDetails),
+}
+
+/// Version and replay metadata captured for an update operation.
+///
+/// Undo and redo re-run the package source install path for the target
+/// version, so the recorded metadata only needs enough state to fetch that
+/// exact version again: an artifact URL for appimage/cross updates and the
+/// Flatpak commit hashes captured around the update.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct UpdateDetails {
+    pub from_version: String,
+    pub to_version: String,
+    /// Exact artifact URL that served `to_version` (appimage/cross).
+    #[serde(default)]
+    pub artifact_url: Option<String>,
+    /// Flatpak commit that serves `to_version` after the update.
+    #[serde(default)]
+    pub flatpak_commit: Option<String>,
+    /// Flatpak commit that served `from_version` before the update.
+    #[serde(default)]
+    pub flatpak_from_commit: Option<String>,
+    #[serde(default)]
+    pub package_manager: Option<String>,
 }
 
 impl OperationDetails {
@@ -281,12 +300,14 @@ impl OperationDetails {
 
     pub fn appimage(
         url: impl Into<String>,
+        asset_url: Option<String>,
         binary_path: Option<String>,
         launcher_path: Option<String>,
         desktop_entry_path: Option<String>,
     ) -> Self {
         Self::AppImage(AppImageDetails {
             url: url.into(),
+            asset_url,
             binary_path,
             launcher_path,
             desktop_entry_path,
@@ -359,6 +380,11 @@ pub struct GitDetails {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppImageDetails {
     pub url: String,
+    /// Resolved (redirect-followed) download URL when it pins the installed
+    /// version. None when the source URL is a rolling link that no longer
+    /// serves the installed version, which makes the op non-replayable.
+    #[serde(default)]
+    pub asset_url: Option<String>,
     pub binary_path: Option<String>,
     pub launcher_path: Option<String>,
     pub desktop_entry_path: Option<String>,
@@ -800,6 +826,36 @@ impl History {
         self.record(Action::Update, package, true, output)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_update_with_context(
+        &self,
+        package: &str,
+        source: PackageSource,
+        slot: &str,
+        from_version: &str,
+        to_version: &str,
+        artifact_url: Option<String>,
+        flatpak_commit: Option<String>,
+        flatpak_from_commit: Option<String>,
+        package_manager: Option<String>,
+    ) -> Result<i64, IiError> {
+        let details = OperationDetails::Update(UpdateDetails {
+            from_version: from_version.to_string(),
+            to_version: to_version.to_string(),
+            artifact_url,
+            flatpak_commit,
+            flatpak_from_commit,
+            package_manager,
+        });
+        let meta = OperationMetaBuilder::new(source)
+            .slot(slot)
+            .version(to_version)
+            .details(details)
+            .output(format!("{} -> {}", from_version, to_version))
+            .build();
+        self.record_with_meta(Action::Update, package, true, meta)
+    }
+
     /// Record remove operation by discovering package context from packages.
     pub fn record_remove_for_installed(
         &self,
@@ -968,8 +1024,11 @@ impl History {
     }
 
     /// Get the last undoable operation.
+    ///
+    /// Updates are default-undoable except a native multi-package system
+    /// upgrade (no single-version replay) and legacy native updates that
+    /// predate package-manager metadata.
     pub fn get_last_undoable(&self) -> Result<Option<Operation>, IiError> {
-        // Only select undoable action types (install, remove, purge, and their variants)
         let undoable_actions = [
             "install",
             "install-sys",
@@ -979,24 +1038,55 @@ impl History {
             "install-flatpak",
             "remove",
             "purge",
+            "update",
         ];
 
-        let placeholders = ["?"; 8]; // 8 undoable actions
+        let placeholders = ["?"; 9];
         let placeholders_str = placeholders.join(",");
 
         let mut stmt = self
             .db
             .prepare(&format!(
-                "SELECT {} FROM operations WHERE success = 1 AND undone = 0 AND action IN ({}) ORDER BY id DESC LIMIT 1",
+                "SELECT {} FROM operations WHERE success = 1 AND undone = 0 AND action IN ({}) ORDER BY id DESC",
                 OPERATION_COLUMNS, placeholders_str
             ))
             .to_db_result()?;
 
-        match stmt.query_row(undoable_actions, parse_operation_row) {
-            Ok(op) => Ok(Some(op)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(IiError::DatabaseError(e)),
+        let rows = stmt
+            .query_map(undoable_actions, parse_operation_row)
+            .to_db_result()?;
+        for row in rows {
+            let operation = row.to_db_result()?;
+            if Self::default_undoable(&operation) {
+                return Ok(Some(operation));
+            }
         }
+        Ok(None)
+    }
+
+    /// True when an operation is a good default undo target.
+    ///
+    /// Updates are replayed by re-running the source install path, so any
+    /// update is default-undoable except a native multi-package system
+    /// upgrade (no single-version replay) and legacy native updates that
+    /// predate package-manager metadata.
+    fn default_undoable(operation: &Operation) -> bool {
+        if operation.action != Action::Update {
+            return true;
+        }
+        if operation.source == PackageSource::Native && operation.package == "system-upgrade" {
+            return false;
+        }
+        if operation.source == PackageSource::Native {
+            return matches!(
+                operation.details,
+                Some(OperationDetails::Update(UpdateDetails {
+                    package_manager: Some(_),
+                    ..
+                }))
+            );
+        }
+        true
     }
 
     /// Get the last operation currently in undone state.
@@ -1042,10 +1132,8 @@ impl History {
         // Check if this action type can be undone
         if !operation.action.is_undoable() {
             return Err(IiError::InvalidOperation(format!(
-                "Operation {} ({}) cannot be undone. {} operations are recorded for history only. Use system snapshots if you need to rollback to a previous state.",
-                operation.id,
-                operation.action,
-                operation.action
+                "Operation {} ({}) cannot be undone because its action is unsupported.",
+                operation.id, operation.action
             )));
         }
 
@@ -1107,11 +1195,27 @@ impl History {
 
         let mut builder =
             OperationMetaBuilder::new(operation.source.clone()).slot(operation.slot.clone());
-        if let Some(version) = &operation.version {
-            builder = builder.version(version.clone());
+        // An update undo records the actual transition (to -> from) instead
+        // of copying the original details, so history stays linear.
+        let (version, details) = match &operation.details {
+            Some(OperationDetails::Update(update)) if undo_action == Action::Update => (
+                Some(update.from_version.clone()),
+                Some(OperationDetails::Update(UpdateDetails {
+                    from_version: update.to_version.clone(),
+                    to_version: update.from_version.clone(),
+                    artifact_url: None,
+                    flatpak_commit: update.flatpak_from_commit.clone(),
+                    flatpak_from_commit: update.flatpak_commit.clone(),
+                    package_manager: update.package_manager.clone(),
+                })),
+            ),
+            _ => (operation.version.clone(), operation.details.clone()),
+        };
+        if let Some(version) = version {
+            builder = builder.version(version);
         }
-        if let Some(details) = &operation.details {
-            builder = builder.details(details.clone());
+        if let Some(details) = details {
+            builder = builder.details(details);
         }
         builder = builder.output(format!("undo of operation {}", operation.id));
 
@@ -1157,7 +1261,7 @@ impl History {
         Ok(operation)
     }
 
-    fn latest_install_details(
+    pub(crate) fn latest_install_details(
         &self,
         package: &str,
         slot: &str,
@@ -1975,6 +2079,7 @@ mod tests {
             Some("1.0.0"),
             Some(OperationDetails::appimage(
                 "https://example.com/bat.AppImage",
+                Some("https://example.com/bat-1.0.0.AppImage".to_string()),
                 Some("/opt/ii/apps/bat.AppImage".to_string()),
                 Some("/usr/local/bin/bat".to_string()),
                 Some("/usr/local/share/applications/bat.desktop".to_string()),
@@ -2519,7 +2624,8 @@ mod tests {
     }
 
     #[test]
-    fn test_update_operations_cannot_be_undone() -> Result<(), Box<dyn std::error::Error>> {
+    fn test_update_operations_are_selected_for_source_specific_undo(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
         let history = setup_test_history(&dir)?;
 
@@ -2527,7 +2633,7 @@ mod tests {
         let install_id = history.record_install("test-package")?;
         assert!(install_id > 0);
 
-        // Record an update operation (NOT undoable)
+        // Record an update operation for source-specific undo validation.
         let update_id = history.record(Action::Update, "test-package", true, None)?;
         assert!(update_id > 0);
 
@@ -2536,39 +2642,43 @@ mod tests {
         assert_eq!(install_op.id, install_id);
         assert!(install_op.action.is_undoable());
 
-        // Verify that the update operation cannot be undone
-        let result = history.get_undo_operation(Some(update_id));
-        assert!(result.is_err());
-        match result {
-            Err(IiError::InvalidOperation(msg)) => {
-                assert!(msg.contains("cannot be undone"));
-                assert!(msg.contains("update"));
-            }
-            _ => panic!("Expected InvalidOperation error for update undo"),
-        }
+        let update_operation = history.get_undo_operation(Some(update_id))?;
+        assert_eq!(update_operation.id, update_id);
 
-        // Verify that Action::Update.is_undoable() returns false
-        assert!(!Action::Update.is_undoable());
+        assert!(Action::Update.is_undoable());
+
+        // A native system upgrade is not default-undoable because it cannot
+        // be replayed as one version transition, so it does not block the
+        // default undo of an earlier reversible action.
+        history.record_with_meta(
+            Action::Update,
+            "system-upgrade",
+            true,
+            OperationMetaBuilder::new(PackageSource::Native)
+                .details(OperationDetails::Update(UpdateDetails {
+                    from_version: "multiple pre-update versions".to_string(),
+                    to_version: "multiple updated versions".to_string(),
+                    artifact_url: None,
+                    flatpak_commit: None,
+                    flatpak_from_commit: None,
+                    package_manager: Some("apt".to_string()),
+                }))
+                .build(),
+        )?;
+        let default_undoable = history.get_last_undoable()?.unwrap();
+        assert_eq!(default_undoable.id, install_id);
 
         // Verify that Action::Install.is_undoable() returns true
         assert!(Action::Install.is_undoable());
         assert!(Action::Remove.is_undoable());
 
-        // Verify that get_last_undoable skips update operations
+        // A later install remains the newest undoable operation.
         history.record_install("another-package")?;
         let last_undoable = history.get_last_undoable()?.unwrap();
         assert_eq!(last_undoable.package, "another-package");
         assert!(!matches!(last_undoable.action, Action::Update));
 
-        // Verify that reverse() returns an error for Update
-        let reverse_result = Action::Update.reverse();
-        assert!(reverse_result.is_err());
-        match reverse_result {
-            Err(IiError::InvalidOperation(msg)) => {
-                assert!(msg.contains("cannot be undone"));
-            }
-            _ => panic!("Expected InvalidOperation error for Update.reverse()"),
-        }
+        assert_eq!(Action::Update.reverse()?, Action::Update);
 
         // Verify that reverse() works for undoable actions
         assert!(matches!(Action::Install.reverse(), Ok(Action::Remove)));

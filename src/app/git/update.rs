@@ -15,7 +15,9 @@ use crate::core::repository_service::RepositoryService;
 use crate::infra::progress::Spinner;
 
 use super::releases::parse_git_target;
-use super::types::{AssetFormat, GitInstallOptions, GitPlatform, GitRelease, GitReleaseClient};
+use super::types::{
+    AssetFormat, GitAsset, GitInstallOptions, GitPlatform, GitRelease, GitReleaseClient,
+};
 
 /// Type alias for git package metadata from database
 type GitPackageMetadata = (String, String, String, Option<String>, Option<String>);
@@ -262,14 +264,16 @@ pub async fn update_git_package(
             install_root.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
         };
 
-        // Backup existing installation
-        let backup_dir = install_dir.with_extension("backup");
-        let had_existing = install_dir.exists();
-        if had_existing {
-            if backup_dir.exists() {
-                std::fs::remove_dir_all(&backup_dir)?;
-            }
-            std::fs::rename(&install_dir, &backup_dir)?;
+        // Backup existing installation in a journaled, temp backup path.
+        // The transaction is committed after history is recorded, which
+        // deletes the backup; in-flight crash safety comes from the journal.
+        let id = crate::infra::random::random_uuid_v4()?;
+        let transaction_id = format!("update-git-{id}");
+        let backup_dir = install_dir.with_extension(format!("ii-prev-{id}"));
+        let mut transaction =
+            crate::core::transaction::Transaction::new(&transaction_id, &config.journal_dir)?;
+        if install_dir.exists() {
+            transaction.backup_existing(&install_dir, &backup_dir)?;
         }
 
         std::fs::create_dir_all(&install_dir)?;
@@ -285,23 +289,19 @@ pub async fn update_git_package(
         };
 
         if let Err(e) = extract_result {
-            if had_existing {
-                let _ = std::fs::remove_dir_all(&install_dir);
-                let _ = std::fs::rename(&backup_dir, &install_dir);
-            }
+            transaction.rollback()?;
             return Err(e);
         }
 
         // Find the best executable
-        let executable =
+        let Some(executable) =
             crate::app::git::install::find_executable(&install_dir, &installed_pkg.name, None)
-                .ok_or_else(|| {
-                    if had_existing {
-                        let _ = std::fs::remove_dir_all(&install_dir);
-                        let _ = std::fs::rename(&backup_dir, &install_dir);
-                    }
-                    IiError::PackageOperationFailed("No executable found in package".to_string())
-                })?;
+        else {
+            transaction.rollback()?;
+            return Err(IiError::PackageOperationFailed(
+                "No executable found in package".to_string(),
+            ));
+        };
 
         // Create/update symlink in bin dir
         let bin_dir = if is_root {
@@ -320,18 +320,19 @@ pub async fn update_git_package(
         } else {
             bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
         };
-        crate::app::git::install::create_symlink(&executable, &launcher_path)?;
-
-        // Clean up backup on success
-        if had_existing && backup_dir.exists() {
-            let _ = std::fs::remove_dir_all(&backup_dir);
+        if let Err(error) = crate::app::git::install::create_symlink(&executable, &launcher_path) {
+            transaction.rollback()?;
+            return Err(error);
         }
 
-        history.update_package_version(
+        if let Err(error) = history.update_package_version(
             &installed_pkg.name,
             &installed_pkg.slot,
             &release.version,
-        )?;
+        ) {
+            transaction.rollback()?;
+            return Err(error);
+        }
 
         let source_tag = match target.platform {
             crate::app::git::types::GitPlatform::GitHub => "git-github",
@@ -340,7 +341,7 @@ pub async fn update_git_package(
 
         let asset_format_str = format!("{:?}", selected_asset.format);
 
-        history.upsert_git_package_metadata(
+        if let Err(error) = history.upsert_git_package_metadata(
             &installed_pkg.name,
             source_tag,
             &target.original_url,
@@ -354,7 +355,43 @@ pub async fn update_git_package(
             Some(&selected_asset.name),
             Some(&asset_format_str),
             &installed_pkg.slot,
-        )?;
+        ) {
+            let _ = history.update_package_version(
+                &installed_pkg.name,
+                &installed_pkg.slot,
+                &current_version,
+            );
+            transaction.rollback()?;
+            return Err(error);
+        }
+        let source = match target.platform {
+            crate::app::git::types::GitPlatform::GitHub => {
+                crate::core::source::PackageSource::GitHub
+            }
+            crate::app::git::types::GitPlatform::GitLab => {
+                crate::core::source::PackageSource::GitLab
+            }
+        };
+        if let Err(error) = history.record_update_with_context(
+            &installed_pkg.name,
+            source,
+            &installed_pkg.slot,
+            &current_version,
+            &release.version,
+            None,
+            None,
+            None,
+            None,
+        ) {
+            let _ = history.update_package_version(
+                &installed_pkg.name,
+                &installed_pkg.slot,
+                &current_version,
+            );
+            transaction.rollback()?;
+            return Err(error);
+        }
+        transaction.commit()?;
 
         out.section_header(&format!(
             "Successfully updated '{}' from {} to {}.",
@@ -425,57 +462,105 @@ pub async fn update_git_package(
 
     // ============================================================
     // STEP 3: Extraction succeeded! Now rename old version to backup
-    // This is our backup - use mv (fast!)
+    // This is our backup - use mv (fast!). The backup is a temp sibling
+    // directory that the transaction commit removes after history is recorded.
     // ============================================================
     out.info("Backing up current version...");
 
-    let backup_dir = if install_dir.exists() {
-        let backup = install_dir.with_extension("old");
-        if backup.exists() {
-            std::fs::remove_dir_all(&backup)?;
-        }
-        std::fs::rename(&install_dir, &backup)?;
-        Some(backup)
-    } else {
-        None
-    };
+    let id = crate::infra::random::random_uuid_v4()?;
+    let transaction_id = format!("update-git-{id}");
+    let mut transaction =
+        crate::core::transaction::Transaction::new(&transaction_id, &config.journal_dir)?;
+    let backup_dir = install_dir.with_extension(format!("ii-prev-{id}"));
+    if install_dir.exists() {
+        transaction.backup_existing(&install_dir, &backup_dir)?;
+    }
 
     // ============================================================
     // STEP 4: Move extracted files to final location (atomic)
     // ============================================================
     out.info("Installing new version...");
 
-    let install_result = match selected_asset.format {
-        AssetFormat::TarGz
-        | AssetFormat::TarXz
-        | AssetFormat::TarBz2
-        | AssetFormat::TarZst
-        | AssetFormat::Zip => {
-            // Move temp extract to final location
-            if let Err(e) = std::fs::rename(&temp_extract_dir, &install_dir) {
-                // Move failed, restore backup
-                if let Some(ref backup) = backup_dir {
-                    let _ = std::fs::rename(backup, &install_dir);
-                }
-                Err(crate::core::errors::IiError::IoError(e))
-            } else {
-                // Success - find executable and create symlink
-                let executable = crate::app::git::install::find_executable(
-                    &install_dir,
-                    &installed_pkg.name,
-                    None,
-                )
-                .ok_or_else(|| {
-                    // Restore backup if executable not found
-                    if let Some(ref backup) = backup_dir {
-                        let _ = std::fs::remove_dir_all(&install_dir);
-                        let _ = std::fs::rename(backup, &install_dir);
-                    }
-                    crate::core::errors::IiError::PackageOperationFailed(
-                        "No executable found".to_string(),
+    let install_result = (|| -> Result<()> {
+        match selected_asset.format {
+            AssetFormat::TarGz
+            | AssetFormat::TarXz
+            | AssetFormat::TarBz2
+            | AssetFormat::TarZst
+            | AssetFormat::Zip => {
+                // Move temp extract to final location
+                if let Err(e) = transaction.move_path(&temp_extract_dir, &install_dir) {
+                    Err(e)
+                } else {
+                    // Success - find executable and create symlink
+                    let executable = crate::app::git::install::find_executable(
+                        &install_dir,
+                        &installed_pkg.name,
+                        None,
                     )
-                })?;
+                    .ok_or_else(|| {
+                        crate::core::errors::IiError::PackageOperationFailed(
+                            "No executable found".to_string(),
+                        )
+                    })?;
 
+                    let bin_dir = if is_root {
+                        std::path::PathBuf::from("/usr/local/bin")
+                    } else {
+                        dirs::executable_dir()
+                            .unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
+                    };
+                    std::fs::create_dir_all(&bin_dir)?;
+
+                    let launcher_path = if installed_pkg.slot == "default" {
+                        bin_dir.join(&installed_pkg.name)
+                    } else {
+                        bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
+                    };
+
+                    crate::app::git::install::create_symlink(&executable, &launcher_path)?;
+
+                    // Detect and prompt to fix chrome-sandbox permissions
+                    use crate::app::common::sandbox_fix;
+                    let _ =
+                        sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
+
+                    // Scan extract tree for shipped systemd units
+                    let out = crate::cli::output::Output::new();
+                    crate::app::common::service_detect::notify_if_service_required_from_tree(
+                        &installed_pkg.name,
+                        &install_dir,
+                        prompt_behavior,
+                        &out,
+                    );
+
+                    Ok(())
+                }
+            }
+            AssetFormat::AppImage => {
+                // For AppImage, the temp dir contains the appimage file
+                let temp_appimage = temp_extract_dir.join(&selected_asset.name);
+                if !temp_appimage.exists() {
+                    return Err(crate::core::errors::IiError::PackageOperationFailed(
+                        "AppImage not found in temp".to_string(),
+                    ));
+                }
+
+                // Create install dir
+                std::fs::create_dir_all(&install_dir)?;
+
+                // Move AppImage to install dir
+                let dest_appimage = install_dir.join(&selected_asset.name);
+                if let Err(e) = std::fs::rename(&temp_appimage, &dest_appimage) {
+                    return Err(crate::core::errors::IiError::IoError(e));
+                }
+
+                // Make executable
+                let mut perms = std::fs::metadata(&dest_appimage)?.permissions();
+                perms.set_mode(perms.mode() | 0o755);
+                std::fs::set_permissions(&dest_appimage, perms)?;
+
+                // Create symlink
                 let bin_dir = if is_root {
                     std::path::PathBuf::from("/usr/local/bin")
                 } else {
@@ -490,122 +575,82 @@ pub async fn update_git_package(
                     bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
                 };
 
-                crate::app::git::install::create_symlink(&executable, &launcher_path)?;
-
-                // Detect and prompt to fix chrome-sandbox permissions
-                use crate::app::common::sandbox_fix;
-                let _ = sandbox_fix::detect_and_prompt_sandbox_fix(&install_dir, prompt_behavior);
-
-                // Scan extract tree for shipped systemd units
-                let out = crate::cli::output::Output::new();
-                crate::app::common::service_detect::notify_if_service_required_from_tree(
-                    &installed_pkg.name,
-                    &install_dir,
-                    prompt_behavior,
-                    &out,
-                );
+                crate::app::git::install::create_symlink(&dest_appimage, &launcher_path)?;
 
                 Ok(())
             }
+            _ => Ok(()),
         }
-        AssetFormat::AppImage => {
-            // For AppImage, the temp dir contains the appimage file
-            let temp_appimage = temp_extract_dir.join(&selected_asset.name);
-            if !temp_appimage.exists() {
-                // Restore backup
-                if let Some(ref backup) = backup_dir {
-                    let _ = std::fs::rename(backup, &install_dir);
-                }
-                return Err(crate::core::errors::IiError::PackageOperationFailed(
-                    "AppImage not found in temp".to_string(),
-                ));
-            }
-
-            // Create install dir
-            std::fs::create_dir_all(&install_dir)?;
-
-            // Move AppImage to install dir
-            let dest_appimage = install_dir.join(&selected_asset.name);
-            if let Err(e) = std::fs::rename(&temp_appimage, &dest_appimage) {
-                // Move failed, restore backup
-                if let Some(ref backup) = backup_dir {
-                    let _ = std::fs::remove_dir_all(&install_dir);
-                    let _ = std::fs::rename(backup, &install_dir);
-                }
-                return Err(crate::core::errors::IiError::IoError(e));
-            }
-
-            // Make executable
-            let mut perms = std::fs::metadata(&dest_appimage)?.permissions();
-            perms.set_mode(perms.mode() | 0o755);
-            std::fs::set_permissions(&dest_appimage, perms)?;
-
-            // Create symlink
-            let bin_dir = if is_root {
-                std::path::PathBuf::from("/usr/local/bin")
-            } else {
-                dirs::executable_dir().unwrap_or_else(|| std::path::PathBuf::from("~/.local/bin"))
-            };
-            std::fs::create_dir_all(&bin_dir)?;
-
-            let launcher_path = if installed_pkg.slot == "default" {
-                bin_dir.join(&installed_pkg.name)
-            } else {
-                bin_dir.join(format!("{}-{}", installed_pkg.name, installed_pkg.slot))
-            };
-
-            crate::app::git::install::create_symlink(&dest_appimage, &launcher_path)?;
-
-            Ok(())
-        }
-        _ => Ok(()),
-    };
+    })();
 
     // ============================================================
     // STEP 5: Handle result
     // ============================================================
     match install_result {
         Ok(_) => {
-            // Success! Clean up backup
-            if let Some(backup) = backup_dir {
-                out.info("Cleaning up backup...");
-                let _ = std::fs::remove_dir_all(&backup);
-            }
-
             // Clean up temp dir if it still exists
             if temp_extract_dir.exists() {
                 let _ = std::fs::remove_dir_all(&temp_extract_dir);
             }
 
-            // Update database records
-            history.update_package_version(
-                &installed_pkg.name,
-                &installed_pkg.slot,
-                &release.version,
-            )?;
+            // Record history before committing the file swap so a database
+            // failure rolls the transaction back instead of leaving the new
+            // version installed without a matching history entry.
+            let record_result = (|| -> Result<()> {
+                history.update_package_version(
+                    &installed_pkg.name,
+                    &installed_pkg.slot,
+                    &release.version,
+                )?;
 
-            let source_tag = match target.platform {
-                crate::app::git::types::GitPlatform::GitHub => "git-github",
-                crate::app::git::types::GitPlatform::GitLab => "git-gitlab",
-            };
+                let source_tag = match target.platform {
+                    crate::app::git::types::GitPlatform::GitHub => "git-github",
+                    crate::app::git::types::GitPlatform::GitLab => "git-gitlab",
+                };
 
-            let asset_format_str = format!("{:?}", selected_asset.format);
+                let asset_format_str = format!("{:?}", selected_asset.format);
 
-            history.upsert_git_package_metadata(
-                &installed_pkg.name,
-                source_tag,
-                &target.original_url,
-                &release.version,
-                None, // commit_hash
-                &install_dir.to_string_lossy(),
-                "",    // binary_path - updated below
-                None,  // desktop_entry_path
-                None,  // checksum
-                false, // is_self
-                Some(&selected_asset.name),
-                Some(&asset_format_str),
-                &installed_pkg.slot,
-            )?;
+                history.upsert_git_package_metadata(
+                    &installed_pkg.name,
+                    source_tag,
+                    &target.original_url,
+                    &release.version,
+                    None, // commit_hash
+                    &install_dir.to_string_lossy(),
+                    "",    // binary_path - updated below
+                    None,  // desktop_entry_path
+                    None,  // checksum
+                    false, // is_self
+                    Some(&selected_asset.name),
+                    Some(&asset_format_str),
+                    &installed_pkg.slot,
+                )?;
+                let source = match target.platform {
+                    crate::app::git::types::GitPlatform::GitHub => {
+                        crate::core::source::PackageSource::GitHub
+                    }
+                    crate::app::git::types::GitPlatform::GitLab => {
+                        crate::core::source::PackageSource::GitLab
+                    }
+                };
+                history.record_update_with_context(
+                    &installed_pkg.name,
+                    source,
+                    &installed_pkg.slot,
+                    &current_version,
+                    &release.version,
+                    None,
+                    None,
+                    None,
+                    None,
+                )?;
+                Ok(())
+            })();
+            if let Err(error) = record_result {
+                transaction.rollback()?;
+                return Err(error);
+            }
+            transaction.commit()?;
 
             out.section_header(&format!(
                 "Successfully updated '{}' from {} to {}.",
@@ -620,20 +665,8 @@ pub async fn update_git_package(
             out.error(format!("Installation failed: {}", e));
             out.print("Restoring previous version...");
 
-            if let Some(backup) = backup_dir {
-                // Delete failed installation
-                if install_dir.exists() {
-                    let _ = std::fs::remove_dir_all(&install_dir);
-                }
-
-                // Move backup back
-                if let Err(restore_err) = std::fs::rename(&backup, &install_dir) {
-                    out.error(format!("Failed to restore backup: {}", restore_err));
-                    return Err(e);
-                }
-
-                out.success("Previous version restored successfully");
-            }
+            transaction.rollback()?;
+            out.success("Previous version restored successfully");
 
             // Clean up temp dir
             if temp_extract_dir.exists() {
@@ -643,6 +676,142 @@ pub async fn update_git_package(
             Err(e)
         }
     }
+}
+
+/// Reinstall a git-installed package at a specific recorded version.
+///
+/// Replay entry point used by update undo/redo. Reads the saved asset name
+/// from `git_package_details`, fetches the release tagged with `version`,
+/// selects the matching asset, and re-runs the git install path into the
+/// existing slot. Records an install operation (not an update), so history
+/// stays linear.
+pub async fn reinstall_git_version(
+    config: &Config,
+    history: &mut History,
+    package: &str,
+    slot: &str,
+    version: &str,
+) -> Result<()> {
+    let saved: Option<GitPackageMetadata> = history
+        .db
+        .query_row(
+            "SELECT gpd.repository_url, p.version, p.source_type, gpd.asset_name, gpd.asset_format
+             FROM git_package_details gpd
+             JOIN packages p ON gpd.package_id = p.id
+             WHERE p.name = ? AND p.slot = ? AND p.status = 'installed'
+             LIMIT 1",
+            rusqlite::params![package, slot],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .ok();
+
+    let (repo_url, _current_version, _source_type, saved_asset_name, saved_asset_format) =
+        match saved {
+            Some(data) => data,
+            None => {
+                return Err(IiError::InvalidOperation(format!(
+                    "Cannot replay '{}': no git package metadata was recorded. Reinstall it with ii git:{}",
+                    package, package
+                )))
+            }
+        };
+    let saved_asset_name = saved_asset_name.ok_or_else(|| {
+        IiError::InvalidOperation(format!(
+            "Cannot replay '{}' at version {}: no saved asset name was recorded. Reinstall the package with --reselect.",
+            package, version
+        ))
+    })?;
+
+    let target = parse_git_target(&format!("git:{}", repo_url))?;
+    let client = GitReleaseClient::new()?;
+    let release = client.fetch_version(&target, version).await?;
+
+    let asset = select_asset_for_version(
+        &release,
+        &saved_asset_name,
+        saved_asset_format.as_deref(),
+        package,
+    )?;
+    if !asset.format.is_supported_install_format() {
+        return Err(IiError::UnsupportedOperation(format!(
+            "Cannot replay '{}': saved asset '{}' has unsupported format {:?}",
+            package, asset.name, asset.format
+        )));
+    }
+
+    let out = Output::new();
+    out.info(format!(
+        "Reinstalling {} at version {} (asset: {})",
+        package, release.version, asset.name
+    ));
+
+    let options = GitInstallOptions {
+        format: None,
+        asset: Some(asset.name),
+        prerelease: false,
+        version: Some(release.version.clone()),
+        arch: None,
+        libc: None,
+        component: None,
+        link_all: false,
+        create_desktop: Some(false),
+    };
+    crate::app::git::install::install_git_release_package_direct(
+        config,
+        history,
+        &format!("git:{}", repo_url),
+        &options,
+        Some(slot),
+        PromptBehavior::new(true, true),
+    )
+    .await
+}
+
+/// Match the recorded asset in a release for a specific version.
+///
+/// Mirrors the update flow's selection: exact name, then version-stripped
+/// name, then same format. Fails with a clear error when no asset matches.
+fn select_asset_for_version(
+    release: &GitRelease,
+    saved_asset_name: &str,
+    saved_asset_format: Option<&str>,
+    package: &str,
+) -> Result<GitAsset> {
+    if let Some(asset) = release.assets.iter().find(|a| a.name == saved_asset_name) {
+        return Ok(asset.clone());
+    }
+
+    let strip_version =
+        |name: &str| -> String { get_version_strip_regex().replace(name, "").to_string() };
+    let saved_base = strip_version(saved_asset_name);
+    if let Some(asset) = release
+        .assets
+        .iter()
+        .find(|a| strip_version(&a.name) == saved_base)
+    {
+        return Ok(asset.clone());
+    }
+
+    if let Some(asset) = release.assets.iter().find(|a| {
+        saved_asset_format
+            .map(|f| format!("{:?}", a.format) == f)
+            .unwrap_or(false)
+    }) {
+        return Ok(asset.clone());
+    }
+
+    Err(IiError::InvalidOperation(format!(
+        "Cannot replay '{}': saved asset '{}' was not found in release '{}' and no fallback asset matched.",
+        package, saved_asset_name, release.version
+    )))
 }
 
 #[derive(Debug, Clone)]
@@ -809,7 +978,7 @@ impl GitUndoHandler {
                     .await
                 }
                 Action::Update => Err(crate::core::errors::IiError::UnsupportedOperation(
-                    "Undo/redo for git update operations is not supported yet".to_string(),
+                    "Git update undo/redo is handled by the replay workflow in app::workflow::undo; this handler only serves install/remove actions.".to_string(),
                 )),
                 Action::Unknown(ref s) => Err(crate::core::errors::IiError::UnsupportedOperation(
                     format!("Cannot undo unknown action '{}'", s),

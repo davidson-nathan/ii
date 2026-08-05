@@ -733,6 +733,20 @@ pub async fn remove(
                     }
                     continue;
                 }
+            } else if remove_non_native_slots(
+                config,
+                history,
+                &package_name,
+                is_root,
+                &mut successfully_removed,
+                &mut failed_packages,
+            )
+            .await
+            {
+                // No default slot exists, but the package is installed in
+                // non-native slots (e.g. git/url/appimage with --slot).
+                // Those are user-local removals and must not require root.
+                continue;
             }
 
             if !is_root {
@@ -919,6 +933,68 @@ fn remove_url_package(
     }
 
     Ok(())
+}
+
+/// Remove all non-native (user-local) slots for a package when no default slot
+/// exists (e.g. a package installed only via `--slot <name>`). Returns true if
+/// at least one slot was removed. Native slots are left for the package manager.
+async fn remove_non_native_slots(
+    config: &Config,
+    history: &mut History,
+    package_name: &str,
+    is_root: bool,
+    successfully_removed: &mut usize,
+    failed_packages: &mut Vec<(String, String)>,
+) -> bool {
+    let db_conn = match crate::core::db::open(&config.db_path) {
+        Ok(conn) => conn,
+        Err(_) => return false,
+    };
+    let slot_manager = SlotManager::new(db_conn);
+    let slots = match slot_manager.get_slots(package_name) {
+        Ok(slots) => slots,
+        Err(_) => return false,
+    };
+
+    let mut removed_any = false;
+    for slot_info in slots {
+        let result = if matches!(
+            slot_info.source,
+            PackageSource::GitHub | PackageSource::GitLab
+        ) {
+            crate::app::git::remove_git_package(history, package_name, Some(&slot_info.slot))
+        } else if slot_info.source == PackageSource::AppImage {
+            crate::app::appimage::AppImageHandler::remove_installed_slot(
+                history,
+                package_name,
+                Some(&slot_info.slot),
+            )
+        } else if slot_info.source == PackageSource::Url {
+            remove_url_package(history, package_name, &slot_info.slot, is_root)
+        } else {
+            // Native slot - leave for the package manager.
+            continue;
+        };
+
+        match result {
+            Ok(_) => {
+                removed_any = true;
+                *successfully_removed += 1;
+            }
+            Err(e) => {
+                if !matches!(e, IiError::AbortedByUser) {
+                    tracing::error!(
+                        "Failed to remove {} (slot: {}): {}",
+                        package_name,
+                        slot_info.slot,
+                        e
+                    );
+                }
+                failed_packages.push((package_name.to_string(), "slot removal failed".to_string()));
+            }
+        }
+    }
+    removed_any
 }
 
 /// Purge packages workflow (remove + delete configs)

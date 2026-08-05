@@ -26,12 +26,15 @@ pub struct AppImageInstallResult {
     pub version: String,
     pub slot: String,
     pub source_url: Option<String>,
+    /// Resolved download URL when it pins the installed version; None for
+    /// rolling source links or local files (non-replayable).
+    pub asset_url: Option<String>,
     pub install_path: String,
     pub launcher_path: String,
     pub desktop_entry_path: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct AppImageUpdateInfo {
     pub current_version: String,
     pub latest_version: String,

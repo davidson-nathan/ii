@@ -100,16 +100,57 @@ impl AppImageHandler {
         self.make_executable(&temp_path)?;
         self.output.show_install("Making executable...", 100);
 
-        fs::copy(&temp_path, installed_path).to_io_result()?;
-        self.make_executable(installed_path)?;
+        let staged_path = installed_path.with_extension(format!(
+            "ii-new-{}",
+            crate::infra::random::random_uuid_v4()?
+        ));
+        fs::copy(&temp_path, &staged_path).to_io_result()?;
+        self.make_executable(&staged_path)?;
+
+        // Plain atomic swap: the previous file is moved to a temp sibling
+        // path and the journaled transaction commit removes it. In-flight
+        // crash safety is provided by journal recovery; nothing is retained
+        // after a successful update.
+        let id = crate::infra::random::random_uuid_v4()?;
+        let transaction_id = format!("update-appimage-{id}");
+        let backup_path = installed_path.with_extension(format!("ii-prev-{id}"));
+        let mut transaction =
+            crate::core::transaction::Transaction::new(&transaction_id, &self.config.journal_dir)?;
+        transaction.backup_existing(installed_path, &backup_path)?;
+        transaction.move_path(&staged_path, installed_path)?;
+        transaction.commit()?;
         self.output.show_install("Replacing old version...", 100);
         let _ = fs::remove_file(&temp_path);
 
-        Ok(Some(update))
+        Ok(Some(AppImageUpdateInfo { ..update }))
     }
 }
 
-fn infer_version_from_source(source: &str) -> Option<String> {
+/// Resolve the final URL after redirects for an AppImage source.
+///
+/// Used at install time to record whether the source URL pins a specific
+/// version (replayable) or is a rolling link (non-replayable).
+pub(crate) async fn resolve_final_url(source_url: &str) -> Result<Option<String>> {
+    let client = reqwest::Client::new();
+    let response = client.head(source_url).send().await?;
+    let mut resolved_url = response.url().to_string();
+
+    if !response.status().is_success()
+        || response.status() == reqwest::StatusCode::METHOD_NOT_ALLOWED
+    {
+        let fallback = client.get(source_url).send().await?;
+        if !fallback.status().is_success() {
+            return Ok(None);
+        }
+        resolved_url = fallback.url().to_string();
+    }
+    if resolved_url.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(resolved_url))
+}
+
+pub(crate) fn infer_version_from_source(source: &str) -> Option<String> {
     super::install::source_filename(source)
         .ok()
         .and_then(|filename| super::install::parse_metadata_from_filename(&filename))

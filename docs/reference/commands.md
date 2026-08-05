@@ -291,6 +291,10 @@ ii redo [id]
 | `--plain` | Stable wide table with no ANSI colors or footer hints |
 | `--json` | Stable JSON document on stdout (conflicts with `--plain`) |
 
+Update undo and redo are replay-based: instead of retaining replaced files, ii re-installs the recorded before (undo) or after (redo) version from the original source. Git release, tar, and AppImage updates are reversed by fetching the recorded version from the source repository or direct URL; AppImage updates are only reversible when the recorded asset URL resolves to the exact installed version, otherwise the error explains why no version-pinned URL is available. Flatpak updates record the exact prior commit and are reversed with `flatpak update --commit=<hash>`; a plain update error also names the commit needed for manual recovery. Cross-package (DEB/RPM/ZST) updates are reversed by re-downloading the recorded artifact URL. The same journal recovery path covers interrupted replacement, undo, and redo operations. An undo without an explicit id skips and warns about managed updates that cannot be replayed, then falls back to the next reversible operation.
+
+Targeted native updates record exact before and after versions. Apt, DNF, Zypper, and APK attempt a version-specific repository install during undo; the `-y` / `--non-interactive` flags are forwarded to that package-manager downgrade command so scripted undo and redo do not block on its prompt. A package-manager solver can also downgrade dependencies, so review its transaction before confirming. The command fails with version-specific repository guidance if that version is unavailable. Pacman requires a retained package file and therefore reports the exact manual cache or archive action instead of claiming success. Full native upgrades are not automatically reversed because the backends cannot safely restore the complete prior transaction; they are skipped during undo and their errors identify the source, versions, and required recovery tool.
+
 ## Fix (recovery)
 
 Clear common local package-manager problems without manual `rm` of lock files.

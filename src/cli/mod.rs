@@ -533,6 +533,58 @@ pub enum HistoryAction {
     Show { id: i64 },
 }
 
+impl Commands {
+    /// Whether the command can mutate installed packages, history, or
+    /// persistent state.
+    ///
+    /// Read-only commands skip transaction recovery so a pure inspection
+    /// command (for example `ii history`) cannot trigger a side-effecting
+    /// rollback of an interrupted file transaction.
+    pub fn mutates_state(&self) -> bool {
+        match self {
+            Commands::Completions { .. } | Commands::Run { .. } | Commands::Demo { .. } => false,
+            Commands::Config { action } => {
+                matches!(action, ConfigAction::Set { .. } | ConfigAction::Edit)
+            }
+            Commands::Install { .. }
+            | Commands::Remove { .. }
+            | Commands::Purge { .. }
+            | Commands::Refresh { .. }
+            | Commands::Cleanup { .. }
+            | Commands::Undo { .. }
+            | Commands::Redo { .. }
+            | Commands::Build { .. }
+            | Commands::Fix { .. }
+            | Commands::InternalWorker { .. }
+            | Commands::SelfUninstall { .. } => true,
+            Commands::Update { check: true, .. } => false,
+            Commands::Update { .. } => true,
+            Commands::History { .. }
+            | Commands::Search { .. }
+            | Commands::List { .. }
+            | Commands::Info { .. }
+            | Commands::Status { .. } => false,
+            Commands::Repo { action } => matches!(
+                action,
+                RepoAction::Add { .. }
+                    | RepoAction::Remove { .. }
+                    | RepoAction::Sync
+                    | RepoAction::Prune
+            ),
+            Commands::Tool { action } => matches!(
+                action,
+                ToolAction::Install { .. } | ToolAction::Default { .. } | ToolAction::Prune { .. }
+            ),
+            Commands::Customize { action } => matches!(
+                action,
+                CustomizeAction::Set { .. }
+                    | CustomizeAction::Edit { .. }
+                    | CustomizeAction::Delete { .. }
+            ),
+        }
+    }
+}
+
 /// Recovery subcommands (`ii fix ...`).
 #[derive(Subcommand, Debug)]
 pub enum FixAction {

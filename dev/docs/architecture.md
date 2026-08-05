@@ -103,7 +103,7 @@ Detection: `Distro::detect()` via `/etc/os-release`. Managers: apt, dnf, pacman,
 ## History and undo
 
 - SQLite history records install, remove, update, and related ops
-- Undo/redo for install and remove only (updates are history-only)
+- Undo/redo via action replay: install/remove reverse through the source handlers, updates replay the recorded before (undo) or after (redo) version through the source install path; native system-upgrade is skipped
 - Schema may include snapshot tables for future use; no user-facing snapshot command today
 
 ## Privilege separation

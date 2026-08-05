@@ -337,7 +337,7 @@ fn finish_cross_install_hooks(
 ///
 /// On Arch: downloads the foreign package, converts via PKGBUILD/makepkg, and
 /// installs the resulting `.pkg.tar.zst` with `pacman -U` (requires sudo).
-async fn install_deb_or_rpm_artifact(
+pub(crate) async fn install_deb_or_rpm_artifact(
     config: &Config,
     pkg_type: &str,
     artifact: &str,
