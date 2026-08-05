@@ -361,16 +361,24 @@ impl PackageManagerExecutor {
             let file_name = entry.file_name();
             let dest_path = target_dir.join(&file_name);
 
-            if dest_path.exists() {
-                // Overwrite? Backup? For now overwrite.
+            if dest_path.exists() || dest_path.symlink_metadata().is_ok() {
+                let backup_path = target_dir.join(format!(
+                    ".ii-backup-{}-{}",
+                    tx_id,
+                    file_name.to_string_lossy()
+                ));
+                if let Err(error) = tx.backup_existing(&dest_path, &backup_path) {
+                    let _ = tx.rollback();
+                    return Err(error);
+                }
             }
 
-            // Move/Rename
-            std::fs::rename(&src_path, &dest_path).to_io_result()?;
-            tx.add_step(TransactionStep::Move {
-                source: src_path,
-                target: dest_path,
-            })?;
+            // Write the move before it occurs so recovery can remove a
+            // partially installed target after an interrupted process.
+            if let Err(error) = tx.move_path(&src_path, &dest_path) {
+                let _ = tx.rollback();
+                return Err(error);
+            }
         }
 
         // Commit transaction
@@ -816,6 +824,47 @@ impl PackageManagerExecutor {
         self.pm.supports_targeted_update()
     }
 
+    pub fn package_manager_name(&self) -> &'static str {
+        self.pm.name()
+    }
+
+    /// Install an exact repository version when the backend has safe syntax
+    /// for requesting a downgrade. Availability is left to the manager.
+    pub async fn install_version(
+        &self,
+        package: &str,
+        version: &str,
+        downgrade: bool,
+    ) -> Result<()> {
+        validate_package_name(package)?;
+        if version.is_empty()
+            || version.starts_with('-')
+            || version
+                .chars()
+                .any(|character| character.is_control() || character.is_whitespace())
+        {
+            return Err(IiError::InvalidOperation(format!(
+                "Refusing invalid package version '{}' for downgrade",
+                version
+            )));
+        }
+        let command = self
+            .pm
+            .install_version_command(package, version, self.auto_yes, downgrade)
+            .ok_or_else(|| {
+                IiError::UnsupportedOperation(format!(
+                    "{} cannot safely downgrade '{}' to {} without a retained package artifact. Obtain that exact version from the package cache or distribution archive, install it with the package manager, then retry only if the installed version matches.",
+                    self.pm.name(), package, version
+                ))
+            })?;
+        self.execute_command(&command).await.map_err(|error| {
+            IiError::PackageOperationFailed(format!(
+                "{} could not install '{}' version {}: {}. Confirm that this exact version is still available in configured repositories or the distribution archive.",
+                self.pm.name(), package, version, error
+            ))
+        })
+    }
+
     /// Discover pending native updates using a read-only package-manager query.
     pub async fn available_updates(&self) -> Result<Vec<String>> {
         let command = self.pm.available_updates_command();
@@ -1180,6 +1229,57 @@ impl PackageManagerExecutor {
 
         let label = package.unwrap_or("all Flatpak packages");
         self.show_loading(&format!("Updating {}...", label), 2);
+        self.execute_command(&args).await
+    }
+
+    /// Return the installed commit hash for a Flatpak app, if queryable.
+    pub async fn flatpak_show_commit(&self, package: &str) -> Result<Option<String>> {
+        let args = [
+            "flatpak".to_string(),
+            "info".to_string(),
+            "--show-commit".to_string(),
+            strip_flatpak_prefix(package).to_string(),
+        ];
+
+        if self.dry_run {
+            return Ok(None);
+        }
+
+        let args_str: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        let output = self
+            .executor
+            .execute_capture(args_str[0], &args_str[1..])
+            .await;
+        match output {
+            Ok(stdout) => {
+                let commit = stdout.trim().to_string();
+                if commit.is_empty() || commit.contains("error") {
+                    Ok(None)
+                } else {
+                    Ok(Some(commit))
+                }
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Pin a Flatpak app to a specific commit.
+    pub async fn update_flatpak_commit(&self, package: &str, commit: &str) -> Result<()> {
+        let mut args = vec![
+            "flatpak".to_string(),
+            "update".to_string(),
+            "-y".to_string(),
+        ];
+        args.push(format!("--commit={}", commit));
+        args.push(strip_flatpak_prefix(package).to_string());
+
+        self.show_loading(
+            &format!(
+                "Pinning Flatpak package {} to commit {}...",
+                package, commit
+            ),
+            2,
+        );
         self.execute_command(&args).await
     }
 

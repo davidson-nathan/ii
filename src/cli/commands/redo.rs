@@ -50,7 +50,13 @@ pub async fn cmd_redo(
         operation.package
     );
 
-    crate::app::workflow::redo(config, history, &operation).await?;
+    crate::app::workflow::redo(
+        config,
+        history,
+        &operation,
+        crate::cli::prompts::PromptBehavior::from_cli(auto_yes, non_interactive),
+    )
+    .await?;
     let redo_id = history.record_redo(&operation)?;
 
     tracing::info!(

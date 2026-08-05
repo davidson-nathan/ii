@@ -6,9 +6,10 @@ use crate::app::cross::CrossUndoHandler;
 use crate::app::flatpak::FlatpakUndoHandler;
 use crate::app::git::GitUndoHandler;
 use crate::app::native::NativeUndoHandler;
+use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::errors::Result;
-use crate::core::history::{History, Operation};
+use crate::core::history::{Action, History, Operation};
 use crate::core::source::PackageSource;
 
 fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHandler + 'a> {
@@ -26,7 +27,15 @@ fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHa
 }
 
 /// Redo an undone operation by dispatching to the appropriate package handler.
-pub async fn redo(config: &Config, history: &mut History, operation: &Operation) -> Result<()> {
+pub async fn redo(
+    config: &Config,
+    history: &mut History,
+    operation: &Operation,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
+    if operation.action == Action::Update {
+        return super::undo::apply_update(config, history, operation, true, prompt_behavior).await;
+    }
     let handler = get_handler(&operation.source, config);
     handler
         .apply(history, operation, operation.action.clone())

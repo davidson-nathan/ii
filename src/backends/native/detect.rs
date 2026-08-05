@@ -499,6 +499,61 @@ impl PackageManager {
         !matches!(self, PackageManager::Pacman)
     }
 
+    /// Stable command name used in history and diagnostics.
+    pub fn name(&self) -> &'static str {
+        match self {
+            PackageManager::Apt => "apt",
+            PackageManager::Dnf => "dnf",
+            PackageManager::Pacman => "pacman",
+            PackageManager::Zypper => "zypper",
+            PackageManager::Apk => "apk",
+        }
+    }
+
+    /// Build a version-specific install command when the manager can safely
+    /// request a repository-provided older version without a local artifact.
+    pub fn install_version_command(
+        &self,
+        package: &str,
+        version: &str,
+        assume_yes: bool,
+        downgrade: bool,
+    ) -> Option<Vec<String>> {
+        match self {
+            PackageManager::Apt => {
+                let mut command = command_with_global_yes("apt-get", "install", assume_yes);
+                if downgrade {
+                    command.push("--allow-downgrades".to_string());
+                }
+                command.push(format!("{package}={version}"));
+                Some(command)
+            }
+            PackageManager::Dnf => {
+                let action = if downgrade { "downgrade" } else { "install" };
+                let mut command = command_with_global_yes("dnf", action, assume_yes);
+                command.push(format!("{package}-{version}"));
+                Some(command)
+            }
+            PackageManager::Zypper => {
+                let mut command = command_with_global_yes("zypper", "install", assume_yes);
+                if downgrade {
+                    command.push("--oldpackage".to_string());
+                }
+                command.push(format!("{package}={version}"));
+                Some(command)
+            }
+            PackageManager::Apk => {
+                let mut command = vec!["apk".to_string(), "add".to_string()];
+                if downgrade {
+                    command.push("--force-downgrade".to_string());
+                }
+                command.push(format!("{package}={version}"));
+                Some(command)
+            }
+            PackageManager::Pacman => None,
+        }
+    }
+
     /// Generate a command that updates exactly one package.
     pub fn update_package_command(&self, name: &str, assume_yes: bool) -> Option<Vec<String>> {
         if !self.supports_targeted_update() {
@@ -771,6 +826,42 @@ mod tests {
             vec!["apk", "info", "-e", "vim"]
         );
         assert!(!apk.update_includes_upgrade());
+
+        assert_eq!(
+            apt.install_version_command("vim", "2:9.0-1", true, true),
+            Some(vec![
+                "apt-get".into(),
+                "-y".into(),
+                "install".into(),
+                "--allow-downgrades".into(),
+                "vim=2:9.0-1".into(),
+            ])
+        );
+        assert_eq!(
+            dnf.install_version_command("vim", "9.0-1", false, true),
+            Some(vec!["dnf".into(), "downgrade".into(), "vim-9.0-1".into()])
+        );
+        assert_eq!(
+            zypper.install_version_command("vim", "9.0-1", false, true),
+            Some(vec![
+                "zypper".into(),
+                "install".into(),
+                "--oldpackage".into(),
+                "vim=9.0-1".into(),
+            ])
+        );
+        assert_eq!(
+            apk.install_version_command("vim", "9.0-r0", false, true),
+            Some(vec![
+                "apk".into(),
+                "add".into(),
+                "--force-downgrade".into(),
+                "vim=9.0-r0".into(),
+            ])
+        );
+        assert!(pacman
+            .install_version_command("vim", "9.0-1", false, true)
+            .is_none());
     }
 
     #[test]

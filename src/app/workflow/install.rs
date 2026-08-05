@@ -782,6 +782,7 @@ pub async fn install(
                                     .source_url
                                     .clone()
                                     .unwrap_or_else(|| appimage_source.to_string()),
+                                install_result.asset_url.clone(),
                                 Some(install_result.install_path.clone()),
                                 Some(install_result.launcher_path.clone()),
                                 Some(install_result.desktop_entry_path.clone()),

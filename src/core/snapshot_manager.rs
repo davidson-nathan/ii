@@ -1,7 +1,7 @@
-//! Snapshot manager for point-in-time system state recovery
+//! Snapshot manager for ii-managed package-state checkpoints
 //!
-//! This module provides snapshot creation, restoration, and management
-//! capabilities for full system rollback.
+//! This module records package state and creates restore plans. It does not
+//! create or restore full-system snapshots.
 
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
@@ -202,8 +202,8 @@ impl<'a> SnapshotManager<'a> {
             )))
         })?;
 
-        // Backup system files (configurations, etc.)
-        // This is a simplified version - in production, you'd backup more files
+        // Reserve a directory for an explicitly requested ii-managed file backup.
+        // Full-system configuration backup is intentionally out of scope.
         let config_backup = backup_dir.join("configs");
         fs::create_dir_all(&config_backup).map_err(|e| {
             IiError::IoError(std::io::Error::other(format!(

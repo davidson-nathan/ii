@@ -343,6 +343,7 @@ async fn update_native_system(
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
+    let manager = pm.package_manager_name().to_string();
 
     tracing::info!("Updating native system packages");
     out.section_header("Updating native system packages");
@@ -365,7 +366,17 @@ async fn update_native_system(
     if !pm.update_includes_upgrade() {
         match pm.upgrade().await {
             Ok(_) => {
-                history.record_update("system-upgrade", None)?;
+                history.record_update_with_context(
+                    "system-upgrade",
+                    PackageSource::Native,
+                    "default",
+                    "multiple pre-update versions",
+                    "multiple updated versions",
+                    None,
+                    None,
+                    None,
+                    Some(manager.clone()),
+                )?;
                 tracing::info!("Successfully upgraded all packages");
                 out.success("Successfully upgraded all packages");
             }
@@ -377,7 +388,17 @@ async fn update_native_system(
             }
         }
     } else {
-        history.record_update("system-upgrade", None)?;
+        history.record_update_with_context(
+            "system-upgrade",
+            PackageSource::Native,
+            "default",
+            "multiple pre-update versions",
+            "multiple updated versions",
+            None,
+            None,
+            None,
+            Some(manager),
+        )?;
         tracing::info!("Successfully upgraded all packages");
         out.success("Successfully upgraded all packages");
     }
@@ -397,8 +418,38 @@ async fn update_native_target(
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
+    let old_version = pm
+        .get_installed_version(package)
+        .await?
+        .ok_or_else(|| IiError::PackageNotInstalled(package.to_string()))?;
+    let manager = pm.package_manager_name().to_string();
     pm.update_package(package).await?;
-    history.record_update(package, None)?;
+    let new_version = pm.get_installed_version(package).await?.ok_or_else(|| {
+        IiError::PackageOperationFailed(format!(
+            "Updated '{}' but could not read its installed version; no undoable update was recorded",
+            package
+        ))
+    })?;
+    let slot = history
+        .get_package(package)?
+        .map(|installed| installed.slot)
+        .unwrap_or_else(|| "default".to_string());
+    if new_version == old_version {
+        // No-op: the package manager reported no version change, so recording
+        // an update would pollute history with an un-undoable no-op entry.
+        return Ok(());
+    }
+    history.record_update_with_context(
+        package,
+        PackageSource::Native,
+        &slot,
+        &old_version,
+        &new_version,
+        None,
+        None,
+        None,
+        Some(manager),
+    )?;
     Ok(())
 }
 
@@ -838,9 +889,38 @@ async fn update_cross_package(
 ) -> Result<()> {
     let config = std::sync::Arc::new(config.clone());
     let updater = crate::app::common::updater::CrossUpdater::new(config);
+    // Resolve the target artifact before updating so its version-pinned URL
+    // can be recorded for replay of the update.
+    let artifact_url = updater
+        .check_update_for_package(history, &pkg.name)
+        .await?
+        .map(|info| info.package_info.url.clone());
     let result = updater.update_package(history, &pkg.name).await?;
     let out = Output::new();
     if result.success {
+        let new_version = history
+            .get_package(&pkg.name)?
+            .map(|installed| installed.version)
+            .unwrap_or_else(|| "unknown".to_string());
+        let source = pkg.source.parse::<PackageSource>().map_err(|error| {
+            IiError::InvalidOperation(format!(
+                "Invalid recorded source '{}': {}",
+                pkg.source, error
+            ))
+        })?;
+        if new_version != pkg.version {
+            history.record_update_with_context(
+                &pkg.name,
+                source,
+                &pkg.slot,
+                &pkg.version,
+                &new_version,
+                artifact_url,
+                None,
+                None,
+                Some("native package manager".to_string()),
+            )?;
+        }
         out.success(result.message);
     } else {
         out.error(result.message);
@@ -862,8 +942,25 @@ async fn update_flatpak_packages(
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
+    let package_name = package.unwrap_or("flatpak");
+    let old_version = history
+        .get_package(package_name)?
+        .map(|installed| installed.version)
+        .unwrap_or_else(|| "unknown pre-update version".to_string());
+    let from_commit = pm.flatpak_show_commit(package_name).await?;
     pm.update_flatpak(package, None).await?;
-    history.record_update(package.unwrap_or("flatpak"), None)?;
+    let to_commit = pm.flatpak_show_commit(package_name).await?;
+    history.record_update_with_context(
+        package_name,
+        PackageSource::Flatpak,
+        "default",
+        &old_version,
+        "updated Flatpak commit",
+        None,
+        to_commit,
+        from_commit,
+        Some("flatpak".to_string()),
+    )?;
     Ok(())
 }
 
@@ -906,13 +1003,19 @@ async fn update_appimage_package(
         .await?;
 
     if let Some(update) = update {
+        // The handler already swapped the file atomically; record the
+        // resolved artifact URL so undo can re-fetch this exact version.
         history.update_package_version(&pkg.name, &pkg.slot, &update.latest_version)?;
-        history.record_update(
+        history.record_update_with_context(
             &pkg.name,
-            Some(&format!(
-                "{} -> {}",
-                update.current_version, update.latest_version
-            )),
+            PackageSource::AppImage,
+            &pkg.slot,
+            &update.current_version,
+            &update.latest_version,
+            Some(update.download_url.clone()),
+            None,
+            None,
+            None,
         )?;
         out.success(format!(
             "Updated '{}' from {} to {}",
@@ -1068,33 +1171,51 @@ async fn update_self_package(config: &Config, history: &History) -> Result<()> {
     } else {
         std::env::current_exe().map_err(IiError::IoError)?
     };
-    replace_binary_atomically(&target_binary, &extracted_binary)?;
+    let transaction = replace_binary_atomically(config, &target_binary, &extracted_binary)?;
 
-    history.update_package_version("ii", "default", &latest.version)?;
-    let install_path = target_binary
-        .parent()
-        .map(|path| path.to_string_lossy().to_string())
-        .unwrap_or_default();
-    let binary_path = target_binary.to_string_lossy().to_string();
-    history.upsert_git_package_metadata(
-        "ii",
-        "git-github",
-        &repository_url,
-        &latest.version,
-        None,
-        &install_path,
-        &binary_path,
-        None,
-        Some(&checksum),
-        true,
-        None,
-        None,
-        "default",
-    )?;
-    history.record_update(
-        "ii",
-        Some(&format!("{} -> {}", current_version, latest.version)),
-    )?;
+    // Record history before committing the binary swap so a database failure
+    // rolls the transaction back instead of leaving the new binary installed
+    // without a matching history entry.
+    let record_result = (|| -> Result<()> {
+        history.update_package_version("ii", "default", &latest.version)?;
+        let install_path = target_binary
+            .parent()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let binary_path = target_binary.to_string_lossy().to_string();
+        history.upsert_git_package_metadata(
+            "ii",
+            "git-github",
+            &repository_url,
+            &latest.version,
+            None,
+            &install_path,
+            &binary_path,
+            None,
+            Some(&checksum),
+            true,
+            None,
+            None,
+            "default",
+        )?;
+        history.record_update_with_context(
+            "ii",
+            PackageSource::GitHub,
+            "default",
+            &current_version,
+            &latest.version,
+            None,
+            None,
+            None,
+            None,
+        )?;
+        Ok(())
+    })();
+    if let Err(error) = record_result {
+        transaction.rollback()?;
+        return Err(error);
+    }
+    transaction.commit()?;
 
     out.success(format!(
         "Updated ii from {} to {}",
@@ -1175,9 +1296,14 @@ fn find_file_recursive(root: &Path, file_name: &str, depth: usize) -> Option<Pat
     None
 }
 
-fn replace_binary_atomically(target_binary: &Path, new_binary: &Path) -> Result<()> {
-    let temp_target = target_binary.with_extension("ii.new");
-    let backup_target = target_binary.with_extension("ii.backup");
+fn replace_binary_atomically(
+    config: &Config,
+    target_binary: &Path,
+    new_binary: &Path,
+) -> Result<crate::core::transaction::Transaction> {
+    let id = crate::infra::random::random_uuid_v4()?;
+    let temp_target = target_binary.with_extension(format!("ii-new-{id}"));
+    let backup_target = target_binary.with_extension(format!("ii-prev-{id}"));
 
     fs::copy(new_binary, &temp_target).map_err(IiError::IoError)?;
     let mut perms = fs::metadata(&temp_target)
@@ -1186,21 +1312,12 @@ fn replace_binary_atomically(target_binary: &Path, new_binary: &Path) -> Result<
     perms.set_mode(0o755);
     fs::set_permissions(&temp_target, perms).map_err(IiError::IoError)?;
 
-    if target_binary.exists() {
-        fs::copy(target_binary, &backup_target).map_err(IiError::IoError)?;
-    }
-
-    if let Err(error) = fs::rename(&temp_target, target_binary) {
-        if backup_target.exists() {
-            let _ = fs::rename(&backup_target, target_binary);
-        }
-        return Err(IiError::IoError(error));
-    }
-
-    if backup_target.exists() {
-        let _ = fs::remove_file(backup_target);
-    }
-    Ok(())
+    let transaction_id = format!("update-self-{id}");
+    let mut transaction =
+        crate::core::transaction::Transaction::new(&transaction_id, &config.journal_dir)?;
+    transaction.backup_existing(target_binary, &backup_target)?;
+    transaction.move_path(&temp_target, target_binary)?;
+    Ok(transaction)
 }
 
 fn convert_tar_error(error: crate::app::tar::TarInstallError) -> IiError {

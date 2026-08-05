@@ -187,6 +187,24 @@ impl AppImageHandler {
             &out,
         );
 
+        // Record the resolved download URL when it pins the installed
+        // version, so update undo can re-fetch this exact artifact. A rolling
+        // source link resolves to a URL whose inferred version differs from
+        // what was installed, which makes the op non-replayable.
+        let asset_url = if is_url(source) {
+            match super::update::resolve_final_url(source).await {
+                Ok(Some(resolved))
+                    if super::update::infer_version_from_source(&resolved).as_deref()
+                        == Some(app_info.version.as_str()) =>
+                {
+                    Some(resolved)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
         Ok(AppImageInstallResult {
             package_name: package_name.to_string(),
             version: app_info.version,
@@ -196,6 +214,7 @@ impl AppImageHandler {
             } else {
                 None
             },
+            asset_url,
             install_path: install_path.to_string_lossy().to_string(),
             launcher_path: launcher.to_string_lossy().to_string(),
             desktop_entry_path: match desktop_entry {

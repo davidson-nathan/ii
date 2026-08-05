@@ -35,7 +35,25 @@ pub async fn remove_cross_package_direct(
 
     if pkg_type == "git" {
         let target = crate::app::git::parse_git_target(package_spec)?;
-        crate::app::git::remove_git_package(history, &target.repo, None)?;
+        // The package may be installed in a named slot (e.g. --slot t3code)
+        // rather than the default slot. Look up the installed git slots for
+        // this repo and remove each one.
+        let installed = history.list_packages().unwrap_or_default();
+        let git_slots: Vec<String> = installed
+            .iter()
+            .filter(|p| {
+                p.name.eq_ignore_ascii_case(&target.repo) && p.source.to_lowercase().contains("git")
+            })
+            .map(|p| p.slot.clone())
+            .collect();
+
+        if git_slots.is_empty() {
+            crate::app::git::remove_git_package(history, &target.repo, None)?;
+        } else {
+            for slot in git_slots {
+                crate::app::git::remove_git_package(history, &target.repo, Some(&slot))?;
+            }
+        }
         let out = Output::new();
         print_remove_result(&out, &target.repo, Some("git"));
         return Ok(());

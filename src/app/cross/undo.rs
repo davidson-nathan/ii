@@ -91,7 +91,7 @@ impl UndoHandler for CrossUndoHandler {
                     .await
                 }
                 Action::Update => Err(IiError::UnsupportedOperation(
-                    "Undo/redo for cross update operations is not supported yet".to_string(),
+                    "Cross-package update undo/redo is handled by the replay workflow in app::workflow::undo; this handler only serves install/remove actions.".to_string(),
                 )),
                 Action::Unknown(ref s) => Err(IiError::UnsupportedOperation(format!(
                     "Cannot undo unknown action '{}'",

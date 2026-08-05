@@ -293,6 +293,25 @@ fn run(cli: Cli) -> Result<()> {
 
     let mut history = History::new(&config.db_path)?;
     history.init()?;
+
+    // Recovery is side-effecting (restores files, removes stale journals), so
+    // only run it for commands that can mutate state. Read-only commands such
+    // as `ii history` or `ii update --check` must not trigger it.
+    let mutating_command = matches!(cli.command, Some(ref command) if command.mutates_state());
+    if mutating_command {
+        let recovery = ii::core::transaction::Transaction::recover_pending(&config.journal_dir)?;
+        for transaction_id in recovery.recovered {
+            out.warning(format!(
+                "Recovered interrupted ii-managed file transaction: {}",
+                transaction_id
+            ));
+        }
+        for failure in recovery.failures {
+            out.warning(format!(
+                "Transaction recovery needs manual attention: {failure}"
+            ));
+        }
+    }
     let prompt_behavior = overrides.prompt_behavior();
     let skip_auto_cleanup = matches!(
         cli.command.as_ref(),
