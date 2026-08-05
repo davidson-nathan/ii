@@ -1,4 +1,4 @@
-//! Typed update execution plan and source-aware outcome reporting.
+//! Typed update execution operation and source-aware outcome reporting.
 
 use super::update::{PackageTarget, UpdateKind, UpdateMode};
 use crate::cli::output::{Column, Output, Row, Table};
@@ -12,7 +12,7 @@ pub enum Owner {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceGroup {
+pub struct SourceOperation {
     pub kind: UpdateKind,
     pub targets: Vec<PackageTarget>,
     pub owner: Owner,
@@ -20,8 +20,8 @@ pub struct SourceGroup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdatePlan {
-    pub groups: Vec<SourceGroup>,
+pub struct UpdateOperation {
+    pub groups: Vec<SourceOperation>,
     pub mode: UpdateMode,
 }
 
@@ -41,7 +41,7 @@ pub struct SourceResult {
     pub error: Option<String>,
 }
 
-/// Build a source result from an apply/check count and group shape.
+/// Build a source result from an apply/check count and operation shape.
 ///
 /// Pure helper so check-mode bucketing and whole-source labeling stay unit-testable.
 pub fn source_result_from_count(

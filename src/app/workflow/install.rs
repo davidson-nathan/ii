@@ -8,7 +8,8 @@ use crate::backends::tarball::TarballHandler;
 use crate::cli::output::Output;
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::cli::render::non_native::{
-    phase, print_batch_tally, print_install_plan, print_install_result, InstallPlan, OpPhase,
+    phase, print_batch_tally, print_install_operation, print_install_result, InstallOperation,
+    OpPhase,
 };
 use crate::config::{Config, RepoConfig, RepoType};
 use crate::core::dal::repository::RepositoryManager;
@@ -686,9 +687,9 @@ pub async fn install(
                 let user_mode = context.mode == InstallMode::User;
                 spinner.clear();
                 let mode = if user_mode { "user" } else { "system" };
-                print_install_plan(
+                print_install_operation(
                     &out,
-                    &InstallPlan::new("flatpak", package)
+                    &InstallOperation::new("flatpak", package)
                         .source("flathub")
                         .mode(mode)
                         .dry_run(config.dry_run()),
@@ -737,9 +738,9 @@ pub async fn install(
                     }
                 }
 
-                print_install_plan(
+                print_install_operation(
                     &out,
-                    &InstallPlan::new("appimage", &package_name)
+                    &InstallOperation::new("appimage", &package_name)
                         .source(appimage_source)
                         .slot(&slot_name)
                         .target(context.install_path.clone())

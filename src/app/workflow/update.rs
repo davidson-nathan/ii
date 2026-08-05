@@ -318,9 +318,9 @@ pub async fn update(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let request = build_update_request(packages, all, check, refreshed, prompt_behavior)?;
-    let plan = build_update_plan(history, &request)?;
-    preflight_update(config, &plan)?;
-    execute_update_plan(config, history, &plan, &request).await
+    let operation = build_update_operation(history, &request)?;
+    preflight_update(config, &operation)?;
+    execute_update_operation(config, history, &operation, &request).await
 }
 
 async fn update_native_system(
@@ -474,11 +474,11 @@ impl UpdateSpec {
     }
 }
 
-fn build_update_plan(
+fn build_update_operation(
     history: &History,
     request: &UpdateRequest,
-) -> Result<crate::app::workflow::update_plan::UpdatePlan> {
-    use crate::app::workflow::update_plan::{Owner, SourceGroup, UpdatePlan};
+) -> Result<crate::app::workflow::update_operation::UpdateOperation> {
+    use crate::app::workflow::update_operation::{Owner, SourceOperation, UpdateOperation};
 
     let mut requested: BTreeMap<UpdateKind, Vec<PackageTarget>> = BTreeMap::new();
     match &request.scope {
@@ -544,7 +544,7 @@ fn build_update_plan(
                 })
                 .collect();
         }
-        groups.push(SourceGroup {
+        groups.push(SourceOperation {
             kind,
             targets,
             owner: match kind {
@@ -564,7 +564,7 @@ fn build_update_plan(
             ),
         });
     }
-    Ok(UpdatePlan {
+    Ok(UpdateOperation {
         groups,
         mode: request.mode,
     })
@@ -585,10 +585,10 @@ fn all_update_kinds() -> [UpdateKind; 8] {
 
 fn preflight_update(
     config: &Config,
-    plan: &crate::app::workflow::update_plan::UpdatePlan,
+    operation: &crate::app::workflow::update_operation::UpdateOperation,
 ) -> Result<()> {
-    if plan.mode == UpdateMode::Apply
-        && plan.groups.iter().any(|group| group.requires_root)
+    if operation.mode == UpdateMode::Apply
+        && operation.groups.iter().any(|group| group.requires_root)
         && !crate::app::workflow::is_running_as_root()
     {
         return Err(IiError::PrivilegeError(
@@ -597,20 +597,20 @@ fn preflight_update(
         ));
     }
 
-    for group in &plan.groups {
+    for group in &operation.groups {
         for target in &group.targets {
             config.policy.check_package(&target.name)?;
         }
     }
 
-    if plan
+    if operation
         .groups
         .iter()
         .any(|group| group.kind == UpdateKind::Native && !group.targets.is_empty())
     {
         let pm = PackageManagerExecutor::new(config)?;
         if !pm.supports_targeted_update() {
-            let target = &plan
+            let target = &operation
                 .groups
                 .iter()
                 .find(|group| group.kind == UpdateKind::Native && !group.targets.is_empty())
@@ -626,19 +626,19 @@ fn preflight_update(
     Ok(())
 }
 
-async fn execute_update_plan(
+async fn execute_update_operation(
     config: &Config,
     history: &mut History,
-    plan: &crate::app::workflow::update_plan::UpdatePlan,
+    operation: &crate::app::workflow::update_operation::UpdateOperation,
     request: &UpdateRequest,
 ) -> Result<()> {
-    use crate::app::workflow::update_plan::{
+    use crate::app::workflow::update_operation::{
         source_result_from_count, SourceResult, UpdateOutcome,
     };
 
     let mut outcome = UpdateOutcome::default();
-    for group in &plan.groups {
-        let result = if plan.mode == UpdateMode::CheckOnly {
+    for group in &operation.groups {
+        let result = if operation.mode == UpdateMode::CheckOnly {
             check_source_group(config, history, group, request.refreshed).await
         } else {
             apply_source_group(config, history, group, request.prompt).await
@@ -647,7 +647,7 @@ async fn execute_update_plan(
             Ok(count) => {
                 outcome.by_source.insert(
                     group.kind,
-                    source_result_from_count(plan.mode, count, group.targets.is_empty()),
+                    source_result_from_count(operation.mode, count, group.targets.is_empty()),
                 );
             }
             Err(error) => {
@@ -674,7 +674,7 @@ async fn execute_update_plan(
 async fn apply_source_group(
     config: &Config,
     history: &mut History,
-    group: &crate::app::workflow::update_plan::SourceGroup,
+    group: &crate::app::workflow::update_operation::SourceOperation,
     prompt_behavior: PromptBehavior,
 ) -> Result<usize> {
     if group.targets.is_empty() {
@@ -702,7 +702,7 @@ async fn apply_source_group(
 async fn check_source_group(
     config: &Config,
     history: &History,
-    group: &crate::app::workflow::update_plan::SourceGroup,
+    group: &crate::app::workflow::update_operation::SourceOperation,
     refreshed: bool,
 ) -> Result<usize> {
     let packages = if group.kind == UpdateKind::Native {

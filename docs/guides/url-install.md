@@ -31,7 +31,7 @@ ii url:https://example.com/app.tar.gz --desktop
 ii url:https://example.com/app.tar.gz --cli
 ```
 
-Install flow: **plan** (package, URL, slot, target, mode) → download → detect format →
+Install flow: **operation** (package, URL, slot, target, mode) → download → detect format →
 extract / place → launcher → optional desktop entry → history → `Installed <name> (url)`.
 
 Phases print as `:: Downloading...`, `:: Extracting...`, `:: Linking...`, and so on.
