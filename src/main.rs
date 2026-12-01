@@ -158,10 +158,10 @@ fn run(cli: Cli) -> Result<()> {
                 "Already current"
             };
             out.normal(format!(
-                "{action} tlsh completion: {}",
+                "{action} TLPS v0.3.0 completion: {}",
                 installed.path.display()
             ));
-            out.normal("Configure alias ii with completion: \"completions/ii.tlps\"");
+            out.normal("Configure alias ii with TLPS v0.3.0 completion: \"completions/ii.tlps\"");
         } else {
             print!("{}", shell.asset());
         }

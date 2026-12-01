@@ -247,7 +247,8 @@ doc: fmt version-generate
 	@printf "$(GREEN)Generating documentation...$(NC)\n"
 	$(CARGO) doc --no-deps --features $(GEN) --open
 
-# List the bundled static completion assets without requiring a built binary
+# List the bundled static completion assets without requiring a built binary.
+# The TLPS asset is maintained in TLPS v0.3.0 syntax.
 completions:
 	@printf "%s\n" completions/ii.bash completions/_ii completions/ii.fish completions/ii.tlps
 

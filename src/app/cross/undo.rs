@@ -10,7 +10,7 @@ use crate::app::cross::{
 use crate::cli::prompts::PromptBehavior;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
-use crate::core::history::{Action, History, Operation};
+use crate::core::history::{Action, History, Operation, OperationDetails};
 use crate::core::repository_service::RepositoryService;
 use crate::core::source::PackageSource;
 
@@ -29,7 +29,7 @@ impl CrossUndoHandler {
         match source {
             PackageSource::CrossDeb => Ok("deb"),
             PackageSource::CrossRpm => Ok("rpm"),
-            // CrossZst will be added later
+            PackageSource::CrossZst => Ok("zst"),
             _ => Err(IiError::InvalidOperation(format!(
                 "Unsupported source for cross undo handler: {}",
                 source
@@ -79,6 +79,27 @@ impl UndoHandler for CrossUndoHandler {
                         component: None,      // No component on reinstall
                         link_all: false,      // No link-all on reinstall
                         create_desktop: None, // Ask interactively on reinstall
+                    };
+                    // Direct local-path installs record the artifact path in
+                    // details.url; replay them as direct specs instead of a
+                    // repository lookup that cannot resolve a path.
+                    let package_spec = match &operation.details {
+                        Some(OperationDetails::CrossDeb(details))
+                            if !details.url.is_empty() && std::path::Path::new(&details.url).exists() =>
+                        {
+                            format!("{}:{}", prefix, details.url)
+                        }
+                        Some(OperationDetails::CrossRpm(details))
+                            if !details.url.is_empty() && std::path::Path::new(&details.url).exists() =>
+                        {
+                            format!("{}:{}", prefix, details.url)
+                        }
+                        Some(OperationDetails::CrossZst(details))
+                            if !details.url.is_empty() && std::path::Path::new(&details.url).exists() =>
+                        {
+                            format!("{}:{}", prefix, details.url)
+                        }
+                        _ => package_spec.clone(),
                     };
                     install_cross_package_direct(
                         &self.config,

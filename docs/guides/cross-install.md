@@ -2,7 +2,7 @@
 
 Install DEB, RPM, and ZST packages. Behavior depends on the host.
 
-All DEB/RPM/ZST operations **require `sudo`** (native package managers).
+Native DEB/RPM/ZST operations require `sudo`. Foreign formats and ZST on non-Arch use an ii-managed path and do not invoke maintainer scripts.
 
 ## Source prefixes
 
@@ -19,9 +19,9 @@ When the format matches the host package manager, ii installs natively. Foreign 
 | Host | `.deb` | `.rpm` | `.zst` |
 | --- | --- | --- | --- |
 | Arch Linux | PKGBUILD → `makepkg` → `pacman -U` | same as DEB | native `pacman` |
-| Debian/Ubuntu | native `dpkg`/`apt` | incomplete | incomplete |
-| Fedora/RHEL | incomplete | native `dnf`/`rpm` | incomplete |
-| openSUSE | incomplete | native `zypper` | incomplete |
+| Debian/Ubuntu | native `dpkg`/`apt` | extract-managed | extract-managed |
+| Fedora/RHEL | extract-managed | native `dnf`/`rpm` | extract-managed |
+| openSUSE | extract-managed | native `zypper`/`rpm` | extract-managed |
 | Alpine | not supported | not supported | not supported |
 
 Full status: [backend status](../../dev/docs/backend-status.md).
@@ -32,6 +32,14 @@ Full status: [backend status](../../dev/docs/backend-status.md).
 sudo ii deb:firefox
 sudo ii rpm:google-chrome-stable
 sudo ii zst:package-name
+```
+
+`deb:`, `rpm:`, and `zst:` also accept a local path or HTTPS URL to an artifact file, which installs it directly without repository lookup:
+
+```bash
+ii deb:./app_1.2_amd64.deb
+ii rpm:https://example.com/app-1.2.x86_64.rpm
+ii zst:https://example.com/app-1.2-1-x86_64.pkg.tar.zst
 ```
 
 Install flow: **operation** (package, version, repo, asset) → convert/build (when needed) → install → `Installed <name> <version> (cross)`.
@@ -64,7 +72,7 @@ sudo ii rpm:google-chrome-stable
 
 ## Install paths
 
-Files land where the native package manager places them (`/usr/bin`, `/usr/lib`, `/etc`, etc.). Not under `~/.local/share/ii/apps/`.
+Native files land where the package manager places them. Foreign files and non-Arch ZST files land under `/opt/ii/apps/<name>/<version>` in system mode or `~/.local/share/ii/apps/<name>/<version>` in user mode. Each managed install has a manifest used for removal.
 
 ## Arch specifics
 
@@ -93,7 +101,7 @@ sudo ii remove <package>           # via apt / dnf / pacman / zypper
 
 - **No slots**: native PMs do not support ii slots
 - **Arch DEB/RPM updates**: require `sudo` (`makepkg` + `pacman -U`)
-- **Foreign formats off Arch**: limited or not supported yet
+- **Foreign formats off Arch**: extracted without maintainer scripts, dependencies are not resolved by the host package manager
 
 ---
 
@@ -101,4 +109,4 @@ sudo ii remove <package>           # via apt / dnf / pacman / zypper
 | :--- | ---: |
 | [Permissions](../reference/permissions.md) | [URL installation](url-install.md) |
 
-Last reviewed: 2026-07-29
+Last reviewed: 2026-08-13

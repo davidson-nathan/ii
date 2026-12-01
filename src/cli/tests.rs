@@ -127,11 +127,11 @@ fn completions_force_requires_workspace() {
 }
 
 #[test]
-fn tlsh_completion_asset_is_bundled() {
-    assert_eq!(
-        CompletionShell::Tlsh.asset(),
-        include_str!("../../completions/ii.tlps")
-    );
+fn tlps_v030_completion_asset_is_bundled() {
+    let asset = CompletionShell::Tlsh.asset();
+    assert_eq!(asset, include_str!("../../completions/ii.tlps"));
+    assert!(asset.contains("const completion = {"));
+    assert!(asset.contains("default completion;"));
 }
 
 #[test]

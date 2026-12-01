@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 /// It intelligently routes to the appropriate installation method:
 ///
 /// - **On Arch Linux**: Native installation with pacman -U
-/// - **On other distributions**: Not supported (ZST is Arch-specific)
+/// - **On other distributions**: Extract-managed installation without maintainer scripts
 ///
 /// # Arguments
 /// * `config` - Application configuration

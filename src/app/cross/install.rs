@@ -8,7 +8,7 @@ use crate::app::cross::types::DirectInstallOptions;
 use crate::backends::cross::RepoManager;
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
-use crate::config::{Config, RepoConfig, RepoType};
+use crate::config::{Config, ConfigMode, RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
 use crate::core::history::{History, NativeDetails, OperationDetails};
 use crate::core::models::package_info::PackageInfo;
@@ -103,6 +103,57 @@ pub fn details_for_cross_install(
         _ => OperationDetails::Native(NativeDetails {
             repository: pkg.repo_name.clone(),
         }),
+    }
+}
+
+fn managed_install_dir_for(
+    config: &Config,
+    pkg_type: &str,
+    pkg_info: &PackageInfo,
+) -> Option<Result<std::path::PathBuf>> {
+    if !matches!(pkg_type, "deb" | "rpm" | "zst") {
+        return None;
+    }
+    let distro = crate::backends::native::detect::Distro::detect().ok()?;
+    let managed = match (distro, pkg_type) {
+        (
+            crate::backends::native::detect::Distro::Arch
+            | crate::backends::native::detect::Distro::Manjaro
+            | crate::backends::native::detect::Distro::EndeavourOS,
+            _,
+        ) => false,
+        (
+            crate::backends::native::detect::Distro::Debian
+            | crate::backends::native::detect::Distro::Ubuntu
+            | crate::backends::native::detect::Distro::LinuxMint
+            | crate::backends::native::detect::Distro::Pop,
+            "deb",
+        ) => false,
+        (
+            crate::backends::native::detect::Distro::Fedora
+            | crate::backends::native::detect::Distro::RHEL
+            | crate::backends::native::detect::Distro::CentOS
+            | crate::backends::native::detect::Distro::Rocky
+            | crate::backends::native::detect::Distro::Alma,
+            "rpm",
+        ) => false,
+        (
+            crate::backends::native::detect::Distro::OpenSUSE
+            | crate::backends::native::detect::Distro::SUSE
+            | crate::backends::native::detect::Distro::SLED
+            | crate::backends::native::detect::Distro::SLES,
+            "rpm",
+        ) => false,
+        (_, _) => true,
+    };
+    if managed {
+        Some(crate::backends::cross::distro::managed::install_dir(
+            config,
+            &pkg_info.name,
+            &pkg_info.version,
+        ))
+    } else {
+        None
     }
 }
 
@@ -333,10 +384,53 @@ fn finish_cross_install_hooks(
     Ok(desktop_entry_path)
 }
 
+/// Verify an existing local artifact against a known checksum before install.
+fn verify_local_artifact(artifact: &str, expected_sha256: &str) -> Result<()> {
+    let downloader = crate::infra::download::Downloader::new();
+    downloader
+        .verify_sha256(std::path::Path::new(artifact), expected_sha256)
+        .map(|_| ())
+}
+
+/// Prepare a remote artifact for install, verifying the checksum when known.
+///
+/// Returns `Some((temp_dir, path))` when the app layer downloaded the artifact
+/// (checksum available); the temp dir must stay alive until install finishes.
+/// Returns `None` for local paths (already present) and for remote artifacts
+/// without a known checksum, which keep the backend's own download flow.
+async fn prepare_cross_artifact(
+    artifact: &str,
+    expected_sha256: Option<&str>,
+) -> Result<Option<(tempfile::TempDir, std::path::PathBuf)>> {
+    let Some(expected) = expected_sha256 else {
+        return Ok(None);
+    };
+    if !artifact.starts_with("http://") && !artifact.starts_with("https://") {
+        verify_local_artifact(artifact, expected)?;
+        return Ok(None);
+    }
+    let temp_dir = tempfile::Builder::new()
+        .prefix("ii-cross-artifact-")
+        .tempdir()
+        .map_err(IiError::IoError)?;
+    let basename = std::path::Path::new(artifact)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("package");
+    let local_path = temp_dir.path().join(basename);
+    let mut downloader = crate::infra::download::Downloader::new();
+    downloader
+        .download_and_verify(artifact, &local_path, expected)
+        .await?;
+    Ok(Some((temp_dir, local_path)))
+}
+
 /// Download/install artifact for a DEB or RPM package using existing backends.
 ///
 /// On Arch: downloads the foreign package, converts via PKGBUILD/makepkg, and
 /// installs the resulting `.pkg.tar.zst` with `pacman -U` (requires sudo).
+/// When a checksum is known (repository metadata), the artifact is verified
+/// before install.
 pub(crate) async fn install_deb_or_rpm_artifact(
     config: &Config,
     pkg_type: &str,
@@ -344,11 +438,17 @@ pub(crate) async fn install_deb_or_rpm_artifact(
     pkg_info: &PackageInfo,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    let prepared = prepare_cross_artifact(artifact, pkg_info.sha256.as_deref()).await?;
+    let local_artifact = prepared
+        .as_ref()
+        .map(|(_, path)| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| artifact.to_string());
+
     match pkg_type {
         "deb" => {
             crate::backends::cross::install_deb_file_with_identity(
                 config,
-                artifact,
+                &local_artifact,
                 Some(&pkg_info.name),
                 Some(&pkg_info.version),
                 prompt_behavior,
@@ -358,7 +458,7 @@ pub(crate) async fn install_deb_or_rpm_artifact(
         "rpm" => {
             crate::backends::cross::install_rpm_file_with_meta(
                 config,
-                artifact,
+                &local_artifact,
                 Some(pkg_info),
                 prompt_behavior,
             )
@@ -400,9 +500,13 @@ pub async fn install_cross_package(
             Some(Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop),
             RepoType::Deb { .. },
         ) => true,
-        // Fedora/RHEL can install .rpm natively
+        // Fedora/RHEL/openSUSE can install .rpm natively
         (
             Some(Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma),
+            RepoType::Rpm { .. },
+        ) => true,
+        (
+            Some(Distro::OpenSUSE | Distro::SUSE | Distro::SLED | Distro::SLES),
             RepoType::Rpm { .. },
         ) => true,
         // Arch/Manjaro can install .zst natively via pacman
@@ -421,11 +525,21 @@ pub async fn install_cross_package(
         }
     };
 
-    if pkg_type == "zst" && !is_native_compatible {
-        return install_zst_package(config_ref, history, pkg_info).await;
-    }
+    let managed_zst_dir = if pkg_type == "zst" && !is_native_compatible {
+        install_zst_package(config_ref, pkg_info).await?
+    } else {
+        None
+    };
 
-    if is_native_compatible {
+    if managed_zst_dir.is_some() {
+        // The extract-managed installer completed the operation above.
+    } else if pkg_type == "zst" && !is_native_compatible {
+        tracing::info!(
+            "Installing {} as an extract-managed ZST from {}",
+            pkg_info.name,
+            artifact
+        );
+    } else if is_native_compatible {
         tracing::info!(
             "Package {} is native-compatible, using native package manager",
             pkg_info.name
@@ -447,6 +561,14 @@ pub async fn install_cross_package(
 
     let source = source_from_repo_type(&repo_config.repo_type);
     let mut tracked = pkg_info.clone();
+    let managed_dir = managed_install_dir_for(config_ref, pkg_type, pkg_info)
+        .transpose()?
+        .map(|path| path.to_string_lossy().into_owned());
+    tracked.install_dir = managed_zst_dir
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .or(managed_dir)
+        .or_else(|| tracked.install_dir.clone());
     tracked.desktop_entry_path = desktop_entry_path
         .as_ref()
         .map(|p| p.to_string_lossy().to_string());
@@ -472,8 +594,8 @@ pub async fn install_cross_package(
         &repo_config.name,
         &pkg_info.name,
         &pkg_info.version,
-        "system",
-        pkg_info.install_dir.as_deref(),
+        install_mode_label(config.mode),
+        tracked.install_dir.as_deref(),
         pkg_info.launcher_path.as_deref(),
         desktop_entry_path
             .as_ref()
@@ -487,15 +609,52 @@ pub async fn install_cross_package(
 }
 
 /// Install a Zst package (Arch Linux format)
+///
+/// On non-Arch hosts the artifact is extract-managed; the returned directory
+/// is where the managed installer actually placed the files. On Arch the
+/// package is installed natively and `None` is returned. When a checksum is
+/// known (repository metadata), the artifact is verified before install.
 async fn install_zst_package(
-    _config: &Config,
-    _history: &mut History,
-    _pkg_info: &PackageInfo,
-) -> Result<()> {
-    // TODO: Implement proper Zst package installation with pacman integration
-    Err(IiError::UnsupportedOperation(
-        "Zst package installation is not yet implemented. Please use 'tar:' prefix for tarball packages.".to_string()
+    config: &Config,
+    pkg_info: &PackageInfo,
+) -> Result<Option<std::path::PathBuf>> {
+    let artifact = resolve_cross_artifact(pkg_info);
+    let prepared = prepare_cross_artifact(&artifact, pkg_info.sha256.as_deref()).await?;
+    let local_artifact = prepared
+        .as_ref()
+        .map(|(_, path)| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| artifact.clone());
+    crate::backends::cross::zst::install_zst_file(config, &local_artifact).await?;
+    zst_managed_dir_for(config, &local_artifact).transpose()
+}
+
+/// Managed install directory for a ZST artifact on non-Arch hosts.
+///
+/// The extract-managed installer derives the package identity from the
+/// artifact filename, so tracking must use the same derivation or removal
+/// will look for the manifest in the wrong directory.
+fn zst_managed_dir_for(config: &Config, artifact: &str) -> Option<Result<std::path::PathBuf>> {
+    use crate::backends::native::detect::Distro;
+    if matches!(
+        Distro::detect().ok(),
+        Some(Distro::Arch | Distro::Manjaro | Distro::EndeavourOS)
+    ) {
+        return None;
+    }
+    let basename = artifact.rsplit('/').next().unwrap_or(artifact);
+    let (name, version) =
+        crate::backends::cross::distro::family::zst_identity(std::path::Path::new(basename));
+    Some(crate::backends::cross::distro::managed::install_dir(
+        config, &name, &version,
     ))
+}
+
+/// Human-readable install mode label used for history records.
+fn install_mode_label(mode: ConfigMode) -> &'static str {
+    match mode {
+        ConfigMode::System => "system",
+        ConfigMode::User => "user",
+    }
 }
 
 /// Install a native-compatible package using the system package manager
@@ -506,12 +665,17 @@ async fn install_native_compatible(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let artifact = resolve_cross_artifact(pkg_info);
+    let prepared = prepare_cross_artifact(&artifact, pkg_info.sha256.as_deref()).await?;
+    let local_artifact = prepared
+        .as_ref()
+        .map(|(_, path)| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| artifact.clone());
     match &repo_config.repo_type {
         RepoType::Deb { .. } => {
             tracing::info!("Installing {} with native dpkg/apt", pkg_info.name);
             crate::backends::cross::install_deb_file_with_identity(
                 config,
-                &artifact,
+                &local_artifact,
                 Some(&pkg_info.name),
                 Some(&pkg_info.version),
                 prompt_behavior,
@@ -522,7 +686,7 @@ async fn install_native_compatible(
             tracing::info!("Installing {} with native rpm/dnf", pkg_info.name);
             crate::backends::cross::install_rpm_file_with_meta(
                 config,
-                &artifact,
+                &local_artifact,
                 Some(pkg_info),
                 prompt_behavior,
             )
@@ -530,7 +694,7 @@ async fn install_native_compatible(
         }
         RepoType::Zst { .. } => {
             tracing::info!("Installing {} with native pacman", pkg_info.name);
-            crate::backends::cross::zst::install_zst_file(config, &artifact).await?;
+            crate::backends::cross::zst::install_zst_file(config, &local_artifact).await?;
         }
         _ => {
             return Err(IiError::UnsupportedOperation(
@@ -542,10 +706,93 @@ async fn install_native_compatible(
     Ok(())
 }
 
+/// Whether a package spec (after its type prefix) names a direct artifact
+/// instead of a repository package.
+///
+/// Direct artifacts are HTTPS/HTTP URLs, local paths (existing, relative, or
+/// absolute), and bare filenames carrying the format extension. Everything
+/// else is treated as a repository package name.
+fn is_direct_artifact_spec(spec: &str, pkg_type: &str) -> bool {
+    if spec.starts_with("http://") || spec.starts_with("https://") {
+        return true;
+    }
+    if std::path::Path::new(spec).exists() {
+        return true;
+    }
+    if spec.starts_with('.') || spec.contains('/') || spec.contains('\\') {
+        return true;
+    }
+    let lower = spec.to_ascii_lowercase();
+    match pkg_type {
+        "deb" => lower.ends_with(".deb"),
+        "rpm" => lower.ends_with(".rpm"),
+        "zst" => lower.ends_with(".pkg.tar.zst"),
+        _ => false,
+    }
+}
+
+/// Derive (name, version) identity for a direct artifact spec.
+///
+/// Uses the same filename identity helpers as the install backends so the
+/// tracked identity matches the directory the managed installer derives.
+fn direct_artifact_identity(spec: &str, pkg_type: &str) -> (String, String) {
+    use crate::backends::cross::foreign_meta::{parse_foreign_filename, ForeignFormat};
+    let basename = spec.rsplit('/').next().unwrap_or(spec);
+    match pkg_type {
+        "zst" => {
+            crate::backends::cross::distro::family::zst_identity(std::path::Path::new(basename))
+        }
+        "deb" => parse_foreign_filename(basename, ForeignFormat::Deb)
+            .map(|(name, version, _)| (name, version))
+            .unwrap_or_else(|| {
+                (
+                    basename.trim_end_matches(".deb").to_string(),
+                    "1.0".to_string(),
+                )
+            }),
+        "rpm" => parse_foreign_filename(basename, ForeignFormat::Rpm)
+            .map(|(name, version, _)| (name, version))
+            .unwrap_or_else(|| {
+                (
+                    basename.trim_end_matches(".rpm").to_string(),
+                    "1.0".to_string(),
+                )
+            }),
+        _ => (basename.to_string(), "1.0".to_string()),
+    }
+}
+
+/// Build PackageInfo for a direct artifact spec (local path or URL).
+///
+/// Local paths are kept in `url` so they survive history records (undo) and
+/// resolve back to the same file; remote specs keep their URL.
+fn direct_artifact_package_info(spec: &str, pkg_type: &str) -> PackageInfo {
+    let basename = spec.rsplit('/').next().unwrap_or(spec).to_string();
+    let (name, version) = direct_artifact_identity(spec, pkg_type);
+    PackageInfo {
+        name,
+        version,
+        filename: basename.clone(),
+        sha256: None,
+        // Keep the full spec in `url`: resolve_cross_artifact accepts both
+        // remote URLs and existing local paths, and history records the
+        // original source for undo.
+        url: spec.to_string(),
+        repo_name: "local".to_string(),
+        dependencies: Vec::new(),
+        install_dir: None,
+        launcher_path: None,
+        desktop_entry_path: None,
+    }
+}
+
 /// Install a cross-distro package directly (public API)
 ///
 /// This is the main entry point for installing cross-distro packages.
 /// Git packages are handled specially and bypass repository lookup.
+/// Direct artifact specs (local paths, HTTPS URLs, bare artifact filenames)
+/// also bypass repository lookup and go straight to the artifact install
+/// path; plain names keep the repository lookup behavior.
 pub async fn install_cross_package_direct(
     config: &Config,
     history: &mut History,
@@ -561,6 +808,20 @@ pub async fn install_cross_package_direct(
 
     // Parse the package specification
     let (_, package_name) = parse_package_spec(package_spec)?;
+
+    // Direct artifact specs never go through repository lookup.
+    if is_direct_artifact_spec(&package_name, pkg_type) {
+        let pkg_info = direct_artifact_package_info(&package_name, pkg_type);
+        tracing::info!(
+            "Installing {} artifact directly from {}",
+            pkg_type,
+            package_name
+        );
+        return install_cross_package_direct_internal_with_desktop(
+            config, history, &pkg_info, pkg_type, options,
+        )
+        .await;
+    }
 
     // Find the package in repositories
     let config_arc = std::sync::Arc::new(config.clone());
@@ -604,6 +865,26 @@ async fn install_git_package_direct(
     .await
 }
 
+/// Whether the artifact install step must still run inside
+/// `install_cross_package_direct_internal_with_desktop`.
+///
+/// ZST installs are performed before this dispatch (extract-managed on
+/// non-Arch hosts, native pacman on Arch), so they must not be routed a
+/// second time. Tarball and unknown types are rejected here.
+fn needs_artifact_install(pkg_type: &str) -> Result<bool> {
+    match pkg_type {
+        "deb" | "rpm" => Ok(true),
+        "zst" => Ok(false),
+        "tar" => Err(IiError::UnsupportedOperation(
+            "Tar packages should be installed via 'tar:' prefix".to_string(),
+        )),
+        other => Err(IiError::UnsupportedOperation(format!(
+            "Unsupported package type: {}",
+            other
+        ))),
+    }
+}
+
 /// Internal function to install a cross package with desktop entry creation.
 ///
 /// DEB/RPM on Arch: download → PKGBUILD → makepkg → `pacman -U` (sudo).
@@ -618,31 +899,21 @@ pub async fn install_cross_package_direct_internal_with_desktop(
 ) -> Result<()> {
     let artifact = resolve_cross_artifact(pkg_info);
 
-    match pkg_type {
-        "deb" | "rpm" => {
-            install_deb_or_rpm_artifact(
-                config,
-                pkg_type,
-                &artifact,
-                pkg_info,
-                options.prompt_behavior,
-            )
-            .await?;
-        }
-        "zst" => {
-            crate::backends::cross::zst::install_zst_file(config, &artifact).await?;
-        }
-        "tar" => {
-            return Err(IiError::UnsupportedOperation(
-                "Tar packages should be installed via 'tar:' prefix".to_string(),
-            ));
-        }
-        _ => {
-            return Err(IiError::UnsupportedOperation(format!(
-                "Unsupported package type: {}",
-                pkg_type
-            )));
-        }
+    let managed_zst_dir = if pkg_type == "zst" {
+        install_zst_package(config, pkg_info).await?
+    } else {
+        None
+    };
+
+    if needs_artifact_install(pkg_type)? {
+        install_deb_or_rpm_artifact(
+            config,
+            pkg_type,
+            &artifact,
+            pkg_info,
+            options.prompt_behavior,
+        )
+        .await?;
     }
 
     let desktop_entry_path = finish_cross_install_hooks(
@@ -653,13 +924,30 @@ pub async fn install_cross_package_direct_internal_with_desktop(
     )?;
 
     let source = source_from_pkg_type(pkg_type)?;
+    let mut tracked = pkg_info.clone();
+    let managed_dir = if pkg_type == "zst" {
+        // ZST tracking uses the artifact-derived directory returned by
+        // install_zst_package; repo metadata may differ from the filename.
+        None
+    } else {
+        managed_install_dir_for(config, pkg_type, pkg_info).transpose()?
+    };
+    tracked.install_dir = managed_zst_dir
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned())
+        .or_else(|| {
+            managed_dir
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+        })
+        .or_else(|| tracked.install_dir.clone());
     let details = details_for_cross_install(
         &source,
         &PackageInfo {
             desktop_entry_path: desktop_entry_path
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string()),
-            ..pkg_info.clone()
+            ..tracked.clone()
         },
     );
 
@@ -683,8 +971,8 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         &pkg_info.repo_name,
         &pkg_info.name,
         &pkg_info.version,
-        "system",
-        pkg_info.install_dir.as_deref(),
+        install_mode_label(config.mode),
+        tracked.install_dir.as_deref(),
         pkg_info.launcher_path.as_deref(),
         desktop_entry_path
             .as_ref()
@@ -741,6 +1029,96 @@ mod tests {
     use super::*;
     use crate::backends::native::detect::Distro;
     use crate::config::RepoType;
+
+    #[test]
+    fn mode_label_matches_config_mode() {
+        assert_eq!(install_mode_label(ConfigMode::System), "system");
+        assert_eq!(install_mode_label(ConfigMode::User), "user");
+    }
+
+    #[test]
+    fn direct_artifact_spec_detects_paths_and_urls() {
+        // HTTPS artifact specs always bypass repository lookup.
+        assert!(is_direct_artifact_spec(
+            "https://example.com/mullvad-vpn-1.0.x86_64.rpm",
+            "rpm"
+        ));
+        // Existing local files (absolute or bare) route directly.
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let path = tmp.path().to_string_lossy().into_owned();
+        assert!(is_direct_artifact_spec(&path, "deb"));
+        // Relative paths with separators and dot-prefixes route directly.
+        assert!(is_direct_artifact_spec("./pkg.deb", "deb"));
+        assert!(is_direct_artifact_spec("../pkg.rpm", "rpm"));
+        assert!(is_direct_artifact_spec("downloads/pkg.deb", "deb"));
+        // Bare filenames with the format extension route directly.
+        assert!(is_direct_artifact_spec("mullvad-vpn-1.0.x86_64.rpm", "rpm"));
+        assert!(is_direct_artifact_spec("app_1.2_amd64.deb", "deb"));
+        assert!(is_direct_artifact_spec(
+            "firefox-133.0.1-1-x86_64.pkg.tar.zst",
+            "zst"
+        ));
+        // Repository package names keep repository lookup behavior.
+        assert!(!is_direct_artifact_spec("firefox", "deb"));
+        assert!(!is_direct_artifact_spec("google-chrome-stable", "rpm"));
+        assert!(!is_direct_artifact_spec("package-name", "zst"));
+        assert!(!is_direct_artifact_spec("python3.11", "deb"));
+        assert!(!is_direct_artifact_spec("deb-utils", "deb"));
+    }
+
+    #[test]
+    fn direct_artifact_identity_uses_existing_helpers() {
+        // RPM NEVRA and Mullvad-style names via foreign_meta filename parsing.
+        assert_eq!(
+            direct_artifact_identity("MullvadVPN-2026.3_x86_64.rpm", "rpm"),
+            ("MullvadVPN".to_string(), "2026.3".to_string())
+        );
+        assert_eq!(
+            direct_artifact_identity("vim-8.2.1234-1.x86_64.rpm", "rpm"),
+            ("vim".to_string(), "8.2.1234-1".to_string())
+        );
+        // DEB names via foreign_meta filename parsing.
+        assert_eq!(
+            direct_artifact_identity("mullvad-vpn_2025.7_amd64.deb", "deb"),
+            ("mullvad-vpn".to_string(), "2025.7".to_string())
+        );
+        // ZST names via the family zst_identity helper (same as the backend).
+        assert_eq!(
+            direct_artifact_identity("firefox-133.0.1-1-x86_64.pkg.tar.zst", "zst"),
+            ("firefox".to_string(), "133.0.1".to_string())
+        );
+        // Unparseable names degrade to the stem with a stable fallback version.
+        assert_eq!(
+            direct_artifact_identity("weird.deb", "deb"),
+            ("weird".to_string(), "1.0".to_string())
+        );
+    }
+
+    #[test]
+    fn direct_artifact_package_info_preserves_source() {
+        let remote =
+            direct_artifact_package_info("https://example.com/pool/app_1.2_amd64.deb", "deb");
+        assert_eq!(remote.url, "https://example.com/pool/app_1.2_amd64.deb");
+        assert_eq!(remote.filename, "app_1.2_amd64.deb");
+        assert_eq!(remote.name, "app");
+        assert_eq!(remote.repo_name, "local");
+
+        let local = direct_artifact_package_info("/tmp/app_1.2_amd64.deb", "deb");
+        assert_eq!(local.url, "/tmp/app_1.2_amd64.deb");
+        assert_eq!(local.filename, "app_1.2_amd64.deb");
+        assert_eq!(local.name, "app");
+    }
+
+    #[test]
+    fn artifact_install_dispatch_never_reinstalls_zst() {
+        // Regression: zst installs complete in install_zst_package and must
+        // not fall through to a second (erroring) install arm.
+        assert!(needs_artifact_install("deb").unwrap());
+        assert!(needs_artifact_install("rpm").unwrap());
+        assert!(!needs_artifact_install("zst").unwrap());
+        assert!(needs_artifact_install("tar").is_err());
+        assert!(needs_artifact_install("flatpak").is_err());
+    }
 
     #[test]
     fn resolve_prefers_https_url_over_filename() {

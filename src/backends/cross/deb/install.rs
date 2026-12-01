@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 ///
 /// - **On Debian/Ubuntu**: Native installation with apt/dpkg
 /// - **On Arch Linux**: Cross-format conversion (DEB → PKGBUILD → pacman)
-/// - **On Fedora/RHEL**: Not supported yet (stub)
+/// - **On Fedora/RHEL and openSUSE**: Extract-managed installation
 ///
 /// # Arguments
 /// * `config` - Application configuration

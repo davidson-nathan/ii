@@ -587,15 +587,6 @@ fn package_info_from_meta(
 /// This backend handles installation of DEB, RPM, and ZST packages on Arch Linux.
 pub struct ArchBackend;
 
-/// Stub backend for Debian/Ubuntu (not supported yet)
-pub struct DebianStub;
-
-/// Stub backend for Fedora/RHEL (not supported yet)
-pub struct FedoraStub;
-
-/// Stub backend for openSUSE (not supported yet)
-pub struct OpenSUSEStub;
-
 impl CrossDistroBackend for ArchBackend {
     fn distro_label(&self) -> &'static str {
         "Arch Linux"
@@ -630,6 +621,7 @@ impl CrossDistroBackend for ArchBackend {
         package_name: &str,
         package_version: &str,
         prompt_behavior: PromptBehavior,
+        package_meta: Option<&PackageInfo>,
     ) -> Result<()> {
         tracing::info!(
             "Installing {} from repository on Arch (cross-format)",
@@ -639,17 +631,21 @@ impl CrossDistroBackend for ArchBackend {
         let build_dir = config.build_root.join(format!("ii-cross-{}", package_name));
         std::fs::create_dir_all(&build_dir)?;
 
+        // URL-derived download name: two repos sharing a basename must never
+        // reuse the same downloaded file in the build directory.
         let filename = package_url
             .split('/')
             .next_back()
             .unwrap_or("package")
             .to_string();
+        let cache_name =
+            crate::backends::cross::distro::managed::repo_cache_filename(package_url, &filename);
 
         let package_info = PackageInfo {
             name: package_name.to_string(),
             version: package_version.to_string(),
-            filename: filename.clone(),
-            sha256: None,
+            filename: cache_name.clone(),
+            sha256: package_meta.and_then(|meta| meta.sha256.clone()),
             url: package_url.to_string(),
             repo_name: repo.name.clone(),
             dependencies: Vec::new(),
@@ -659,13 +655,32 @@ impl CrossDistroBackend for ArchBackend {
         };
 
         // Download the package file to the build directory
-        let local_pkg_path = build_dir.join(&filename);
+        let local_pkg_path = build_dir.join(&cache_name);
+        if local_pkg_path.exists() {
+            let downloader = crate::infra::download::Downloader::new();
+            if let Some(expected) = &package_info.sha256 {
+                if downloader.verify_sha256(&local_pkg_path, expected).is_err() {
+                    std::fs::remove_file(&local_pkg_path)?;
+                } else {
+                    // Cached file verified; fall through to PKGBUILD generation.
+                }
+            }
+        }
         if !local_pkg_path.exists() {
             let mut downloader = crate::infra::download::Downloader::new();
             use crate::core::errors::IiError;
+            let sha = package_info.sha256.clone();
             tokio::task::block_in_place(|| {
-                tokio::runtime::Handle::current()
-                    .block_on(async { downloader.download(package_url, &local_pkg_path).await })
+                tokio::runtime::Handle::current().block_on(async {
+                    match sha.as_deref() {
+                        Some(expected) => {
+                            downloader
+                                .download_and_verify(package_url, &local_pkg_path, expected)
+                                .await
+                        }
+                        None => downloader.download(package_url, &local_pkg_path).await,
+                    }
+                })
             })
             .map_err(|e| IiError::PackageOperationFailed(format!("Download failed: {}", e)))?;
         }
@@ -858,341 +873,6 @@ impl CrossDistroBackend for ArchBackend {
             .next()
             .unwrap_or("package");
         pacman_install_local(package_path, name, "", prompt_behavior)
-    }
-}
-
-/// Stub implementation for Debian/Ubuntu
-///
-/// ⚠️  TODO: Implement Debian/Ubuntu backend
-///
-/// This stub allows the code to compile and detection to work, but cross-format
-/// installation is not yet implemented for Debian-based distributions.
-///
-/// WHEN IMPLEMENTING:
-/// 1. Rename `DebianStub` → `DebianBackend`
-/// 2. Change `supports_current_distro()` to return `true`
-/// 3. Implement the following methods:
-///    - install_native(): Install .deb files with apt/dkg
-///    - install_cross_deb(): Natively install DEB (no conversion needed)
-///    - install_cross_rpm(): Convert RPM → DEB using alien (or similar)
-///    - install_cross_zst(): Extract Arch package, manual install to /opt
-///    - install_cross_repo(): Handle repository-based installations
-/// 4. Update test_backend_detection() in distro.rs to mark Debian as fully supported
-/// 5. Test on actual Debian/Ubuntu systems
-///
-/// REFERENCE: See `ArchBackend` above for a full implementation example.
-///
-/// Debian/Ubuntu packages to consider:
-/// - alien: Converts between package formats (rpm→deb, etc.)
-/// - dpkg: Low-level package manager
-/// - apt: High-level package manager
-impl CrossDistroBackend for DebianStub {
-    fn distro_label(&self) -> &'static str {
-        "Debian/Ubuntu"
-    }
-
-    fn supports_current_distro(&self) -> bool {
-        // TODO: Change to `true` when implementing Debian backend
-        false
-    }
-
-    fn install_native(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             This feature is planned for future releases. \
-             For now, please use native DEB packages with apt/dpkg."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_repo(
-        &self,
-        _config: &Config,
-        _repo: &RepoConfig,
-        _package_url: &str,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             This feature is planned for future releases. \
-             For now, please use native DEB packages with apt/dpkg."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_deb(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-        _package_meta: Option<&crate::core::models::package_info::PackageInfo>,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             DEB packages should be installed directly with apt/dpkg."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_rpm(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-        _package_meta: Option<&crate::core::models::package_info::PackageInfo>,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_zst(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Debian/Ubuntu is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
-    }
-}
-
-/// Stub implementation for Fedora/RHEL
-///
-/// ⚠️  TODO: Implement Fedora/RHEL backend
-///
-/// This stub allows the code to compile and detection to work, but cross-format
-/// installation is not yet implemented for Red Hat-based distributions.
-///
-/// WHEN IMPLEMENTING:
-/// 1. Rename `FedoraStub` → `FedoraBackend`
-/// 2. Change `supports_current_distro()` to return `true`
-/// 3. Implement the following methods:
-///    - install_native(): Install .rpm files with dnf/yum
-///    - install_cross_rpm(): Natively install RPM (no conversion needed)
-///    - install_cross_deb(): Convert DEB → RPM using alien (or similar)
-///    - install_cross_zst(): Extract Arch package, manual install to /opt
-///    - install_cross_repo(): Handle repository-based installations
-/// 4. Update test_backend_detection() in distro.rs to mark Fedora as fully supported
-/// 5. Test on actual Fedora/RHEL/CentOS/Alma/Rocky systems
-///
-/// REFERENCE: See `ArchBackend` above for a full implementation example.
-///
-/// Fedora/RHEL packages to consider:
-/// - alien: Converts between package formats (deb→rpm, etc.)
-/// - rpm: Low-level package manager
-/// - dnf/yum: High-level package manager
-impl CrossDistroBackend for FedoraStub {
-    fn distro_label(&self) -> &'static str {
-        "Fedora/RHEL"
-    }
-
-    fn supports_current_distro(&self) -> bool {
-        // TODO: Change to `true` when implementing Fedora backend
-        false
-    }
-
-    fn install_native(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Fedora/RHEL is not supported yet. \
-             This feature is planned for future releases. \
-             For now, please use native RPM packages with dnf/yum."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_repo(
-        &self,
-        _config: &Config,
-        _repo: &RepoConfig,
-        _package_url: &str,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Fedora/RHEL is not supported yet. \
-             This feature is planned for future releases. \
-             For now, please use native RPM packages with dnf/yum."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_deb(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-        _package_meta: Option<&crate::core::models::package_info::PackageInfo>,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Fedora/RHEL is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_rpm(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-        _package_meta: Option<&crate::core::models::package_info::PackageInfo>,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Fedora/RHEL is not supported yet. \
-             RPM packages should be installed directly with dnf/yum."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_zst(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on Fedora/RHEL is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
-    }
-}
-
-/// Stub implementation for openSUSE
-///
-/// ⚠️  TODO: Implement openSUSE backend
-///
-/// This stub allows the code to compile and detection to work, but cross-format
-/// installation is not yet implemented for openSUSE.
-///
-/// WHEN IMPLEMENTING:
-/// 1. Rename `OpenSUSEStub` → `OpenSUSEBackend`
-/// 2. Change `supports_current_distro()` to return `true`
-/// 3. Implement the following methods:
-///    - install_native(): Install .rpm files with zypper
-///    - install_cross_rpm(): Natively install RPM (no conversion needed)
-///    - install_cross_deb(): Convert DEB → RPM using alien (or similar)
-///    - install_cross_zst(): Extract Arch package, manual install to /opt
-///    - install_cross_repo(): Handle repository-based installations
-/// 4. Update test_backend_detection() in distro.rs to mark openSUSE as fully supported
-/// 5. Test on actual openSUSE systems (Tumbleweed/Leap)
-///
-/// REFERENCE: See `ArchBackend` above for a full implementation example.
-///
-/// openSUSE packages to consider:
-/// - alien: Converts between package formats (deb→rpm, etc.)
-/// - rpm: Low-level package manager
-/// - zypper: High-level package manager
-impl CrossDistroBackend for OpenSUSEStub {
-    fn distro_label(&self) -> &'static str {
-        "openSUSE"
-    }
-
-    fn supports_current_distro(&self) -> bool {
-        // TODO: Change to `true` when implementing openSUSE backend
-        false
-    }
-
-    fn install_native(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases. \
-             For now, please use native RPM packages with zypper."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_repo(
-        &self,
-        _config: &Config,
-        _repo: &RepoConfig,
-        _package_url: &str,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_deb(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-        _package_meta: Option<&crate::core::models::package_info::PackageInfo>,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_rpm(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _package_name: &str,
-        _package_version: &str,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-        _package_meta: Option<&crate::core::models::package_info::PackageInfo>,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on openSUSE is not supported yet. \
-             RPM packages should be installed directly with zypper."
-                .to_string(),
-        ))
-    }
-
-    fn install_cross_zst(
-        &self,
-        _config: &Config,
-        _package_path: &Path,
-        _prompt_behavior: crate::cli::prompts::PromptBehavior,
-    ) -> Result<()> {
-        Err(IiError::UnsupportedOperation(
-            "Cross-format installation on openSUSE is not supported yet. \
-             This feature is planned for future releases."
-                .to_string(),
-        ))
     }
 }
 
@@ -1430,20 +1110,5 @@ other-pkg: /usr/bin/foo exists in filesystem (owned by foo-app)
         let backend = ArchBackend;
         assert_eq!(backend.distro_label(), "Arch Linux");
         assert!(backend.supports_current_distro());
-    }
-
-    #[test]
-    fn test_stub_backends() {
-        let debian = DebianStub;
-        let fedora = FedoraStub;
-        let suse = OpenSUSEStub;
-
-        assert_eq!(debian.distro_label(), "Debian/Ubuntu");
-        assert_eq!(fedora.distro_label(), "Fedora/RHEL");
-        assert_eq!(suse.distro_label(), "openSUSE");
-
-        assert!(!debian.supports_current_distro());
-        assert!(!fedora.supports_current_distro());
-        assert!(!suse.supports_current_distro());
     }
 }

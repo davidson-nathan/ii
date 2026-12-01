@@ -7,8 +7,9 @@
 //! ## Supported Distributions
 //!
 //! - **Arch Linux**: Full support for DEB → PKGBUILD, RPM → PKGBUILD, ZST (native)
-//! - **Debian/Ubuntu**: Stub only (not supported yet)
-//! - **Fedora/RHEL**: Stub only (not supported yet)
+//! - **Debian/Ubuntu**: Native DEB, managed foreign RPM/ZST
+//! - **Fedora/RHEL**: Native RPM, managed foreign DEB/ZST
+//! - **openSUSE**: Native RPM, managed foreign DEB/ZST
 //!
 //! ## Architecture
 //!
@@ -43,6 +44,8 @@ pub struct CrossInstallParams<'a> {
 }
 
 pub mod arch;
+pub mod family;
+pub mod managed;
 
 /// Trait for distribution-specific cross-format installation backends
 ///
@@ -83,6 +86,7 @@ pub trait CrossDistroBackend: Send + Sync {
     /// * `package_name` - Name of the package
     /// * `package_version` - Version of the package
     /// * `prompt_behavior` - Replace/overwrite confirmation policy
+    /// * `package_meta` - Optional full metadata (deps, url, checksum) from the repo
     fn install_cross_repo(
         &self,
         config: &Config,
@@ -91,6 +95,7 @@ pub trait CrossDistroBackend: Send + Sync {
         package_name: &str,
         package_version: &str,
         prompt_behavior: PromptBehavior,
+        package_meta: Option<&crate::core::models::package_info::PackageInfo>,
     ) -> Result<()>;
 
     /// Install a local DEB package (cross-format)
@@ -144,6 +149,36 @@ pub trait CrossDistroBackend: Send + Sync {
     ) -> Result<()>;
 }
 
+/// Select the backend for a detected distribution.
+///
+/// # Errors
+/// Returns an error if the distribution is not supported
+fn backend_for_distro(distro: Distro) -> Result<Box<dyn CrossDistroBackend>> {
+    match distro {
+        Distro::Arch | Distro::Manjaro | Distro::EndeavourOS => {
+            tracing::info!("Using Arch Linux backend for cross-format installation");
+            Ok(Box::new(arch::ArchBackend))
+        }
+        Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop => {
+            tracing::info!("Debian/Ubuntu backend: native DEB, managed foreign RPM/ZST");
+            Ok(Box::new(family::DebianBackend))
+        }
+        Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma => {
+            tracing::info!("Fedora/RHEL backend: native RPM, managed foreign DEB/ZST");
+            Ok(Box::new(family::FedoraBackend))
+        }
+        Distro::OpenSUSE | Distro::SUSE | Distro::SLED | Distro::SLES => {
+            tracing::info!("openSUSE backend: native RPM, managed foreign DEB/ZST");
+            Ok(Box::new(family::OpenSuseBackend))
+        }
+        _ => Err(IiError::UnsupportedOperation(
+            "Cross-distro installation is not supported for this distribution. \
+             Supported families: Arch, Debian/Ubuntu, Fedora/RHEL, and openSUSE."
+                .to_string(),
+        )),
+    }
+}
+
 /// Get the appropriate backend for the current distribution
 ///
 /// This function detects the current Linux distribution and returns the
@@ -156,35 +191,7 @@ pub trait CrossDistroBackend: Send + Sync {
 /// Returns an error if the distribution cannot be detected or is not supported
 pub fn backend_for_current_distro() -> Result<Box<dyn CrossDistroBackend>> {
     let distro = Distro::detect()?;
-
-    let backend: Box<dyn CrossDistroBackend> = match distro {
-        Distro::Arch | Distro::Manjaro | Distro::EndeavourOS => {
-            tracing::info!("Using Arch Linux backend for cross-format installation");
-            Box::new(arch::ArchBackend)
-        }
-        Distro::Debian | Distro::Ubuntu | Distro::LinuxMint | Distro::Pop => {
-            tracing::info!("Debian/Ubuntu backend: Cross-format installation not supported yet");
-            Box::new(arch::DebianStub)
-        }
-        Distro::Fedora | Distro::RHEL | Distro::CentOS | Distro::Rocky | Distro::Alma => {
-            tracing::info!("Fedora/RHEL backend: Cross-format installation not supported yet");
-            Box::new(arch::FedoraStub)
-        }
-        Distro::OpenSUSE => {
-            tracing::info!("openSUSE backend: Cross-format installation not supported yet");
-            Box::new(arch::OpenSUSEStub)
-        }
-        _ => {
-            return Err(IiError::UnsupportedOperation(
-                "Cross-distro installation is not supported for this distribution. \
-                 Currently supported: Arch Linux (DEB/RPM/ZST). \
-                 Debian/Ubuntu/Fedora: Not supported yet."
-                    .to_string(),
-            ))
-        }
-    };
-
-    Ok(backend)
+    backend_for_distro(distro)
 }
 
 /// Install a package using the appropriate backend for the current distribution
@@ -230,6 +237,7 @@ pub fn install_with_distro_backend(params: CrossInstallParams) -> Result<()> {
                 params.package_name,
                 params.package_version,
                 params.prompt_behavior,
+                params.package_meta.as_ref(),
             )
         }
         // Local file installation (cross-format)
@@ -273,4 +281,44 @@ pub fn install_with_distro_backend(params: CrossInstallParams) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::backend_for_distro;
+    use crate::backends::native::detect::Distro;
+
+    #[test]
+    fn suse_family_routes_to_opensuse_backend() {
+        for distro in [Distro::OpenSUSE, Distro::SUSE, Distro::SLED, Distro::SLES] {
+            let backend = backend_for_distro(distro).expect("SUSE family must be supported");
+            assert_eq!(backend.distro_label(), "openSUSE");
+            assert!(backend.supports_current_distro());
+        }
+    }
+
+    #[test]
+    fn debian_and_fedora_families_route_to_family_backends() {
+        for distro in [
+            Distro::Debian,
+            Distro::Ubuntu,
+            Distro::LinuxMint,
+            Distro::Pop,
+        ] {
+            let backend = backend_for_distro(distro).expect("Debian family must be supported");
+            assert_eq!(backend.distro_label(), "Debian/Ubuntu");
+        }
+        for distro in [
+            Distro::Fedora,
+            Distro::RHEL,
+            Distro::CentOS,
+            Distro::Rocky,
+            Distro::Alma,
+        ] {
+            let backend = backend_for_distro(distro).expect("Fedora family must be supported");
+            assert_eq!(backend.distro_label(), "Fedora/RHEL");
+        }
+    }
+
+    #[test]
+    fn alpine_is_not_supported() {
+        assert!(backend_for_distro(Distro::Alpine).is_err());
+    }
+}

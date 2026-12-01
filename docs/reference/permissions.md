@@ -11,7 +11,7 @@ Which commands need `sudo`, user vs system mode, and install paths.
 | `ii git:<url>` | `~/.local/bin/` | `/usr/local/bin/` |
 | `ii url:<url>` | `~/.local/bin/` | `/usr/local/bin/` |
 | `ii app:<url>` | `~/.local/share/ii/appimage/` | `/opt/ii/appimage/` |
-| `ii deb:` / `rpm:` / `zst:` | No (needs native PM) | Via native package manager |
+| `ii deb:` / `rpm:` / `zst:` | Managed extract for foreign formats | Via native package manager |
 | `ii tar:<pkg>` | User directories | System directories |
 | `ii remove <native>` | No | Via native PM |
 | `ii remove <pkg>` | ii-managed packages | System directories |
@@ -41,9 +41,9 @@ Which commands need `sudo`, user vs system mode, and install paths.
 | **Native** | apt, pacman, dnf | Always | ii shells out to the host PM |
 | **Flatpak** | `fpk:` | Optional | User vs system is Flatpak's model |
 | **ii-managed** | git, url, app, tar | No by default | Download, extract, link, history |
-| **Cross-format** | deb, rpm, zst | Always | Final install via native PM; no slots |
+| **Cross-format** | deb, rpm, zst | Host format: always; foreign: managed extract | Host format via native PM; foreign under `/opt/ii/apps` / `~/.local/share/ii/apps`; no slots |
 
-On Arch, DEB/RPM conversion uses an internal PKGBUILD, then `makepkg` + `pacman -U`. Still requires root.
+On Arch, DEB/RPM conversion uses an internal PKGBUILD, then `makepkg` + `pacman -U`. Still requires root. Foreign formats off Arch (for example DEB on Fedora, RPM on Debian, ZST anywhere non-Arch) are extracted into an ii-managed directory without maintainer scripts and need no sudo.
 
 ## Mode selection
 
@@ -54,7 +54,7 @@ On Arch, DEB/RPM conversion uses an internal PKGBUILD, then `makepkg` + `pacman 
 | Running as root | System |
 | Otherwise | User (default) |
 
-Native packages and DEB/RPM/ZST cross-format always need system-wide mode. User mode is for Flatpak, AppImage, tarball, git, URL, and build.
+Host-format DEB/RPM/ZST installs always need system-wide mode. Foreign formats off Arch use the managed extract path and follow user/system mode. User mode is for Flatpak, AppImage, tarball, git, URL, and build.
 
 ## Paths
 
@@ -72,7 +72,7 @@ Native packages and DEB/RPM/ZST cross-format always need system-wide mode. User 
 | AppImage | `~/.local/bin/` · `~/.local/share/ii/appimage/` | `/usr/local/bin/` · `/opt/ii/appimage/` |
 | Tarball tools (`ii tar`) | `~/.local/bin/` · `~/.local/opt/ii-tar/` | `/usr/local/bin/` · `/usr/local/opt/ii-tar/` |
 | Flatpak | `~/.local/share/flatpak/` | `/var/lib/flatpak/` |
-| Cross-format | Requires sudo | Package-defined via native PM |
+| Cross-format | Host format via native PM (sudo); foreign formats extract-managed | `/opt/ii/apps/<name>/<version>` (system) · `~/.local/share/ii/apps/<name>/<version>` (user) |
 
 ## Type filters
 
@@ -117,4 +117,4 @@ ii update --refresh --check          # refresh metadata, then check
 | :--- | ---: |
 | [Display and themes](display.md) | [Cross-distro installation](../guides/cross-install.md) |
 
-Last reviewed: 2026-07-31
+Last reviewed: 2026-08-13

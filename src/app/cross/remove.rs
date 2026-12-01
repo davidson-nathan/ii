@@ -273,9 +273,33 @@ pub async fn remove_cross_package_direct(
                     print_remove_result(&out, actual_name, Some("tar"));
                     Ok(())
                 }
-                "deb" | "rpm" => {
+                "deb" | "rpm" | "zst" => {
                     let out = Output::new();
-                    // DEB/RPM removal - requires sudo
+                    if pkg_type == "zst"
+                        || pkg_info.install_dir.as_deref().is_some_and(|path| {
+                            path.starts_with("/opt/ii/apps/")
+                                || path.contains("/.local/share/ii/apps/")
+                        })
+                    {
+                        let install_dir = pkg_info
+                            .install_dir
+                            .as_deref()
+                            .map(PathBuf::from)
+                            .ok_or_else(|| {
+                                IiError::PackageOperationFailed(
+                                    "Managed package has no recorded install directory".to_string(),
+                                )
+                            })?;
+                        crate::backends::cross::distro::managed::remove_managed(&install_dir)?;
+                        history.record_remove_for_installed(actual_name, Some(&pkg_info.slot))?;
+                        history.remove_package(actual_name)?;
+                        print_remove_result(&out, actual_name, Some(pkg_type));
+                        return Ok(());
+                    }
+
+                    // Native DEB/RPM removal uses the host package manager.
+                    // Root runs the manager directly; sudo is only needed when
+                    // the current user is not root.
                     let is_root = crate::security::Security::is_root();
                     if !is_root {
                         return Err(IiError::PrivilegeError(
@@ -286,8 +310,8 @@ pub async fn remove_cross_package_direct(
 
                     // For DEB/RPM, we use the native package manager to remove
                     let pm = crate::backends::native::PackageManagerExecutor::new(config)?
-                        .with_sudo()
                         .with_animation(config.loading_animation());
+                    let pm = if is_root { pm } else { pm.with_sudo() };
 
                     match pm.remove(std::slice::from_ref(&package_name)).await {
                         Ok(_) => {

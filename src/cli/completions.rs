@@ -320,7 +320,7 @@ mod tests {
     use std::os::unix::fs::{symlink, MetadataExt};
     use tempfile::tempdir;
 
-    const COMPLETION: &[u8] = b"const completion = {};\n";
+    const COMPLETION: &[u8] = b"const completion = {};\ndefault completion;\n";
 
     fn workspace() -> (tempfile::TempDir, PathBuf) {
         let temp = tempdir().expect("create temp directory");
@@ -328,7 +328,7 @@ mod tests {
         std::fs::create_dir(&workspace).expect("create workspace");
         std::fs::write(
             workspace.join(TLSH_MANIFEST_FILE),
-            "const workspace = {};\n",
+            "const workspace = {};\ndefault workspace;\n",
         )
         .expect("write workspace manifest");
         (temp, workspace)

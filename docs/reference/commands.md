@@ -350,6 +350,10 @@ Full list: [configuration](configuration.md#environment-variables).
 ## Completions
 
 `ii completions bash|zsh|fish|tlsh` writes the bundled script to stdout.
-`ii completions tlsh --workspace <WORKSPACE>` installs workspace-scoped tlsh completion.
+The `tlsh` asset uses TLPS v0.3.0 syntax. Its named `completion` constant is
+the implicit root value, and the final `default completion;` declaration
+selects the convenience default without replacing the root.
+`ii completions tlsh --workspace <WORKSPACE>` installs the TLPS v0.3.0 asset
+in a workspace-scoped completion directory.
 
-Last reviewed: 2026-07-31
+Last reviewed: 2026-08-27

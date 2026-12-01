@@ -185,11 +185,11 @@ pub enum Commands {
         #[arg(value_enum)]
         shell: CompletionShell,
 
-        /// Install the tlsh completion in a tlsh workspace
+        /// Install the TLPS v0.3.0 completion in a tlsh workspace
         #[arg(long, value_name = "WORKSPACE")]
         workspace: Option<PathBuf>,
 
-        /// Replace a different existing tlsh completion
+        /// Replace a different existing TLPS v0.3.0 completion
         #[arg(long, requires = "workspace")]
         force: bool,
     },
