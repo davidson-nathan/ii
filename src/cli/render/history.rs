@@ -50,6 +50,7 @@ pub fn source_display_label(source: &PackageSource) -> &'static str {
         PackageSource::AppImage => "AppImage",
         PackageSource::Flatpak => "Flatpak",
         PackageSource::Url => "URL",
+        PackageSource::Language => "Language",
     }
 }
 

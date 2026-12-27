@@ -22,7 +22,7 @@ fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHa
         PackageSource::GitHub | PackageSource::GitLab => Box::new(GitUndoHandler::new(config)),
         PackageSource::AppImage => Box::new(AppImageUndoHandler::new(config)),
         PackageSource::Flatpak => Box::new(FlatpakUndoHandler::new(config)),
-        PackageSource::Url => Box::new(CrossUndoHandler::new(config)),
+        PackageSource::Url | PackageSource::Language => Box::new(CrossUndoHandler::new(config)),
     }
 }
 
@@ -33,6 +33,9 @@ pub async fn redo(
     operation: &Operation,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    if operation.source == PackageSource::Language {
+        return crate::app::language::workflow::replay(config, history, operation, true).await;
+    }
     if operation.action == Action::Update {
         return super::undo::apply_update(config, history, operation, true, prompt_behavior).await;
     }

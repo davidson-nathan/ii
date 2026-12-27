@@ -30,8 +30,8 @@ pub mod test_utils;
 
 // Re-export CLI types
 pub use cli::{
-    Cli, Commands, ConfigAction, CustomizeAction, FixAction, HistoryAction, RepoAction,
-    RepoTypeArg, RuntimeOverrides, ToolAction,
+    Cli, Commands, ConfigAction, CustomizeAction, FixAction, HistoryAction, LanguageAction,
+    RepoAction, RepoTypeArg, RuntimeOverrides,
 };
 
 // Re-export output API

@@ -177,6 +177,19 @@ pub enum OperationDetails {
     AppImage(AppImageDetails),
     Flatpak(FlatpakDetails),
     Update(UpdateDetails),
+    Language(crate::app::language::store::LanguageRecord),
+    LanguageTool {
+        executable: String,
+        arguments: Vec<String>,
+    },
+    LanguageComponent {
+        before: crate::app::language::store::LanguageRecord,
+        after: crate::app::language::store::LanguageRecord,
+    },
+    LanguageSwitch {
+        before: crate::app::language::store::LanguageRecord,
+        after: crate::app::language::store::LanguageRecord,
+    },
 }
 
 /// Version and replay metadata captured for an update operation.
@@ -576,7 +589,7 @@ impl History {
                     action.as_str(),
                     package,
                     source_to_db(&meta.source),
-                    source_to_db(&meta.source),
+                    if meta.source == PackageSource::Language { package } else { source_to_db(&meta.source) },
                     if meta.slot.is_empty() { DEFAULT_SLOT } else { meta.slot.as_str() },
                     meta.version,
                     details_json,
@@ -1649,6 +1662,7 @@ fn source_to_db(source: &PackageSource) -> &'static str {
         PackageSource::AppImage => "app",
         PackageSource::Flatpak => "fpk",
         PackageSource::Url => "url",
+        PackageSource::Language => "language",
     }
 }
 

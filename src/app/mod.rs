@@ -17,6 +17,7 @@ pub mod common;
 pub mod cross;
 pub mod flatpak;
 pub mod git;
+pub mod language;
 pub mod native;
 pub mod tar;
 pub mod url;

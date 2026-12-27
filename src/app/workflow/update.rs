@@ -168,6 +168,7 @@ pub enum UpdateKind {
     CrossZst,
     AppImage,
     Flatpak,
+    Language,
 }
 
 impl UpdateKind {
@@ -304,6 +305,7 @@ fn update_kind_for_source(source: CanonicalSource) -> UpdateKind {
         CanonicalSource::Tar => UpdateKind::Tar,
         CanonicalSource::AppImage => UpdateKind::AppImage,
         CanonicalSource::Flatpak => UpdateKind::Flatpak,
+        CanonicalSource::Language => UpdateKind::Language,
     }
 }
 
@@ -497,6 +499,19 @@ fn build_update_operation(
         }
         UpdateScope::Packages(targets) => {
             for target in targets {
+                if target.kind == Some(UpdateKind::Language) {
+                    let parsed = crate::app::language::workflow::parse(&target.name)?;
+                    if crate::app::language::store::list(&history.db, Some(&parsed.ecosystem))?
+                        .is_empty()
+                    {
+                        return Err(IiError::PackageNotInstalled(target.name.clone()));
+                    }
+                    requested
+                        .entry(UpdateKind::Language)
+                        .or_default()
+                        .push(target.clone());
+                    continue;
+                }
                 let kind = match target.kind {
                     Some(kind) => {
                         let installed = history
@@ -535,7 +550,16 @@ fn build_update_operation(
     let source_wide = matches!(&request.scope, UpdateScope::All | UpdateScope::Sources(_));
     let mut groups = Vec::new();
     for (kind, mut targets) in requested {
-        if source_wide && !matches!(kind, UpdateKind::Native | UpdateKind::Flatpak) {
+        if source_wide && kind == UpdateKind::Language {
+            targets = crate::app::language::store::list(&history.db, None)?
+                .into_iter()
+                .filter(|(_, default)| *default)
+                .map(|(record, _)| PackageTarget {
+                    kind: Some(kind),
+                    name: record.target.ecosystem,
+                })
+                .collect();
+        } else if source_wide && !matches!(kind, UpdateKind::Native | UpdateKind::Flatpak) {
             targets = matching_installed_packages(history, kind, None)?
                 .into_iter()
                 .map(|package| PackageTarget {
@@ -570,7 +594,7 @@ fn build_update_operation(
     })
 }
 
-fn all_update_kinds() -> [UpdateKind; 8] {
+fn all_update_kinds() -> [UpdateKind; 9] {
     [
         UpdateKind::Native,
         UpdateKind::Git,
@@ -580,6 +604,7 @@ fn all_update_kinds() -> [UpdateKind; 8] {
         UpdateKind::CrossZst,
         UpdateKind::AppImage,
         UpdateKind::Flatpak,
+        UpdateKind::Language,
     ]
 }
 
@@ -705,7 +730,48 @@ async fn check_source_group(
     group: &crate::app::workflow::update_operation::SourceOperation,
     refreshed: bool,
 ) -> Result<usize> {
-    let packages = if group.kind == UpdateKind::Native {
+    let packages = if group.kind == UpdateKind::Language {
+        use crate::app::language::{archives, catalog, store, workflow, OfficialProvider};
+        let mut packages = Vec::new();
+        for requested in &group.targets {
+            let target = workflow::parse(&requested.name)?;
+            let records = store::list(&history.db, Some(&target.ecosystem))?;
+            let (record, _) = records
+                .iter()
+                .find(|(r, default)| {
+                    target
+                        .version
+                        .as_deref()
+                        .map_or(*default, |v| v == r.slot || v == r.artifact.version)
+                })
+                .ok_or_else(|| IiError::PackageNotInstalled(requested.name.clone()))?;
+            if record.target.provider == OfficialProvider::Native {
+                return Err(IiError::UnsupportedOperation(
+                    "check system toolchains using the distribution package manager".into(),
+                ));
+            }
+            let mut next = record.target.clone();
+            next.version = if next.provider == OfficialProvider::Rustup {
+                Some(next.channel.clone().unwrap_or_else(|| "stable".into()))
+            } else {
+                None
+            };
+            next.toolchain = None;
+            let spec = catalog::find(&next.ecosystem).expect("stored catalog language");
+            let artifact = archives::resolve(&next)?
+                .resolve_version(&next, spec)
+                .await?;
+            if artifact.version != record.artifact.version {
+                packages.push(UpdatePackage {
+                    name: next.ecosystem,
+                    current_version: record.artifact.version.clone(),
+                    new_version: artifact.version,
+                    ..UpdatePackage::default()
+                });
+            }
+        }
+        packages
+    } else if group.kind == UpdateKind::Native {
         if !refreshed {
             Output::new()
                 .info("Showing updates from the last refresh; use --refresh for the latest state.");
@@ -756,6 +822,26 @@ async fn update_kind(
             Some(package) => update_native_target(config, history, package, prompt_behavior).await,
             None => update_native_system(config, history, prompt_behavior).await,
         };
+    }
+
+    if kind == UpdateKind::Language {
+        if let Some(name) = package {
+            return crate::app::language::workflow::update(config, history, name, prompt_behavior)
+                .await;
+        }
+        let records = crate::app::language::store::list(&history.db, None)?;
+        for (record, default) in records {
+            if default {
+                crate::app::language::workflow::update(
+                    config,
+                    history,
+                    &record.target.ecosystem,
+                    prompt_behavior,
+                )
+                .await?;
+            }
+        }
+        return Ok(());
     }
 
     if kind == UpdateKind::Flatpak {
@@ -815,7 +901,7 @@ async fn update_kind(
             UpdateKind::CrossDeb | UpdateKind::CrossRpm | UpdateKind::CrossZst => {
                 update_cross_package(config, history, &pkg).await?;
             }
-            UpdateKind::Native | UpdateKind::Flatpak => unreachable!(),
+            UpdateKind::Native | UpdateKind::Flatpak | UpdateKind::Language => unreachable!(),
         }
     }
 
@@ -862,6 +948,7 @@ fn kind_for_installed_package(_history: &History, pkg: &PackageInfo) -> Result<O
         PackageSource::Native => Ok(Some(UpdateKind::Native)),
         // Url packages don't support updates
         PackageSource::Url => Ok(None),
+        PackageSource::Language => Ok(Some(UpdateKind::Language)),
     }
 }
 
@@ -1066,6 +1153,7 @@ fn update_kind_label(kind: UpdateKind) -> &'static str {
         UpdateKind::CrossZst => "zst",
         UpdateKind::AppImage => "app",
         UpdateKind::Flatpak => "fpk",
+        UpdateKind::Language => "lang",
     }
 }
 

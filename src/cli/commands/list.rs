@@ -203,6 +203,7 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
         CanonicalSource::Tar => PackageSource::Tar,
         CanonicalSource::AppImage => PackageSource::AppImage,
         CanonicalSource::Flatpak => PackageSource::Flatpak,
+        CanonicalSource::Language => PackageSource::Language,
     })
 }
 

@@ -99,15 +99,14 @@ fn tool_run_and_top_level_run_parse() {
         })
     ));
 
-    let cli = Cli::parse_from(["ii", "tool", "run", "node@20", "--", "--version"]);
-    match cli.command.expect("tool") {
-        Commands::Tool { action } => match action {
-            ii::ToolAction::Run { name, args } => {
-                assert_eq!(name, "node@20");
-                assert_eq!(args, vec!["--version"]);
-            }
-            other => panic!("unexpected {other:?}"),
-        },
+    let cli = Cli::parse_from(["ii", "lang", "tool", "node@20", "--", "--version"]);
+    match cli.command.expect("lang") {
+        Commands::Lang {
+            action: ii::LanguageAction::Tool { language, args },
+        } => {
+            assert_eq!(language, "node@20");
+            assert_eq!(args, vec!["--version"]);
+        }
         other => panic!("unexpected {other:?}"),
     }
 }

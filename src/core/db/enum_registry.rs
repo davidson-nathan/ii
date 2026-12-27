@@ -26,6 +26,7 @@ pub const SOURCE_TYPE: EnumSpec = EnumSpec {
         "cross-deb",
         "cross-rpm",
         "cross-zst",
+        "language",
     ],
     // Short CLI / operations tags map to packages-table long forms.
     aliases: &[
@@ -38,6 +39,7 @@ pub const SOURCE_TYPE: EnumSpec = EnumSpec {
         ("app", "appimage"),
         ("fpk", "flatpak"),
         ("tarball", "tar"),
+        ("lang", "language"),
     ],
 };
 

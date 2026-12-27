@@ -26,7 +26,7 @@ CLI reference for ii. See also [configuration](configuration.md) and [permission
 | History | `ii history` |
 | Undo / redo | `ii undo` / `ii redo` |
 | Add repo | `ii repo add deb <name> <url> --dist <dist> --component <main>` |
-| Runtime tools | `ii tool install go --version 1.21.5` |
+| Language toolchains | `ii lang install go --version 1.21.5` |
 | Customization | `ii customize set <package> --custom-name "..."` |
 | Configuration | `ii config show` |
 | Uninstall ii | `ii self-uninstall` |
@@ -42,7 +42,7 @@ Bare `ii` prints help and exits successfully. It does not refresh, update, write
 - [Source-type prefixes](#source-type-prefixes)
 - [Query commands](#query-commands)
 - [Repositories](#repositories)
-- [Tools (`ii tool`)](#tools-ii-tool)
+- [Languages (`ii lang`)](#languages-ii-lang)
 - [Customize](#customize)
 - [Configuration (`ii config`)](#configuration-ii-config)
 - [History](#history)
@@ -197,7 +197,7 @@ Additive long-form synonyms (normalized to canonical): `system`/`native` -> `sys
 | AppImage | `ii app:https://example.com/App.AppImage` | `ii app:` |
 | Flatpak | `ii fpk:com.spotify.Client` | `ii fpk:` |
 
-`tar:` is exclusively a source prefix. Runtime tool management uses `ii tool`.
+`tar:` is exclusively a source prefix. Language toolchains use `ii lang` or `lang:`.
 
 ## Query commands
 
@@ -226,22 +226,26 @@ ii repo status [--json]
 ii repo prune
 ```
 
-## Tools (`ii tool`)
+## Languages (`ii lang`)
 
-Slot-aware runtime tools (language runtimes and similar).
+Manage language-owned toolchains and their slots. See the [language guide](../guides/language-toolchains.md) for provider availability and scope.
 
 ```bash
-ii tool install <package> --version <VERSION> [--slot <SLOT>] [--url <URL>] [--checksum <SHA256>] [--checksum-url <URL>] [--no-default]
-ii tool list [package]
-ii tool run <name[@slot]> [args...] [--]
-ii tool default <package> <slot>
-ii tool prune [package] [--slot <SLOT>]
+ii lang install <language> [--version <VERSION>] [--provider <PROVIDER>] [--slot <SLOT>]
+ii lang remove <language[@slot]>
+ii lang update <language[@slot]>
+ii lang list [--json]
+ii lang info <language> [--json]
+ii lang default <language> <slot>
+ii lang tool <language[@slot]> -- [args...]
+ii lang shell-init <bash|zsh|fish>
 ```
 
 ```bash
-ii tool install go --version 1.21.5
-ii tool run node@20 -- --version
-ii tool default go 1.21
+ii lang install go --version 1.22.5 --slot 1.22
+ii lang tool go -- version
+ii lang default go 1.22
+ii lang tool go@1.22 -- build ./...
 ```
 
 ## Customize

@@ -151,6 +151,8 @@ pub enum SourceType {
     CrossRpm,
     /// Cross-distro ZST (Arch package)
     CrossZst,
+    /// Language provider installation
+    Language,
     /// Value written by a newer ii; preserved for forward compatibility
     Unknown(String),
 }
@@ -178,6 +180,7 @@ impl SourceType {
             SourceType::CrossDeb => "cross-deb",
             SourceType::CrossRpm => "cross-rpm",
             SourceType::CrossZst => "cross-zst",
+            SourceType::Language => "language",
             SourceType::Unknown(s) => s.as_str(),
         }
     }
@@ -197,6 +200,7 @@ impl SourceType {
             "cross-deb" => SourceType::CrossDeb,
             "cross-rpm" => SourceType::CrossRpm,
             "cross-zst" => SourceType::CrossZst,
+            "language" => SourceType::Language,
             other => SourceType::Unknown(other.to_string()),
         }
     }

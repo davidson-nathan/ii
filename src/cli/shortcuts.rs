@@ -176,7 +176,7 @@ fn is_known_command(token: &str) -> bool {
             | "info"
             | "status"
             | "fix"
-            | "tool"
+            | "lang"
             | "customize"
             | "config"
             | "demo"

@@ -23,7 +23,7 @@ fn get_handler<'a>(source: &PackageSource, config: &'a Config) -> Box<dyn UndoHa
         PackageSource::GitHub | PackageSource::GitLab => Box::new(GitUndoHandler::new(config)),
         PackageSource::AppImage => Box::new(AppImageUndoHandler::new(config)),
         PackageSource::Flatpak => Box::new(FlatpakUndoHandler::new(config)),
-        PackageSource::Url => Box::new(CrossUndoHandler::new(config)),
+        PackageSource::Url | PackageSource::Language => Box::new(CrossUndoHandler::new(config)),
     }
 }
 
@@ -34,6 +34,9 @@ pub async fn undo(
     operation: &Operation,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    if operation.source == PackageSource::Language {
+        return crate::app::language::workflow::replay(config, history, operation, false).await;
+    }
     if operation.action == Action::Update {
         return apply_update(config, history, operation, false, prompt_behavior).await;
     }
@@ -173,6 +176,7 @@ pub(crate) async fn apply_update(
             pm.update_flatpak_commit(&operation.package, commit).await?;
             history.update_package_version(&operation.package, &operation.slot, target_version)
         }
+        PackageSource::Language => Err(IiError::InvalidOperation("language updates use language replay".into())),
         PackageSource::Url => Err(IiError::InvalidOperation(format!(
             "Cannot {} update {} for '{}': URL-source packages have no replayable version metadata.",
             if redo { "redo" } else { "undo" }, operation.id, operation.package

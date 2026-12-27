@@ -30,7 +30,7 @@ Which commands need `sudo`, user vs system mode, and install paths.
 | `ii cleanup` | `~/.cache/ii` | `/var/cache/ii` |
 | `ii undo` / `ii redo` | Depends on original op | Same |
 | `ii repo <action>` | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
-| `ii tool <action>` | `~/.local/opt/ii-tar/` | `/usr/local/opt/ii-tar/` |
+| `ii lang <action>` | User ii data directory under `languages/` | System ii data directory under `languages/` |
 | `ii run` / `ii build` | Yes | Same |
 | `ii` (no args) | Prints help only | Prints help only |
 

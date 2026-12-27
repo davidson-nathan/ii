@@ -165,7 +165,7 @@ impl TarInstaller {
     }
 }
 
-fn sanitize_archive_path(path: &Path) -> TarInstallResult<PathBuf> {
+pub(crate) fn sanitize_archive_path(path: &Path) -> TarInstallResult<PathBuf> {
     let mut output = PathBuf::new();
     for component in path.components() {
         match component {
@@ -182,7 +182,7 @@ fn sanitize_archive_path(path: &Path) -> TarInstallResult<PathBuf> {
     Ok(output)
 }
 
-fn with_tar_archive<T, F>(archive_path: &Path, mut callback: F) -> TarInstallResult<T>
+pub(crate) fn with_tar_archive<T, F>(archive_path: &Path, mut callback: F) -> TarInstallResult<T>
 where
     F: FnMut(&mut tar::Archive<Box<dyn Read>>) -> TarInstallResult<T>,
 {

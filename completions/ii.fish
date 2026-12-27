@@ -1,5 +1,5 @@
 complete -c ii -f
-complete -c ii -n __fish_use_subcommand -a 'install remove purge run update refresh history cleanup undo redo repo build search list info status fix tool customize self-uninstall config completions'
+complete -c ii -n __fish_use_subcommand -a 'install remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-uninstall config completions'
 complete -c ii -n '__fish_seen_subcommand_from update' -l all -d 'Update every supported source'
 complete -c ii -n '__fish_seen_subcommand_from update' -l check -d 'Discover updates without applying'
 complete -c ii -n '__fish_seen_subcommand_from update' -l refresh -d 'Refresh metadata first'
@@ -10,3 +10,14 @@ complete -c ii -n '__fish_seen_subcommand_from completions' -xa 'bash zsh fish t
 complete -c ii -n '__fish_seen_subcommand_from completions; and __fish_seen_subcommand_from tlsh' -l workspace -r -F -d 'Install in a tlsh workspace'
 complete -c ii -n '__fish_seen_subcommand_from completions; and __fish_seen_subcommand_from tlsh' -l force -d 'Replace a different tlsh completion'
 complete -c ii -n '__fish_seen_subcommand_from config' -xa check
+
+complete -c ii -n '__fish_seen_subcommand_from lang' -xa 'install remove update list info default tool shell-init'
+complete -c ii -n '__fish_seen_subcommand_from lang' -xa 'c c++ go rust node python java dotnet csharp ruby php kotlin scala perl tulipscript'
+complete -c ii -n '__fish_seen_subcommand_from lang' -l version -r
+complete -c ii -n '__fish_seen_subcommand_from lang' -l channel -r
+complete -c ii -n '__fish_seen_subcommand_from lang' -l toolchain -r
+complete -c ii -n '__fish_seen_subcommand_from lang' -l provider -xa 'go rustup node cpython pyenv miniconda temurin oracle corretto zulu microsoft dotnet ruby ruby-distro php kotlin scala perl native tulipscript'
+complete -c ii -n '__fish_seen_subcommand_from lang' -l package-manager -xa 'npm pnpm pip venv conda composer maven gradle coursier sbt cpan rubygems bundler cargo nuget garden'
+complete -c ii -n '__fish_seen_subcommand_from lang' -l slot -r
+complete -c ii -n '__fish_seen_subcommand_from lang' -l garden
+complete -c ii -n '__fish_seen_subcommand_from lang' -l json

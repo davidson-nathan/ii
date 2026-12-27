@@ -469,10 +469,10 @@ pub enum Commands {
         action: FixAction,
     },
 
-    /// Runtime tool management (slot-aware installs)
-    Tool {
+    /// Manage language runtimes and their toolchains
+    Lang {
         #[command(subcommand)]
-        action: ToolAction,
+        action: LanguageAction,
     },
 
     /// Application customization for installed packages
@@ -571,10 +571,7 @@ impl Commands {
                     | RepoAction::Sync
                     | RepoAction::Prune
             ),
-            Commands::Tool { action } => matches!(
-                action,
-                ToolAction::Install { .. } | ToolAction::Default { .. } | ToolAction::Prune { .. }
-            ),
+            Commands::Lang { action } => action.mutates_state(),
             Commands::Customize { action } => matches!(
                 action,
                 CustomizeAction::Set { .. }
@@ -604,6 +601,7 @@ pub enum CompletionShell {
     Bash,
     Zsh,
     Fish,
+    #[value(alias = "tlps")]
     Tlsh,
 }
 
@@ -767,70 +765,68 @@ pub enum RepoAction {
     Prune,
 }
 
-/// Tool management subcommands
+/// Language lifecycle commands. Tool arguments are passed verbatim.
 #[derive(Subcommand, Debug)]
-pub enum ToolAction {
-    /// Install a tool-managed runtime
+pub enum LanguageAction {
+    /// Install a runtime or an explicitly selected component
     Install {
-        /// Tool name (go, nodejs, rust, python)
-        package: String,
-
-        /// Tool version
+        language: String,
         #[arg(long)]
-        version: String,
-
-        /// Slot name (defaults to major.minor)
+        version: Option<String>,
+        #[arg(long)]
+        channel: Option<String>,
+        #[arg(long)]
+        toolchain: Option<String>,
+        #[arg(long)]
+        provider: Option<String>,
+        #[arg(long)]
+        package_manager: Option<String>,
         #[arg(long)]
         slot: Option<String>,
-
-        /// Override download URL
         #[arg(long)]
-        url: Option<String>,
-
-        /// Explicit SHA256 checksum
-        #[arg(long)]
-        checksum: Option<String>,
-
-        /// URL to checksum file/content
-        #[arg(long)]
-        checksum_url: Option<String>,
-
-        /// Do not set this slot as default
-        #[arg(long)]
-        no_default: bool,
+        garden: bool,
     },
-
-    /// List installed tools
+    /// Remove an installed runtime
+    Remove { language: String },
+    /// Update an installed runtime
+    Update { language: String },
+    /// List installed languages
     List {
-        /// Optional package filter
-        package: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
-
-    /// Run a tool from default slot or name@slot
-    Run {
-        /// Package name or package@slot
-        name: String,
-
-        /// Arguments passed to the tool
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    /// Show catalog information for a language
+    Info {
+        language: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Select the default installed version
+    Default { language: String, version: String },
+    /// Forward arguments to the selected language tool
+    Tool {
+        language: String,
+        #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-
-    /// Set default slot for a package
-    Default {
-        /// Package name
-        package: String,
-        /// Slot name
-        slot: String,
+    /// Print opt-in shell initialization code
+    ShellInit {
+        #[arg(value_enum)]
+        shell: CompletionShell,
     },
+}
 
-    /// Prune orphaned tool slot artifacts or a specific slot
-    Prune {
-        /// Optional package name
-        package: Option<String>,
-        /// Optional slot name (requires package)
-        slot: Option<String>,
-    },
+impl LanguageAction {
+    pub fn mutates_state(&self) -> bool {
+        matches!(
+            self,
+            Self::Install { .. }
+                | Self::Remove { .. }
+                | Self::Update { .. }
+                | Self::Default { .. }
+                | Self::Tool { .. }
+        )
+    }
 }
 
 /// Application customization subcommands

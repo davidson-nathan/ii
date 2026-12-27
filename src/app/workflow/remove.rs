@@ -349,6 +349,20 @@ pub async fn remove(
         // Check for cross package prefixes (tar:, deb:, rpm:)
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 
+        if prefix == Some("lang") {
+            let mut target = crate::app::language::workflow::parse(package)?;
+            target.system = config.mode == crate::config::ConfigMode::System;
+            crate::app::language::workflow::remove_target(
+                config,
+                history,
+                target,
+                prompt_behavior,
+                true,
+            )
+            .await?;
+            successfully_removed += 1;
+            continue;
+        }
         if let Some(pkg_type) = prefix {
             // Direct cross package removal - bypass the install system
             match crate::app::cross::remove_cross_package_direct(config, history, package, pkg_type)

@@ -28,7 +28,11 @@ const completion = {
         { name: "info" },
         { name: "status" },
         { name: "fix" },
-        { name: "tool" },
+        {
+            name: "lang",
+            arguments: [{ index: 0, name: "action", kind: "values",
+                values: ["install", "remove", "update", "list", "info", "default", "tool", "shell-init"] }]
+        },
         { name: "customize" },
         { name: "self-uninstall" },
         {

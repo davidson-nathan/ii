@@ -389,6 +389,21 @@ pub async fn install(
         if let Some(pkg_type) = prefix {
             tracing::info!("Dispatching package: {} with type: {}", package, pkg_type);
             match pkg_type {
+                "lang" => {
+                    let mut target = crate::app::language::workflow::parse(package)?;
+                    target.system = config.mode == crate::config::ConfigMode::System;
+                    if slot.is_some() {
+                        target.slot = slot.clone();
+                    }
+                    crate::app::language::workflow::install(
+                        config,
+                        history,
+                        target,
+                        prompt_behavior,
+                    )
+                    .await?;
+                    continue;
+                }
                 "tar" | "tarball" => {
                     // Route to independent tar module
                     if crate::infra::debug::is_enabled() {

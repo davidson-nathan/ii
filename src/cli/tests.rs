@@ -390,42 +390,26 @@ fn test_run_command_family_background_and_slot() {
 }
 
 #[test]
-fn test_tool_run_trailing_args_and_separator() {
-    let cli = Cli::parse_from(["ii", "tool", "run", "node@20", "--", "--version"]);
+fn language_tool_forwards_arguments() {
+    let cli = Cli::parse_from(["ii", "lang", "tool", "node@20", "--", "--version"]);
     match cli.command.unwrap() {
-        Commands::Tool {
-            action: ToolAction::Run { name, args },
+        Commands::Lang {
+            action: LanguageAction::Tool { language, args },
         } => {
-            assert_eq!(name, "node@20");
+            assert_eq!(language, "node@20");
             assert_eq!(args, vec!["--version"]);
         }
-        _ => panic!("Expected tool run"),
-    }
-
-    let cli = Cli::parse_from(["ii", "tool", "run", "go", "version"]);
-    match cli.command.unwrap() {
-        Commands::Tool {
-            action: ToolAction::Run { name, args },
-        } => {
-            assert_eq!(name, "go");
-            assert_eq!(args, vec!["version"]);
-        }
-        _ => panic!("Expected tool run"),
+        _ => panic!("Expected language tool"),
     }
 }
 
 #[test]
-fn test_tool_and_customize_surface() {
+fn language_and_customize_surface() {
+    assert!(Cli::try_parse_from(["ii", "tool", "list"]).is_err());
     assert!(matches!(
-        Cli::parse_from(["ii", "tool", "list"]).command,
-        Some(Commands::Tool {
-            action: ToolAction::List { .. }
-        })
-    ));
-    assert!(matches!(
-        Cli::parse_from(["ii", "tool", "prune"]).command,
-        Some(Commands::Tool {
-            action: ToolAction::Prune { .. }
+        Cli::parse_from(["ii", "lang", "list"]).command,
+        Some(Commands::Lang {
+            action: LanguageAction::List { .. }
         })
     ));
     assert!(matches!(
@@ -784,7 +768,7 @@ fn help_lists_canonical_commands() {
         "history",
         "status",
         "repo",
-        "tool",
+        "lang",
         "config",
         "customize",
         "build",

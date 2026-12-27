@@ -17,6 +17,7 @@ pub enum CanonicalSource {
     Tar,
     AppImage,
     Flatpak,
+    Language,
 }
 
 /// A source-only selector or a package qualified by a source.
@@ -47,6 +48,7 @@ pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
         "tar" | "tarball" => CanonicalSource::Tar,
         "app" | "appimage" => CanonicalSource::AppImage,
         "fpk" | "flatpak" => CanonicalSource::Flatpak,
+        "lang" => CanonicalSource::Language,
         _ => return None,
     };
     if name.is_empty() {
@@ -70,6 +72,7 @@ pub const fn canonical_source_token(source: CanonicalSource) -> &'static str {
         CanonicalSource::Tar => "tar",
         CanonicalSource::AppImage => "app",
         CanonicalSource::Flatpak => "fpk",
+        CanonicalSource::Language => "lang",
     }
 }
 
@@ -97,6 +100,8 @@ pub enum PackageSource {
     Flatpak,
     /// URL-based package (direct URL install, no updates)
     Url,
+    /// Language provider managed by ii
+    Language,
 }
 
 impl PackageSource {
@@ -116,6 +121,7 @@ impl PackageSource {
             | PackageSource::GitLab
             | PackageSource::AppImage
             | PackageSource::Url => true,
+            PackageSource::Language => false,
         }
     }
 
@@ -155,6 +161,7 @@ impl PackageSource {
             PackageSource::AppImage => "appimage",
             PackageSource::Flatpak => "Flatpak",
             PackageSource::Url => "url",
+            PackageSource::Language => "language",
         }
     }
 }
@@ -181,6 +188,7 @@ impl std::str::FromStr for PackageSource {
             "app" | "appimage" => Ok(PackageSource::AppImage),
             "fpk" | "flatpak" => Ok(PackageSource::Flatpak),
             "url" => Ok(PackageSource::Url),
+            "language" | "lang" => Ok(PackageSource::Language),
             _ => Err(format!("Unknown package source: {}", s)),
         }
     }
@@ -246,7 +254,9 @@ pub fn validate_slot_name(name: &str) -> Result<(), String> {
 ///
 /// Returns (prefix, package_name) where prefix can be "tar", "deb", "rpm", "zst", "git", "url", or None.
 pub fn parse_cross_package_prefix(spec: &str) -> (Option<&str>, &str) {
-    if let Some(rest) = spec.strip_prefix("tar:") {
+    if let Some(rest) = spec.strip_prefix("lang:") {
+        (Some("lang"), rest)
+    } else if let Some(rest) = spec.strip_prefix("tar:") {
         (Some("tar"), rest)
     } else if let Some(rest) = spec.strip_prefix("deb:") {
         (Some("deb"), rest)
@@ -275,6 +285,7 @@ pub fn detect_package_source(
     if let Some(pkg_type) = prefix {
         match pkg_type {
             "tar" | "tarball" => PackageSource::Tar,
+            "lang" => PackageSource::Language,
             "deb" => PackageSource::CrossDeb,
             "rpm" => PackageSource::CrossRpm,
             "zst" => PackageSource::CrossZst,

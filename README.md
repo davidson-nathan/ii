@@ -118,7 +118,7 @@ sudo ii fix locks                 # Clear stale pacman/apt/dpkg locks safely
 ii history                        # Operation log
 ii undo                           # Undo last operation
 ii redo                           # Redo last undone operation
-ii tool install go --version 1.22.5
+ii lang install go --version 1.22.5
 ii config show
 ```
 

@@ -9,7 +9,7 @@ pub(crate) mod common;
 pub mod downloader;
 pub mod installer;
 pub mod output;
-pub mod registry;
+
 pub mod runner;
 pub mod slot_manager;
 pub mod undo;

@@ -2,9 +2,9 @@ use clap::Parser;
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_build, cmd_cleanup, cmd_config, cmd_customize, cmd_fix_locks, cmd_history,
-    cmd_history_show, cmd_info, cmd_install, cmd_list, cmd_purge, cmd_redo, cmd_refresh,
-    cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_self_uninstall, cmd_status, cmd_tool, cmd_undo,
-    cmd_update, cmd_worker,
+    cmd_history_show, cmd_info, cmd_install, cmd_language, cmd_list, cmd_purge, cmd_redo,
+    cmd_refresh, cmd_remove, cmd_repo, cmd_run, cmd_search, cmd_self_uninstall, cmd_status,
+    cmd_undo, cmd_update, cmd_worker,
 };
 use ii::cli::completions::{install_tlsh_completion, validate_workspace_shell};
 use ii::cli::output::{self, Output};
@@ -198,7 +198,13 @@ fn run(cli: Cli) -> Result<()> {
     let rt = tokio::runtime::Runtime::new()
         .map_err(|e| IiError::Unknown(format!("Failed to create tokio runtime: {}", e)))?;
 
-    let config_mode = determine_config_mode(&overrides)?;
+    let language_command = matches!(cli.command, Some(Commands::Lang { .. }))
+        || matches!(&cli.command, Some(Commands::Install { packages, .. } | Commands::Remove { packages, .. } | Commands::Update { packages, .. }) if packages.iter().any(|p| p.starts_with("lang:")));
+    let config_mode = if language_command && !overrides.system {
+        ConfigMode::User
+    } else {
+        determine_config_mode(&overrides)?
+    };
 
     let mut app_state = match config_mode {
         ConfigMode::System => match get_app_state_with_mode(ConfigMode::System) {
@@ -206,6 +212,7 @@ fn run(cli: Cli) -> Result<()> {
                 tracing::info!("Using system-wide configuration");
                 state
             }
+            Err(e) if language_command => return Err(e),
             Err(e) => {
                 tracing::warn!(
                     "System configuration not accessible ({}), falling back to user configuration",
@@ -532,8 +539,8 @@ fn run(cli: Cli) -> Result<()> {
                 cmd_fix_locks(overrides.dry_run, prompt_behavior)?;
             }
         },
-        Some(Commands::Tool { action }) => {
-            rt.block_on(cmd_tool(&app_state, action, prompt_behavior))?;
+        Some(Commands::Lang { action }) => {
+            rt.block_on(cmd_language(config, &history, action, prompt_behavior))?;
         }
         Some(Commands::Customize { action }) => {
             rt.block_on(cmd_customize(config, action))?;
@@ -567,7 +574,7 @@ fn command_name(command: Option<&Commands>) -> Option<&'static str> {
         Some(Commands::Info { .. }) => Some("info"),
         Some(Commands::Status { .. }) => Some("status"),
         Some(Commands::Fix { .. }) => Some("fix"),
-        Some(Commands::Tool { .. }) => Some("tool"),
+        Some(Commands::Lang { .. }) => Some("lang"),
         Some(Commands::Customize { .. }) => Some("customize"),
         Some(Commands::Config { .. }) => Some("config"),
         _ => None,

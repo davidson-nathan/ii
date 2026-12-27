@@ -43,6 +43,18 @@ impl SchemaManager {
         Self::create_packages_table(db)?;
         Self::create_git_package_details_table(db)?;
         Self::create_tar_package_details_table(db)?;
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS language_details (
+            package_id INTEGER PRIMARY KEY REFERENCES packages(id) ON DELETE CASCADE,
+            details TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS language_dependencies (
+            parent_id INTEGER NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+            child_id INTEGER NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL, PRIMARY KEY(parent_id, child_id)
+        );",
+        )
+        .to_db_result()?;
         Self::create_url_package_details_table(db)?;
         Self::create_package_binaries_table(db)?;
         Self::create_package_desktop_entries_table(db)?;
