@@ -182,6 +182,9 @@ fn is_known_command(token: &str) -> bool {
             | "demo"
             | "internal-worker"
             | "completions"
+            | "self-info"
+            | "self-register"
+            | "self-rollback"
             | "self-uninstall"
             | "help"
     )

@@ -15,4 +15,12 @@ if ! command -v cargo-audit >/dev/null 2>&1; then
   cargo install cargo-audit --locked --version "${CARGO_AUDIT_VERSION}"
 fi
 
+# Check PATH and restored caches as well as fresh installations.
+installed_version="$(cargo-audit --version)"
+if [[ "${installed_version##* }" != "${CARGO_AUDIT_VERSION}" ]]; then
+  echo "Expected cargo-audit ${CARGO_AUDIT_VERSION}, found: ${installed_version}" >&2
+  echo "Install the pinned version with: cargo install cargo-audit --locked --version ${CARGO_AUDIT_VERSION} --force" >&2
+  exit 1
+fi
+
 cargo audit

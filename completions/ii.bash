@@ -1,7 +1,7 @@
 _ii() {
     local cur="${COMP_WORDS[COMP_CWORD]}"
     local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="install remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-uninstall config completions"
+    local commands="install remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-info self-rollback self-uninstall config completions"
     local globals="--quiet -q --verbose -v --output-style --theme --user --system --yes --non-interactive --dry-run --help --version"
     case "${COMP_WORDS[1]}" in
         completions)

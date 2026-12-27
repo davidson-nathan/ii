@@ -91,3 +91,20 @@ If the binary itself is broken, use `install.sh --uninstall` or `make uninstall`
 - [Permissions](reference/permissions.md): when you need `sudo` and where files land
 
 Last reviewed: 2026-07-29
+
+## 8. Inspect and update ii
+
+```bash
+ii self-info --json
+ii update ii --check
+ii --dry-run update ii
+ii update ii
+ii self-rollback --dry-run
+ii self-rollback
+```
+
+Standalone installs record a receipt beside the executable. Updates require a matching receipt and write a verified previous binary beside it. System installations require write access to the installation directory. Inspect the selected executable before using sudo, and use its absolute path to avoid selecting another copy.
+
+Source-wide updates skip ii. Package-manager installations should be upgraded with their owning manager. Older installations without a receipt require a verified reinstall. Development builds are never automatically replaced.
+
+Use `ii self-uninstall` to remove the selected standalone installation. The optional `--purge` previews user data removal and refuses when another copy is found on PATH. System data remains untouched. If an updated binary cannot start, preserve the current files and restore the verified `.ii-previous` binary and `.ii-previous.json` receipt to `ii` and `.ii-install.json` in the same directory using the appropriate owner account.

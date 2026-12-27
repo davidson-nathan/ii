@@ -1,7 +1,7 @@
 #compdef ii
 _ii() {
   local -a commands globals shells styles
-  commands=(install remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-uninstall config completions)
+  commands=(install remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-info self-rollback self-uninstall config completions)
   globals=(--quiet -q --verbose -v --output-style --theme --user --system --yes --non-interactive --dry-run)
   shells=(bash zsh fish tlsh)
   styles=(polished compact)

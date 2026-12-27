@@ -16,10 +16,10 @@
 include!("ii_version_generated.rs");
 
 #[cfg(not(feature = "generated"))]
-pub const VERSION: &str = "v0.0.0-dev";
+pub const VERSION: &str = env!("II_BUILD_VERSION");
 
 #[cfg(not(feature = "generated"))]
-pub const COMMIT: &str = "unknown";
+pub const COMMIT: &str = env!("II_BUILD_COMMIT");
 
 #[cfg(not(feature = "generated"))]
-pub const BUILDDATE: &str = "unknown";
+pub const BUILDDATE: &str = env!("II_BUILD_DATE");

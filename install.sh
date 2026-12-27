@@ -568,7 +568,7 @@ download_release() {
         debian)    suffix="debian" ;;
         fedora)    suffix="fedora" ;;
         opensuse)  suffix="opensuse" ;;
-        *)         suffix="static" ;;
+        *)         suffix="linux" ;;
     esac
     
     local base_url="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${version_tag}"
@@ -602,7 +602,7 @@ download_release() {
                     "If this is unexpected, do not install and report via SECURITY.md."
             fi
         else
-            print_warning "cosign is installed but signature files were not found for this release; continuing with checksum integrity only."
+            die "$EXIT_INSTALLATION_FAILED" "Cosign is installed but release signature files are missing."
         fi
     else
         print_info "cosign not found; verifying integrity via SHA256SUMS only (install cosign for authenticity checks)."
@@ -614,8 +614,8 @@ download_release() {
     
     print_step "Downloading binary for $distro..."
     if ! curl_secure -o "$archive_path" "${base_url}/${archive_name}"; then
-        print_info "Distro-specific binary not found, trying static build..."
-        archive_name="ii-${version_tag}-${architecture}-static.tar.gz"
+        print_info "Distro-specific binary not found, trying Linux build..."
+        archive_name="ii-${version_tag}-${architecture}-linux.tar.gz"
         archive_path="$TMP_BASE/$archive_name"
         curl_secure -o "$archive_path" "${base_url}/${archive_name}"
     fi
@@ -623,7 +623,7 @@ download_release() {
     # Verify checksum
     print_step "Verifying checksum..."
     local expected_checksum
-    expected_checksum=$(awk -v f="$archive_name" '$2 == f || $2 == "*"f {print $1; exit}' "$TMP_CHECKSUMS")
+    expected_checksum=$(awk -v f="$archive_name" '{name=$2; sub(/^\*/, "", name); sub(/^\.\//, "", name); if (name == f) {print $1; exit}}' "$TMP_CHECKSUMS")
     
     if [[ -z "$expected_checksum" ]]; then
         die "$EXIT_INSTALLATION_FAILED" "Missing checksum for ${archive_name} in SHA256SUMS."
@@ -783,6 +783,16 @@ install_binary() {
         fi
     fi
     
+    # Never overwrite an unmanaged or modified installation.
+    if [[ -e "$target" || -L "$target" ]]; then
+        if [[ -L "$target" || ! -f "$INSTALL_DIR/.ii-install.json" ]]; then
+            die "$EXIT_INSTALLATION_FAILED" "Existing ii has no standalone receipt. Use its owner or move it after verification."
+        fi
+        if ! "$target" self-info --json | grep -q '"update_eligible":true'; then
+            die "$EXIT_INSTALLATION_FAILED" "Existing ii does not match its receipt."
+        fi
+    fi
+
     # Backup existing binary
     if [[ -f "$target" ]]; then
         PREV_BIN_BACKUP="$TMP_BASE/ii.prev.backup"
@@ -837,76 +847,15 @@ rollback_install() {
 uninstall_binary() {
     print_header "Uninstalling ii"
 
-    # Prefer the Rust subcommand when the binary works.
-    if command -v ii >/dev/null 2>&1; then
-        print_info "Found ii binary; using self-uninstall..."
-        if ii self-uninstall -y; then
-            print_success "Uninstall complete"
-            return 0
-        fi
-        print_warning "ii self-uninstall failed; falling back to direct removal."
-        echo ""
-    fi
-
-    # Fallback: direct removal (broken binary, or not in PATH).
     local target="${INSTALL_DIR}/ii"
-
-    print_info "Fallback: removing binary and empty directories only."
-    print_info "For a complete removal (man page, completions, data),"
-    print_info "build from source and run: sudo make uninstall"
-    echo ""
-
-    # Confirm uninstallation
-    if [[ "$QUIET" != "true" ]]; then
-        read -p "Continue? (y/N) " -n 1 -r
-        echo
-        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-            print_info "Uninstall cancelled"
-            exit "$EXIT_SUCCESS"
-        fi
+    if [[ ! -x "$target" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" "Installed binary unavailable. Verify ownership and recover manually."
     fi
-
-    # Remove binary
-    if [[ -f "$target" ]]; then
-        print_step "Removing binary: $target"
-        if [[ -w "$(dirname "$target")" ]]; then
-            rm -f "$target"
-        else
-            run_sudo rm -f "$target"
-        fi
-        print_success "Binary removed"
+    if [[ -w "$INSTALL_DIR" ]]; then
+        "$target" self-uninstall
     else
-        print_warning "Binary not found at: $target"
+        run_sudo "$target" self-uninstall
     fi
-
-    # Remove empty system directories
-    print_step "Removing empty system directories..."
-    for dir in "$SYSTEM_LOG_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CONFIG_DIR"; do
-        if [[ -d "$dir" ]]; then
-            if [[ -w "$(dirname "$dir")" ]]; then
-                if rmdir "$dir" 2>/dev/null; then
-                    print_info "  Removed: $dir" || true
-                fi
-            else
-                if run_sudo rmdir "$dir" 2>/dev/null; then
-                    print_info "  Removed: $dir" || true
-                fi
-            fi
-        fi
-    done
-
-    # Remove empty user directories
-    print_step "Removing empty user directories..."
-    for dir in "$USER_CACHE_DIR" "$USER_DATA_DIR" "$USER_CONFIG_DIR"; do
-        if [[ -d "$dir" ]]; then
-            if rmdir "$dir" 2>/dev/null; then
-                print_info "  Removed: $dir" || true
-            fi
-        fi
-    done
-
-    print_success "Uninstall complete"
-    print_info "Non-empty directories were preserved"
 }
 
 # ==============================================================================
@@ -1160,9 +1109,18 @@ main() {
     fi
     
     # Create directories and install
-    create_system_directories
+    if [[ "$INSTALL_DIR" == /usr/local/bin || "$INSTALL_DIR" == /usr/bin ]]; then
+        create_system_directories
+    fi
     create_user_directories
     install_binary
+    local installed_version
+    installed_version=$("$TMP_BIN" --version | awk '{print $2}')
+    if [[ -w "$INSTALL_DIR" ]]; then
+        "$INSTALL_DIR/ii" self-register --release "$installed_version"
+    else
+        run_sudo "$INSTALL_DIR/ii" self-register --release "$installed_version"
+    fi
     
     # Mark success
     INSTALLATION_FAILED=false

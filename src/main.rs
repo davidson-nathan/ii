@@ -157,6 +157,27 @@ fn run(cli: Cli) -> Result<()> {
         output::configure(verbosity, false, output::current_style());
     }
 
+    match cli.command.as_ref() {
+        Some(Commands::Update {
+            packages, check, ..
+        }) if packages.len() == 1 && packages[0] == "ii" => {
+            let rt = tokio::runtime::Runtime::new().map_err(|e| IiError::Unknown(e.to_string()))?;
+            return rt.block_on(ii::self_manage::update(VERSION, *check, overrides.dry_run));
+        }
+        Some(Commands::SelfInfo { json }) => return ii::self_manage::info(VERSION, *json),
+        Some(Commands::SelfRegister {
+            release,
+            with_assets,
+        }) => return ii::self_manage::register(release, *with_assets),
+        Some(Commands::SelfUninstall { yes, purge }) => {
+            return ii::self_manage::uninstall(*yes, overrides.dry_run, *purge)
+        }
+        Some(Commands::SelfRollback { yes }) => {
+            return ii::self_manage::rollback(*yes, overrides.dry_run)
+        }
+        _ => {}
+    }
+
     // Bare invocation: print help and exit successfully without mutation.
     if cli.command.is_none() {
         return ii::cli::print_root_help();
@@ -613,7 +634,13 @@ fn run(cli: Cli) -> Result<()> {
         Some(Commands::SelfUninstall { yes, purge }) => {
             cmd_self_uninstall(config, yes, purge)?;
         }
-        Some(Commands::Completions { .. } | Commands::Demo { .. }) => {
+        Some(
+            Commands::Completions { .. }
+            | Commands::Demo { .. }
+            | Commands::SelfInfo { .. }
+            | Commands::SelfRegister { .. }
+            | Commands::SelfRollback { .. },
+        ) => {
             unreachable!("handled before initialization")
         }
     }

@@ -35,45 +35,18 @@ log_error() {
 # Compute version from git tags
 compute_version() {
     cd "$PROJECT_DIR"
-
-    # In GitHub tag builds, trust the pushed tag name directly.
-    if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" == v* ]]; then
+    local package_version commit tag
+    package_version=$(sed -nE 's/^version = "([^"]+)".*/\1/p' Cargo.toml | head -n 1)
+    commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+    if [[ "${GITHUB_REF_TYPE:-}" == tag && "${GITHUB_REF_NAME:-}" == v* ]]; then
         echo "$GITHUB_REF_NAME"
         return
     fi
-    
-    # Check if we're in a git repo
-    if ! git rev-parse --git-dir > /dev/null 2>&1; then
-        log_warn "Not in a git repository, using default version"
-        echo "v0.0.0"
-        return
-    fi
-    
-    # Try to find an exact tag match
-    if tag=$(git describe --tags --exact-match --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null); then
-        # Exact tag match - use it directly
+    if tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null); then
         echo "$tag"
-        return
+    else
+        echo "v${package_version:-0.0.0}-dev+${commit}"
     fi
-    
-    # Try to find the most recent tag
-    if base=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null); then
-        # We're on a branch after a tag - compute dev version
-        count=$(git rev-list --count "$base"..HEAD 2>/dev/null || echo "0")
-        sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-        
-        # Extract base version number (e.g., "1.2.3" from "v1.2.3")
-        base_num=${base#v}
-        
-        echo "v${base_num}-dev+${count}.${sha}"
-        return
-    fi
-    
-    # No tags exist - compute commits from initial commit
-    count=$(git rev-list --count HEAD 2>/dev/null || echo "0")
-    sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-    
-    echo "v0.0.0-dev+${count}.${sha}"
 }
 
 # Compute numeric version for pkg-config (e.g., "1.2.3" from "v1.2.3-dev+5.abc123")

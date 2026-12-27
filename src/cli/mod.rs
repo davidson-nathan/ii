@@ -27,7 +27,7 @@ fn help_styles() -> clap::builder::Styles {
   ii git:https://github.com/sharkdp/bat
   ii update --all --check            Check without applying updates
   ii history                         Review recent changes")]
-#[command(author, version, about, long_about = None)]
+#[command(author, version = crate::VERSION, about, long_about = None)]
 pub struct Cli {
     /// Suppress normal stdout output. Errors still go to stderr.
     #[arg(short = 'q', long, global = true)]
@@ -554,6 +554,30 @@ pub enum Commands {
         task: WorkerTask,
     },
 
+    /// Inspect the running ii installation
+    #[command(name = "self-info")]
+    SelfInfo {
+        /// Print machine-readable information
+        #[arg(long)]
+        json: bool,
+    },
+
+    /// Restore the previous verified standalone binary
+    #[command(name = "self-rollback")]
+    SelfRollback {
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+
+    /// Record a standalone installation (used by the installer)
+    #[command(name = "self-register", hide = true)]
+    SelfRegister {
+        #[arg(long)]
+        release: String,
+        #[arg(long)]
+        with_assets: bool,
+    },
+
     /// Uninstall ii itself from the system
     ///
     /// Removes the ii binary, man page, and shell completions.
@@ -601,13 +625,16 @@ impl Commands {
             | Commands::Build { .. }
             | Commands::Fix { .. }
             | Commands::InternalWorker { .. }
-            | Commands::SelfUninstall { .. } => true,
+            | Commands::SelfUninstall { .. }
+            | Commands::SelfRollback { .. }
+            | Commands::SelfRegister { .. } => true,
             Commands::Update { check: true, .. } => false,
             Commands::Update { .. } => true,
             Commands::History { .. }
             | Commands::Search { .. }
             | Commands::List { .. }
             | Commands::Info { .. }
+            | Commands::SelfInfo { .. }
             | Commands::Status { .. } => false,
             Commands::Key { action } => matches!(action, KeyAction::Remove { .. }),
             Commands::Repo { action } => matches!(

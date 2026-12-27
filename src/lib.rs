@@ -60,3 +60,5 @@ pub use core::models::package::PackageType;
 pub use core::models::package_info::PackageInfo;
 pub use infra::loading_animations::{AsyncLoadingAnimator, LoadingAnimation, LoadingAnimator};
 pub use infra::rate_limit::{RateLimitPermit, RateLimiter, RateLimiterConfig};
+
+pub mod self_manage;

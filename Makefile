@@ -174,6 +174,10 @@ clean:
 
 # Install binary
 install: build
+	@if [ -z "$(DESTDIR)" ] && [ -e "$(BINDIR)/ii" ]; then \
+	  [ -f "$(BINDIR)/.ii-install.json" ] && "$(BINDIR)/ii" self-info --json | grep -q '"owner":"ii"' || \
+	    { echo "Existing ii is not a verified standalone installation"; exit 1; }; \
+	fi
 	@printf "$(GREEN)Installing ii to $(BINDIR)...$(NC)\n"
 	install -D -m 755 $(BUILD_DIR)/ii $(DESTDIR)$(BINDIR)/ii
 	@printf "$(GREEN)Installing man page...$(NC)\n"
@@ -182,14 +186,15 @@ install: build
 	install -D -m 644 completions/_ii $(DESTDIR)$(ZSH_COMPLETIONDIR)/_ii
 	install -D -m 644 completions/ii.fish $(DESTDIR)$(FISH_COMPLETIONDIR)/ii.fish
 	@printf "$(GREEN)Installation complete!$(NC)\n"
+	@if [ -z "$(DESTDIR)" ]; then "$(BINDIR)/ii" self-register --release "$$($(BUILD_DIR)/ii --version | awk '{print $$2}')" --with-assets; fi
+
 
 # Uninstall binary
 uninstall:
-	@printf "$(GREEN)Uninstalling ii...$(NC)\n"
-	rm -f $(DESTDIR)$(BINDIR)/ii
-	rm -f $(DESTDIR)$(MANDIR)/ii.1
-	rm -f $(DESTDIR)$(BASH_COMPLETIONDIR)/ii $(DESTDIR)$(ZSH_COMPLETIONDIR)/_ii $(DESTDIR)$(FISH_COMPLETIONDIR)/ii.fish
-	@printf "$(GREEN)Uninstallation complete!$(NC)\n"
+	@if [ -n "$(DESTDIR)" ]; then \
+	  echo "Staged uninstall must be handled by the packaging system"; exit 1; \
+	fi
+	"$(BINDIR)/ii" self-uninstall
 
 # Run ii directly from source
 run: debug

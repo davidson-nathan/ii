@@ -67,3 +67,17 @@ ii update --help
 ." Last reviewed: 2026-07-31
 .SH SEE ALSO
 .BR ii (1)
+
+.SH SELF MANAGEMENT
+.TP
+.B ii self-info --json
+Inspect the running installation and its update eligibility.
+.TP
+.B ii update ii
+Update a standalone installation. Use --check to inspect availability.
+.TP
+.B ii self-rollback
+Restore the previous verified standalone binary.
+.TP
+.B ii self-uninstall
+Remove the selected standalone installation. Use --purge to also remove eligible user data.

@@ -38,19 +38,23 @@ impl TarVerifier {
     }
 
     pub fn parse_shasums256(content: &str, filename: &str) -> Option<String> {
+        let mut found = None;
         for line in content.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
+            let mut parts = line.split_whitespace();
+            let Some(checksum) = parts.next() else {
                 continue;
-            }
-            let mut parts = trimmed.split_whitespace();
-            let checksum = parts.next()?;
-            let file = parts.next().unwrap_or_default().trim_start_matches('*');
-            if is_sha256(checksum) && file == filename {
-                return Some(checksum.to_ascii_lowercase());
+            };
+            let Some(file) = parts.next() else { continue };
+            let file = file.strip_prefix('*').unwrap_or(file);
+            let file = file.strip_prefix("./").unwrap_or(file);
+            if file == filename {
+                if found.is_some() || !is_sha256(checksum) || parts.next().is_some() {
+                    return None;
+                }
+                found = Some(checksum.to_ascii_lowercase());
             }
         }
-        None
+        found
     }
 
     pub fn parse_checksum_text(content: &str, filename: &str) -> Option<String> {
