@@ -1,39 +1,6 @@
 # Changelog
 
-All notable changes to this project are documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-Release notes are folded back into this file at tag time (or via `cargo-release`).
-
-## [Unreleased]
-
-### Security
-
-- Harden PKGBUILD generation with shell quoting and entrypoint validation
-- Use bound parameters for package list SQL filters
-- Refuse untrusted hook scripts when running as root
-- Require opt-in `allow_unsigned` for DEB repos without GPG keys
-- Validate package names in app config paths; percent-encode GitLab release tags
-
-### Changed
-
-- Breaking: `ii update` now updates the native system only; use `ii update --all` for every source
-- Breaking: bare `ii` prints help without initializing history or mutating package state
-- Breaking: removed the `ru` command in favor of `update --refresh`
-- Native package managers now own native update confirmation, and `-y` reaches update and upgrade commands
-- Update selectors share one canonical parser, targeted native updates never widen to a system upgrade, and update failures are summarized by source
-- Update summary reports Pending vs Unchanged; whole-source runs show `system`/`all` instead of a fake package count
-- `--non-interactive` fails on native update unless `-y` is also set (matches documented prompt contract)
-- Stop mutating `Cargo.toml` at build time from `generate_version.sh`
-- SPDX license identifier set to `GPL-3.0-only`
-- Supply-chain hardening: SHA-pinned Actions, cosign release signing, SBOM
-
-### Fixed
-
-- `--check` no longer counts pending updates under the Unchanged/Current column
-- Native `--check` documents and hints that results reflect the last refresh
+Release notes for ii are listed in reverse chronological order.
 
 ## [0.1.8] - 2026-05-07
 

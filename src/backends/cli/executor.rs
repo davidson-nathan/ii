@@ -566,7 +566,7 @@ impl PackageManagerExecutor {
     ///
     /// Used when `auto_yes` is set so a missing or ignored `-y` cannot leave
     /// dnf/apt blocked on a prompt with no visible output (common under
-    /// distrobox `--no-tty` + null stdin).
+    /// Docker with null stdin).
     async fn execute_noninteractive(&self, cmd_args: &[&str]) -> Result<()> {
         use std::process::Stdio;
         use tokio::process::Command;

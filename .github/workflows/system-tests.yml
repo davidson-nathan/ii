@@ -1,51 +1,50 @@
-name: System Tests (Distrobox)
-
+name: Docker integration
 on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+  schedule:
+    - cron: '0 6 * * 1'
   workflow_dispatch:
     inputs:
       target:
-        description: 'Distro target filter (debian, ubuntu, arch, fedora, opensuse, or all)'
-        required: false
-        default: 'all'
-  schedule:
-    # Weekly; only useful if runners already have Distrobox targets provisioned
-    - cron: '0 6 * * 1'
+        description: Docker suite
+        type: choice
+        default: all
+        options: [all, debian, ubuntu, arch, fedora, sources]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.event_name }}-${{ github.ref }}-${{ inputs.target }}
+  cancel-in-progress: true
 
 jobs:
-  system-tests:
-    name: Distrobox native lifecycle
-    runs-on: ubuntu-latest
-    # Do not install packages or pull images here without explicit approval.
+  native:
+    if: inputs.target != 'sources'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        distro: ${{ fromJSON(inputs.target && inputs.target != 'all' && format('["{0}"]', inputs.target) || '["debian","ubuntu","arch","fedora"]') }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
-      - name: Install Rust
-        run: bash scripts/ci-install-rust.sh
-
-      - name: Check Distrobox availability
-        id: distrobox
-        run: |
-          if command -v distrobox >/dev/null 2>&1; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-            distrobox list || true
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "Distrobox not installed on runner; skipping system tests."
-          fi
-
-      - name: Run ignored system tests
-        if: steps.distrobox.outputs.available == 'true'
-        run: cargo test --features "cli,output-capture" --test system_tests -- --ignored --nocapture
-        continue-on-error: true
-
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          name: system-test-logs
-          path: |
-            target/tmp/**
-            *.log
-          if-no-files-found: ignore
+          persist-credentials: false
+      - run: bash scripts/docker-test.sh "$DISTRO"
+        env:
+          DISTRO: ${{ matrix.distro }}
+
+  sources:
+    if: github.event_name == 'schedule' || inputs.target == 'sources' || inputs.target == 'all'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: make test-sources

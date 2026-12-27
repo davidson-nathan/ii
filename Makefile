@@ -33,36 +33,6 @@ VERSION := $(shell git describe --tags --exact-match --match "v[0-9]*.[0-9]*.[0-
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-# Detect current distro
-DETECTED_DISTRO := $(shell cat /etc/os-release 2>/dev/null | grep "^ID=" | cut -d= -f2 | tr -d '"')
-
-# Detect which backend to test
-TEST_BACKEND :=
-ifeq ($(DETECTED_DISTRO),arch)
-    TEST_BACKEND = alpm
-endif
-ifeq ($(DETECTED_DISTRO),manjaro)
-    TEST_BACKEND = alpm
-endif
-ifeq ($(DETECTED_DISTRO),endeavouros)
-    TEST_BACKEND = alpm
-endif
-ifeq ($(DETECTED_DISTRO),debian)
-    TEST_BACKEND = dpkg
-endif
-ifeq ($(DETECTED_DISTRO),ubuntu)
-    TEST_BACKEND = dpkg
-endif
-ifeq ($(DETECTED_DISTRO),linuxmint)
-    TEST_BACKEND = dpkg
-endif
-ifeq ($(DETECTED_DISTRO),pop)
-    TEST_BACKEND = dpkg
-endif
-ifeq ($(DETECTED_DISTRO),fedora)
-    TEST_BACKEND = rpm
-endif
-
 # Colors for output
 GREEN := \033[0;32m
 YELLOW := \033[0;33m
@@ -139,30 +109,18 @@ debug: fmt version-generate
 	$(CARGO) build --features $(GEN)
 
 # Run tests
-test: fmt version-generate tidy
-	@printf "$(GREEN)Running tests with cargo-nextest...$(NC)\n"
-	@cargo nextest run --profile default --features $(GEN)
+test:
+	$(CARGO) test --locked --features cli,output-capture
 
-# Run backend-specific tests (auto-detects distro)
-test-backend: fmt version-generate tidy
-	@printf "$(GREEN)Running backend tests for $(DETECTED_DISTRO)...$(NC)\n"
-	@if [ -z "$(TEST_BACKEND)" ]; then \
-		printf "$(YELLOW)No backend detected for this distro$(NC)\n"; \
-	else \
-		cargo nextest run --profile default --features "$(TEST_BACKEND),$(GEN)" -- --ignored; \
-	fi
+.PHONY: test-docker test-debian test-ubuntu test-arch test-fedora test-sources test-quality
+test-system test-backend test-docker:
+	bash scripts/docker-test.sh all
 
-
-# Opt-in Distrobox system tests (ignored by default; never mutates host PM)
-# Interactive confirm unless II_SYSTEM_TEST_YES=1. Native uses distrobox enter --root.
-test-system: version-generate
-	@printf "$(GREEN)Running Distrobox system tests (ignored suite)...$(NC)\n"
-	@printf "$(YELLOW)Requires pre-created Distrobox targets; uses --root for native PM.$(NC)\n"
-	@printf "$(YELLOW)Set II_SYSTEM_TEST_YES=1 to skip the interactive confirmation.$(NC)\n"
-	@$(CARGO) test --features "cli,output-capture,$(GEN)" --test system_tests -- --ignored --nocapture
+test-debian test-ubuntu test-arch test-fedora test-sources test-quality:
+	bash scripts/docker-test.sh $(@:test-%=%)
 
 # Run tests with coverage
-test-coverage: fmt version-generate tidy
+test-coverage: version-generate
 	@printf "$(GREEN)Running tests with coverage...$(NC)\n"
 	$(CARGO) tarpaulin --features $(GEN) --output-dir target/cov
 
@@ -271,8 +229,9 @@ help:
 	@echo "  build-rpm        - Build with rpm + flatpak (Fedora/OpenSUSE)"
 	@echo "  build-flatpak    - Build with flatpak only"
 	@echo "  debug            - Build debug binary"
-	@echo "  test             - Run all tests (unit + integration) with cargo-nextest"
-	@echo "  test-backend     - Run distro-specific backend tests (auto-detects)"
+	@echo "  test             - Run locked Cargo tests"
+	@echo "  test-{debian,ubuntu,arch,fedora,quality,sources} - Run one Docker suite"
+	@echo "  test-backend     - Run all Docker distro tests (alias for test-docker)"
 	@echo "  test-coverage    - Run tests with coverage report"
 	@echo "  lint             - Run clippy linter"
 	@echo "  fmt              - Format code with rustfmt"

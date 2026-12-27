@@ -7,7 +7,7 @@
 | **Unit** | `src/**` `#[cfg(test)]` | Yes | Pure rules, parsers, isolated temp I/O |
 | **Contract** | `tests/contracts/`, contract-style `tests/*.rs` | Yes | Command construction, migrations, history |
 | **Workflow** | `tests/workflows/`, `tests/workflow_*.rs` | Yes | install/remove/undo/redo with fakes |
-| **System** | `tests/system/`, `tests/system_tests.rs` | No (`#[ignore]`) | Distrobox only; never host PMs |
+| **System** | `tests/system/`, `tests/system_tests.rs` | No (`#[ignore]`) | Docker only; never host PMs |
 
 Classify new tests by the boundary they protect.
 
@@ -26,18 +26,39 @@ cargo test --lib --features "cli,output-capture"
 cargo test --test backend_commands --features "cli,output-capture"
 cargo test --test workflow_install_remove --features "cli,output-capture"
 
-# System tests (opt-in Distrobox)
-II_SYSTEM_TEST_YES=1 make test-system
-# or: cargo test --features "cli,output-capture" -- --ignored
+# Docker (one suite, all native suites, or external downloads)
+make test-debian
+make test-docker
+make test-sources
 ```
 
-## Safety (mandatory)
+## Docker runbook
 
-- **Never** run native install/uninstall against the host package manager
-- System tests must verify Distrobox target identity before package commands
-- Every system `ii` invocation uses unique temporary config, cache, data, state, and database paths
-- Allowlisted packages only; cleanup after success and failure
-- Default CI must not invoke system tests or pull container images
+Install Docker Engine with a working Linux daemon. Run from the repository root.
+The runner accepts `quality`, `debian`, `ubuntu`, `arch`, `fedora`, `all`,
+`sources` and `build` (prepare all four native images). For example,
+`bash scripts/docker-test.sh arch` builds the current checkout and runs the
+Arch library tests and htop lifecycle. Use `make test-quality` for offline
+formatting, lint and default tests after image construction. Standard
+`make test` needs only Cargo. Native features include Flatpak linkage.
+Full desktop, FUSE and service activation are outside this suite.
+
+The build context includes working-tree sources and fixtures. Docker caches
+the toolchain layer per distro. Image builds need Rust and distro repositories.
+Run trusted checkouts only. Never run package commands directly on the host.
+Each lifecycle runs as container root with a disposable filesystem, no host
+mounts and no elevated Docker privileges. The harness checks the image marker,
+OS identity and initially absent htop, then verifies dry run, install, removal
+and SQLite history. A timeout or failed assertion fails the job. Inspect the
+step output and rerun the same target locally. Rebuild stale package indexes
+with `docker build --pull --no-cache -f docker/Dockerfile --target toolchain
+--build-arg DISTRO=debian .` before retrying the matching suite.
+
+Git and URL smoke tests use separate temporary homes as an unprivileged user
+and download real GitHub releases. The URL fixture requires x86_64.
+PRs run the native matrix. Weekly and manual runs include external sources.
+Use the manual selector for a single target. Image tags track upstream
+updates, so record the resolved image digest when investigating regressions.
 
 ## Philosophy
 
@@ -55,7 +76,7 @@ tests/
 ├── contracts/          # preferred for new contract tests
 │   # preferred for new contracts; also: tests/cli_command_surface.rs (public CLI grammar)
 ├── workflows/          # preferred for new multi-step workflows
-├── system/             # preferred for Distrobox suites
+├── system/             # preferred for Docker suites
 ├── integration/        # legacy helpers
 ├── fixtures/           # multi-module fixtures (legacy path)
 ├── *contract*.rs       # existing top-level contracts (blessed)
@@ -84,7 +105,7 @@ fn install_records_history_on_success() {
 | Parser / pure policy | Unit next to source |
 | PM command vector or privilege flag | Contract |
 | Multi-step install/remove/undo | Workflow |
-| Real apt/pacman/dnf/zypper lifecycle | System (ignored, Distrobox) |
+| Real apt/pacman/dnf lifecycle | System (ignored, Docker) |
 
 ## Database contracts
 
@@ -108,7 +129,5 @@ Pre-release: there is **no** upgrade path from older alpha DBs. Delete and recre
 - Table-driven cases for command families and policy boundaries
 - Name tests after the rule under test
 - Inventory notes: `dev/docs/test-baseline.md`
-- System runbook: `dev/docs/distrobox-system-tests.md`
+- System runbook above
 - Database policy: `dev/docs/database.md`
-
-Last reviewed: 2026-07-17
