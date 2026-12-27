@@ -179,9 +179,58 @@ fn extract_quoted_href(tag_body: &str) -> Option<&str> {
     None
 }
 
+/// Find quoted key links in repository directory listings.
+pub fn key_hrefs(html: &str, extended_names: bool) -> Vec<String> {
+    let mut result = Vec::new();
+    for (start, _) in html.match_indices("href=") {
+        let tail = &html[start + 5..];
+        let Some(quote) = tail.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
+            continue;
+        };
+        let rest = &tail[1..];
+        let Some(end) = rest.find(['\'', '"']) else {
+            continue;
+        };
+        if !rest[end..].starts_with(quote) {
+            continue;
+        }
+        let value = &rest[..end];
+        let suffix = [".asc", ".key", ".gpg"]
+            .iter()
+            .any(|s| value.len() > s.len() && value.ends_with(s));
+        let rpm_name = value.starts_with("RPM-GPG-KEY") && value.len() > "RPM-GPG-KEY".len();
+        let deb_name = extended_names
+            && [
+                "repo-signing-key",
+                "repository-key",
+                "archive-key",
+                "GPG-KEY",
+            ]
+            .iter()
+            .any(|prefix| value.starts_with(prefix));
+        if suffix || rpm_name || deb_name || value.contains("gpgkey") {
+            result.push(value.to_string());
+        }
+    }
+    result.sort();
+    result.dedup();
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_and_deduplicates_key_links() {
+        let html = r#"<a href="archive-key-1">a</a><a href='RPM-GPG-KEY-test'>b</a>
+            <a href="signing.asc">c</a><a href="signing.asc">d</a><a href="file.txt">e</a>"#;
+        assert_eq!(
+            key_hrefs(html, true),
+            ["RPM-GPG-KEY-test", "archive-key-1", "signing.asc"]
+        );
+        assert_eq!(key_hrefs(html, false), ["RPM-GPG-KEY-test", "signing.asc"]);
+    }
 
     #[test]
     fn ignores_unquoted_and_non_anchor() {

@@ -4,7 +4,7 @@
 //! These models replace the fragmented approach where package
 //! data was spread across multiple tables (installed_packages, git_packages, etc.).
 
-use chrono::{DateTime, Utc};
+use crate::core::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 
@@ -389,11 +389,11 @@ pub struct Package {
     /// Path to launcher binary (if any)
     pub launcher_path: Option<String>,
     /// When the package was installed
-    pub installed_at: DateTime<Utc>,
+    pub installed_at: Timestamp,
     /// Last update time
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Last time update check was performed
-    pub last_checked_at: Option<DateTime<Utc>>,
+    pub last_checked_at: Option<Timestamp>,
     /// Latest available version (if checked)
     pub latest_available: Option<String>,
     /// Whether this is the default slot for the package name
@@ -421,7 +421,7 @@ impl Package {
         source_name: String,
         install_path: String,
     ) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             id: 0, // Will be set by database
             name,
@@ -659,7 +659,7 @@ pub struct PackageFile {
     /// File size in bytes
     pub size: Option<i64>,
     /// When the file was created
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 impl PackageFile {
@@ -674,7 +674,7 @@ impl PackageFile {
             checksum_type: Some("sha256".to_string()),
             permissions: None,
             size: None,
-            created_at: Utc::now(),
+            created_at: Timestamp::now(),
         }
     }
 }
@@ -708,11 +708,11 @@ pub struct Repository {
     pub enabled: bool,
     pub priority: i32,
     pub gpg_key_id: Option<i64>,
-    pub added_at: DateTime<Utc>,
-    pub last_refreshed_at: Option<DateTime<Utc>>,
+    pub added_at: Timestamp,
+    pub last_refreshed_at: Option<Timestamp>,
     pub last_refresh_status: Option<String>,
     pub config_path: Option<String>,
-    pub last_synced_at: Option<DateTime<Utc>>,
+    pub last_synced_at: Option<Timestamp>,
     pub sync_status: String,
     /// DEB distro codename or equivalent (reserved column)
     pub distro: Option<String>,
@@ -732,13 +732,13 @@ pub struct Key {
     pub key_id: String,
     pub name: String,
     pub email: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
     pub key_data: String,
     pub trust_level: i32,
-    pub imported_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub imported_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
 }
 
 /// Repository-GPG key association
@@ -747,7 +747,7 @@ pub struct RepositoryKey {
     pub repository_id: i64,
     pub key_id: i64,
     pub priority: i32,
-    pub added_at: DateTime<Utc>,
+    pub added_at: Timestamp,
 }
 
 #[cfg(test)]

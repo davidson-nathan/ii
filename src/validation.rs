@@ -1,28 +1,5 @@
 use crate::core::errors::{IiError, Result};
 use crate::infra::download::validate_download_url;
-use regex::Regex;
-
-fn init_package_name_regex() -> Regex {
-    Regex::new(r"^[a-zA-Z0-9\-_+\.]+$").unwrap()
-}
-fn init_version_regex() -> Regex {
-    Regex::new(r"^[a-zA-Z0-9\-_+\.:~]+$").unwrap()
-}
-fn init_url_regex() -> Regex {
-    Regex::new(r"^https://[^\s/$.?#].[^\s]*$").unwrap()
-}
-
-/// Whitelist for package names: alphanumeric, -, _, +, .
-static PACKAGE_NAME_REGEX: crate::infra::sync::Lazy<Regex> =
-    crate::infra::sync::Lazy::new(init_package_name_regex);
-
-/// Whitelist for version numbers: alphanumeric, -, _, ., +, ~, :
-static VERSION_REGEX: crate::infra::sync::Lazy<Regex> =
-    crate::infra::sync::Lazy::new(init_version_regex);
-
-/// Basic shape check for HTTPS URLs (scheme enforcement lives in validate_download_url)
-static URL_REGEX: crate::infra::sync::Lazy<Regex> = crate::infra::sync::Lazy::new(init_url_regex);
-
 /// Security validator for external inputs
 pub struct InputValidator;
 
@@ -49,7 +26,10 @@ impl InputValidator {
             });
         }
 
-        if !PACKAGE_NAME_REGEX.is_match(name) {
+        if !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+' | b'.'))
+        {
             return Err(IiError::SecurityError {
                 reason: format!(
                     "Package name '{}' contains invalid characters. Allowed: [a-zA-Z0-9-_+.]",
@@ -97,17 +77,6 @@ mod tests {
         assert!(InputValidator::validate_package_name("pkg/name").is_err()); // slash
         assert!(InputValidator::validate_package_name("pkg;rm").is_err()); // injection
         assert!(InputValidator::validate_package_name("..").is_err()); // traversal
-    }
-
-    #[test]
-    fn https_url_regex_accepts_https() {
-        assert!(URL_REGEX.is_match("https://example.com/pkg.tar.gz"));
-    }
-
-    #[test]
-    fn https_url_regex_rejects_http_and_ftp() {
-        assert!(!URL_REGEX.is_match("http://example.com/pkg.tar.gz"));
-        assert!(!URL_REGEX.is_match("ftp://example.com/pkg.tar.gz"));
     }
 
     #[test]

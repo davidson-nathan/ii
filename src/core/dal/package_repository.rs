@@ -4,7 +4,7 @@
 //! All package existence is determined by this table.
 
 #[allow(unused_imports)]
-use chrono::Utc;
+use crate::core::time::Timestamp;
 use rusqlite::{params, Connection, ToSql};
 use std::str::FromStr;
 
@@ -258,7 +258,7 @@ impl<'a> PackageRepository<'a> {
         self.db
             .execute(
                 "UPDATE packages SET status = ?, updated_at = ? WHERE id = ?",
-                params![status.as_str(), Utc::now().to_rfc3339(), id],
+                params![status.as_str(), Timestamp::now().to_rfc3339(), id],
             )
             .to_db_result()?;
         Ok(())
@@ -274,7 +274,7 @@ impl<'a> PackageRepository<'a> {
         self.db
             .execute(
                 "UPDATE packages SET latest_available = ?, last_checked_at = ? WHERE id = ?",
-                params![version, Utc::now().to_rfc3339(), id],
+                params![version, Timestamp::now().to_rfc3339(), id],
             )
             .to_db_result()?;
         Ok(())
@@ -381,7 +381,7 @@ impl<'a> PackageRepository<'a> {
 
     /// Convert a row to a Package struct using named column access.
     fn row_to_package(row: &rusqlite::Row) -> Result<Package, rusqlite::Error> {
-        use chrono::Utc;
+        use crate::core::time::Timestamp;
 
         let source_type = SourceType::from_str(&row.get::<_, String>("source_type")?)
             .unwrap_or(SourceType::Manual);
@@ -392,10 +392,11 @@ impl<'a> PackageRepository<'a> {
 
         let installed_at = row.get::<_, String>("installed_at")?;
         let installed_at =
-            crate::core::dal::utils::parse_datetime(installed_at).unwrap_or(Utc::now());
+            crate::core::dal::utils::parse_datetime(installed_at).unwrap_or(Timestamp::now());
 
         let updated_at = row.get::<_, String>("updated_at")?;
-        let updated_at = crate::core::dal::utils::parse_datetime(updated_at).unwrap_or(Utc::now());
+        let updated_at =
+            crate::core::dal::utils::parse_datetime(updated_at).unwrap_or(Timestamp::now());
 
         let last_checked_at: Option<String> = row.get("last_checked_at")?;
         let last_checked_at = last_checked_at

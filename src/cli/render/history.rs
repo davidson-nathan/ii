@@ -1,6 +1,6 @@
 //! Shared presentation helpers for history, undo, and redo.
 
-use chrono::{DateTime, Utc};
+use crate::core::time::Timestamp;
 
 use crate::cli::render::table::CellColor;
 use crate::core::history::{Action, Operation};
@@ -53,11 +53,11 @@ pub fn source_display_label(source: &PackageSource) -> &'static str {
     }
 }
 
-pub fn short_timestamp(timestamp: DateTime<Utc>) -> String {
+pub fn short_timestamp(timestamp: Timestamp) -> String {
     timestamp.format("%b %d, %H:%M").to_string()
 }
 
-pub fn detail_timestamp(timestamp: DateTime<Utc>) -> String {
+pub fn detail_timestamp(timestamp: Timestamp) -> String {
     timestamp.format("%b %d, %Y at %H:%M:%S UTC").to_string()
 }
 
@@ -183,7 +183,6 @@ pub fn footer_summary(operations: &[Operation]) -> String {
 mod tests {
     use super::*;
     use crate::core::history::Operation;
-    use chrono::TimeZone;
 
     fn operation(action: Action, success: bool, undone: bool) -> Operation {
         Operation {
@@ -194,7 +193,7 @@ mod tests {
             slot: "beta".into(),
             version: Some("1.2.3".into()),
             details: None,
-            timestamp: Utc.timestamp_opt(1_784_401_262, 0).unwrap(),
+            timestamp: Timestamp::from_unix_seconds(1_784_401_262),
             success,
             output: None,
             undone,

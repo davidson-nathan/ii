@@ -51,7 +51,7 @@ compute_script_version() {
     if base=$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null); then
         count=$(git rev-list --count "$base"..HEAD 2>/dev/null || echo "0")
         sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-        base_num=$(echo "$base" | sed 's/^v//')
+        base_num=${base#v}
         echo "v${base_num}-dev+${count}.${sha}"
         return
     fi
@@ -133,29 +133,21 @@ TMP_CHECKSUMS=""
 if [[ -t 1 ]] && [[ "${NO_COLOR:-}" != "true" ]] && [[ ! "${TERM:-}" =~ ^(dumb|unknown)$ ]]; then
     readonly COLOR_RESET='\033[0m'
     readonly COLOR_BOLD='\033[1m'
-    readonly COLOR_RED='\033[0;31m'
     readonly COLOR_GREEN='\033[0;32m'
     readonly COLOR_YELLOW='\033[0;33m'
     readonly COLOR_BLUE='\033[0;34m'
     readonly COLOR_MAGENTA='\033[0;35m'
     readonly COLOR_CYAN='\033[0;36m'
-    readonly COLOR_WHITE='\033[0;37m'
     readonly COLOR_BOLD_RED='\033[1;31m'
-    readonly COLOR_BOLD_GREEN='\033[1;32m'
-    readonly COLOR_BOLD_YELLOW='\033[1;33m'
 else
     readonly COLOR_RESET=''
     readonly COLOR_BOLD=''
-    readonly COLOR_RED=''
     readonly COLOR_GREEN=''
     readonly COLOR_YELLOW=''
     readonly COLOR_BLUE=''
     readonly COLOR_MAGENTA=''
     readonly COLOR_CYAN=''
-    readonly COLOR_WHITE=''
     readonly COLOR_BOLD_RED=''
-    readonly COLOR_BOLD_GREEN=''
-    readonly COLOR_BOLD_YELLOW=''
 fi
 
 # ==============================================================================
@@ -407,6 +399,7 @@ detect_architecture() {
 # Returns: arch, debian, fedora, opensuse, or unknown
 detect_distro() {
     if [[ -f /etc/os-release ]]; then
+        # shellcheck source=/dev/null
         source /etc/os-release
         case "$ID" in
             arch|manjaro|endeavouros|garuda)
@@ -891,9 +884,13 @@ uninstall_binary() {
     for dir in "$SYSTEM_LOG_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CONFIG_DIR"; do
         if [[ -d "$dir" ]]; then
             if [[ -w "$(dirname "$dir")" ]]; then
-                rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
+                if rmdir "$dir" 2>/dev/null; then
+                    print_info "  Removed: $dir" || true
+                fi
             else
-                run_sudo rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
+                if run_sudo rmdir "$dir" 2>/dev/null; then
+                    print_info "  Removed: $dir" || true
+                fi
             fi
         fi
     done
@@ -902,7 +899,9 @@ uninstall_binary() {
     print_step "Removing empty user directories..."
     for dir in "$USER_CACHE_DIR" "$USER_DATA_DIR" "$USER_CONFIG_DIR"; do
         if [[ -d "$dir" ]]; then
-            rmdir "$dir" 2>/dev/null && print_info "  Removed: $dir" || true
+            if rmdir "$dir" 2>/dev/null; then
+                print_info "  Removed: $dir" || true
+            fi
         fi
     done
 

@@ -17,3 +17,4 @@ pub mod sync;
 pub mod temp;
 pub mod terminal;
 pub mod unix;
+pub mod version_text;

@@ -63,7 +63,7 @@ compute_version() {
         sha=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
         
         # Extract base version number (e.g., "1.2.3" from "v1.2.3")
-        base_num=$(echo "$base" | sed 's/^v//')
+        base_num=${base#v}
         
         echo "v${base_num}-dev+${count}.${sha}"
         return

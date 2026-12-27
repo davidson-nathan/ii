@@ -1,5 +1,5 @@
 complete -c ii -f
-complete -c ii -n '__fish_use_subcommand' -a 'install remove purge run update refresh history cleanup undo redo repo build search list info status fix tool customize self-uninstall config completions'
+complete -c ii -n __fish_use_subcommand -a 'install remove purge run update refresh history cleanup undo redo repo build search list info status fix tool customize self-uninstall config completions'
 complete -c ii -n '__fish_seen_subcommand_from update' -l all -d 'Update every supported source'
 complete -c ii -n '__fish_seen_subcommand_from update' -l check -d 'Discover updates without applying'
 complete -c ii -n '__fish_seen_subcommand_from update' -l refresh -d 'Refresh metadata first'

@@ -6,16 +6,16 @@ _ii() {
     case "${COMP_WORDS[1]}" in
         completions)
             if [[ "$prev" == "--workspace" ]]; then
-                COMPREPLY=( $(compgen -d -- "$cur") )
+                mapfile -t COMPREPLY < <(compgen -d -- "$cur")
             elif [[ "${COMP_WORDS[2]}" == "tlsh" ]]; then
-                COMPREPLY=( $(compgen -W "--workspace --force" -- "$cur") )
+                mapfile -t COMPREPLY < <(compgen -W "--workspace --force" -- "$cur")
             else
-                COMPREPLY=( $(compgen -W "bash zsh fish tlsh" -- "$cur") )
+                mapfile -t COMPREPLY < <(compgen -W "bash zsh fish tlsh" -- "$cur")
             fi
             ;;
-        config) COMPREPLY=( $(compgen -W "check" -- "$cur") ) ;;
-        update) COMPREPLY=( $(compgen -W "--all --check --refresh sys: git: deb: rpm: zst: tar: app: fpk: $globals" -- "$cur") ) ;;
-        *) COMPREPLY=( $(compgen -W "$commands $globals" -- "$cur") ) ;;
+        config) mapfile -t COMPREPLY < <(compgen -W "check" -- "$cur") ;;
+        update) mapfile -t COMPREPLY < <(compgen -W "--all --check --refresh sys: git: deb: rpm: zst: tar: app: fpk: $globals" -- "$cur") ;;
+        *) mapfile -t COMPREPLY < <(compgen -W "$commands $globals" -- "$cur") ;;
     esac
 }
 complete -F _ii ii

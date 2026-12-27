@@ -3,7 +3,7 @@
 //! This module provides transaction tracking and undo capabilities similar
 //! to DNF and nala package managers.
 
-use chrono::{DateTime, Utc};
+use crate::core::time::Timestamp;
 use rusqlite::{params, Connection};
 
 use crate::core::errors::IiError;
@@ -124,8 +124,8 @@ impl TransactionAction {
 pub struct Transaction {
     pub id: i64,
     pub status: TransactionStatus,
-    pub started_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub started_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
     pub error_message: Option<String>,
     pub snapshot_id: Option<i64>,
 }
@@ -181,7 +181,7 @@ impl<'a> TransactionManager<'a> {
 
         stmt.execute(params![
             TransactionStatus::Pending.as_str(),
-            Utc::now().to_rfc3339(),
+            Timestamp::now().to_rfc3339(),
             snapshot_id,
         ])
         .to_db_result()?;
@@ -196,7 +196,7 @@ impl<'a> TransactionManager<'a> {
                 "UPDATE transactions SET status = ?, completed_at = ? WHERE id = ?",
                 params![
                     TransactionStatus::Committed.as_str(),
-                    Utc::now().to_rfc3339(),
+                    Timestamp::now().to_rfc3339(),
                     transaction_id,
                 ],
             )
@@ -215,7 +215,7 @@ impl<'a> TransactionManager<'a> {
                 "UPDATE transactions SET status = ?, completed_at = ?, error_message = ? WHERE id = ?",
                 params![
                     TransactionStatus::RolledBack.as_str(),
-                    Utc::now().to_rfc3339(),
+                    Timestamp::now().to_rfc3339(),
                     error_message,
                     transaction_id,
                 ],
@@ -462,13 +462,15 @@ pub struct UndoItem {
 }
 
 /// Helper function to parse datetime strings
-fn parse_datetime(s: String) -> Result<DateTime<Utc>, rusqlite::Error> {
+fn parse_datetime(s: String) -> Result<Timestamp, rusqlite::Error> {
     s.parse()
-        .map_err(|e: chrono::ParseError| rusqlite::Error::ToSqlConversionFailure(e.into()))
+        .map_err(|e: crate::core::time::ParseTimestampError| {
+            rusqlite::Error::ToSqlConversionFailure(e.into())
+        })
 }
 
 /// Helper function to parse optional datetime strings
-fn parse_optional_datetime(s: Option<String>) -> Result<Option<DateTime<Utc>>, rusqlite::Error> {
+fn parse_optional_datetime(s: Option<String>) -> Result<Option<Timestamp>, rusqlite::Error> {
     match s {
         Some(s) => parse_datetime(s).map(Some),
         None => Ok(None),

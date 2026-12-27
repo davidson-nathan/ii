@@ -1075,7 +1075,10 @@ fn extract_zip_archive(archive_path: &Path, destination: &Path) -> Result<()> {
                 index, e
             ))
         })?;
-        let relative = sanitize_archive_path(Path::new(entry.name()))?;
+        let name = entry.name().map_err(|e| {
+            IiError::PackageOperationFailed(format!("Invalid zip entry name at index {index}: {e}"))
+        })?;
+        let relative = sanitize_archive_path(Path::new(name.as_ref()))?;
         if relative.as_os_str().is_empty() {
             continue;
         }
@@ -1097,7 +1100,7 @@ fn extract_zip_archive(archive_path: &Path, destination: &Path) -> Result<()> {
         {
             if let Some(mode) = entry.unix_mode() {
                 let mut perms = std::fs::metadata(&target)?.permissions();
-                perms.set_mode(mode);
+                perms.set_mode(mode & 0o777);
                 std::fs::set_permissions(&target, perms)?;
             }
         }

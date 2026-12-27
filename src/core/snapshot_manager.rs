@@ -3,7 +3,7 @@
 //! This module records package state and creates restore plans. It does not
 //! create or restore full-system snapshots.
 
-use chrono::{DateTime, Utc};
+use crate::core::time::Timestamp;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -66,7 +66,7 @@ pub struct Snapshot {
     pub name: String,
     pub description: Option<String>,
     pub snapshot_type: SnapshotType,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub package_state: Vec<PackageState>,
     pub file_backup_path: Option<String>,
     pub storage_size: Option<i64>,
@@ -148,7 +148,7 @@ impl<'a> SnapshotManager<'a> {
             name,
             description,
             snapshot_type.as_str(),
-            Utc::now().to_rfc3339(),
+            Timestamp::now().to_rfc3339(),
             state_json,
             file_backup_path,
             storage_size,
@@ -509,9 +509,11 @@ pub struct RestoreUpdate {
 }
 
 /// Helper function to parse datetime strings
-fn parse_datetime(s: String) -> Result<DateTime<Utc>, rusqlite::Error> {
+fn parse_datetime(s: String) -> Result<Timestamp, rusqlite::Error> {
     s.parse()
-        .map_err(|e: chrono::ParseError| rusqlite::Error::ToSqlConversionFailure(e.into()))
+        .map_err(|e: crate::core::time::ParseTimestampError| {
+            rusqlite::Error::ToSqlConversionFailure(e.into())
+        })
 }
 
 #[cfg(test)]

@@ -31,38 +31,38 @@ keywords = ["package-manager", "linux", "apt", "pacman", "flatpak"]
 categories = ["command-line-utilities", "os"]
 exclude = ["/dev", "/target", "/.github", "/scripts", "/tests/system"]
 # MSRV matches the pinned toolchain in rust-toolchain.toml (CI and local builds).
-rust-version = "1.97"
+rust-version = "1.99"
 
 [lints]
 workspace = true
 
 [dependencies]
-# Versions pinned to the reviewed Cargo.lock resolution (2026-07-19 dependency surface reduction).
+# Direct dependencies are pinned to the reviewed Cargo.lock resolution.
 # CLI
-clap = { version = "=4.5.57", features = ["derive"] }
+clap = { version = "=4.6.10", features = ["derive"] }
 
 # Async runtime
-tokio = { version = "=1.49.0", features = ["rt", "rt-multi-thread", "sync", "time", "process", "macros", "io-util", "io-std"] }
+tokio = { version = "=1.55.0", features = ["rt", "rt-multi-thread", "sync", "time", "process", "macros", "io-util", "io-std"] }
 
 # Serialization
-serde = { version = "=1.0.228", features = ["derive"] }
-serde_json = "=1.0.149"
-toml = "=0.9.11"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+toml = "=0.9.12"
 
 # Database
-rusqlite = { version = "=0.38.0", features = ["bundled"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
 
 # HTTP client
 # reqwest 0.13: TLS is the `rustls` feature; redirects are always available via tower-http.
-reqwest = { version = "=0.13.1", default-features = false, features = ["http2", "rustls", "charset", "system-proxy", "json", "stream", "gzip"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["http2", "rustls", "charset", "system-proxy", "json", "stream", "gzip"] }
 
 # Compression
-flate2 = "=1.1.9"
-zstd = "=0.13.3"
-tar = "=0.4.45"
+flate2 = "=1.1.11"
+zstd = "=0.13.6"
+tar = "=0.4.47"
 xz2 = "=0.1.7"
 bzip2 = "=0.6.1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "=9.10.1", default-features = false, features = ["deflate"] }
 
 # XML parsing
 quick-xml = "=0.41.0"
@@ -71,36 +71,30 @@ quick-xml = "=0.41.0"
 sha2 = "=0.10.9"
 
 # Progress bars
-indicatif = "=0.18.3"
+indicatif = "=0.18.6"
 
 # File system
 dirs = "=6.0.0"
-tempfile = "=3.24.0"
+tempfile = "=3.27.0"
 
 # System calls (completions path hardening; UID/terminal wrappers)
-libc = "=0.2.180"
+libc = "=0.2.192"
 
 # Bitflags for ALPM
-bitflags = "=2.10.0"
-
-# Date/time
-chrono = { version = "=0.4.44", features = ["std"] }
+bitflags = "=2.13.2"
 
 # Logging
-tracing = "=0.1.44"
-tracing-subscriber = "=0.3.22"
-
-# Regex
-regex = "=1.12.3"
+tracing = "=0.1.45"
+tracing-subscriber = "=0.3.24"
 
 # URL parsing
-url = "=2.5.8"
+url = "=2.5.9"
 
 # Command discovery
-which = "=8.0.0"
+which = "=8.0.7"
 
 [dev-dependencies]
-tempfile = "=3.24.0"
+tempfile = "=3.27.0"
 
 [features]
 default = ["cli"]  # CLI-based execution is the default backend

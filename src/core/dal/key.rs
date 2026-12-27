@@ -5,7 +5,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use crate::core::time::Timestamp;
 use rusqlite::{params, Connection};
 
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
@@ -20,8 +20,8 @@ pub struct ParsedKeyMetadata {
     pub key_id: String,
     pub name: String,
     pub email: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
 }
 
 /// Key manager for database operations
@@ -43,8 +43,8 @@ impl<'a> KeyManager<'a> {
         key_id: &str,
         name: &str,
         email: Option<&str>,
-        created_at: DateTime<Utc>,
-        expires_at: Option<DateTime<Utc>>,
+        created_at: Timestamp,
+        expires_at: Option<Timestamp>,
         key_data: &str,
         trust_level: i32,
     ) -> Result<i64, IiError> {
@@ -66,7 +66,7 @@ impl<'a> KeyManager<'a> {
             expires_at.map(|d| d.to_rfc3339()),
             key_data,
             trust_level,
-            Utc::now().to_rfc3339(),
+            Timestamp::now().to_rfc3339(),
         ])
         .to_db_result()?;
 
@@ -193,7 +193,7 @@ impl<'a> KeyManager<'a> {
         self.db
             .execute(
                 "UPDATE keys SET revoked_at = ? WHERE id = ?",
-                params![Utc::now().to_rfc3339(), id],
+                params![Timestamp::now().to_rfc3339(), id],
             )
             .to_db_result()?;
         Ok(())
@@ -204,7 +204,7 @@ impl<'a> KeyManager<'a> {
         self.db
             .execute(
                 "UPDATE keys SET last_used_at = ? WHERE id = ?",
-                params![Utc::now().to_rfc3339(), id],
+                params![Timestamp::now().to_rfc3339(), id],
             )
             .to_db_result()?;
         Ok(())
@@ -217,7 +217,7 @@ impl<'a> KeyManager<'a> {
             .ok_or_else(|| IiError::DatabaseError(rusqlite::Error::QueryReturnedNoRows))?;
 
         if let Some(expires_at) = key.expires_at {
-            Ok(expires_at < Utc::now())
+            Ok(expires_at < Timestamp::now())
         } else {
             Ok(false)
         }
@@ -288,7 +288,12 @@ impl<'a> KeyManager<'a> {
             .execute(
                 "INSERT OR REPLACE INTO repository_keys (repository_id, key_id, priority, added_at)
                  VALUES (?, ?, ?, ?)",
-                params![repository_id, key_id, priority, Utc::now().to_rfc3339()],
+                params![
+                    repository_id,
+                    key_id,
+                    priority,
+                    Timestamp::now().to_rfc3339()
+                ],
             )
             .to_db_result()?;
 
@@ -325,7 +330,7 @@ impl<'a> KeyManager<'a> {
 
         // Parse creation and expiration dates
         // GPG keys store these in the packet data; we'll use current time as fallback
-        let created_at = Self::extract_creation_date(key_data).unwrap_or_else(|_| Utc::now());
+        let created_at = Self::extract_creation_date(key_data).unwrap_or_else(|_| Timestamp::now());
         let expires_at = Self::extract_expiration_date(key_data).ok();
 
         Ok(ParsedKeyMetadata {
@@ -422,32 +427,32 @@ impl<'a> KeyManager<'a> {
     /// Extract creation date from key data
     ///
     /// Looks for creation date in comment headers or returns current time.
-    fn extract_creation_date(key_data: &str) -> Result<DateTime<Utc>, IiError> {
+    fn extract_creation_date(key_data: &str) -> Result<Timestamp, IiError> {
         // Look for creation date in comment headers
         for line in key_data.lines() {
             if line.starts_with("Comment:") && line.contains("created") {
                 if let Some(date_str) = line.split("created").nth(1) {
                     let date_str = date_str.trim().trim_start_matches(':').trim();
-                    if let Ok(dt) = date_str.parse::<DateTime<Utc>>() {
+                    if let Ok(dt) = date_str.parse::<Timestamp>() {
                         return Ok(dt);
                     }
                 }
             }
         }
 
-        Ok(Utc::now())
+        Ok(Timestamp::now())
     }
 
     /// Extract expiration date from key data
     ///
     /// Looks for expiration date in comment headers.
-    fn extract_expiration_date(key_data: &str) -> Result<DateTime<Utc>, IiError> {
+    fn extract_expiration_date(key_data: &str) -> Result<Timestamp, IiError> {
         // Look for expiration date in comment headers
         for line in key_data.lines() {
             if line.starts_with("Comment:") && line.contains("expires") {
                 if let Some(date_str) = line.split("expires").nth(1) {
                     let date_str = date_str.trim().trim_start_matches(':').trim();
-                    if let Ok(dt) = date_str.parse::<DateTime<Utc>>() {
+                    if let Ok(dt) = date_str.parse::<Timestamp>() {
                         return Ok(dt);
                     }
                 }
@@ -482,7 +487,7 @@ mod tests {
                 "ABCD1234",
                 "Test Key",
                 Some("test@example.com"),
-                Utc::now(),
+                Timestamp::now(),
                 None,
                 "-----BEGIN PGP PUBLIC KEY BLOCK-----\n-----END PGP PUBLIC KEY BLOCK-----",
                 3,
@@ -559,7 +564,7 @@ mQINBF123456BEADH1UEAB...
                 "EXPORT1234",
                 "Export Test Key",
                 Some("export@example.com"),
-                Utc::now(),
+                Timestamp::now(),
                 None,
                 SAMPLE_GPG_KEY,
                 3,
@@ -612,7 +617,7 @@ mQINBF123456BEADH1UEAB...
                 "LINK1234",
                 "Link Test Key",
                 Some("link@example.com"),
-                Utc::now(),
+                Timestamp::now(),
                 None,
                 SAMPLE_GPG_KEY,
                 3,
@@ -661,7 +666,7 @@ mQINBF123456BEADH1UEAB...
                 "REPLACE1",
                 "Replace Test Key 1",
                 Some("replace1@example.com"),
-                Utc::now(),
+                Timestamp::now(),
                 None,
                 SAMPLE_GPG_KEY,
                 3,
@@ -674,7 +679,7 @@ mQINBF123456BEADH1UEAB...
                 "REPLACE2",
                 "Replace Test Key 2",
                 Some("replace2@example.com"),
-                Utc::now(),
+                Timestamp::now(),
                 None,
                 SAMPLE_GPG_KEY,
                 3,

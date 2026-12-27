@@ -11,9 +11,9 @@ use crate::core::dal::Repository;
 use crate::core::errors::Result;
 use crate::core::history::History;
 use crate::core::repository_service::resolve_repo_config;
+use crate::core::time::Timestamp;
 use crate::infra::progress::Spinner;
 use crate::infra::rate_limit::RateLimiter;
-use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,13 +33,13 @@ struct CachedVersion {
 pub struct VersionCache {
     cache: Arc<RwLock<HashMap<String, CachedVersion>>>,
     cache_path: PathBuf,
-    ttl: Duration,
+    ttl: std::time::Duration,
 }
 
 impl VersionCache {
     /// Create a new version cache
     pub fn new(cache_path: PathBuf, ttl_minutes: u64) -> Result<Self> {
-        let ttl = Duration::minutes(ttl_minutes as i64);
+        let ttl = std::time::Duration::from_secs(ttl_minutes.saturating_mul(60));
         let cache = Arc::new(RwLock::new(HashMap::new()));
 
         // Load existing cache from disk
@@ -54,11 +54,11 @@ impl VersionCache {
         }
 
         // Clean up expired entries
-        let now = Utc::now();
+        let now = Timestamp::now();
         cache_map.retain(|_, v| {
-            if let Ok(cached_at) = DateTime::parse_from_rfc3339(&v.cached_at) {
-                let age = now.signed_duration_since(cached_at.with_timezone(&Utc));
-                age.num_minutes() < ttl_minutes as i64
+            if let Ok(cached_at) = Timestamp::parse(&v.cached_at) {
+                let age = now.seconds_since(cached_at);
+                i128::from(age) < i128::from(ttl_minutes) * 60
             } else {
                 false
             }
@@ -82,9 +82,9 @@ impl VersionCache {
     pub async fn get(&self, key: &str) -> Option<String> {
         let cache = self.cache.read().await;
         if let Some(cached) = cache.get(key) {
-            if let Ok(cached_at) = DateTime::parse_from_rfc3339(&cached.cached_at) {
-                let age = Utc::now().signed_duration_since(cached_at.with_timezone(&Utc));
-                if age < self.ttl {
+            if let Ok(cached_at) = Timestamp::parse(&cached.cached_at) {
+                let age = Timestamp::now().seconds_since(cached_at);
+                if i128::from(age) < i128::from(self.ttl.as_secs()) {
                     return Some(cached.version.clone());
                 }
             }
@@ -99,7 +99,7 @@ impl VersionCache {
             key,
             CachedVersion {
                 version,
-                cached_at: Utc::now().to_rfc3339(),
+                cached_at: Timestamp::now().to_rfc3339(),
             },
         );
 

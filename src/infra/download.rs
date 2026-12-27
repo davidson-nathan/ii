@@ -225,7 +225,7 @@ impl Downloader {
         if dest.exists() {
             if let Ok(metadata) = std::fs::metadata(dest) {
                 if let Ok(modified) = metadata.modified() {
-                    let dt: chrono::DateTime<chrono::Utc> = modified.into();
+                    let dt: crate::core::time::Timestamp = modified.into();
                     // HTTP Date format: Sun, 06 Nov 1994 08:49:37 GMT
                     let http_date = dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
                     tracing::debug!("Smart Caching: Adding If-Modified-Since: {}", http_date);

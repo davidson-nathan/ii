@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use crate::core::time::Timestamp;
 use rusqlite::{types::Type, types::Value as SqlValue, Connection, Row};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -476,11 +476,11 @@ pub struct Operation {
     pub slot: String,
     pub version: Option<String>,
     pub details: Option<OperationDetails>,
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: Timestamp,
     pub success: bool,
     pub output: Option<String>,
     pub undone: bool,
-    pub undone_at: Option<DateTime<Utc>>,
+    pub undone_at: Option<Timestamp>,
     pub undone_by_id: Option<i64>,
     pub command: Option<String>,
 }
@@ -557,7 +557,7 @@ impl History {
         success: bool,
         meta: OperationMeta,
     ) -> Result<i64, IiError> {
-        let timestamp = Utc::now().to_rfc3339();
+        let timestamp = Timestamp::now().to_rfc3339();
         let details_json = match meta.details {
             Some(details) => Some(serde_json::to_string(&details)?),
             None => None,
@@ -1168,7 +1168,7 @@ impl History {
 
     /// Mark an operation as undone.
     pub fn mark_undone(&self, id: i64, undone_by_id: i64) -> Result<(), IiError> {
-        let now = Utc::now().to_rfc3339();
+        let now = Timestamp::now().to_rfc3339();
         self.db
             .execute(
                 "UPDATE operations SET undone = 1, undone_at = ?, undone_by_id = ? WHERE id = ?",
@@ -1382,7 +1382,7 @@ impl History {
         self.db
             .execute(
                 "UPDATE packages SET version = ?, updated_at = ?, last_checked_at = ? WHERE name = ? AND slot = ? AND status = 'installed'",
-                rusqlite::params![new_version, Utc::now().to_rfc3339(), Utc::now().to_rfc3339(), name, slot],
+                rusqlite::params![new_version, Timestamp::now().to_rfc3339(), Timestamp::now().to_rfc3339(), name, slot],
             )
             .to_db_result()?;
         Ok(())
@@ -1393,7 +1393,7 @@ impl History {
         self.db
             .execute(
                 "UPDATE packages SET latest_available = ?, last_checked_at = ? WHERE name = ? AND status = 'installed'",
-                rusqlite::params![latest_version, Utc::now().to_rfc3339(), name],
+                rusqlite::params![latest_version, Timestamp::now().to_rfc3339(), name],
             )
             .to_db_result()?;
         Ok(())
@@ -1408,7 +1408,7 @@ impl History {
         self.db
             .execute(
                 "UPDATE packages SET latest_available = ?, last_checked_at = ? WHERE source_name = ? AND status = 'installed'",
-                rusqlite::params![latest_version, Utc::now().to_rfc3339(), repo_name],
+                rusqlite::params![latest_version, Timestamp::now().to_rfc3339(), repo_name],
             )
             .to_db_result()?;
         Ok(())
@@ -1574,16 +1574,19 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
     })?;
 
     let timestamp_str: String = row.get("timestamp")?;
-    let timestamp = timestamp_str.parse().map_err(|e: chrono::ParseError| {
-        rusqlite::Error::FromSqlConversionFailure(
-            0,
-            Type::Text,
-            Box::new(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                e.to_string(),
-            )),
-        )
-    })?;
+    let timestamp =
+        timestamp_str
+            .parse()
+            .map_err(|e: crate::core::time::ParseTimestampError| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    Type::Text,
+                    Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        e.to_string(),
+                    )),
+                )
+            })?;
 
     let details_json: Option<String> = row.get("details")?;
     let details = match details_json {
@@ -1601,16 +1604,18 @@ fn parse_operation_row(row: &Row<'_>) -> rusqlite::Result<Operation> {
     };
 
     let undone_at = match row.get::<_, Option<String>>("undone_at")? {
-        Some(value) => Some(value.parse().map_err(|e: chrono::ParseError| {
-            rusqlite::Error::FromSqlConversionFailure(
-                0,
-                Type::Text,
-                Box::new(std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    e.to_string(),
-                )),
-            )
-        })?),
+        Some(value) => Some(value.parse().map_err(
+            |e: crate::core::time::ParseTimestampError| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    Type::Text,
+                    Box::new(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        e.to_string(),
+                    )),
+                )
+            },
+        )?),
         None => None,
     };
 

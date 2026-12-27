@@ -5,15 +5,6 @@ use crate::core::errors::{IiError, Result};
 use crate::core::models::package_info::PackageInfo;
 use crate::infra::html_links::{archive_hrefs, DEFAULT_ARCHIVE_SUFFIXES};
 
-fn init_version_regex() -> regex::Regex {
-    regex::Regex::new(r"-(\d+\.\d+\.\d+(?:-[a-zA-Z0-9]+)?)")
-        .expect("Failed to compile VERSION_REGEX")
-}
-
-/// Lazy-initialized regex for version extraction
-static VERSION_REGEX: crate::infra::sync::Lazy<regex::Regex> =
-    crate::infra::sync::Lazy::new(init_version_regex);
-
 /// Version checking strategy
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VersionStrategy {
@@ -641,13 +632,7 @@ fn extract_package_name(url: &str) -> String {
 
 /// Extract version from a URL
 fn extract_version_from_url(url: &str) -> Option<String> {
-    // Pattern: package-1.2.3.tar.gz or /path/package-2.0.0-beta.tar.xz
-    VERSION_REGEX
-        .captures(url)?
-        .get(1)?
-        .as_str()
-        .to_string()
-        .into()
+    crate::infra::version_text::extract_version(url)
 }
 
 /// Extract filename from Content-Disposition header
@@ -675,15 +660,7 @@ fn extract_filename_from_content_disposition(content_disposition: &str) -> Optio
 /// Extract build number from filename (for VSCode and similar packages)
 /// Pattern: code-stable-x64-1707999370.tar.gz -> 1707999370
 fn extract_build_number_from_filename(filename: &str) -> Option<String> {
-    // Look for a sequence of digits at the end of the filename before the extension
-    // Pattern: something-1234567890.tar.gz -> 1234567890
-    let build_regex = regex::Regex::new(r"-(\d{10,})\.").ok()?;
-    build_regex
-        .captures(filename)?
-        .get(1)?
-        .as_str()
-        .to_string()
-        .into()
+    crate::infra::version_text::build_number(filename)
 }
 
 #[cfg(test)]

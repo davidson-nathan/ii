@@ -36,9 +36,9 @@ ii git:https://github.com/OWNER/REPO --libc musl
 ## Multi-binary packages
 
 ```bash
-ii git:https://github.com/nathansandev/tulipscript                 # primary binary
-ii git:https://github.com/nathansandev/tulipscript --component garden
-ii git:https://github.com/nathansandev/tulipscript --link-all
+ii git:https://github.com/davidson-nathan/tulipscript                 # primary binary
+ii git:https://github.com/davidson-nathan/tulipscript --component garden
+ii git:https://github.com/davidson-nathan/tulipscript --link-all
 ```
 
 | Method | Use case |

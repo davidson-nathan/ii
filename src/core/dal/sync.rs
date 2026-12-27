@@ -3,7 +3,7 @@
 //! This module provides functionality for syncing configuration
 //! between files and the database.
 
-use chrono::Utc;
+use crate::core::time::Timestamp;
 use rusqlite::{params, Connection};
 
 use crate::config::{Config, RepoConfig};
@@ -444,7 +444,7 @@ impl ConfigSync {
                 config_repo.url,
                 repo_type,
                 config_repo.enabled,
-                Utc::now().to_rfc3339(),
+                Timestamp::now().to_rfc3339(),
                 config_repo.name,
             ],
         ).to_db_result()?;
@@ -469,7 +469,7 @@ impl ConfigSync {
     fn mark_repository_orphaned(db: &Connection, name: &str) -> Result<(), IiError> {
         db.execute(
             "UPDATE repositories SET sync_status = 'orphaned', last_synced_at = ? WHERE name = ?",
-            params![Utc::now().to_rfc3339(), name],
+            params![Timestamp::now().to_rfc3339(), name],
         )
         .to_db_result()?;
 

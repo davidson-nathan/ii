@@ -22,15 +22,6 @@ use super::types::{
 /// Type alias for git package metadata from database
 type GitPackageMetadata = (String, String, String, Option<String>, Option<String>);
 
-/// Lazy-static regex for version stripping (compiled once)
-static VERSION_STRIP_REGEX: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-
-fn get_version_strip_regex() -> &'static regex::Regex {
-    VERSION_STRIP_REGEX.get_or_init(|| {
-        regex::Regex::new(r"-v?\d+\.\d+\.\d+[^-]*").expect("Invalid version strip regex")
-    })
-}
-
 /// Update a git-installed package using saved asset selection.
 ///
 /// This function:
@@ -162,11 +153,7 @@ pub async fn update_git_package(
             asset.clone()
         } else {
             // Try fuzzy match: strip version numbers from both names
-            // Use the pre-compiled regex for better performance
-            let strip_version = |name: &str| -> String {
-                let re = get_version_strip_regex();
-                re.replace(name, "").to_string()
-            };
+            let strip_version = crate::infra::version_text::strip_version;
             let saved_base = strip_version(saved_name);
 
             if let Some(asset) = release
@@ -789,8 +776,7 @@ fn select_asset_for_version(
         return Ok(asset.clone());
     }
 
-    let strip_version =
-        |name: &str| -> String { get_version_strip_regex().replace(name, "").to_string() };
+    let strip_version = crate::infra::version_text::strip_version;
     let saved_base = strip_version(saved_asset_name);
     if let Some(asset) = release
         .assets

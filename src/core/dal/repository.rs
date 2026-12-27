@@ -2,7 +2,7 @@
 //!
 //! This module provides database operations for managing repositories.
 
-use chrono::Utc;
+use crate::core::time::Timestamp;
 use rusqlite::{params, Connection};
 
 use crate::core::dal::utils::{parse_datetime, parse_optional_datetime};
@@ -45,7 +45,7 @@ impl<'a> RepositoryManager<'a> {
             repo_type,
             priority,
             gpg_key_id,
-            Utc::now().to_rfc3339(),
+            Timestamp::now().to_rfc3339(),
         ])
         .to_db_result()?;
 
@@ -154,7 +154,7 @@ impl<'a> RepositoryManager<'a> {
         self.db
             .execute(
                 "UPDATE repositories SET last_refreshed_at = ?, last_refresh_status = ? WHERE name = ?",
-                params![Utc::now().to_rfc3339(), status, name],
+                params![Timestamp::now().to_rfc3339(), status, name],
             )
             .to_db_result()?;
         Ok(())
@@ -193,7 +193,7 @@ impl<'a> RepositoryManager<'a> {
                 repo_type,
                 priority,
                 gpg_key_id,
-                Utc::now().to_rfc3339(),
+                Timestamp::now().to_rfc3339(),
                 config_path,
                 "synced",
             ])
@@ -238,7 +238,7 @@ impl<'a> RepositoryManager<'a> {
         &self,
         name: &str,
         sync_status: &str,
-        timestamp: Option<chrono::DateTime<Utc>>,
+        timestamp: Option<Timestamp>,
     ) -> Result<(), IiError> {
         let ts = timestamp.map(|t| t.to_rfc3339());
         self.db
@@ -261,7 +261,7 @@ impl<'a> RepositoryManager<'a> {
         self.db
             .execute(
                 "UPDATE repositories SET url = ?, repo_type = ?, enabled = ?, last_synced_at = ? WHERE name = ?",
-                params![url, repo_type, enabled as i32, Utc::now().to_rfc3339(), name],
+                params![url, repo_type, enabled as i32, Timestamp::now().to_rfc3339(), name],
             )
             .to_db_result()?;
         Ok(())
@@ -278,7 +278,12 @@ impl<'a> RepositoryManager<'a> {
             .execute(
                 "INSERT OR REPLACE INTO repository_keys (repository_id, key_id, priority, added_at)
                 VALUES (?, ?, ?, ?)",
-                params![repository_id, key_id, priority, Utc::now().to_rfc3339()],
+                params![
+                    repository_id,
+                    key_id,
+                    priority,
+                    Timestamp::now().to_rfc3339()
+                ],
             )
             .to_db_result()?;
         Ok(())
@@ -471,7 +476,7 @@ mod tests {
             .add_repository("test-repo", "https://example.com", "deb", 100, None)
             .unwrap();
 
-        let timestamp = Utc::now();
+        let timestamp = Timestamp::now();
         repo_mgr
             .update_sync_status("test-repo", "drifted", Some(timestamp))
             .unwrap();

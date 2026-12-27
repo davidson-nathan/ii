@@ -4,7 +4,6 @@
 //! finding packages, and detecting GPG keys for DEB repositories.
 
 use flate2::read::GzDecoder;
-use regex::Regex;
 use reqwest;
 use reqwest::header;
 use std::io::Read;
@@ -79,26 +78,7 @@ fn get_parent_url(url: &str) -> Option<String> {
 
 /// Helper to extract potential key files from an HTML directory listing
 fn scan_for_keys_in_html(html: &str) -> Vec<String> {
-    let mut candidates = Vec::new();
-
-    // Look for href links to files that might be keys
-    // Matches .asc, .key, .gpg extensions or files containing common key patterns
-    let re = match Regex::new(
-        r#"href=["']([^"']+\.(?:asc|key|gpg)|repo-signing-key[^"']*|repository-key[^"']*|archive-key[^"']*|RPM-GPG-KEY[^"']*|GPG-KEY[^"']*|[^"']*gpgkey[^"']*)["']"#,
-    ) {
-        Ok(re) => re,
-        Err(_) => return Vec::new(),
-    };
-
-    for cap in re.captures_iter(html) {
-        if let Some(m) = cap.get(1) {
-            candidates.push(m.as_str().to_string());
-        }
-    }
-
-    candidates.sort();
-    candidates.dedup();
-    candidates
+    crate::infra::html_links::key_hrefs(html, true)
 }
 
 /// Check if a URL is a valid DEB repository by looking for InRelease or Release.gpg

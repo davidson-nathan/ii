@@ -254,7 +254,7 @@ async fn reinstall_cross_version(
 mod tests {
     use super::*;
     use crate::core::history::UpdateDetails;
-    use chrono::Utc;
+    use crate::core::time::Timestamp;
 
     fn update_operation(source: PackageSource) -> Operation {
         Operation {
@@ -272,7 +272,7 @@ mod tests {
                 flatpak_from_commit: None,
                 package_manager: None,
             })),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
             success: true,
             output: None,
             undone: false,
