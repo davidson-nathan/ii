@@ -94,6 +94,12 @@ pub fn cmd_status(app_state: &AppState, history: &History, json: bool) -> Result
     }
 
     let out = Output::new();
+    if out.style() == OutputStyle::Polished
+        && out.verbosity() != crate::cli::output::Verbosity::Quiet
+        && out.uses_ansi()
+    {
+        crate::cli::logo::show();
+    }
     if out.style() == OutputStyle::Polished {
         out.header(format!(
             "{} tracked package{}  ·  {} update{} available",

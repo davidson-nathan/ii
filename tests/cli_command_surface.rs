@@ -180,3 +180,18 @@ fn polished_default_and_script_modes_are_distinct() {
         1
     );
 }
+
+#[test]
+fn redirected_help_remains_plain_text() {
+    for args in [vec!["--help"], vec!["status", "--help"], vec!["--version"]] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ii"))
+            .env("TERM", "xterm-256color")
+            .env("TERMAGE_PROTOCOL", "halfblock")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(!output.stdout.contains(&0x1b));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains('▀'));
+    }
+}

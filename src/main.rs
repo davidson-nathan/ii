@@ -115,14 +115,26 @@ fn cmd_demo(animation: Option<&str>, process: &str, name: Option<&str>, verbose:
 fn main() {
     let args = ii::cli::shortcuts::expand_args(std::env::args_os());
     let mut command = Cli::command();
-    if args
+    let no_color = args
         .iter()
         .take_while(|arg| *arg != "--")
-        .any(|arg| arg == "--no-color")
-    {
+        .any(|arg| arg == "--no-color");
+    if no_color {
         command = command.color(clap::ColorChoice::Never);
     }
-    let mut matches = command.get_matches_from(args);
+    let root_help = command.clone().render_long_help().to_string();
+    let mut matches = match command.try_get_matches_from(args) {
+        Ok(matches) => matches,
+        Err(error) => {
+            if !no_color
+                && error.kind() == clap::error::ErrorKind::DisplayHelp
+                && error.to_string() == root_help
+            {
+                ii::cli::logo::show();
+            }
+            error.exit();
+        }
+    };
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|err| err.exit());
     let command = command_name(cli.command.as_ref());
     if let Err(error) = run(cli) {

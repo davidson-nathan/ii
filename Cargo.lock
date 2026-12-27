@@ -851,6 +851,7 @@ dependencies = [
  "sha2",
  "tar",
  "tempfile",
+ "termage",
  "tokio",
  "toml",
  "tracing",
@@ -1765,6 +1766,22 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "termage"
+version = "0.3.1"
+source = "git+https://github.com/davidson-nathan/termage.git?rev=a258bd37b6b611d3f0bd70ac46c7663083a60bc7#a258bd37b6b611d3f0bd70ac46c7663083a60bc7"
+dependencies = [
+ "termage-sys",
+]
+
+[[package]]
+name = "termage-sys"
+version = "0.3.1"
+source = "git+https://github.com/davidson-nathan/termage.git?rev=a258bd37b6b611d3f0bd70ac46c7663083a60bc7#a258bd37b6b611d3f0bd70ac46c7663083a60bc7"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

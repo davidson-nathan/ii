@@ -41,6 +41,9 @@ workspace = true
 # CLI
 clap = { version = "=4.6.10", features = ["derive"] }
 
+# Terminal image rendering, pinned to the reviewed upstream release commit.
+termage = { git = "https://github.com/davidson-nathan/termage.git", rev = "a258bd37b6b611d3f0bd70ac46c7663083a60bc7" }
+
 # Async runtime
 tokio = { version = "=1.55.0", features = ["rt", "rt-multi-thread", "sync", "time", "process", "macros", "io-util", "io-std"] }
 

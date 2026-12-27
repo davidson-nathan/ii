@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 pub mod commands;
 pub mod completions;
+pub mod logo;
 pub mod output;
 pub mod prompts;
 pub mod render;
