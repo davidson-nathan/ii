@@ -51,6 +51,52 @@ fn normalize_filter(
     Ok(())
 }
 
+fn release_url_for_selector(selector: &str, path: &str) -> Result<String> {
+    let host = if selector == "github" {
+        "github.com"
+    } else {
+        "gitlab.com"
+    };
+    if path.contains("://") {
+        let parsed = url::Url::parse(path).map_err(|_| {
+            IiError::ValidationError(format!("Invalid {selector} repository URL '{path}'"))
+        })?;
+        let actual = parsed.host_str().unwrap_or_default();
+        let is_github = actual == "github.com" || actual.ends_with(".github.com");
+        let matches_host = if selector == "github" {
+            is_github
+        } else {
+            !is_github
+                && (actual == host
+                    || actual.ends_with(&format!(".{host}"))
+                    || actual.starts_with("gitlab."))
+        };
+        if parsed.scheme() != "https" || !matches_host {
+            return Err(IiError::ValidationError(format!(
+                "Selector '{selector}:' requires a {selector} HTTPS repository URL"
+            )));
+        }
+        return Ok(format!("git:{path}"));
+    }
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.len() < 2
+        || (selector == "github" && parts.len() != 2)
+        || !parts.iter().all(|part| {
+            !part.is_empty()
+                && *part != "."
+                && *part != ".."
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        })
+    {
+        return Err(IiError::ValidationError(format!(
+            "Selector '{selector}:' requires a repository path or HTTPS URL"
+        )));
+    }
+    Ok(format!("git:https://{host}/{path}"))
+}
+
 fn normalize_packages(
     packages: &mut Vec<String>,
     install: bool,
@@ -82,6 +128,13 @@ fn normalize_packages(
             }
         }
         let mut token = normalize_token(&token, native_package, manager)?;
+        if install {
+            if let Some((selector, path)) = token.split_once(':') {
+                if matches!(selector, "github" | "gitlab") && !path.is_empty() {
+                    token = release_url_for_selector(selector, path)?;
+                }
+            }
+        }
         // An owner/repository shorthand selects GitHub for installs.
         if install {
             if let Some(path) = token.strip_prefix("git:") {
@@ -198,6 +251,39 @@ mod tests {
         assert!(
             matches!(git, Some(Commands::Install { packages, .. }) if packages == ["git:https://github.com/owner/repo"])
         );
+    }
+
+    #[test]
+    fn hosted_git_selectors_resolve_and_reject_other_hosts() {
+        for (input, expected) in [
+            ("github:owner/repo", "git:https://github.com/owner/repo"),
+            (
+                "gitlab:group/sub/repo",
+                "git:https://gitlab.com/group/sub/repo",
+            ),
+            ("git:owner/repo", "git:https://github.com/owner/repo"),
+            (
+                "gitlab:https://gitlab.example.com/group/repo",
+                "git:https://gitlab.example.com/group/repo",
+            ),
+        ] {
+            let mut command = parse(&["ii", input]);
+            normalize_with(&mut command, || panic!("unexpected manager detection")).unwrap();
+            assert!(
+                matches!(command, Some(Commands::Install { packages, .. }) if packages == [expected])
+            );
+        }
+        for input in [
+            "github:https://gitlab.com/group/repo",
+            "gitlab:https://github.com/owner/repo",
+            "github:owner",
+            "gitlab:../repo",
+        ] {
+            let mut command = parse(&["ii", input]);
+            assert!(
+                normalize_with(&mut command, || panic!("unexpected manager detection")).is_err()
+            );
+        }
     }
 }
 

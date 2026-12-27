@@ -31,11 +31,11 @@ pub async fn cmd_list(
     let mut ii_packages = history.list_packages()?;
 
     // Filter by source type if specified
-    if let Some(source) = &source_filter {
+    if let Some(sources) = &source_filter {
         ii_packages.retain(|pkg| {
             pkg.source
                 .parse::<PackageSource>()
-                .map(|s| &s == source)
+                .map(|s| sources.contains(&s))
                 .unwrap_or(false)
         });
     }
@@ -53,7 +53,10 @@ pub async fn cmd_list(
 
     // Get native packages if no filter or native filter is specified
     let mut native_packages = Vec::new();
-    if source_filter.as_ref().is_none_or(|s| s.is_native()) {
+    if source_filter
+        .as_ref()
+        .is_none_or(|sources| sources.iter().any(PackageSource::is_native))
+    {
         native_packages = get_native_packages(config)?;
     }
 
@@ -176,7 +179,7 @@ pub async fn cmd_list(
 }
 
 /// Parse type filter string (e.g., "git:", "tar:", "deb:")
-fn parse_type_filter(filter: &str) -> Result<PackageSource> {
+fn parse_type_filter(filter: &str) -> Result<Vec<PackageSource>> {
     use crate::core::source::{parse_source_selector, CanonicalSource, SourceSelector};
     let normalized;
     let filter = if filter.contains(':') {
@@ -194,9 +197,11 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
             )))
         }
     };
-    Ok(match source {
+    Ok(vec![match source {
         CanonicalSource::Native => PackageSource::Native,
-        CanonicalSource::Git => PackageSource::GitHub,
+        CanonicalSource::Git => return Ok(vec![PackageSource::GitHub, PackageSource::GitLab]),
+        CanonicalSource::GitHub => PackageSource::GitHub,
+        CanonicalSource::GitLab => PackageSource::GitLab,
         CanonicalSource::CrossDeb => PackageSource::CrossDeb,
         CanonicalSource::CrossRpm => PackageSource::CrossRpm,
         CanonicalSource::CrossZst => PackageSource::CrossZst,
@@ -204,7 +209,7 @@ fn parse_type_filter(filter: &str) -> Result<PackageSource> {
         CanonicalSource::AppImage => PackageSource::AppImage,
         CanonicalSource::Flatpak => PackageSource::Flatpak,
         CanonicalSource::Language => PackageSource::Language,
-    })
+    }])
 }
 
 /// Display packages in standard format

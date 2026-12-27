@@ -6,8 +6,10 @@ CLI reference for ii. Angle-bracketed values are placeholders. Replace them befo
 
 | Task | Command |
 | --- | --- |
-| Install native package | `sudo ii install htop` |
-| Install GitHub release | `ii git:https://github.com/sharkdp/bat` |
+| Install native package | `sudo ii install <package>` |
+| Install GitHub release | `ii git:https://github.com/<owner>/<repo>` |
+| Install GitLab release | `ii gitlab:<group>/<repo>` |
+| Install GitHub by shorthand | `ii github:<owner>/<repo>` |
 | Install Flatpak | `ii fpk:com.spotify.Client` |
 | Install AppImage | `ii app:https://example.com/App.AppImage --checksum "$SHA256"` |
 | Install from URL | `ii url:https://example.com/app.tar.gz --checksum "$SHA256"` |
@@ -127,6 +129,9 @@ ii <package> [package...] [options]
 ii htop
 ii apt:curl                  # requires APT as the native manager
 ii git: owner/repo           # spaced selector
+ii git:owner/repo           # defaults to GitHub
+ii github:owner/repo         # GitHub only
+ii gitlab:group/repo         # GitLab only
 ii ri curl                   # install --refresh curl
 ii install --refresh curl
 ii git:https://github.com/sharkdp/bat --format tar.gz
@@ -203,7 +208,9 @@ ii run firefox@nightly
 
 ## Source-type prefixes
 
-Source selectors include `sys`, `git`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported. Direct URLs are install-only.
+Source selectors include `sys`, `git`, `github`, `gitlab`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported. Direct URLs are install-only.
+
+`github:` selects GitHub releases and `gitlab:` selects GitLab releases. Both accept repository paths or matching HTTPS URLs. `git:` accepts supported Git release URLs and selects both GitHub and GitLab for bulk updates and listing. The `git:owner/repo` shorthand defaults to GitHub.
 
 Descriptive aliases normalize to the canonical selector. `system` and `native` mean `sys`, `tarball` means `tar`, `appimage` means `app`, and `flatpak` means `fpk`.
 

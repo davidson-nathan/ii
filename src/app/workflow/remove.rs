@@ -222,6 +222,11 @@ pub async fn remove(
     let mut i = 0;
     while i < packages.len() {
         let package = &packages[i];
+        if package.starts_with("github:") || package.starts_with("gitlab:") {
+            non_native_packages.push(package.clone());
+            i += 1;
+            continue;
+        }
         if let Some(name) = package.strip_prefix("sys:") {
             native_packages.push(name.to_string());
             i += 1;
@@ -351,6 +356,33 @@ pub async fn remove(
 
     // Process non-native packages individually through ii's slot-aware dispatch.
     for package in &non_native_packages {
+        if let Some((selector, name)) = package.split_once(':') {
+            let expected = match selector {
+                "github" => Some(PackageSource::GitHub),
+                "gitlab" => Some(PackageSource::GitLab),
+                _ => None,
+            };
+            if let Some(expected) = expected {
+                let (name, slot) = parse_package_and_slot(name);
+                let matches: Vec<_> = history
+                    .list_packages()?
+                    .into_iter()
+                    .filter(|p| {
+                        p.name == name
+                            && p.source.parse::<PackageSource>() == Ok(expected.clone())
+                            && (all_slots || p.slot == slot.as_deref().unwrap_or("default"))
+                    })
+                    .collect();
+                if matches.is_empty() {
+                    return Err(IiError::PackageNotInstalled(package.clone()));
+                }
+                for installed in matches {
+                    crate::app::git::remove_git_package(history, &name, Some(&installed.slot))?;
+                    successfully_removed += 1;
+                }
+                continue;
+            }
+        }
         // Check for cross package prefixes (tar:, deb:, rpm:)
         let (prefix, _package_name) = parse_cross_package_prefix(package);
 

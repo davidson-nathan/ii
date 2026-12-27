@@ -36,18 +36,29 @@ struct HistoryEntryJson {
 
 /// Show detail for one installed package.
 pub fn cmd_info(history: &History, package: &str, json: bool) -> Result<()> {
-    let pkg = history
-        .get_package(package)?
-        .ok_or_else(|| IiError::PackageNotInstalled(package.to_string()))?;
+    let (name, source) = match package.split_once(':') {
+        Some(("github", name)) => (name, Some("git-github")),
+        Some(("gitlab", name)) => (name, Some("git-gitlab")),
+        _ => (package, None),
+    };
+    let pkg = if let Some(source) = source {
+        history
+            .list_packages()?
+            .into_iter()
+            .find(|p| p.name == name && p.source == source)
+    } else {
+        history.get_package(name)?
+    }
+    .ok_or_else(|| IiError::PackageNotInstalled(package.to_string()))?;
 
     let slots: Vec<String> = history
         .list_packages()?
         .into_iter()
-        .filter(|p| p.name == package)
+        .filter(|p| p.name == name && source.is_none_or(|s| p.source == s))
         .map(|p| p.slot)
         .collect();
 
-    let recent = history.get_package_history(package)?;
+    let recent = history.get_package_history(name)?;
     let evidence = recent
         .iter()
         .find(|op| {

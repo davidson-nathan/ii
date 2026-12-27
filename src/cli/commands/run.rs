@@ -24,6 +24,11 @@ pub async fn run(
     background: bool,
 ) -> Result<()> {
     // Parse package@slot syntax if present in package name
+    let (package, source) = match package.split_once(':') {
+        Some(("github", name)) => (name, Some("git-github")),
+        Some(("gitlab", name)) => (name, Some("git-gitlab")),
+        _ => (package, None),
+    };
     let (package_name, parsed_slot) = parse_package_slot(package);
 
     // Use parsed slot if no explicit slot provided
@@ -34,17 +39,27 @@ pub async fn run(
     let pkg_repo = PackageRepository::new(&db);
     let binary_repo = PackageBinaryRepository::new(&db);
 
-    // Try to find the package
-    let package = pkg_repo
-        .get_by_identity(&package_name, "git-github", "git-github", slot_name)
-        .or(pkg_repo.get_by_identity(&package_name, "git-gitlab", "git-gitlab", slot_name))
-        .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
-        .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
-        .ok()
-        .flatten();
-
+    let identities = [
+        ("git-github", "git-github"),
+        ("git-gitlab", "git-gitlab"),
+        ("tar", "local-tar"),
+        ("url", "local-url"),
+    ];
+    let mut package = None;
+    for (source_type, source_name) in identities {
+        if source.is_some_and(|requested| requested != source_type) {
+            continue;
+        }
+        if let Some(found) =
+            pkg_repo.get_by_identity(&package_name, source_type, source_name, slot_name)?
+        {
+            package = Some(found);
+            break;
+        }
+    }
+    let exists = package.is_some();
     let binary_path = match package {
-        Some(pkg) => binary_repo.get_primary_binary_path(pkg.id).ok().flatten(),
+        Some(pkg) => binary_repo.get_primary_binary_path(pkg.id)?,
         None => None,
     };
 
@@ -73,16 +88,6 @@ pub async fn run(
             }
         }
         None => {
-            // Check if package exists at all
-            let exists = pkg_repo
-                .get_by_identity(&package_name, "git-github", "git-github", slot_name)
-                .or(pkg_repo.get_by_identity(&package_name, "git-gitlab", "git-gitlab", slot_name))
-                .or(pkg_repo.get_by_identity(&package_name, "tar", "local-tar", slot_name))
-                .or(pkg_repo.get_by_identity(&package_name, "url", "local-url", slot_name))
-                .ok()
-                .flatten()
-                .is_some();
-
             if exists {
                 Err(IiError::PackageOperationFailed(format!(
                     "No launcher for {}@{}",

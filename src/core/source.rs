@@ -11,6 +11,8 @@ use std::fmt;
 pub enum CanonicalSource {
     Native,
     Git,
+    GitHub,
+    GitLab,
     CrossDeb,
     CrossRpm,
     CrossZst,
@@ -40,6 +42,8 @@ pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
             CanonicalSource::Native
         }
         "git" => CanonicalSource::Git,
+        "github" => CanonicalSource::GitHub,
+        "gitlab" => CanonicalSource::GitLab,
         "deb" => CanonicalSource::CrossDeb,
         "rpm" => CanonicalSource::CrossRpm,
         "zst" => CanonicalSource::CrossZst,
@@ -82,6 +86,8 @@ pub const fn canonical_source_token(source: CanonicalSource) -> &'static str {
     match source {
         CanonicalSource::Native => "sys",
         CanonicalSource::Git => "git",
+        CanonicalSource::GitHub => "github",
+        CanonicalSource::GitLab => "gitlab",
         CanonicalSource::CrossDeb => "deb",
         CanonicalSource::CrossRpm => "rpm",
         CanonicalSource::CrossZst => "zst",
@@ -332,6 +338,8 @@ mod tests {
         for (token, source) in [
             ("sys:", CanonicalSource::Native),
             ("git:", CanonicalSource::Git),
+            ("github:", CanonicalSource::GitHub),
+            ("gitlab:", CanonicalSource::GitLab),
             ("deb:", CanonicalSource::CrossDeb),
             ("rpm:", CanonicalSource::CrossRpm),
             ("zst:", CanonicalSource::CrossZst),

@@ -76,7 +76,9 @@ standalone ii installations. Native package commands request sudo when needed.
 | Source | Example |
 | --- | --- |
 | Native package manager | `sudo ii install htop` |
-| GitHub or GitLab release | `ii git:<release-repository-url>` |
+| Git release | `ii git:<release-repository-url>` |
+| GitHub release | `ii github:owner/repo` |
+| GitLab release | `ii gitlab:group/repo` |
 | Flatpak | `ii fpk:com.spotify.Client` |
 | AppImage | `ii app:<url> --checksum <sha256>` |
 | Direct download | `ii url:<url> --checksum <sha256>` |

@@ -173,6 +173,8 @@ fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> Str
 pub enum UpdateKind {
     Native,
     Git,
+    GitHub,
+    GitLab,
     Tar,
     CrossDeb,
     CrossRpm,
@@ -291,6 +293,13 @@ pub fn build_update_request(
     let scope = if all {
         UpdateScope::All
     } else if !sources.is_empty() {
+        if sources.contains(&UpdateKind::Git)
+            && (sources.contains(&UpdateKind::GitHub) || sources.contains(&UpdateKind::GitLab))
+        {
+            return Err(IiError::InvalidOperation(
+                "Use git: alone or use github: and gitlab: separately".into(),
+            ));
+        }
         UpdateScope::Sources(sources)
     } else if !targets.is_empty() {
         UpdateScope::Packages(targets)
@@ -313,6 +322,8 @@ fn update_kind_for_source(source: CanonicalSource) -> UpdateKind {
     match source {
         CanonicalSource::Native => UpdateKind::Native,
         CanonicalSource::Git => UpdateKind::Git,
+        CanonicalSource::GitHub => UpdateKind::GitHub,
+        CanonicalSource::GitLab => UpdateKind::GitLab,
         CanonicalSource::CrossDeb => UpdateKind::CrossDeb,
         CanonicalSource::CrossRpm => UpdateKind::CrossRpm,
         CanonicalSource::CrossZst => UpdateKind::CrossZst,
@@ -803,7 +814,10 @@ async fn execute_update_operation(
             let mut result = SourceResult::default();
             for target in &group.targets {
                 if matches!(request.scope, UpdateScope::All | UpdateScope::Sources(_))
-                    && group.kind == UpdateKind::Git
+                    && matches!(
+                        group.kind,
+                        UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab
+                    )
                     && is_running_ii_target(history, target)
                 {
                     result.skipped += 1;
@@ -909,8 +923,10 @@ async fn apply_source_group(
         return result;
     }
     for target in &group.targets {
-        if group.kind == UpdateKind::Git
-            && matches!(scope, UpdateScope::All | UpdateScope::Sources(_))
+        if matches!(
+            group.kind,
+            UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab
+        ) && matches!(scope, UpdateScope::All | UpdateScope::Sources(_))
             && is_running_ii_target(history, target)
         {
             Output::new().info(
@@ -1008,7 +1024,11 @@ async fn update_installed_target(
     config.policy.check_package(&package.name)?;
     if matches!(
         kind,
-        UpdateKind::Git | UpdateKind::Tar | UpdateKind::AppImage
+        UpdateKind::Git
+            | UpdateKind::GitHub
+            | UpdateKind::GitLab
+            | UpdateKind::Tar
+            | UpdateKind::AppImage
     ) {
         let system = is_system_installation(package);
         let root = crate::app::workflow::is_running_as_root();
@@ -1024,7 +1044,7 @@ async fn update_installed_target(
         }
     }
     match kind {
-        UpdateKind::Git => {
+        UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab => {
             crate::app::git::update_git_package(config, history, package, false, false, prompt)
                 .await
         }
@@ -1159,7 +1179,7 @@ async fn check_installed_target(
 ) -> Result<Option<UpdatePackage>> {
     use crate::core::history::{compare_versions, VersionCompare};
     let latest = match kind {
-        UpdateKind::Git => {
+        UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab => {
             let Some(OperationDetails::Git(details)) =
                 latest_install_details(history, &package.name, &package.slot)?
             else {
@@ -1324,7 +1344,12 @@ fn matching_installed_packages(
             }
         }
 
-        if kind_for_installed_package(history, &pkg)? == Some(kind) {
+        let matches_kind = match kind {
+            UpdateKind::GitHub => pkg.source.parse::<PackageSource>() == Ok(PackageSource::GitHub),
+            UpdateKind::GitLab => pkg.source.parse::<PackageSource>() == Ok(PackageSource::GitLab),
+            _ => kind_for_installed_package(history, &pkg)? == Some(kind),
+        };
+        if matches_kind {
             matches.push(pkg);
         }
     }
@@ -1554,6 +1579,8 @@ fn update_kind_label(kind: UpdateKind) -> &'static str {
     match kind {
         UpdateKind::Native => "sys",
         UpdateKind::Git => "git",
+        UpdateKind::GitHub => "github",
+        UpdateKind::GitLab => "gitlab",
         UpdateKind::CrossDeb => "deb",
         UpdateKind::CrossRpm => "rpm",
         UpdateKind::Tar => "tar",
@@ -1567,6 +1594,38 @@ fn update_kind_label(kind: UpdateKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosted_git_scopes_select_only_the_requested_provider() {
+        let temp = tempfile::tempdir().unwrap();
+        let history = History::new(&temp.path().join("ii.db")).unwrap();
+        history.init().unwrap();
+        for (name, source) in [("hub", "git-github"), ("lab", "git-gitlab")] {
+            history.db.execute(
+                "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path) VALUES (?1, '1.0', ?2, ?2, 'user', 'default', '/tmp/example')",
+                rusqlite::params![name, source],
+            ).unwrap();
+        }
+        for (selector, names) in [
+            ("git:", vec!["hub", "lab"]),
+            ("github:", vec!["hub"]),
+            ("gitlab:", vec!["lab"]),
+        ] {
+            let operation =
+                build_update_operation(&history, &request(&[selector], false).unwrap()).unwrap();
+            let mut actual: Vec<_> = operation.groups[0]
+                .targets
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect();
+            actual.sort();
+            assert_eq!(actual, names);
+        }
+        assert!(request(&["git:", "github:"], false).is_err());
+        assert!(
+            build_update_operation(&history, &request(&["github:lab"], false).unwrap()).is_err()
+        );
+    }
 
     #[test]
     fn all_preserves_each_installed_slot_and_targeted_tar_stays_scoped() {
