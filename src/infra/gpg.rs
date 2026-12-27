@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 /// Prefer [`download_key_to`] with `config.keyrings_dir` so system mode
 /// writes under `/etc/ii/keyrings` instead of root's home.
 pub fn get_keyring_dir() -> PathBuf {
+    if crate::security::Security::is_root() {
+        return PathBuf::from("/etc/ii/keyrings");
+    }
     let config_dir = dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("~/.config"))
         .join("ii");
@@ -199,71 +202,91 @@ fn sanitize_filename(name: &str) -> String {
     }
 }
 
-/// Verify a file signature using GPG (gpgv)
-///
-/// # Arguments
-/// * `signed_file` - Path to the signed file (e.g. InRelease)
-/// * `key_path` - Path to the public key to use for verification
-///
-/// # Returns
-/// Ok(true) if valid, Ok(false) if invalid, Err if gpgv execution fails
-pub fn verify_signature(signed_file: &std::path::Path, key_path: &std::path::Path) -> Result<bool> {
-    // Usage: gpgv --keyring <key> <signed_file>
-    let output = std::process::Command::new("gpgv")
-        .arg("--keyring")
-        .arg(key_path.as_os_str())
-        .arg("--ignore-time-conflict") // Avoid issues with clock skew
-        .arg(signed_file.as_os_str())
-        .output()
-        .map_err(IiError::IoError)?;
-
-    if output.status.success() {
-        Ok(true)
-    } else {
-        tracing::debug!(
-            "GPG verification stderr for {:?}: {}",
-            signed_file,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        tracing::warn!("GPG verification failed for {:?}", signed_file);
-        Ok(false)
-    }
+/// Verify a signed file and return the signing key fingerprint.
+pub fn verify_signature_with_fingerprint(signed_file: &Path, key_path: &Path) -> Result<String> {
+    verify_gpgv(key_path, &[signed_file])
 }
 
-/// Verify a detached signature using GPG (gpgv)
-///
-/// # Arguments
-/// * `data_file` - Path to the data file (e.g. Release)
-/// * `signature_file` - Path to the signature file (e.g. Release.gpg)
-/// * `key_path` - Path to the public key to use for verification
-///
-/// # Returns
-/// Ok(true) if valid, Ok(false) if invalid, Err if gpgv execution fails
-pub fn verify_detached_signature(
-    data_file: &std::path::Path,
-    signature_file: &std::path::Path,
-    key_path: &std::path::Path,
-) -> Result<bool> {
-    // Usage: gpgv --keyring <key> <sig_file> <data_file>
-    let output = std::process::Command::new("gpgv")
-        .arg("--keyring")
-        .arg(key_path.as_os_str())
-        .arg("--ignore-time-conflict")
-        .arg(signature_file.as_os_str())
-        .arg(data_file.as_os_str())
-        .output()
-        .map_err(IiError::IoError)?;
+/// Verify an inline signature.
+pub fn verify_signature(signed_file: &Path, key_path: &Path) -> Result<()> {
+    verify_signature_with_fingerprint(signed_file, key_path).map(|_| ())
+}
 
-    if output.status.success() {
-        Ok(true)
-    } else {
-        tracing::debug!(
-            "GPG detached verification stderr for {:?}: {}",
-            data_file,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        tracing::warn!("GPG detached verification failed for {:?}", data_file);
-        Ok(false)
+/// Verify a detached signature and return the signing key fingerprint.
+pub fn verify_detached_signature_with_fingerprint(
+    data_file: &Path,
+    signature_file: &Path,
+    key_path: &Path,
+) -> Result<String> {
+    verify_gpgv(key_path, &[signature_file, data_file])
+}
+
+/// Verify a detached signature.
+pub fn verify_detached_signature(
+    data_file: &Path,
+    signature_file: &Path,
+    key_path: &Path,
+) -> Result<()> {
+    verify_detached_signature_with_fingerprint(data_file, signature_file, key_path).map(|_| ())
+}
+
+fn verify_gpgv(key_path: &Path, files: &[&Path]) -> Result<String> {
+    // Do not suppress time checks. Reject expired and revoked signatures even
+    // when gpgv also emits VALIDSIG for the cryptographic signature.
+    let key_path = key_path.canonicalize()?;
+    let output = std::process::Command::new("gpgv")
+        .arg("--status-fd")
+        .arg("1")
+        .arg("--keyring")
+        .arg(&key_path)
+        .args(files)
+        .output()?;
+    let status = String::from_utf8_lossy(&output.stdout);
+    let mut fingerprint = None;
+    let mut rejected = false;
+    for line in status.lines() {
+        let Some(record) = line.strip_prefix("[GNUPG:] ") else {
+            continue;
+        };
+        let mut fields = record.split_whitespace();
+        match fields.next() {
+            Some("VALIDSIG") => {
+                let value = fields.next().unwrap_or_default();
+                if value.len() >= 40 && value.chars().all(|c| c.is_ascii_hexdigit()) {
+                    fingerprint = Some(value.to_ascii_uppercase());
+                }
+            }
+            Some(
+                "BADSIG" | "ERRSIG" | "EXPSIG" | "EXPKEYSIG" | "REVKEYSIG" | "KEYEXPIRED"
+                | "SIGEXPIRED" | "NO_PUBKEY",
+            ) => rejected = true,
+            _ => (),
+        }
+    }
+    if !output.status.success() || rejected || fingerprint.is_none() {
+        return Err(IiError::IntegrityError(format!(
+            "signature verification failed for {}",
+            files[0].display()
+        )));
+    }
+    let fingerprint = fingerprint.expect("fingerprint checked above");
+    let blocklist = key_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join("blocked-fingerprints");
+    match fs::read_to_string(&blocklist) {
+        Ok(contents)
+            if contents
+                .lines()
+                .any(|line| line.trim().eq_ignore_ascii_case(&fingerprint)) =>
+        {
+            Err(IiError::IntegrityError(format!(
+                "signing key {fingerprint} is blocked"
+            )))
+        }
+        Ok(_) => Ok(fingerprint),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fingerprint),
+        Err(error) => Err(error.into()),
     }
 }
 

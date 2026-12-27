@@ -228,6 +228,7 @@ async fn reinstall_cross_version(
         version: target_version.to_string(),
         filename,
         sha256: None,
+        verified_key_fingerprint: None,
         url,
         repo_name: String::new(),
         dependencies: Vec::new(),

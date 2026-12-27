@@ -311,6 +311,7 @@ fn test_update_specific_package_parsing() {
             refresh,
             all,
             check,
+            ..
         } => {
             assert_eq!(packages, vec!["ii"]);
             assert!(refresh);
@@ -481,6 +482,7 @@ fn legacy_bare_git_prefix_expands_to_update_refresh() {
             refresh,
             all,
             check,
+            ..
         } => {
             assert_eq!(packages, vec!["git:"]);
             assert!(refresh);

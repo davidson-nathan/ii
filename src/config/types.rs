@@ -58,6 +58,7 @@ pub struct Config {
     pub git_format_preference: Option<String>,
     /// Package and path blocklist policy (empty = no restrictions)
     pub policy: PackagePolicy,
+    pub verification: crate::infra::verification::VerificationOptions,
 }
 
 impl Config {
@@ -142,6 +143,7 @@ impl Default for Config {
             max_cache_versions: 3,
             git_format_preference: None,
             policy: PackagePolicy::default(),
+            verification: Default::default(),
         })
     }
 }

@@ -619,6 +619,7 @@ mod tests {
             version: "2026.3".to_string(),
             filename: "MullvadVPN-2026.3_x86_64.rpm".to_string(),
             sha256: Some("abc".to_string()),
+            verified_key_fingerprint: None,
             url: "https://repository.mullvad.net/rpm/stable/x86_64/MullvadVPN-2026.3_x86_64.rpm"
                 .to_string(),
             repo_name: "mullvad".to_string(),

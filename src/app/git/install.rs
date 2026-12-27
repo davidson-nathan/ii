@@ -4,9 +4,8 @@
 //! It is a standalone install method, independent from tar/appimage/cross installs.
 //! It shares common utilities (e.g. asset selection) but does NOT couple to other installers.
 
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
@@ -137,12 +136,34 @@ pub async fn install_git_release_package_direct(
     let downloads_dir = config.cache_dir.join("downloads");
     std::fs::create_dir_all(&downloads_dir)?;
 
+    crate::infra::verification::validate_asset_name(&selected_asset.name)?;
     let download_path = downloads_dir.join(&selected_asset.name);
     let mut downloader =
         crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
-    downloader
-        .download_with_progress(&selected_asset.download_url, &download_path)
-        .await?;
+    let checksum = crate::infra::verification::release_checksum(
+        &config.verification,
+        &release,
+        selected_asset,
+        &mut downloader,
+    )
+    .await?;
+    crate::infra::verification::download(
+        &mut downloader,
+        &selected_asset.download_url,
+        &download_path,
+        checksum.as_deref(),
+    )
+    .await?;
+    let fingerprint = if matches!(selected_asset.format, AssetFormat::AppImage) {
+        crate::infra::appimage_signature::verify_if_configured(&download_path)?
+    } else {
+        None
+    };
+    let provenance = crate::infra::verification::Provenance::from_file(
+        &download_path,
+        checksum.as_deref(),
+        fingerprint,
+    )?;
 
     // Install based on asset format (each is its own independent path)
     match selected_asset.format {
@@ -164,6 +185,7 @@ pub async fn install_git_release_package_direct(
                 &selected_asset.name,
                 &format!("{:?}", selected_asset.format),
                 prompt_behavior,
+                &provenance,
             )
             .await?;
         }
@@ -180,6 +202,7 @@ pub async fn install_git_release_package_direct(
                 &selected_asset.name,
                 git_options,
                 prompt_behavior,
+                &provenance,
             )
             .await?;
         }
@@ -196,6 +219,7 @@ pub async fn install_git_release_package_direct(
                 &selected_asset.name,
                 git_options,
                 prompt_behavior,
+                &provenance,
             )
             .await?;
         }
@@ -210,6 +234,7 @@ pub async fn install_git_release_package_direct(
                 &target.original_url,
                 source_type,
                 &selected_asset.name,
+                &provenance,
             )
             .await?;
         }
@@ -259,6 +284,7 @@ async fn install_git_tarball(
     asset_name: &str,
     asset_format: &str,
     prompt_behavior: crate::cli::prompts::PromptBehavior,
+    provenance: &crate::infra::verification::Provenance,
 ) -> Result<()> {
     use crate::security::Security;
 
@@ -284,7 +310,13 @@ async fn install_git_tarball(
 
     // Extract archive into install dir
     std::fs::create_dir_all(&install_dir)?;
-    if let Err(e) = extract_archive(archive_path, &install_dir) {
+    if let Err(e) = crate::infra::safe_extract::extract_verified(
+        archive_path,
+        &install_dir,
+        &crate::infra::safe_extract::ExtractPolicy::default(),
+        provenance.expected_checksum.as_deref(),
+        |_| {},
+    ) {
         // Restore backup on failure
         if had_existing {
             let _ = std::fs::remove_dir_all(&install_dir);
@@ -369,7 +401,9 @@ async fn install_git_tarball(
         Some(asset_name.to_string()),
     );
 
-    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    let operation =
+        history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_verification(operation, provenance)?;
 
     // Upsert git package metadata for future updates
     history.upsert_git_package_metadata(
@@ -410,6 +444,7 @@ async fn install_git_deb(
     asset_name: &str,
     git_options: &GitInstallOptions,
     prompt_behavior: PromptBehavior,
+    provenance: &crate::infra::verification::Provenance,
 ) -> Result<()> {
     use crate::security::Security;
 
@@ -496,7 +531,9 @@ async fn install_git_deb(
         Some(asset_name.to_string()),
     );
 
-    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    let operation =
+        history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_verification(operation, provenance)?;
 
     history.upsert_git_package_metadata(
         package_name,
@@ -536,6 +573,7 @@ async fn install_git_rpm(
     asset_name: &str,
     git_options: &GitInstallOptions,
     prompt_behavior: PromptBehavior,
+    provenance: &crate::infra::verification::Provenance,
 ) -> Result<()> {
     use crate::security::Security;
 
@@ -622,7 +660,9 @@ async fn install_git_rpm(
         Some(asset_name.to_string()),
     );
 
-    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    let operation =
+        history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_verification(operation, provenance)?;
 
     history.upsert_git_package_metadata(
         package_name,
@@ -660,6 +700,7 @@ async fn install_git_appimage(
     repo_url: &str,
     source_type: &str,
     asset_name: &str,
+    provenance: &crate::infra::verification::Provenance,
 ) -> Result<()> {
     use crate::security::Security;
 
@@ -726,7 +767,9 @@ async fn install_git_appimage(
         Some(asset_name.to_string()),
     );
 
-    history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    let operation =
+        history.record_install_git(package_name, Some(slot), Some(version), Some(details))?;
+    history.record_verification(operation, provenance)?;
 
     history.upsert_git_package_metadata(
         package_name,
@@ -799,66 +842,11 @@ fn git_desktop_dir(is_root: bool) -> Result<PathBuf> {
 
 /// Extract a supported archive format to a destination directory.
 pub fn extract_archive(archive_path: &Path, destination: &Path) -> Result<()> {
-    if archive_path
-        .to_string_lossy()
-        .to_ascii_lowercase()
-        .ends_with(".zip")
-    {
-        return extract_zip_archive(archive_path, destination);
-    }
-
-    let file = std::fs::File::open(archive_path)?;
-    let file_name = archive_path.to_string_lossy().to_ascii_lowercase();
-
-    let reader: Box<dyn Read> = if file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz") {
-        Box::new(flate2::read::GzDecoder::new(file))
-    } else if file_name.ends_with(".tar.xz") {
-        Box::new(xz2::read::XzDecoder::new(file))
-    } else if file_name.ends_with(".tar.bz2") {
-        Box::new(bzip2::read::BzDecoder::new(file))
-    } else if file_name.ends_with(".tar.zst") || file_name.ends_with(".tar.zstd") {
-        Box::new(zstd::Decoder::new(file)?)
-    } else if file_name.ends_with(".tar") {
-        Box::new(file)
-    } else {
-        return Err(IiError::UnsupportedOperation(format!(
-            "Unsupported archive format: {}",
-            archive_path.display()
-        )));
-    };
-
-    let mut archive = tar::Archive::new(reader);
-    archive.set_preserve_permissions(true);
-
-    for entry in archive.entries()? {
-        let mut entry = entry?;
-        let entry_path = entry.path()?;
-        let relative = sanitize_archive_path(&entry_path)?;
-
-        if relative.as_os_str().is_empty() {
-            continue;
-        }
-
-        let target = destination.join(&relative);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        entry.unpack(&target)?;
-
-        // Ensure executable bit is preserved
-        if target.is_file() {
-            let mut perms = std::fs::metadata(&target)?.permissions();
-            let mode = perms.mode();
-            // If any execute bit was set in the archive, keep it
-            if mode & 0o111 != 0 {
-                perms.set_mode(mode);
-                std::fs::set_permissions(&target, perms)?;
-            }
-        }
-    }
-
-    Ok(())
+    crate::infra::safe_extract::extract(
+        archive_path,
+        destination,
+        &crate::infra::safe_extract::ExtractPolicy::default(),
+    )
 }
 
 /// Extract a DEB package's data payload into a destination directory.
@@ -885,108 +873,80 @@ pub fn extract_deb_to_dir(deb_path: &Path, destination: &Path) -> Result<()> {
     let contents = String::from_utf8_lossy(&output.stdout);
     let data_member = contents
         .lines()
-        .find(|line| line.starts_with("data.tar."))
+        .find(|line| *line == "data.tar" || line.starts_with("data.tar."))
         .ok_or_else(|| IiError::InvalidDebFile("No data.tar.* found in .deb".to_string()))?;
 
-    // Extract the data archive to a temp location
-    let temp_dir = tempfile::Builder::new()
-        .prefix("ii-deb-data-")
-        .tempdir()
-        .map_err(IiError::IoError)?;
-
-    let ar_output = Command::new("ar")
-        .arg("x")
+    crate::infra::verification::validate_asset_name(data_member)?;
+    let temp_dir = tempfile::Builder::new().prefix("ii-deb-data-").tempdir()?;
+    let data_archive = temp_dir.path().join(data_member);
+    let status = Command::new("ar")
+        .arg("p")
         .arg(deb_path)
         .arg(data_member)
-        .current_dir(temp_dir.path())
-        .output()
-        .map_err(|e| IiError::CommandFailed(format!("ar extract failed: {}", e)))?;
-
-    if !ar_output.status.success() {
-        let stderr = String::from_utf8_lossy(&ar_output.stderr);
-        return Err(IiError::CommandFailed(format!(
-            "Failed to extract data archive: {}",
-            stderr.trim()
-        )));
+        .stdout(std::fs::File::create(&data_archive)?)
+        .status()?;
+    if !status.success() {
+        return Err(IiError::CommandFailed(
+            "Failed to read DEB data archive".into(),
+        ));
     }
-
-    // The extracted file keeps its original name (e.g. data.tar.gz)
-    let data_archive = temp_dir.path().join(data_member);
-
-    // Extract data archive into destination using tar (handles gz/xz/bz2/zst)
-    let tar_output = Command::new("tar")
-        .arg("xf")
-        .arg(&data_archive)
-        .arg("--strip-components=1")
-        .arg("--no-same-owner")
-        .arg("-C")
-        .arg(destination)
-        .output()
-        .map_err(|e| IiError::CommandFailed(format!("tar command failed: {}", e)))?;
-
-    if !tar_output.status.success() {
-        let stderr = String::from_utf8_lossy(&tar_output.stderr);
-        return Err(IiError::CommandFailed(format!(
-            "Failed to extract data archive: {}",
-            stderr.trim()
-        )));
-    }
-
-    Ok(())
+    extract_archive(&data_archive, destination)
 }
 
-/// Extract an RPM package's contents into a destination directory.
-///
-/// Uses `bsdtar` which can natively read RPM format, or falls back to
-/// `rpm2cpio` + `cpio`.
+/// Extract an RPM payload using the shared extraction policy.
 pub fn extract_rpm_to_dir(rpm_path: &Path, destination: &Path) -> Result<()> {
-    use std::process::Command;
+    use std::io::Read;
+    use std::process::{Command, Stdio};
 
-    // Try bsdtar first (can read RPM directly, available on most distros)
-    let bsdtar_output = Command::new("bsdtar")
-        .arg("xf")
-        .arg(rpm_path)
-        .arg("-C")
-        .arg(destination)
-        .output();
-
-    match bsdtar_output {
-        Ok(output) if output.status.success() => return Ok(()),
-        _ => {
-            // Fall back to rpm2cpio | cpio
-            tracing::debug!("bsdtar failed for RPM, trying rpm2cpio fallback");
-
-            let rpm2cpio = Command::new("rpm2cpio")
-                .arg(rpm_path)
-                .stdout(std::process::Stdio::piped())
-                .spawn()
-                .map_err(|e| {
-                    IiError::CommandFailed(format!("Neither bsdtar nor rpm2cpio available: {}", e))
-                })?;
-
-            let stdout = rpm2cpio.stdout.ok_or_else(|| {
-                IiError::CommandFailed("rpm2cpio did not produce output".to_string())
-            })?;
-
-            let cpio_output = Command::new("cpio")
-                .arg("-idm")
-                .arg("--no-absolute-filenames")
-                .current_dir(destination)
-                .stdin(stdout)
-                .output()
-                .map_err(|e| IiError::CommandFailed(format!("cpio command failed: {}", e)))?;
-
-            if !cpio_output.status.success() {
-                let stderr = String::from_utf8_lossy(&cpio_output.stderr);
-                return Err(IiError::CommandFailed(format!(
-                    "Failed to extract RPM via rpm2cpio: {}",
-                    stderr.trim()
-                )));
-            }
-        }
+    let temp = tempfile::Builder::new().prefix("ii-rpm-data-").tempdir()?;
+    let policy = crate::infra::safe_extract::ExtractPolicy::default();
+    let limit = policy
+        .max_total_bytes
+        .saturating_add(policy.max_entries.saturating_mul(8192));
+    // bsdtar can convert an RPM to a tar stream without unpacking it.
+    // Fall back to the standard RPM payload converter when unavailable.
+    let mut command = if let Ok(bsdtar) = which::which("bsdtar") {
+        let mut command = Command::new(bsdtar);
+        let source = format!("@{}", rpm_path.canonicalize()?.display());
+        command.args(["-c", "--format=pax", "-f", "-", &source]);
+        command
+    } else {
+        let mut command = Command::new("rpm2cpio");
+        command.arg(rpm_path);
+        command
+    };
+    let is_tar = which::which("bsdtar").is_ok();
+    let payload = temp.path().join(if is_tar {
+        "payload.tar"
+    } else {
+        "payload.cpio"
+    });
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| IiError::CommandFailed(format!("Cannot convert RPM payload: {e}")))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| IiError::CommandFailed("Missing RPM payload".into()))?;
+    let copied = std::io::copy(
+        &mut stdout.take(limit + 1),
+        &mut std::fs::File::create(&payload)?,
+    );
+    if copied.as_ref().is_err() || copied.as_ref().is_ok_and(|n| *n > limit) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(IiError::IntegrityError(
+            "RPM payload exceeds extraction quota".into(),
+        ));
     }
-
-    Ok(())
+    if !child.wait()?.success() {
+        return Err(IiError::CommandFailed(
+            "RPM payload conversion failed".into(),
+        ));
+    }
+    crate::infra::safe_extract::extract(&payload, destination, &policy)
 }
 
 /// Shared helper: optionally create a desktop entry based on user preference.
@@ -1056,75 +1016,6 @@ fn create_desktop_entry_if_needed(
             }
         }
     }
-}
-
-fn extract_zip_archive(archive_path: &Path, destination: &Path) -> Result<()> {
-    let file = std::fs::File::open(archive_path)?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| {
-        IiError::PackageOperationFailed(format!(
-            "Failed to open zip archive '{}': {}",
-            archive_path.display(),
-            e
-        ))
-    })?;
-
-    for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|e| {
-            IiError::PackageOperationFailed(format!(
-                "Failed to read zip entry at index {}: {}",
-                index, e
-            ))
-        })?;
-        let name = entry.name().map_err(|e| {
-            IiError::PackageOperationFailed(format!("Invalid zip entry name at index {index}: {e}"))
-        })?;
-        let relative = sanitize_archive_path(Path::new(name.as_ref()))?;
-        if relative.as_os_str().is_empty() {
-            continue;
-        }
-
-        let target = destination.join(&relative);
-        if entry.is_dir() {
-            std::fs::create_dir_all(&target)?;
-            continue;
-        }
-
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-
-        let mut output = std::fs::File::create(&target)?;
-        std::io::copy(&mut entry, &mut output)?;
-
-        #[cfg(unix)]
-        {
-            if let Some(mode) = entry.unix_mode() {
-                let mut perms = std::fs::metadata(&target)?.permissions();
-                perms.set_mode(mode & 0o777);
-                std::fs::set_permissions(&target, perms)?;
-            }
-        }
-    }
-
-    Ok(())
-}
-
-/// Sanitize archive paths to prevent path traversal attacks.
-fn sanitize_archive_path(path: &Path) -> Result<PathBuf> {
-    let mut output = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::Normal(part) => output.push(part),
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(IiError::ValidationError(format!(
-                    "Archive contains unsafe path: {}",
-                    path.display()
-                )));
-            }
-        }
-    }
-    Ok(output)
 }
 
 /// Find the best executable in an install directory.

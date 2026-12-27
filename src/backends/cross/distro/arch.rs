@@ -144,10 +144,7 @@ fn handle_same_package_prompt(
         )?
     };
 
-    if choice >= options.len() - 1 {
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(choice < options.len() - 1)
 }
 
 /// Resolve file conflicts from pacman ownership data.
@@ -529,6 +526,7 @@ fn seed_package_info(
         version,
         filename,
         sha256: None,
+        verified_key_fingerprint: None,
         url: String::new(),
         repo_name: repo_name.to_string(),
         dependencies: Vec::new(),
@@ -573,6 +571,7 @@ fn package_info_from_meta(
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default(),
         sha256: meta.sha256.clone(),
+        verified_key_fingerprint: None,
         url,
         repo_name: repo_name.to_string(),
         dependencies: meta.dependencies.clone(),
@@ -650,6 +649,7 @@ impl CrossDistroBackend for ArchBackend {
             version: package_version.to_string(),
             filename: filename.clone(),
             sha256: None,
+            verified_key_fingerprint: None,
             url: package_url.to_string(),
             repo_name: repo.name.clone(),
             dependencies: Vec::new(),

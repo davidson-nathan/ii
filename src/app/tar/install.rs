@@ -177,16 +177,30 @@ pub async fn install(
 
     std::fs::create_dir_all(&downloads_dir)?;
 
+    crate::infra::verification::validate_asset_name(&pkg_info.filename)?;
+    let checksum = config
+        .verification
+        .expected(&pkg_info.url, pkg_info.sha256.clone())?;
     let download_path = downloads_dir.join(&pkg_info.filename);
 
     if !download_path.exists() {
         phase(&out, OpPhase::Downloading, Some(&pkg_info.filename));
         let mut downloader = crate::infra::download::Downloader::new()
             .with_rate_limiter(config.rate_limiter.clone());
-        downloader
-            .download_with_progress(&pkg_info.url, &download_path)
-            .await?;
+        crate::infra::verification::download(
+            &mut downloader,
+            &pkg_info.url,
+            &download_path,
+            checksum.as_deref(),
+        )
+        .await?;
     }
+
+    let provenance = crate::infra::verification::Provenance::from_file(
+        &download_path,
+        checksum.as_deref(),
+        None,
+    )?;
 
     // ── 5. Backup existing installation (if any) ─────────────────────────
     let backup_dir = install_dir.with_extension("backup");
@@ -293,7 +307,7 @@ pub async fn install(
         Vec::new(), // extracted_files - could be populated if needed
     );
 
-    history.record_install_cross(
+    let operation = history.record_install_cross(
         crate::core::history::Action::Install,
         package_name,
         PackageSource::Tar,
@@ -301,6 +315,7 @@ pub async fn install(
         Some(&pkg_info.version),
         Some(details),
     )?;
+    history.record_verification(operation, &provenance)?;
 
     history.record_package(
         &found_repo_name,

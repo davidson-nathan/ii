@@ -17,6 +17,7 @@ impl AppImageHandler {
         if is_url(source) {
             // Reject plain HTTP (and other schemes) early; same policy as core Downloader.
             crate::infra::download::validate_download_url(source)?;
+            let checksum = self.config.verification.expected(source, None)?;
 
             let downloads_dir = self.downloads_cache_dir();
             fs::create_dir_all(&downloads_dir).to_io_result()?;
@@ -29,6 +30,7 @@ impl AppImageHandler {
 
             if let Some(cache) = &download_cache {
                 if let Some(cached) = cache.get(source)? {
+                    crate::infra::verification::verify_file(&cached, checksum.as_deref())?;
                     return Ok(cached);
                 }
             }
@@ -36,13 +38,22 @@ impl AppImageHandler {
             if !destination.exists() && !self.dry_run {
                 let mut downloader =
                     Downloader::new().with_rate_limiter(self.config.rate_limiter.clone());
-                downloader.download(source, &destination).await?;
+                crate::infra::verification::download(
+                    &mut downloader,
+                    source,
+                    &destination,
+                    checksum.as_deref(),
+                )
+                .await?;
 
                 if let Some(cache) = &download_cache {
                     cache.set(source, &destination, None)?;
                 }
             }
 
+            if !self.dry_run {
+                crate::infra::verification::verify_file(&destination, checksum.as_deref())?;
+            }
             return Ok(destination);
         }
 
@@ -76,6 +87,21 @@ impl AppImageHandler {
         }
 
         let downloaded = self.download(source).await?;
+        let provenance = if self.dry_run {
+            None
+        } else {
+            let fingerprint = crate::infra::appimage_signature::verify_if_configured(&downloaded)?;
+            let checksum = if is_url(source) {
+                self.config.verification.expected(source, None)?
+            } else {
+                None
+            };
+            Some(crate::infra::verification::Provenance::from_file(
+                &downloaded,
+                checksum.as_deref(),
+                fingerprint,
+            )?)
+        };
         let file_size = fs::metadata(&downloaded)
             .ok()
             .map(|meta| meta.len())
@@ -207,6 +233,7 @@ impl AppImageHandler {
 
         Ok(AppImageInstallResult {
             package_name: package_name.to_string(),
+            provenance,
             version: app_info.version,
             slot: slot_name.to_string(),
             source_url: if is_url(source) {

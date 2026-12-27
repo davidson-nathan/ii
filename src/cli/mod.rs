@@ -191,6 +191,15 @@ impl RuntimeOverrides {
     }
 }
 
+/// Repository signing key management.
+#[derive(Subcommand, Debug)]
+pub enum KeyAction {
+    /// List stored repository keys
+    List,
+    /// Remove the key stored for a repository
+    Remove { name: String },
+}
+
 /// Main commands for ii.
 #[derive(Subcommand, Debug)]
 pub enum Commands {
@@ -218,6 +227,14 @@ pub enum Commands {
     #[command(alias = "add", alias = "i")]
     Install {
         packages: Vec<String>,
+
+        /// Disable verification when no checksum is available
+        #[arg(long)]
+        insecure: bool,
+
+        /// Expected SHA256 digest for the downloaded artifact
+        #[arg(long, value_name = "SHA256", value_parser = crate::infra::verification::parse_checksum)]
+        checksum: Option<String>,
 
         /// Refresh relevant metadata before installing
         #[arg(long)]
@@ -318,6 +335,14 @@ pub enum Commands {
         /// Optional package names or type selectors (for example: ii update ii)
         packages: Vec<String>,
 
+        /// Disable verification when no checksum is available
+        #[arg(long)]
+        insecure: bool,
+
+        /// Expected SHA256 digest for a single updated artifact
+        #[arg(long, value_name = "SHA256", value_parser = crate::infra::verification::parse_checksum)]
+        checksum: Option<String>,
+
         /// Refresh relevant metadata before updating
         #[arg(long)]
         refresh: bool,
@@ -403,6 +428,12 @@ pub enum Commands {
 
     /// Redo the last undone operation, or a specific operation by ID
     Redo { id: Option<i64> },
+
+    /// Manage trusted repository signing keys
+    Key {
+        #[command(subcommand)]
+        action: KeyAction,
+    },
 
     /// Repository management
     Repo {
@@ -578,6 +609,7 @@ impl Commands {
             | Commands::List { .. }
             | Commands::Info { .. }
             | Commands::Status { .. } => false,
+            Commands::Key { action } => matches!(action, KeyAction::Remove { .. }),
             Commands::Repo { action } => matches!(
                 action,
                 RepoAction::Add { .. }

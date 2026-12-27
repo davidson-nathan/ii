@@ -51,6 +51,7 @@ pub async fn install_rpm_file_with_identity(
             version: ver.unwrap_or("").to_string(),
             filename: String::new(),
             sha256: None,
+            verified_key_fingerprint: None,
             url: if package_path.starts_with("http://") || package_path.starts_with("https://") {
                 package_path.to_string()
             } else {
@@ -105,7 +106,16 @@ pub async fn install_rpm_file_with_meta(
             tracing::info!("Downloading .rpm file from: {}", package_path);
             let download_result = {
                 let mut downloader = Downloader::new();
-                downloader.download(package_path, &local_path).await
+                let checksum = config
+                    .verification
+                    .expected(package_path, preferred.and_then(|p| p.sha256.clone()))?;
+                crate::infra::verification::download(
+                    &mut downloader,
+                    package_path,
+                    &local_path,
+                    checksum.as_deref(),
+                )
+                .await
             };
             if let Err(e) = download_result {
                 spinner.fail("Download failed");
@@ -169,6 +179,7 @@ pub async fn install_rpm_file_with_meta(
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default(),
                 sha256: meta.sha256.clone(),
+                verified_key_fingerprint: None,
                 url: meta.source_url.clone().unwrap_or_default(),
                 repo_name: preferred.map(|p| p.repo_name.clone()).unwrap_or_default(),
                 dependencies: meta.dependencies.clone(),

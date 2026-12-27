@@ -789,7 +789,7 @@ pub async fn install(
                             &slot_name,
                         )?;
 
-                        history.record_install_appimage(
+                        let operation = history.record_install_appimage(
                             &install_result.package_name,
                             Some(install_result.slot.as_str()),
                             Some(&install_result.version),
@@ -804,6 +804,9 @@ pub async fn install(
                                 Some(install_result.desktop_entry_path.clone()),
                             )),
                         )?;
+                        if let Some(evidence) = &install_result.provenance {
+                            history.record_verification(operation, evidence)?;
+                        }
 
                         tracing::info!(
                             "Successfully installed AppImage {} (slot: {})",
@@ -830,8 +833,8 @@ pub async fn install(
             PackageType::Tarball => {
                 spinner.set_message("Installing tarball...");
                 match ctx_pm.install_tarball(package, &context.install_path).await {
-                    Ok(_) => {
-                        history.record_install_cross(
+                    Ok(provenance) => {
+                        let operation = history.record_install_cross(
                             Action::InstallCross,
                             package,
                             PackageSource::Tar,
@@ -845,6 +848,9 @@ pub async fn install(
                                 Vec::new(),
                             )),
                         )?;
+                        if let Some(evidence) = &provenance {
+                            history.record_verification(operation, evidence)?;
+                        }
                         // Also record in installed_packages so the package is
                         // visible to `i list`, `ii update`, `ii remove`, etc.
                         history.record_package(

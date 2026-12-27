@@ -82,6 +82,7 @@ impl Config {
             max_cache_versions: 3,
             git_format_preference: None,
             policy: PackagePolicy::default(),
+            verification: Default::default(),
         };
 
         Ok(config)

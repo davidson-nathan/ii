@@ -207,13 +207,19 @@ impl PackageManagerExecutor {
     // ... execute_command ...
 
     /// Install tarball to specified path using Transaction
-    pub async fn install_tarball(&self, package: &str, install_path: &str) -> Result<()> {
+    pub async fn install_tarball(
+        &self,
+        package: &str,
+        install_path: &str,
+    ) -> Result<Option<crate::infra::verification::Provenance>> {
         use crate::core::transaction::{Transaction, TransactionStep};
         use crate::worker::Worker;
         use std::path::PathBuf;
 
-        // Validate package name
-        validate_package_name(package)?;
+        // URLs and local archive paths are not package names.
+        if package.starts_with("http://") || package.starts_with("https://") {
+            crate::infra::download::validate_download_url(package)?;
+        }
 
         // Expand ~ to home directory
         let expanded_path = expand_tilde(install_path);
@@ -231,8 +237,20 @@ impl PackageManagerExecutor {
                 package,
                 expanded_path
             );
-            return Ok(());
+            return Ok(None);
         }
+
+        let is_remote = package.starts_with("http://") || package.starts_with("https://");
+        let checksum = if is_remote {
+            self.config.verification.expected(package, None)?
+        } else {
+            None
+        };
+        let download_dir = if is_remote {
+            Some(create_temp_dir()?)
+        } else {
+            None
+        };
 
         // Initialize transaction
         let tx_id = format!(
@@ -250,10 +268,10 @@ impl PackageManagerExecutor {
         }
 
         // Determine if package is a URL or local file
-        let tarball_path = if package.starts_with("http://") || package.starts_with("https://") {
+        let tarball_path = if let Some(temp_dir) = &download_dir {
             // Download the tarball to a temporary location
-            let temp_dir = create_temp_dir()?;
             let filename = package.split('/').next_back().unwrap_or("package.tar.gz");
+            crate::infra::verification::validate_asset_name(filename)?;
             let tarball_file = temp_dir.path().join(filename);
 
             // Use async download
@@ -275,7 +293,7 @@ impl PackageManagerExecutor {
                 Worker::spawn_download(
                     &url,
                     &dest,
-                    None,
+                    checksum.as_deref(),
                     &self.config.worker_user,
                     temp_dir.path(),
                 )?;
@@ -283,7 +301,14 @@ impl PackageManagerExecutor {
                 // Not root: safe to download directly
                 let mut downloader = crate::infra::download::Downloader::new()
                     .with_rate_limiter(self.config.rate_limiter.clone());
-                if let Err(e) = downloader.download(&url, &dest).await {
+                if let Err(e) = crate::infra::verification::download(
+                    &mut downloader,
+                    &url,
+                    &dest,
+                    checksum.as_deref(),
+                )
+                .await
+                {
                     tx.rollback()?;
                     return Err(e);
                 }
@@ -294,12 +319,20 @@ impl PackageManagerExecutor {
             package.to_string()
         };
 
+        let provenance = if is_remote {
+            Some(crate::infra::verification::Provenance::from_file(
+                std::path::Path::new(&tarball_path),
+                checksum.as_deref(),
+                None,
+            )?)
+        } else {
+            None
+        };
         // Extraction
         let tar_path_str = tarball_path.clone();
 
         let extract_temp = create_temp_dir()?;
         let extract_temp_path = extract_temp.path().to_path_buf();
-        let extract_temp_path_str = extract_temp_path.to_string_lossy().to_string();
 
         if Security::is_root() {
             // PRIVILEGE SEPARATION: Delegate extraction to unprivileged worker.
@@ -318,33 +351,22 @@ impl PackageManagerExecutor {
             // This is CPU bound/blocking io, so we spawn blocking
             let tar_path_str_clone = tar_path_str.clone();
 
+            let extract_temp_path = extract_temp_path.clone();
             tokio::task::spawn_blocking(move || {
-                let tar_path = std::path::Path::new(&tar_path_str_clone);
-                let file = std::fs::File::open(tar_path).map_err(IiError::IoError)?;
-
-                let decoder: Box<dyn std::io::Read> = if tar_path_str_clone.ends_with(".gz")
-                    || tar_path_str_clone.ends_with(".tgz")
-                {
-                    Box::new(flate2::read::GzDecoder::new(file))
-                } else if tar_path_str_clone.ends_with(".xz") {
-                    Box::new(xz2::read::XzDecoder::new(file))
-                } else if tar_path_str_clone.ends_with(".bz2") {
-                    Box::new(bzip2::read::BzDecoder::new(file))
-                } else {
-                    Box::new(file)
-                };
-
-                let mut archive = tar::Archive::new(decoder);
-                archive.unpack(&extract_temp_path_str).map_err(|e| {
-                    IiError::PackageOperationFailed(format!(
-                        "Failed to extract tarball via native library: {}",
-                        e
-                    ))
-                })
+                crate::infra::safe_extract::extract(
+                    std::path::Path::new(&tar_path_str_clone),
+                    &extract_temp_path,
+                    &crate::infra::safe_extract::ExtractPolicy::default(),
+                )
             })
             .await
             .map_err(|e| IiError::Unknown(e.to_string()))??;
         }
+
+        crate::infra::verification::verify_file(
+            std::path::Path::new(&tarball_path),
+            checksum.as_deref(),
+        )?;
 
         // After privilege-dropped extraction, files are owned by the worker user (e.g., "nobody").
         // Since this is a system install running as root, we need to chown the extracted
@@ -384,7 +406,7 @@ impl PackageManagerExecutor {
         // Commit transaction
         tx.commit()?;
 
-        Ok(())
+        Ok(provenance)
     }
 
     /// Enable sudo for operations

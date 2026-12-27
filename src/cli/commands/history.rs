@@ -311,6 +311,15 @@ pub fn cmd_history_show(history: &History, id: i64, verbose: bool) -> Result<()>
     print_section(&out, "Execution");
     out.key_value("Recorded", detail_timestamp(operation.timestamp));
     out.key_value("Command", recorded_command(&operation));
+    if let Some(evidence) = history.verification(id)? {
+        if let Some(fingerprint) = evidence.verified_key_fingerprint {
+            out.key_value("Verified key fingerprint", fingerprint);
+        }
+        if let Some(expected) = evidence.expected_checksum {
+            out.key_value("Expected SHA256", expected);
+        }
+        out.key_value("Computed SHA256", evidence.computed_checksum);
+    }
 
     out.blank();
     print_section(&out, "Details");

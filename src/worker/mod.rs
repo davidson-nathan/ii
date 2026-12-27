@@ -155,31 +155,11 @@ impl Worker {
         let target_owned = target.to_path_buf();
 
         tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::open(&source_owned).map_err(IiError::IoError)?;
-
-            // Determine compression
-            let decoder: Box<dyn std::io::Read> = if source_owned
-                .extension()
-                .is_some_and(|e| e == "gz" || e == "tgz")
-            {
-                Box::new(flate2::read::GzDecoder::new(file))
-            } else if source_owned.extension().is_some_and(|e| e == "xz") {
-                Box::new(xz2::read::XzDecoder::new(file))
-            } else if source_owned.extension().is_some_and(|e| e == "bz2") {
-                Box::new(bzip2::read::BzDecoder::new(file))
-            } else {
-                Box::new(file)
-            };
-
-            let mut archive = tar::Archive::new(decoder);
-
-            // Prevent Zip Slip / Path Traversal
-            archive.set_preserve_permissions(false); // Don't try to restore permissions (we might not own them)
-            archive.set_unpack_xattrs(false);
-
-            archive.unpack(&target_owned).map_err(|e| {
-                IiError::PackageOperationFailed(format!("Worker failed to extract: {}", e))
-            })
+            crate::infra::safe_extract::extract(
+                &source_owned,
+                &target_owned,
+                &crate::infra::safe_extract::ExtractPolicy::default(),
+            )
         })
         .await
         .map_err(|e| IiError::Unknown(e.to_string()))??;

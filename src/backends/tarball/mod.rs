@@ -100,6 +100,7 @@ impl TarballHandler {
             version,
             filename,
             sha256: None,
+            verified_key_fingerprint: None,
             url: download_url,
             repo_name: repo_name.to_string(),
             dependencies: Vec::new(),

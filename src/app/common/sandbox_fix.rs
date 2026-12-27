@@ -7,7 +7,7 @@
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use crate::core::errors::{IiError, Result};
 
@@ -433,12 +433,7 @@ pub fn detect_appimage_sandbox_and_prompt(
 
     // Use Command::current_dir so the AppImage's --appimage-extract creates
     // ./squashfs-root/ inside our temp dir without changing the parent cwd.
-    let status = Command::new(appimage_path)
-        .arg("--appimage-extract")
-        .current_dir(temp_dir.path())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    let status = crate::infra::sandbox::extract_appimage(appimage_path, temp_dir.path());
 
     match status {
         Ok(s) if s.success() => {

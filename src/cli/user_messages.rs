@@ -516,6 +516,9 @@ impl ErrorReporter {
                 "Review the package source and policy settings before retrying.",
                 error,
             ),
+            IiError::MissingVerification { source, hint } => Self::detailed_error(
+                "Verification required.", source, hint, error,
+            ),
             IiError::IntegrityError(detail) | IiError::VerificationFailed(detail) => {
                 Self::detailed_error(
                     "Integrity check failed.",

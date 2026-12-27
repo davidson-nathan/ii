@@ -1,8 +1,8 @@
 //! URL package installation operations.
 
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+
+use std::path::{Path, PathBuf};
 
 use crate::cli::output::Output;
 use crate::cli::prompts::PromptBehavior;
@@ -197,25 +197,6 @@ fn check_url_architecture(url: &str) {
     }
 }
 
-/// Sanitize archive paths to prevent path traversal attacks.
-/// (Mirrors the same logic used in git install.)
-fn sanitize_archive_path(path: &Path) -> Result<PathBuf> {
-    let mut output = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::Normal(part) => output.push(part),
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(IiError::ValidationError(format!(
-                    "Archive contains unsafe path: {}",
-                    path.display()
-                )));
-            }
-        }
-    }
-    Ok(output)
-}
-
 /// Install a package from a direct URL
 pub async fn install(
     config: &Config,
@@ -235,6 +216,7 @@ pub async fn install(
     // ── 1. Parse the package spec ──────────────────────────────────────
     spinner.set_message("Parsing package specification...");
     let (url, extracted_name) = parse_url_target(package_spec)?;
+    let checksum = config.verification.expected(&url, None)?;
     let package_name = name_override.unwrap_or(&extracted_name).to_string();
     let slot_name = slot.unwrap_or("default").to_string();
 
@@ -314,14 +296,18 @@ pub async fn install(
             crate::worker::Worker::spawn_download(
                 &url,
                 &download_path,
-                None,
+                checksum.as_deref(),
                 &config.worker_user,
                 &downloads_dir,
             )?;
         } else {
-            downloader
-                .download_with_progress(&url, &download_path)
-                .await?;
+            crate::infra::verification::download(
+                &mut downloader,
+                &url,
+                &download_path,
+                checksum.as_deref(),
+            )
+            .await?;
         }
 
         // If format was Unknown, rename with correct extension after download
@@ -341,6 +327,17 @@ pub async fn install(
     } else {
         spinner = Spinner::start_with_options("Using cached download...", config.spinner_options());
     }
+
+    let fingerprint = if UrlFormat::from_path(&download_path) == UrlFormat::AppImage {
+        crate::infra::appimage_signature::verify_if_configured(&download_path)?
+    } else {
+        None
+    };
+    let provenance = crate::infra::verification::Provenance::from_file(
+        &download_path,
+        checksum.as_deref(),
+        fingerprint,
+    )?;
 
     // ── 4. Detect actual format ────────────────────────────────────────
     spinner.set_message("Detecting package format...");
@@ -385,7 +382,7 @@ pub async fn install(
     let extract_result = match format {
         UrlFormat::TarGz | UrlFormat::TarXz | UrlFormat::TarBz2 | UrlFormat::TarZst => {
             phase(&out, OpPhase::Extracting, None);
-            install_tar(&download_path, &install_dir, format)
+            install_tar(&download_path, &install_dir, checksum.as_deref())
         }
         UrlFormat::AppImage => install_appimage(&download_path, &install_dir, &package_name),
         UrlFormat::Deb => {
@@ -394,7 +391,7 @@ pub async fn install(
             // For deb/rpm, the system package manager handles installation
             // Record and return early
             phase(&out, OpPhase::Recording, None);
-            history.record_install_cross(
+            let operation = history.record_install_cross(
                 Action::Install,
                 &package_name,
                 PackageSource::Url,
@@ -402,6 +399,7 @@ pub async fn install(
                 None,
                 None,
             )?;
+            history.record_verification(operation, &provenance)?;
 
             print_install_result(&out, &package_name, None, Some("url"));
             return Ok(());
@@ -410,7 +408,7 @@ pub async fn install(
             crate::backends::cross::install_rpm_file(config, &download_path.to_string_lossy())
                 .await?;
             phase(&out, OpPhase::Recording, None);
-            history.record_install_cross(
+            let operation = history.record_install_cross(
                 Action::Install,
                 &package_name,
                 PackageSource::Url,
@@ -418,6 +416,7 @@ pub async fn install(
                 None,
                 None,
             )?;
+            history.record_verification(operation, &provenance)?;
 
             print_install_result(&out, &package_name, None, Some("url"));
             return Ok(());
@@ -513,7 +512,7 @@ pub async fn install(
 
     // ── 12. Record in history ──────────────────────────────────────────
     phase(&out, OpPhase::Recording, None);
-    history.record_install_cross(
+    let operation = history.record_install_cross(
         Action::Install,
         &package_name,
         PackageSource::Url,
@@ -521,6 +520,7 @@ pub async fn install(
         None,
         None,
     )?;
+    history.record_verification(operation, &provenance)?;
 
     // Also record in installed_packages so ii run can find the launcher
     history.record_package(
@@ -552,90 +552,21 @@ pub async fn install(
 }
 
 /// Install a tarball with progress bar and path sanitization
-fn install_tar(archive: &Path, dest: &Path, format: UrlFormat) -> Result<()> {
-    use bzip2::read::BzDecoder;
-    use flate2::read::GzDecoder;
-    use indicatif::{ProgressBar, ProgressStyle};
-    use std::fs;
-    use tar::Archive;
-    use xz2::read::XzDecoder;
-    use zstd::Decoder as ZstdDecoder;
-
-    let file = fs::File::open(archive).map_err(IiError::IoError)?;
-    let file_size = file.metadata().map_err(IiError::IoError)?.len();
-
-    let decoder: Box<dyn Read> = match format {
-        UrlFormat::TarGz => Box::new(GzDecoder::new(file)),
-        UrlFormat::TarXz => Box::new(XzDecoder::new(file)),
-        UrlFormat::TarBz2 => Box::new(BzDecoder::new(file)),
-        UrlFormat::TarZst => {
-            let decoder = ZstdDecoder::new(file).map_err(IiError::IoError)?;
-            Box::new(decoder)
-        }
-        _ => Box::new(file),
-    };
-
-    // Create progress bar for extraction
-    let pb = ProgressBar::new(file_size);
-    pb.set_style(
-        ProgressStyle::default_bar()
-            .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes}")
-            .expect("invalid progress template")
-            .progress_chars("▓░"),
-    );
-    pb.set_prefix("Extracting");
-    pb.set_message(
-        archive
-            .file_name()
-            .map(|n| n.to_string_lossy().to_string())
-            .unwrap_or_else(|| "archive".to_string()),
-    );
-
-    let mut archive = Archive::new(decoder);
-    archive.set_preserve_permissions(true);
-
-    // Extract entries one by one with path sanitization
-    for entry in archive
-        .entries()
-        .map_err(|e| IiError::PackageOperationFailed(format!("Failed to read archive: {}", e)))?
-    {
-        let mut entry = entry
-            .map_err(|e| IiError::PackageOperationFailed(format!("Failed to read entry: {}", e)))?;
-
-        let entry_path = entry.path().map_err(|e| {
-            IiError::PackageOperationFailed(format!("Failed to get entry path: {}", e))
-        })?;
-
-        let relative = sanitize_archive_path(&entry_path)?;
-
-        if relative.as_os_str().is_empty() {
-            continue;
-        }
-
-        let target = dest.join(&relative);
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(IiError::IoError)?;
-        }
-
-        entry
-            .unpack(&target)
-            .map_err(|e| IiError::PackageOperationFailed(format!("Failed to extract: {}", e)))?;
-
-        // Ensure executable bit is preserved
-        if target.is_file() {
-            if let Ok(metadata) = std::fs::metadata(&target) {
-                let mode = metadata.permissions().mode();
-                if mode & 0o111 != 0 {
-                    let perms = metadata.permissions();
-                    std::fs::set_permissions(&target, perms).map_err(IiError::IoError)?;
-                }
-            }
-        }
-
-        pb.inc(entry.size());
-    }
-
-    pb.finish_with_message("Extraction complete");
+fn install_tar(archive: &Path, dest: &Path, checksum: Option<&str>) -> Result<()> {
+    let size = std::fs::metadata(archive)?.len();
+    let progress = indicatif::ProgressBar::new_spinner();
+    progress.set_message("Extracting archive...");
+    crate::infra::safe_extract::extract_verified(
+        archive,
+        dest,
+        &crate::infra::safe_extract::ExtractPolicy::default(),
+        checksum,
+        |bytes| {
+            progress.inc(bytes);
+            progress.set_message(format!("Extracting {size} byte archive"));
+        },
+    )?;
+    progress.finish_with_message("Extraction complete");
     Ok(())
 }
 

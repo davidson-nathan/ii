@@ -369,11 +369,7 @@ impl ConfigSync {
             crate::config::RepoType::Tarball { .. } => "tarball",
             crate::config::RepoType::Zst { .. } => "zst",
         };
-        if db_repo.repo_type != config_type {
-            return true;
-        }
-
-        false
+        db_repo.repo_type != config_type
     }
 
     /// Get list of differing fields between DB and config repo
@@ -541,6 +537,7 @@ mod tests {
             max_cache_versions: 3,
             git_format_preference: None,
             policy: crate::config::PackagePolicy::default(),
+            verification: Default::default(),
         }
     }
 

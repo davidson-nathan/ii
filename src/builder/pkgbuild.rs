@@ -509,6 +509,7 @@ mod tests {
             version: version.to_string(),
             filename: filename.to_string(),
             sha256: None,
+            verified_key_fingerprint: None,
             url: url.to_string(),
             repo_name: "test-repo".to_string(),
             dependencies: vec!["dep1".to_string(), "dep2".to_string()],

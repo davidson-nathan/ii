@@ -269,6 +269,37 @@ fn run(cli: Cli) -> Result<()> {
         app_state.config.set_dry_run(true);
     }
 
+    if let Some(
+        Commands::Install {
+            insecure,
+            checksum,
+            packages,
+            ..
+        }
+        | Commands::Update {
+            insecure,
+            checksum,
+            packages,
+            ..
+        },
+    ) = cli.command.as_ref()
+    {
+        if checksum.is_some() && packages.len() > 1 {
+            return Err(IiError::ValidationError(
+                "--checksum requires a single target".into(),
+            ));
+        }
+        if checksum.is_some() && matches!(cli.command, Some(Commands::Update { all: true, .. })) {
+            return Err(IiError::ValidationError(
+                "--checksum cannot be used with --all".into(),
+            ));
+        }
+        app_state.config.verification = ii::infra::verification::VerificationOptions {
+            insecure: *insecure,
+            checksum: checksum.clone(),
+        };
+    }
+
     let config = &app_state.config;
 
     init_logging(config, overrides.verbose, overrides.debug)?;
@@ -351,6 +382,8 @@ fn run(cli: Cli) -> Result<()> {
         Some(Commands::Install {
             packages,
             refresh,
+            insecure: _,
+            checksum: _,
             slot,
             format,
             asset,
@@ -447,6 +480,8 @@ fn run(cli: Cli) -> Result<()> {
         Some(Commands::Update {
             packages,
             refresh,
+            insecure: _,
+            checksum: _,
             all,
             check,
         }) => {
@@ -514,6 +549,14 @@ fn run(cli: Cli) -> Result<()> {
                 overrides.non_interactive,
             ))?;
         }
+        Some(Commands::Key { action }) => match action {
+            ii::cli::KeyAction::List => {
+                for key in ii::infra::gpg::list_keys()? {
+                    println!("{key}");
+                }
+            }
+            ii::cli::KeyAction::Remove { name } => ii::infra::gpg::remove_key(&name)?,
+        },
         Some(Commands::Repo { action }) => {
             rt.block_on(cmd_repo(&app_state, action, overrides.verbose))?;
         }

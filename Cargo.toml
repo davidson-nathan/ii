@@ -31,7 +31,7 @@ keywords = ["package-manager", "linux", "apt", "pacman", "flatpak"]
 categories = ["command-line-utilities", "os"]
 exclude = ["/dev", "/target", "/.github", "/scripts", "/tests/system"]
 # MSRV matches the pinned toolchain in rust-toolchain.toml (CI and local builds).
-rust-version = "1.99"
+rust-version = "1.101.0"
 
 [lints]
 workspace = true

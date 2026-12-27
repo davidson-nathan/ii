@@ -1,7 +1,4 @@
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use crate::config::{RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
@@ -65,13 +62,8 @@ pub(crate) fn repo_to_config(repo: &Repository) -> Result<RepoConfig> {
 
 /// Estimate extracted size for progress UI.
 ///
-/// Tries to read tar entry headers for a closer estimate. Falls back to the old
-/// compressed-size multiplier heuristic if header scanning is unavailable.
+/// Uses compressed size as an estimate without decompressing untrusted data.
 pub(crate) fn estimate_extracted_size(archive_path: &Path, filename: &str) -> u64 {
-    if let Some(unpacked) = estimate_unpacked_tar_size(archive_path) {
-        return unpacked.max(1);
-    }
-
     let archive_size = std::fs::metadata(archive_path)
         .map(|m| m.len())
         .unwrap_or(1);
@@ -81,14 +73,13 @@ pub(crate) fn estimate_extracted_size(archive_path: &Path, filename: &str) -> u6
 
 /// Extract archive with a live progress bar.
 ///
-/// Spawns extraction in a thread and polls the destination directory size.
+/// Progress is reported as bytes are written to staging.
 pub(crate) fn extract_with_progress(
     archive_path: &Path,
     dest_dir: &Path,
     estimated_size: u64,
 ) -> Result<()> {
-    let mut progress_len = estimated_size.max(1);
-    let pb = ProgressBar::new(progress_len);
+    let pb = ProgressBar::new(estimated_size.max(1));
     pb.set_style(
         indicatif::ProgressStyle::default_bar()
             .template(PROGRESS_STYLE)
@@ -96,105 +87,23 @@ pub(crate) fn extract_with_progress(
             .progress_chars(PROGRESS_CHARS),
     );
     pb.set_message("Extracting...");
-    pb.set_position(0); // Ensure starting at 0
-
-    let archive = archive_path.to_path_buf();
-    let dest = dest_dir.to_path_buf();
-    let done = Arc::new(AtomicBool::new(false));
-    let done_clone = done.clone();
-    let dest_clone = dest_dir.to_path_buf();
-
-    let handle = std::thread::spawn(move || {
-        let result = crate::app::git::install::extract_archive(&archive, &dest);
-        done_clone.store(true, Ordering::Relaxed);
-        result
-    });
-
-    // Small delay to ensure progress bar renders before extraction starts
-    std::thread::sleep(std::time::Duration::from_millis(50));
-
-    while !done.load(Ordering::Relaxed) {
-        let current = dir_size(&dest_clone);
-        if current > 0 {
-            if current > progress_len {
-                progress_len = current;
-                pb.set_length(progress_len);
+    let result = crate::infra::safe_extract::extract_with_progress(
+        archive_path,
+        dest_dir,
+        &crate::infra::safe_extract::ExtractPolicy::default(),
+        |bytes| {
+            if pb.position().saturating_add(bytes) > pb.length().unwrap_or(0) {
+                pb.set_length(pb.position().saturating_add(bytes));
             }
-            pb.set_position(current.min(progress_len));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-
-    let result = handle
-        .join()
-        .map_err(|_| IiError::PackageOperationFailed("Extraction thread panicked".to_string()))?;
-
-    let final_size = dir_size(dest_dir);
-    if final_size > progress_len {
-        progress_len = final_size;
-    }
-
-    match result {
-        Ok(()) => {
-            // Ensure the successful bar always completes at 100%.
-            progress_len = final_size.max(1);
-            pb.set_length(progress_len);
-            pb.set_position(progress_len);
-            pb.finish_with_message("Extraction complete.");
-            Ok(())
-        }
-        Err(e) => {
-            pb.set_length(progress_len.max(1));
-            pb.set_position(final_size.min(progress_len.max(1)));
-            pb.finish_with_message("Extraction failed.");
-            Err(e)
-        }
-    }
-}
-
-fn dir_size(path: &Path) -> u64 {
-    let mut size = 0u64;
-    if let Ok(entries) = std::fs::read_dir(path) {
-        for entry in entries.flatten() {
-            if let Ok(meta) = entry.metadata() {
-                if meta.is_dir() {
-                    size += dir_size(&entry.path());
-                } else {
-                    size += meta.len();
-                }
-            }
-        }
-    }
-    size
-}
-
-fn estimate_unpacked_tar_size(archive_path: &Path) -> Option<u64> {
-    let file = std::fs::File::open(archive_path).ok()?;
-    let file_name = archive_path.to_string_lossy().to_ascii_lowercase();
-
-    let reader: Box<dyn Read> = if file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz") {
-        Box::new(flate2::read::GzDecoder::new(file))
-    } else if file_name.ends_with(".tar.xz") {
-        Box::new(xz2::read::XzDecoder::new(file))
-    } else if file_name.ends_with(".tar.bz2") {
-        Box::new(bzip2::read::BzDecoder::new(file))
-    } else if file_name.ends_with(".tar.zst") || file_name.ends_with(".tar.zstd") {
-        Box::new(zstd::Decoder::new(file).ok()?)
-    } else if file_name.ends_with(".tar") {
-        Box::new(file)
+            pb.inc(bytes);
+        },
+    );
+    if result.is_ok() {
+        pb.finish_with_message("Extraction complete.");
     } else {
-        return None;
-    };
-
-    let mut archive = tar::Archive::new(reader);
-    let mut total = 0u64;
-    let entries = archive.entries().ok()?;
-    for entry in entries {
-        let entry = entry.ok()?;
-        let size = entry.header().size().ok()?;
-        total = total.saturating_add(size);
+        pb.abandon_with_message("Extraction failed.");
     }
-    Some(total)
+    result
 }
 
 #[cfg(test)]

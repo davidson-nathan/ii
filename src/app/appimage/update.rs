@@ -94,9 +94,18 @@ impl AppImageHandler {
             super::install::safe_component(&update.latest_version)
         ));
         let mut downloader = Downloader::new().with_rate_limiter(self.config.rate_limiter.clone());
-        downloader
-            .download(&update.download_url, &temp_path)
-            .await?;
+        let checksum = self
+            .config
+            .verification
+            .expected(&update.download_url, None)?;
+        crate::infra::verification::download(
+            &mut downloader,
+            &update.download_url,
+            &temp_path,
+            checksum.as_deref(),
+        )
+        .await?;
+        crate::infra::appimage_signature::verify_if_configured(&temp_path)?;
         self.make_executable(&temp_path)?;
         self.output.show_install("Making executable...", 100);
 

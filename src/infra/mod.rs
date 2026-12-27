@@ -1,4 +1,5 @@
 pub mod ansi;
+pub mod appimage_signature;
 pub mod archive;
 pub mod command;
 pub mod cursor;
@@ -13,8 +14,11 @@ pub mod path;
 pub mod progress;
 pub mod random;
 pub mod rate_limit;
+pub mod safe_extract;
+pub mod sandbox;
 pub mod sync;
 pub mod temp;
 pub mod terminal;
 pub mod unix;
+pub mod verification;
 pub mod version_text;

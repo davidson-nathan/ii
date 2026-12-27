@@ -20,6 +20,7 @@
 - [AppImage](guides/appimage.md): AppImage management, slots, updates, desktop integration
 - [Slots and versioning](guides/slots.md): multi-version installs, naming, source support
 - [Repository management](guides/repo-management.md): distro-native and cross-distro repos
+- [Signing keys](signing-keys.md): verification and key revocation
 
 ## Other
 

@@ -75,7 +75,14 @@ pub async fn install_deb_file_with_identity(
             tracing::info!("Downloading .deb file from: {}", package_path);
             let download_result = {
                 let mut downloader = Downloader::new();
-                downloader.download(package_path, &local_path).await
+                let checksum = config.verification.expected(package_path, None)?;
+                crate::infra::verification::download(
+                    &mut downloader,
+                    package_path,
+                    &local_path,
+                    checksum.as_deref(),
+                )
+                .await
             };
             if let Err(e) = download_result {
                 spinner.fail("Download failed");

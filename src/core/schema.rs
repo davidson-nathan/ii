@@ -1,12 +1,8 @@
 //! Current database schema for ii.
 //!
-//! There is a single schema generation (pre-release). Prefer
-//! [`crate::core::db::open`], which configures the connection and applies this
-//! schema. Pre-release databases are not upgraded in place: delete and recreate
-//! if the on-disk shape is older than this module.
-//!
-//! After public release, a migration runner can be introduced using
-//! [`SCHEMA_VERSION`] / `PRAGMA user_version` as the starting point.
+//! Prefer `crate::core::db::open`, which configures the connection and applies
+//! this schema. Schema 2 adds operation verification records without changing
+//! existing operations.
 
 use rusqlite::Connection;
 
@@ -15,9 +11,8 @@ use crate::core::DbResultExt;
 
 /// Current on-disk schema generation stamped into `PRAGMA user_version`.
 ///
-/// Bump only when a post-release migration is introduced. Pre-release changes
-/// edit this module in place and do not keep upgrade paths from earlier shapes.
-pub const SCHEMA_VERSION: u32 = 1;
+/// Additive schema changes are applied idempotently during initialization.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Schema manager for database initialization
 pub struct SchemaManager;
@@ -67,6 +62,16 @@ impl SchemaManager {
         Self::create_system_snapshots_table(db)?;
         Self::create_app_configs_table(db)?;
         Self::create_operations_table(db)?;
+        // Additive migration from schema 1. Existing operations remain unchanged.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS operation_verifications (
+                operation_id INTEGER PRIMARY KEY REFERENCES operations(id) ON DELETE CASCADE,
+                verified_key_fingerprint TEXT,
+                expected_checksum TEXT,
+                computed_checksum TEXT NOT NULL
+            )",
+        )
+        .to_db_result()?;
         db.execute_batch(&format!("PRAGMA user_version = {}", SCHEMA_VERSION))
             .to_db_result()?;
         Ok(())

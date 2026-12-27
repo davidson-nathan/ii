@@ -188,6 +188,7 @@ impl GitRelease {
             version: self.version.clone(),
             filename: asset.name.clone(),
             sha256: None,
+            verified_key_fingerprint: None,
             url: asset.download_url.clone(),
             repo_name: String::new(),
             dependencies: Vec::new(),

@@ -394,11 +394,12 @@ impl DebParser {
     ) -> Result<Option<PackageInfo>> {
         // Suppress GPG warnings during search operations to avoid noise
         // when searching through multiple repos for a package
-        let metadata = self.fetch_metadata_with_options(repo, true).await?;
+        let (metadata, fingerprint) = self.fetch_verified_metadata(repo, true).await?;
 
         // Parse Packages.gz content
         if let Some(mut pkg) = self.parse_packages(&metadata, package, &repo.url) {
             pkg.repo_name = repo_name.to_string();
+            pkg.verified_key_fingerprint = fingerprint;
             return Ok(Some(pkg));
         }
 
@@ -412,11 +413,12 @@ impl DebParser {
         repo_name: &str,
     ) -> Result<(Vec<PackageInfo>, Vec<SkippedPackage>)> {
         // Also suppress GPG warnings during list operations
-        let metadata = self.fetch_metadata_with_options(repo, true).await?;
+        let (metadata, fingerprint) = self.fetch_verified_metadata(repo, true).await?;
         let (mut packages, skipped) = self.parse_all_packages(&metadata, &repo.url)?;
         // Set repo_name for all packages
         for pkg in &mut packages {
             pkg.repo_name = repo_name.to_string();
+            pkg.verified_key_fingerprint = fingerprint.clone();
         }
         Ok((packages, skipped))
     }
@@ -436,6 +438,17 @@ impl DebParser {
         repo: &RepoConfig,
         suppress_warnings: bool,
     ) -> Result<String> {
+        self.fetch_verified_metadata(repo, suppress_warnings)
+            .await
+            .map(|(text, _)| text)
+    }
+
+    async fn fetch_verified_metadata(
+        &self,
+        repo: &RepoConfig,
+        suppress_warnings: bool,
+    ) -> Result<(String, Option<String>)> {
+        let mut fingerprint = None;
         let (dist, component) = match &repo.repo_type {
             crate::config::RepoType::Deb {
                 dist,
@@ -476,39 +489,23 @@ impl DebParser {
             let inrelease_url = format!("{}/dists/{}/InRelease", base_url, dist);
             let inrelease_path = temp_path.join("InRelease");
 
-            let mut inrelease_ok = false;
-
-            // Download InRelease
-            tracing::debug!("Attempting InRelease verification from: {}", inrelease_url);
-            if let Ok(resp) = client.get(&inrelease_url).send().await {
-                if resp.status().is_success() {
-                    if let Ok(content) = resp.bytes().await {
-                        if std::fs::write(&inrelease_path, &content).is_ok() {
-                            if crate::infra::gpg::verify_signature(&inrelease_path, &key_path)
-                                .unwrap_or(false)
-                            {
-                                if !suppress_warnings {
-                                    tracing::info!("InRelease signature verified successfully.");
-                                }
-                                let content_str = String::from_utf8_lossy(&content);
-                                verified_meta_checksum = Self::parse_release_file_checksum(
-                                    &content_str,
-                                    &packages_rel_path,
-                                );
-                                inrelease_ok = true;
-                            } else if suppress_warnings {
-                                tracing::debug!("InRelease signature verification FAILED.");
-                            } else {
-                                tracing::warn!("InRelease signature verification FAILED.");
-                            }
-                        }
-                    }
-                }
-            }
-
-            // If InRelease failed, try legacy Release + Release.gpg
-            if !inrelease_ok {
-                tracing::debug!("InRelease failed, trying Release + Release.gpg");
+            let response = client
+                .get(&inrelease_url)
+                .send()
+                .await
+                .map_err(|e| IiError::MetadataDownloadFailed(e.to_string()))?;
+            if response.status().is_success() {
+                let content = response.bytes().await.map_err(IiError::HttpError)?;
+                std::fs::write(&inrelease_path, &content)?;
+                fingerprint = Some(crate::infra::gpg::verify_signature_with_fingerprint(
+                    &inrelease_path,
+                    &key_path,
+                )?);
+                verified_meta_checksum = Self::parse_release_file_checksum(
+                    &String::from_utf8_lossy(&content),
+                    &packages_rel_path,
+                );
+            } else if response.status() == reqwest::StatusCode::NOT_FOUND {
                 let release_url = format!("{}/dists/{}/Release", base_url, dist);
                 let release_gpg_url = format!("{}/dists/{}/Release.gpg", base_url, dist);
                 let release_path = temp_path.join("Release");
@@ -535,34 +532,17 @@ impl DebParser {
                         let content = resp.bytes().await.map_err(IiError::HttpError)?;
                         std::fs::write(&release_gpg_path, &content).map_err(IiError::IoError)?;
 
-                        // Verify
-                        if crate::infra::gpg::verify_detached_signature(
-                            &release_path,
-                            &release_gpg_path,
-                            &key_path,
-                        )
-                        .unwrap_or(false)
-                        {
-                            if !suppress_warnings {
-                                tracing::info!("Release.gpg signature verified successfully.");
-                            }
-                            let content_str = String::from_utf8_lossy(&release_content);
-                            verified_meta_checksum =
-                                Self::parse_release_file_checksum(&content_str, &packages_rel_path);
-                        } else if suppress_warnings {
-                            tracing::debug!(
-                                "Release.gpg signature verification FAILED for repo {}",
-                                repo.name
-                            );
-                            return Err(IiError::MetadataDownloadFailed(
-                                "Signature verification failed (suppressed)".to_string(),
-                            ));
-                        } else {
-                            return Err(IiError::IntegrityError(format!(
-                                "Signature verification failed for repo {}",
-                                repo.name
-                            )));
-                        }
+                        fingerprint = Some(
+                            crate::infra::gpg::verify_detached_signature_with_fingerprint(
+                                &release_path,
+                                &release_gpg_path,
+                                &key_path,
+                            )?,
+                        );
+                        verified_meta_checksum = Self::parse_release_file_checksum(
+                            &String::from_utf8_lossy(&release_content),
+                            &packages_rel_path,
+                        );
                     }
                     _ => {
                         return Err(IiError::MetadataDownloadFailed(
@@ -570,6 +550,11 @@ impl DebParser {
                         ));
                     }
                 }
+            } else {
+                return Err(IiError::MetadataDownloadFailed(format!(
+                    "Could not fetch InRelease: HTTP {}",
+                    response.status()
+                )));
             }
         } else {
             crate::backends::cross::gpg_policy::gate_unsigned_metadata(
@@ -633,7 +618,7 @@ impl DebParser {
             IiError::MetadataDownloadFailed(e.to_string())
         })?;
 
-        Ok(decompressed)
+        Ok((decompressed, fingerprint))
     }
 
     /// Helper to extract checksum from Release file content
@@ -720,6 +705,7 @@ impl DebParser {
                             version: String::new(),
                             filename: String::new(),
                             sha256: None,
+                            verified_key_fingerprint: None,
                             url: String::new(),
                             repo_name: String::new(), // Will be set by caller
                             dependencies: Vec::new(),

@@ -2,6 +2,6 @@
 # `make ci` and GitHub Actions both use this file so Clippy/rustc stay in sync.
 # Bump the channel deliberately when upgrading; then re-run `make ci`.
 [toolchain]
-channel = "1.99.1"
+channel = "1.101.0"
 components = ["rustfmt", "clippy"]
 profile = "minimal"

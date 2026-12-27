@@ -89,6 +89,7 @@ mod tests {
             max_cache_versions: 3,
             git_format_preference: None,
             policy: crate::config::PackagePolicy::default(),
+            verification: Default::default(),
         }
     }
 }

@@ -250,6 +250,7 @@ pub async fn reinstall_tar_version(
         version: version.to_string(),
         filename: format!("{}-{}.{}", repo.name, version, archive_type),
         sha256: None,
+        verified_key_fingerprint: None,
         url,
         repo_name: repo.name.clone(),
         dependencies: Vec::new(),
@@ -304,18 +305,28 @@ async fn perform_tarball_update(
         .map(|m| m.downloads_path())
         .unwrap_or_else(|_| config.cache_dir.clone());
 
+    crate::infra::verification::validate_asset_name(&pkg_info.filename)?;
+    let checksum = config
+        .verification
+        .expected(&pkg_info.url, pkg_info.sha256.clone())?;
     let download_path = downloads_dir.join(&pkg_info.filename);
 
     if !download_path.exists() {
         std::fs::create_dir_all(&downloads_dir)?;
         let mut downloader = crate::infra::download::Downloader::new()
             .with_rate_limiter(config.rate_limiter.clone());
-        downloader
-            .download_with_progress(&pkg_info.url, &download_path)
-            .await?;
+        crate::infra::verification::download(
+            &mut downloader,
+            &pkg_info.url,
+            &download_path,
+            checksum.as_deref(),
+        )
+        .await?;
     }
 
     // ================================================================
+    crate::infra::verification::verify_file(&download_path, checksum.as_deref())?;
+
     // STEP 2: Extract to temporary location
     // ================================================================
     if temp_extract_dir.exists() {

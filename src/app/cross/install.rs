@@ -390,7 +390,16 @@ pub async fn install_cross_package(
     use crate::backends::native::detect::Distro;
 
     let config_ref: &Config = config;
-    let artifact = resolve_cross_artifact(pkg_info);
+    let source = resolve_cross_artifact(pkg_info);
+    let prepared = crate::infra::verification::prepare_artifact(
+        &config.verification,
+        &source,
+        &pkg_info.filename,
+        pkg_info.sha256.clone(),
+        pkg_info.verified_key_fingerprint.clone(),
+    )
+    .await?;
+    let artifact = &prepared.path;
 
     // Smart routing: Check if package is native-compatible
     let distro = Distro::detect().ok();
@@ -430,7 +439,8 @@ pub async fn install_cross_package(
             "Package {} is native-compatible, using native package manager",
             pkg_info.name
         );
-        install_native_compatible(config_ref, repo_config, pkg_info, prompt_behavior).await?;
+        install_native_compatible(config_ref, repo_config, pkg_info, artifact, prompt_behavior)
+            .await?;
     } else {
         // Cross-format: Arch converts DEB/RPM → .pkg.tar.zst via makepkg.
         tracing::info!(
@@ -439,7 +449,7 @@ pub async fn install_cross_package(
             pkg_type,
             artifact
         );
-        install_deb_or_rpm_artifact(config_ref, pkg_type, &artifact, pkg_info, prompt_behavior)
+        install_deb_or_rpm_artifact(config_ref, pkg_type, artifact, pkg_info, prompt_behavior)
             .await?;
     }
 
@@ -452,7 +462,7 @@ pub async fn install_cross_package(
         .map(|p| p.to_string_lossy().to_string());
     let details = details_for_cross_install(&source, &tracked);
 
-    history.record_install_cross(
+    let operation = history.record_install_cross(
         crate::core::history::Action::Install,
         &pkg_info.name,
         source,
@@ -460,6 +470,9 @@ pub async fn install_cross_package(
         Some(&pkg_info.version),
         Some(details),
     )?;
+    if let Some(evidence) = &prepared.provenance {
+        history.record_verification(operation, evidence)?;
+    }
 
     // packages.source_type uses long forms (cross-rpm); pkg_type is the short CLI tag.
     let package_source_type = match pkg_type {
@@ -503,15 +516,15 @@ async fn install_native_compatible(
     config: &Config,
     repo_config: &RepoConfig,
     pkg_info: &PackageInfo,
+    artifact: &str,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    let artifact = resolve_cross_artifact(pkg_info);
     match &repo_config.repo_type {
         RepoType::Deb { .. } => {
             tracing::info!("Installing {} with native dpkg/apt", pkg_info.name);
             crate::backends::cross::install_deb_file_with_identity(
                 config,
-                &artifact,
+                artifact,
                 Some(&pkg_info.name),
                 Some(&pkg_info.version),
                 prompt_behavior,
@@ -522,7 +535,7 @@ async fn install_native_compatible(
             tracing::info!("Installing {} with native rpm/dnf", pkg_info.name);
             crate::backends::cross::install_rpm_file_with_meta(
                 config,
-                &artifact,
+                artifact,
                 Some(pkg_info),
                 prompt_behavior,
             )
@@ -530,7 +543,7 @@ async fn install_native_compatible(
         }
         RepoType::Zst { .. } => {
             tracing::info!("Installing {} with native pacman", pkg_info.name);
-            crate::backends::cross::zst::install_zst_file(config, &artifact).await?;
+            crate::backends::cross::zst::install_zst_file(config, artifact).await?;
         }
         _ => {
             return Err(IiError::UnsupportedOperation(
@@ -616,7 +629,16 @@ pub async fn install_cross_package_direct_internal_with_desktop(
     pkg_type: &str,
     options: DirectInstallOptions<'_>,
 ) -> Result<()> {
-    let artifact = resolve_cross_artifact(pkg_info);
+    let source = resolve_cross_artifact(pkg_info);
+    let prepared = crate::infra::verification::prepare_artifact(
+        &config.verification,
+        &source,
+        &pkg_info.filename,
+        pkg_info.sha256.clone(),
+        pkg_info.verified_key_fingerprint.clone(),
+    )
+    .await?;
+    let artifact = prepared.path.clone();
 
     match pkg_type {
         "deb" | "rpm" => {
@@ -663,7 +685,7 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         },
     );
 
-    history.record_install_cross(
+    let operation = history.record_install_cross(
         crate::core::history::Action::Install,
         &pkg_info.name,
         source,
@@ -671,6 +693,9 @@ pub async fn install_cross_package_direct_internal_with_desktop(
         Some(&pkg_info.version),
         Some(details),
     )?;
+    if let Some(evidence) = &prepared.provenance {
+        history.record_verification(operation, evidence)?;
+    }
 
     // packages.source_type uses long forms (cross-rpm); pkg_type is the short CLI tag.
     let package_source_type = match pkg_type {
@@ -749,6 +774,7 @@ mod tests {
             version: "1.0".into(),
             filename: "Packages/mullvad-vpn-1.0.x86_64.rpm".into(),
             sha256: None,
+            verified_key_fingerprint: None,
             url: "https://repository.mullvad.net/rpm/stable/x86_64/Packages/mullvad-vpn-1.0.x86_64.rpm"
                 .into(),
             repo_name: "mullvad".into(),
@@ -771,6 +797,7 @@ mod tests {
             version: "1.0".into(),
             filename: path.clone(),
             sha256: None,
+            verified_key_fingerprint: None,
             url: String::new(),
             repo_name: "local".into(),
             dependencies: vec![],

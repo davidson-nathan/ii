@@ -32,6 +32,7 @@ pub struct AppImageInstallResult {
     pub install_path: String,
     pub launcher_path: String,
     pub desktop_entry_path: String,
+    pub provenance: Option<crate::infra::verification::Provenance>,
 }
 
 #[derive(Debug)]

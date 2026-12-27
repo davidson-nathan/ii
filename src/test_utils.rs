@@ -81,6 +81,7 @@ pub fn temp_config(base: &Path) -> crate::config::Config {
         max_cache_versions: 3,
         git_format_preference: None,
         policy: crate::config::PackagePolicy::default(),
+        verification: Default::default(),
     }
 }
 

@@ -19,6 +19,9 @@ pub struct PackageInfo {
     pub filename: String,
     /// SHA256 checksum (optional)
     pub sha256: Option<String>,
+    /// Fingerprint of the key that verified the repository metadata.
+    #[serde(default)]
+    pub verified_key_fingerprint: Option<String>,
     /// Download URL
     pub url: String,
     /// Repository name this package came from

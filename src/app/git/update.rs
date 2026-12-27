@@ -222,13 +222,35 @@ pub async fn update_git_package(
     let downloads_dir = config.cache_dir.join("downloads");
     std::fs::create_dir_all(&downloads_dir)?;
 
+    crate::infra::verification::validate_asset_name(&selected_asset.name)?;
     let download_path = downloads_dir.join(&selected_asset.name);
     let mut downloader =
         crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
 
-    downloader
-        .download_with_progress(&selected_asset.download_url, &download_path)
-        .await?;
+    let checksum = crate::infra::verification::release_checksum(
+        &config.verification,
+        &release,
+        &selected_asset,
+        &mut downloader,
+    )
+    .await?;
+    crate::infra::verification::download(
+        &mut downloader,
+        &selected_asset.download_url,
+        &download_path,
+        checksum.as_deref(),
+    )
+    .await?;
+    let fingerprint = if matches!(selected_asset.format, AssetFormat::AppImage) {
+        crate::infra::appimage_signature::verify_if_configured(&download_path)?
+    } else {
+        None
+    };
+    let provenance = crate::infra::verification::Provenance::from_file(
+        &download_path,
+        checksum.as_deref(),
+        fingerprint,
+    )?;
 
     // DEB/RPM updates use direct extraction (same as install, preserves slots).
     if matches!(selected_asset.format, AssetFormat::Deb | AssetFormat::Rpm) {
@@ -359,17 +381,20 @@ pub async fn update_git_package(
                 crate::core::source::PackageSource::GitLab
             }
         };
-        if let Err(error) = history.record_update_with_context(
-            &installed_pkg.name,
-            source,
-            &installed_pkg.slot,
-            &current_version,
-            &release.version,
-            None,
-            None,
-            None,
-            None,
-        ) {
+        let record_result = history
+            .record_update_with_context(
+                &installed_pkg.name,
+                source,
+                &installed_pkg.slot,
+                &current_version,
+                &release.version,
+                None,
+                None,
+                None,
+                None,
+            )
+            .and_then(|id| history.record_verification(id, &provenance));
+        if let Err(error) = record_result {
             let _ = history.update_package_version(
                 &installed_pkg.name,
                 &installed_pkg.slot,
@@ -425,9 +450,13 @@ pub async fn update_git_package(
         | AssetFormat::TarXz
         | AssetFormat::TarBz2
         | AssetFormat::TarZst
-        | AssetFormat::Zip => {
-            crate::app::git::install::extract_archive(&download_path, &temp_extract_dir)
-        }
+        | AssetFormat::Zip => crate::infra::safe_extract::extract_verified(
+            &download_path,
+            &temp_extract_dir,
+            &crate::infra::safe_extract::ExtractPolicy::default(),
+            provenance.expected_checksum.as_deref(),
+            |_| {},
+        ),
         AssetFormat::AppImage => {
             // For AppImage, just copy to temp
             let temp_appimage = temp_extract_dir.join(&selected_asset.name);
@@ -620,7 +649,7 @@ pub async fn update_git_package(
                         crate::core::source::PackageSource::GitLab
                     }
                 };
-                history.record_update_with_context(
+                let operation = history.record_update_with_context(
                     &installed_pkg.name,
                     source,
                     &installed_pkg.slot,
@@ -631,6 +660,7 @@ pub async fn update_git_package(
                     None,
                     None,
                 )?;
+                history.record_verification(operation, &provenance)?;
                 Ok(())
             })();
             if let Err(error) = record_result {

@@ -1,150 +1,86 @@
 # ii: Install It
 
-A universal package manager for Linux.
+A unified package management CLI for Linux. Install and manage native packages, Git releases, Flatpaks, AppImages, and more with one command.
 
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Rust](https://img.shields.io/badge/rust-1.99%2B-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-linux-lightgrey.svg)](https://github.com/nathansandev/ii)
-
-## What is ii
-
-One CLI for many package sources. Official distro packages, DEB/RPM/ZST, GitHub/GitLab releases, tarballs, AppImages, Flatpaks, and direct URLs. All tracked, reversible, and slot-aware.
-
-- **Native packages first**: unprefixed installs use the distro package manager (apt, pacman, dnf, zypper, apk)
-- **Universal installs**: `git:`, `url:`, `app:`, `fpk:` prefixes for non-native sources
-- **Cross-format install**: DEB, RPM, ZST from other ecosystems (complete on Arch; expanding on other distros)
-- **Version slots**: side-by-side versions via `--slot`
-- **Undo/redo**: all install and remove operations are recorded and reversible
-- **Parallel downloads**: up to 16 concurrent
+![Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
+![Rust](https://img.shields.io/badge/rust-1.101%2B-orange)
 
 ## Install
 
-**Recommended**: download, verify (when cosign is available), then run.
+Download the installer from the latest release, review it, then run it.
 
 ```bash
-# Prefer a tagged release, not an unpinned main branch script
-curl -fsSL -o install.sh \
-  https://github.com/nathansandev/ii/releases/latest/download/install.sh
-
-# Optional authenticity check (cosign keyless; see SECURITY.md)
-if command -v cosign >/dev/null 2>&1; then
-  curl -fsSL -o SHA256SUMS \
-    https://github.com/nathansandev/ii/releases/latest/download/SHA256SUMS
-  curl -fsSL -o SHA256SUMS.sig \
-    https://github.com/nathansandev/ii/releases/latest/download/SHA256SUMS.sig
-  curl -fsSL -o SHA256SUMS.pem \
-    https://github.com/nathansandev/ii/releases/latest/download/SHA256SUMS.pem
-  cosign verify-blob \
-    --certificate-identity-regexp 'https://github.com/nathansandev/ii/\.github/workflows/release\.yml@.*' \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate SHA256SUMS.pem \
-    --signature SHA256SUMS.sig \
-    SHA256SUMS
-fi
-
-sudo bash install.sh
+curl -fsSL -o install.sh https://github.com/nathansandev/ii/releases/latest/download/install.sh
+bash install.sh
+ii --version
 ```
 
-Convenience one-liner (pins a release tag, not `main`). Prefer the verified flow above:
+The installer checks release archive checksums and verifies the signed checksum file when Cosign is available. See the [installation guide](docs/getting-started.md) for details.
 
-```bash
-# WARNING: pipes a remote script to root. Use only if you accept that risk.
-curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/v0.1.8/install.sh | sudo bash
-```
-
-Or build from source:
+To build from source, install the Rust toolchain specified in `rust-toolchain.toml`, then run:
 
 ```bash
 git clone https://github.com/nathansandev/ii.git
 cd ii
-make build
-sudo make install
+cargo build --release --locked
+./target/release/ii --version
 ```
 
 ## Quick start
 
 ```bash
-ii htop                              # Native package manager
-ii git:https://github.com/sharkdp/bat  # GitHub release
-ii fpk:com.spotify.Client            # Flatpak
-ii url:https://example.com/app.tar.gz # Direct URL
-ii app:https://example.com/App.AppImage  # AppImage
+ii htop                                       # Native package
+ii git:https://github.com/davidson-nathan/cfx # GitHub release
+ii fpk:com.spotify.Client                     # Flatpak
+ii app:https://example.com/App.AppImage        # AppImage
 ```
 
-## Source type prefixes
+The [CFX](https://github.com/davidson-nathan/cfx) example installs from its GitHub release. CFX provides tools for reading and editing configuration files.
 
-| Prefix   | Example                     | Bulk update |
-| -------- | --------------------------- | ----------- |
-| *(none)* | `ii htop`                   | `ii sys:`   |
-| `git:`   | `ii git:<repo-url>`         | `ii git:`   |
-| `url:`   | `ii url:<file-url>`         | (reinstall) |
-| `tar:`   | `ii tar:vscode`             | `ii tar:`   |
-| `deb:`   | `ii deb:firefox`            | `ii deb:`   |
-| `rpm:`   | `ii rpm:nginx`              | `ii rpm:`   |
-| `zst:`   | `ii zst:package`            | `ii zst:`   |
-| `app:`   | `ii app:<url>`              | `ii app:`   |
-| `fpk:`   | `ii fpk:com.spotify.Client` | `ii fpk:`   |
+Native package operations require root privileges. Git releases, AppImages, and Flatpaks default to user-local installs. Use `sudo ii install htop` for a native package if needed.
 
-## Supported distributions
+## Common commands
 
-| Distribution  | Native | Cross-format |  Git  | URL/Slotted | AppImage | Flatpak |
-| ------------- | :----: | :----------: | :---: | :---------: | :------: | :-----: |
-| Arch Linux    |   ✓    |      ✓       |   ✓   |      ✓      |    ✓     |    ✓    |
-| Ubuntu/Debian |   ✓    | partial\*    |   ✓   |      ✓      |    ✓     |    ✓    |
-| Fedora/RHEL   |   ✓    | partial\*    |   ✓   |      ✓      |    ✓     |    ✓    |
-| openSUSE      |   ✓    | partial\*    |   ✓   |      ✓      |    ✓     |    ✓    |
-| Alpine        |   ✓    |      ✗       |   ✓   |      ✓      |    ✓     |    ✓    |
+| Task | Command |
+| --- | --- |
+| Search for packages | `ii search <query>` |
+| List installed packages | `ii list` |
+| Check for updates | `ii update --all --check` |
+| Update native packages | `sudo ii update` |
+| Update all sources | `sudo ii update --all` |
+| Remove a package | `ii remove <package>` |
+| View operation history | `ii history` |
+| Undo or redo an operation | `ii undo` / `ii redo` |
+| Show help | `ii --help` |
 
-\* Cross-format (foreign DEB/RPM/ZST) is complete on Arch including PKGBUILD conversion. On Debian/Ubuntu, Fedora/RHEL, and openSUSE, same-family packages install natively; full foreign-format backends are in progress. See [backend status](dev/docs/backend-status.md).
+## Package sources
 
-## Common operations
+| Source | Example |
+| --- | --- |
+| Native package manager | `ii htop` |
+| GitHub or GitLab release | `ii git:https://github.com/davidson-nathan/cfx` |
+| Flatpak | `ii fpk:com.spotify.Client` |
+| AppImage | `ii app:<url>` |
+| Direct download | `ii url:<url>` |
+| Tarball repository | `ii tar:<package>` |
+| DEB, RPM, or ZST | `ii deb:<package>`, `ii rpm:<package>`, `ii zst:<package>` |
 
-```bash
-ii                                # Print help (non-mutating)
-ii remove <package>               # Remove package
-ii remove <package> --all-slots   # Remove all versions
-sudo ii update                    # Update native system packages only
-sudo ii update --all              # Update every supported source
-ii update --all --check           # Discover updates without applying
-sudo ii update --refresh          # Refresh metadata, then update native
-ii update <package>               # Update one package
-ii update git:                    # Update all git packages
-ii git:                           # Shorthand: update --refresh git:
-ii search <query>
-ii list --updates
-ii info <package>                 # Installed package detail
-ii status                         # System overview
-sudo ii fix locks                 # Clear stale pacman/apt/dpkg locks safely
-ii history                        # Operation log
-ii undo                           # Undo last operation
-ii redo                           # Redo last undone operation
-ii lang install go --version 1.22.5
-ii config show
-```
+Native packages use the host's apt, pacman, dnf, zypper, or apk manager. Cross-format support varies by distribution. See the [cross-distro guide](docs/guides/cross-install.md) for details.
 
-## Slots
+## Side-by-side versions
+
+Use slots to keep multiple versions of a supported package.
 
 ```bash
-ii git:<repo> --slot nightly --version v0.60.0
-ii run lazygit                    # Default slot
-ii run lazygit@v0.60              # Named slot
+ii git:https://github.com/davidson-nathan/cfx --slot stable --version v0.1.0
+ii run cfx@stable
+ii list --slots
 ```
 
 ## Documentation
 
-- [User docs](docs/README.md): getting started, command reference, configuration, guides
-- [Internal docs](dev/docs/): architecture, feature status, roadmap, testing
-- [Roadmap](dev/docs/roadmap.md)
-- [Contributing](CONTRIBUTING.md)
-- [Security policy](SECURITY.md)
-- [Code of conduct](CODE_OF_CONDUCT.md)
-
-## License
-
-[GNU General Public License v3.0](LICENSE)
-
----
-
-*Claims should match [dev/docs/features.md](dev/docs/features.md) and [dev/docs/backend-status.md](dev/docs/backend-status.md). If they diverge, prefer those docs.*
-
-Last reviewed: 2026-07-20
+- [Getting started](docs/getting-started.md)
+- [Command reference](docs/reference/commands.md)
+- [Configuration](docs/reference/configuration.md)
+- [Permissions](docs/reference/permissions.md)
+- [All guides](docs/README.md)

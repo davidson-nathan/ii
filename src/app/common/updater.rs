@@ -218,7 +218,6 @@ impl CrossUpdater {
     /// Update a tarball package using direct extraction (safe atomic update)
     async fn perform_tarball_update(&self, update_info: &UpdateInfo) -> Result<()> {
         use crate::app::git::install as git_install;
-
         // ============================================================
         // STEP 1: Download the tarball to cache
         // ============================================================
@@ -227,6 +226,11 @@ impl CrossUpdater {
                 .map(|manager| manager.downloads_path())
                 .unwrap_or_else(|_| self.config.cache_dir.clone());
 
+        crate::infra::verification::validate_asset_name(&update_info.package_info.filename)?;
+        let checksum = self.config.verification.expected(
+            &update_info.package_info.url,
+            update_info.package_info.sha256.clone(),
+        )?;
         let download_path = downloads_dir.join(&update_info.package_info.filename);
 
         if !download_path.exists() {
@@ -234,10 +238,16 @@ impl CrossUpdater {
             crate::cli::output::info("Downloading source...");
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
-            downloader
-                .download_with_progress(&update_info.package_info.url, &download_path)
-                .await?;
+            crate::infra::verification::download(
+                &mut downloader,
+                &update_info.package_info.url,
+                &download_path,
+                checksum.as_deref(),
+            )
+            .await?;
         }
+
+        crate::infra::verification::verify_file(&download_path, checksum.as_deref())?;
 
         // ============================================================
         // STEP 2: Extract to TEMPORARY location
@@ -265,7 +275,13 @@ impl CrossUpdater {
         std::fs::create_dir_all(&temp_extract_dir)?;
 
         // Extract to temp directory
-        let extract_result = git_install::extract_archive(&download_path, &temp_extract_dir);
+        let extract_result = crate::infra::safe_extract::extract_verified(
+            &download_path,
+            &temp_extract_dir,
+            &crate::infra::safe_extract::ExtractPolicy::default(),
+            checksum.as_deref(),
+            |_| {},
+        );
 
         // If extraction failed, clean up temp and return error
         if let Err(ref extract_err) = extract_result {
@@ -439,6 +455,11 @@ impl CrossUpdater {
             .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or(update_info.package_info.filename.as_str());
+        crate::infra::verification::validate_asset_name(artifact_name)?;
+        let checksum = self.config.verification.expected(
+            &update_info.package_info.url,
+            update_info.package_info.sha256.clone(),
+        )?;
         let download_path = downloads_dir.join(artifact_name);
 
         // Check if we need to download (either doesn't exist or is corrupt)
@@ -481,9 +502,13 @@ impl CrossUpdater {
             ));
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
-            downloader
-                .download_with_progress(&update_info.package_info.url, &download_path)
-                .await?;
+            crate::infra::verification::download(
+                &mut downloader,
+                &update_info.package_info.url,
+                &download_path,
+                checksum.as_deref(),
+            )
+            .await?;
 
             if let Some(expected_sha256) = &update_info.package_info.sha256 {
                 let downloader = crate::infra::download::Downloader::new();
@@ -516,6 +541,7 @@ impl CrossUpdater {
         if src_file.exists() {
             std::fs::remove_file(&src_file)?;
         }
+        crate::infra::verification::verify_file(&download_path, checksum.as_deref())?;
         std::fs::copy(&download_path, &src_file)?;
 
         // PKGBUILD source=file:// uses basename under build_dir

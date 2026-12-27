@@ -619,6 +619,7 @@ impl RpmParser {
                             version: String::new(),
                             filename: String::new(),
                             sha256: None,
+                            verified_key_fingerprint: None,
                             url: String::new(),
                             repo_name: String::new(),
                             dependencies: Vec::new(),

@@ -1,7 +1,6 @@
 use std::fs;
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use tempfile::Builder;
 
@@ -91,28 +90,12 @@ impl TarInstaller {
     }
 
     pub fn extract(&self, archive_path: &Path, destination: &Path) -> TarInstallResult<()> {
-        with_tar_archive(archive_path, |archive| {
-            for entry in archive.entries()? {
-                let mut entry = entry?;
-                let entry_path = entry.path()?;
-                let relative = sanitize_archive_path(&entry_path)?;
-                if relative.as_os_str().is_empty() {
-                    continue;
-                }
-                let target = destination.join(relative);
-                if let Some(parent) = target.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                entry.unpack(&target)?;
-                if target.is_file() {
-                    let mut perms = fs::metadata(&target)?.permissions();
-                    let mode = perms.mode() | 0o644;
-                    perms.set_mode(mode);
-                    fs::set_permissions(&target, perms)?;
-                }
-            }
-            Ok(())
-        })
+        crate::infra::safe_extract::extract(
+            archive_path,
+            destination,
+            &crate::infra::safe_extract::ExtractPolicy::default(),
+        )
+        .map_err(TarInstallError::from)
     }
 
     pub fn slot_install_path(root: &Path, package: &str, slot: &str) -> PathBuf {
@@ -163,47 +146,6 @@ impl TarInstaller {
         }
         Ok(created)
     }
-}
-
-pub(crate) fn sanitize_archive_path(path: &Path) -> TarInstallResult<PathBuf> {
-    let mut output = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::Normal(part) => output.push(part),
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(TarInstallError::Install(format!(
-                    "archive contains unsafe path: {}",
-                    path.display()
-                )))
-            }
-        }
-    }
-    Ok(output)
-}
-
-pub(crate) fn with_tar_archive<T, F>(archive_path: &Path, mut callback: F) -> TarInstallResult<T>
-where
-    F: FnMut(&mut tar::Archive<Box<dyn Read>>) -> TarInstallResult<T>,
-{
-    let file = fs::File::open(archive_path)?;
-    let reader: Box<dyn Read> = match archive_path.to_string_lossy().to_ascii_lowercase().as_str() {
-        value if value.ends_with(".tar.gz") || value.ends_with(".tgz") => {
-            Box::new(flate2::read::GzDecoder::new(file))
-        }
-        value if value.ends_with(".tar.xz") => Box::new(xz2::read::XzDecoder::new(file)),
-        value if value.ends_with(".tar.bz2") => Box::new(bzip2::read::BzDecoder::new(file)),
-        value if value.ends_with(".tar") => Box::new(file),
-        _ => {
-            return Err(TarInstallError::Install(format!(
-                "unsupported archive format: {}",
-                archive_path.display()
-            )))
-        }
-    };
-
-    let mut archive = tar::Archive::new(reader);
-    callback(&mut archive)
 }
 
 fn collect_bin_targets(install_dir: &Path) -> TarInstallResult<Vec<(String, PathBuf)>> {

@@ -418,6 +418,7 @@ mod tests {
             version: "1.0.0".to_string(),
             filename: "test-package_1.0.0_amd64.deb".to_string(),
             sha256: Some("abc123".to_string()),
+            verified_key_fingerprint: None,
             url: "https://example.com/test-package.deb".to_string(),
             repo_name: "test-repo".to_string(),
             dependencies: vec!["dep1".to_string(), "dep2".to_string()],

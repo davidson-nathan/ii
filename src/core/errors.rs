@@ -33,6 +33,11 @@ pub enum IiError {
 
     IntegrityError(String),
 
+    MissingVerification {
+        source: String,
+        hint: String,
+    },
+
     // --- LEGACY / EXISTING ERRORS (Maintained for compatibility) ---
 
     // Configuration errors
@@ -180,6 +185,7 @@ impl fmt::Display for IiError {
                 )
             }
             IiError::IntegrityError(msg) => write!(f, "Integrity Check Failed: {}", msg),
+            IiError::MissingVerification { source, hint } => write!(f, "Verification required for {source}. {hint}"),
             IiError::ConfigNotFound(path) => {
                 write!(f, "Configuration not found at {}", path.display())
             }
@@ -391,6 +397,7 @@ impl IiError {
             | IiError::HttpError(_) => 5,
 
             IiError::VerificationFailed(_) | IiError::IntegrityError(_) => 6,
+            IiError::MissingVerification { .. } => 26,
 
             _ => 1,
         }

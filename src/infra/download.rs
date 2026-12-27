@@ -84,6 +84,7 @@ pub struct Downloader {
     connect_timeout_secs: u64,
     client: Option<reqwest::Client>,
     rate_limiter: Option<Arc<RateLimiter>>,
+    max_download_bytes: u64,
 }
 
 impl Default for Downloader {
@@ -100,7 +101,14 @@ impl Downloader {
             connect_timeout_secs: DEFAULT_CONNECT_TIMEOUT_SECS,
             client: None,
             rate_limiter: None,
+            max_download_bytes: 4 * 1024 * 1024 * 1024,
         }
+    }
+
+    /// Set the maximum number of bytes accepted from a download.
+    pub fn with_max_download_bytes(mut self, bytes: u64) -> Self {
+        self.max_download_bytes = bytes;
+        self
     }
 
     /// Initialize the async HTTP client
@@ -132,6 +140,7 @@ impl Downloader {
             connect_timeout_secs,
             client: None,
             rate_limiter: None,
+            max_download_bytes: 4 * 1024 * 1024 * 1024,
         }
     }
 
@@ -191,12 +200,26 @@ impl Downloader {
             )));
         }
 
-        let text = response
-            .text()
-            .await
-            .map_err(|e| IiError::DownloadFailed(e.to_string()))?;
-
-        Ok(text)
+        let mut response = response;
+        const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+        if response
+            .content_length()
+            .is_some_and(|n| n > MAX_TEXT_BYTES as u64)
+        {
+            return Err(IiError::DownloadFailed(
+                "metadata exceeds size limit".into(),
+            ));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(IiError::HttpError)? {
+            if chunk.len() > MAX_TEXT_BYTES.saturating_sub(bytes.len()) {
+                return Err(IiError::DownloadFailed(
+                    "metadata exceeds size limit".into(),
+                ));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        String::from_utf8(bytes).map_err(|e| IiError::DownloadFailed(e.to_string()))
     }
 
     /// Internal download implementation with atomic writes and optional verification
@@ -241,7 +264,7 @@ impl Downloader {
 
         if response.status() == reqwest::StatusCode::NOT_MODIFIED {
             tracing::info!("Cached: {} (Not Modified)", dest.display());
-            return Ok(());
+            return crate::infra::verification::verify_file(dest, expected_sha256);
         }
 
         if !response.status().is_success() {
@@ -252,6 +275,11 @@ impl Downloader {
         }
 
         let total_size = response.content_length().unwrap_or(0);
+        if total_size > self.max_download_bytes {
+            return Err(IiError::DownloadFailed(
+                "download exceeds size limit".into(),
+            ));
+        }
 
         let progress_bar = if show_progress {
             if total_size > 0 {
@@ -320,10 +348,19 @@ impl Downloader {
             };
 
             let mut response = response;
+            let mut received = 0u64;
             while let Some(chunk) = response.chunk().await.map_err(|e| {
                 let _ = std::fs::remove_file(&temp_path);
                 IiError::DownloadFailed(e.to_string())
             })? {
+                received = received.saturating_add(chunk.len() as u64);
+                if received > self.max_download_bytes {
+                    drop(dest_file);
+                    let _ = std::fs::remove_file(&temp_path);
+                    return Err(IiError::DownloadFailed(
+                        "download exceeds size limit".into(),
+                    ));
+                }
                 dest_file.write_all(&chunk).map_err(|e| {
                     let _ = std::fs::remove_file(&temp_path);
                     IiError::DownloadFailed(e.to_string())

@@ -546,6 +546,43 @@ impl History {
         Ok(())
     }
 
+    pub fn record_verification(
+        &self,
+        id: i64,
+        evidence: &crate::infra::verification::Provenance,
+    ) -> Result<(), IiError> {
+        self.db
+            .execute(
+                "INSERT INTO operation_verifications
+             (operation_id, verified_key_fingerprint, expected_checksum, computed_checksum)
+             VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![
+                    id,
+                    evidence.verified_key_fingerprint,
+                    evidence.expected_checksum,
+                    evidence.computed_checksum
+                ],
+            )
+            .to_db_result()?;
+        Ok(())
+    }
+
+    pub fn verification(
+        &self,
+        id: i64,
+    ) -> Result<Option<crate::infra::verification::Provenance>, IiError> {
+        use rusqlite::OptionalExtension;
+        self.db.query_row(
+            "SELECT verified_key_fingerprint, expected_checksum, computed_checksum FROM operation_verifications WHERE operation_id = ?1",
+            [id],
+            |row| Ok(crate::infra::verification::Provenance {
+                verified_key_fingerprint: row.get(0)?,
+                expected_checksum: row.get(1)?,
+                computed_checksum: row.get(2)?,
+            }),
+        ).optional().to_db_result()
+    }
+
     /// Record an operation with default native metadata.
     pub fn record(
         &self,
