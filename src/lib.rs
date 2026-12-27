@@ -62,3 +62,5 @@ pub use infra::loading_animations::{AsyncLoadingAnimator, LoadingAnimation, Load
 pub use infra::rate_limit::{RateLimitPermit, RateLimiter, RateLimiterConfig};
 
 pub mod self_manage;
+
+pub mod release_verify;

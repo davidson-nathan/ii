@@ -72,6 +72,7 @@ quick-xml = "=0.41.0"
 
 # Cryptography
 sha2 = "=0.10.9"
+ring = "=0.17.14"
 
 # Progress bars
 indicatif = "=0.18.6"

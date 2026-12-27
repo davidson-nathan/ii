@@ -371,18 +371,26 @@ ii db status --json
 ii db list
 ii db list --json
 ii db backup /path/to/backup.db
+ii db restore /path/to/backup.db --dry-run
 ii db restore /path/to/backup.db
+# Or choose a new destination
+ii db restore /path/to/backup.db --to /path/to/restored.db
 ii db create work /path/to/work.db
 ii db use work
 ii --database work db status
 ii db use standard
 ```
 
-Use `db add <name> <path>` to register a database and `db use <name>` to
-change the default. `--database <name>` selects a database for one command.
+The list shows the active selection and saved default. Use `db add <name> <path>`
+to register a database and `db use <name>` to change the default.
+`--database <name>` selects a database for one command. Use `--database standard`
+to select the standard path for one command.
 
-Opening an older database can upgrade its schema. Preview upgrades with
-`ii db upgrade --all --dry-run`. Restores never overwrite existing files.
+After an ii update, older databases are upgraded automatically when ii opens
+them, unless held after a downgrade. Use `ii db upgrade --all --dry-run` for an
+optional preview of the standard and registered databases. Use
+`ii db upgrade --all` to migrate them in advance. Restores never overwrite
+existing files.
 A downgrade can discard verification records and requires confirmation.
 See [Database management](../guides/database-management.md) for recovery
 instructions.

@@ -503,6 +503,7 @@ jobs:
           set -euo pipefail
           cp "${GITHUB_WORKSPACE}/install.sh" artifacts/install.sh
           chmod 755 artifacts/install.sh
+          python3 scripts/pin-installer.py artifacts
 
       - name: Generate SHA256SUMS
         run: |
@@ -510,29 +511,38 @@ jobs:
 
           cd artifacts
 
-          find . -type f \
-            \( -name "*.tar.gz" -o -name "*.deb" -o -name "*.rpm" -o -name "*.pkg.tar.zst" -o -name "install.sh" \) \
-            -print0 \
-            | sort -z \
-            | xargs -0 sha256sum > SHA256SUMS
-
+          python3 - <<'PYHASH'
+          import hashlib
+          from pathlib import Path
+          files = sorted(p for p in Path(".").rglob("*") if p.is_file() and
+                         (p.name.endswith((".tar.gz", ".deb", ".rpm", ".pkg.tar.zst")) or p.name == "install.sh"))
+          if len({p.name for p in files}) != len(files):
+              raise SystemExit("Duplicate release asset names")
+          Path("SHA256SUMS").write_text("".join(
+              f"{hashlib.file_digest(p.open('rb'), 'sha256').hexdigest()}  {p.name}\n" for p in files))
+          PYHASH
           test -s SHA256SUMS
-          echo "Generated checksums:"
-          cat SHA256SUMS
 
-      - name: Install cosign
-        uses: sigstore/cosign-installer@d7d6bc7722e3daa8354c50bcb52f4837da5e9b6a # v3.8.1
-
-      - name: Sign SHA256SUMS with cosign (keyless)
+      - name: Sign release manifest
         env:
-          COSIGN_YES: "true"
+          II_SIGNING_KEY: ${{ secrets.II_SIGNING_KEY }}
         run: |
           set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/ii-signing.pem"
+          trap 'rm -f "$key" "$RUNNER_TEMP/ii-message"' EXIT
+          test -n "$II_SIGNING_KEY"
+          printf '%s\n' "$II_SIGNING_KEY" > "$key"
+          public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+          test "$public" = "6b1d5555159217577d4d3a2a0ce2b74055d25c495e529dbe448805c797d6bd1d"
           cd artifacts
-          cosign sign-blob --yes \
-            --output-signature SHA256SUMS.sig \
-            --output-certificate SHA256SUMS.pem \
-            SHA256SUMS
+          python3 - <<'PYMSG'
+          import os
+          from pathlib import Path
+          Path(os.environ["RUNNER_TEMP"], "ii-message").write_bytes(
+              b"ii-release-v1\0" + os.environ["GITHUB_REF_NAME"].encode() + b"\0" + Path("SHA256SUMS").read_bytes())
+          PYMSG
+          openssl pkeyutl -sign -rawin -inkey "$key" -in "$RUNNER_TEMP/ii-message" -out SHA256SUMS.ed25519
 
       - name: Generate SBOM
         uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
@@ -564,8 +574,7 @@ jobs:
             artifacts/**/*.pkg.tar.zst
             artifacts/install.sh
             artifacts/SHA256SUMS
-            artifacts/SHA256SUMS.sig
-            artifacts/SHA256SUMS.pem
+            artifacts/SHA256SUMS.ed25519
             artifacts/sbom.spdx.json
           body_path: release-notes.md
           draft: false

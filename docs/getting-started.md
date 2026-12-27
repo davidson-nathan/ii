@@ -20,28 +20,21 @@ curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.s
 For user-local installs, add `~/.local/bin` to your `PATH`. Check the version
 with `ii --version`.
 
-### Verify a pinned release
+### Install a pinned release
 
-To verify the installer itself, choose a release tag and download all files
-from that same release. Replace the tag below with the release you intend to use.
+Download the installer from the release you intend to use, review it and
+run it with that tag. The published installer verifies its pinned archive
+and the signed release manifest automatically.
 
 ```bash
-RELEASE=vX.Y.Z
-BASE="https://github.com/nathansandev/ii/releases/download/$RELEASE"
-curl -fsSL -o install.sh "$BASE/install.sh"
-curl -fsSL -o SHA256SUMS "$BASE/SHA256SUMS"
-curl -fsSL -o SHA256SUMS.sig "$BASE/SHA256SUMS.sig"
-curl -fsSL -o SHA256SUMS.pem "$BASE/SHA256SUMS.pem"
-cosign verify-blob \
-  --certificate-identity-regexp 'https://github.com/nathansandev/ii/\.github/workflows/release\.yml@.*' \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate SHA256SUMS.pem --signature SHA256SUMS.sig SHA256SUMS
-awk '$2 == "install.sh" { print }' SHA256SUMS | sha256sum --check
+RELEASE=v0.1.8
+curl -fsSL -o install.sh "https://github.com/nathansandev/ii/releases/download/$RELEASE/install.sh"
+less install.sh
+bash install.sh "$RELEASE"
 ```
 
-Continue only if both verification commands succeed. Review the script, then
-run `bash install.sh "$RELEASE"`. Cosign must be installed for this verification
-step. A checksum alone cannot establish the publisher's identity.
+The installer itself must come from a trusted source. See
+[Signing and verification](signing-keys.md) for release signing details.
 
 ## 2. Install a native package
 
@@ -98,7 +91,11 @@ Standalone installations with a matching receipt can be updated with
 `ii update ii`. Update package-manager installations through their package
 manager.
 
-Back up the selected database before updating. See
+After updating, use ii normally. It upgrades the selected database when it opens
+it, unless the database was held after a downgrade. Back up important
+databases before updating. To inspect available databases, run `ii db list`.
+For an optional preview of schema changes, run
+`ii db upgrade --all --dry-run`. See
 [Database management](guides/database-management.md) for migration and recovery.
 To restore the previous standalone binary, run `ii self-rollback --dry-run`
 before `ii self-rollback`.

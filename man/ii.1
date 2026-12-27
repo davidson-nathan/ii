@@ -20,8 +20,9 @@ for the command list.
 .TP
 .B install [PACKAGE ...]
 Install packages. A package can also be supplied directly after ii.
-Use \-\-checksum SHA256 for a verified download when no checksum is available
-from the source.
+For downloads without a source checksum, supply a trusted digest with
+\-\-checksum SHA256. The deprecated \-\-insecure option does not bypass
+verification. Use \-\-slot to install a separate version.
 .TP
 .B remove [PACKAGE ...], purge [PACKAGE ...]
 Remove packages. Purge also removes configuration where supported.
@@ -29,45 +30,65 @@ Remove packages. Purge also removes configuration where supported.
 .B update [PACKAGE ...|TYPE:] [\-\-all] [\-\-check] [\-\-refresh]
 Update native packages by default. Use \-\-all for every source or TYPE: for
 one source. The \-\-check option checks without applying updates.
+Source-wide updates skip ii itself. Use
+.B ii update ii
+to update an eligible standalone installation explicitly.
 .TP
 .B refresh [TYPE]
 Refresh metadata. Native package manager refresh requires root.
 .TP
-.B list, search PACKAGE, info PACKAGE, status
-Inspect installed packages, search sources or view system status.
+.B list [TYPE:] [\-\-slots] [\-\-updates] [\-\-json]
+List installed packages. Use \-\-slots to show versions or \-\-updates to
+show available updates. Use \-\-name to filter by name.
+.TP
+.B search PACKAGE [\-\-repo] [\-\-json]
+Search for a package. Limit the search to configured repositories with
+\-\-repo.
+.TP
+.B info PACKAGE [\-\-json], status [\-\-json]
+Show package details or the system overview and health.
 .TP
 .B run PACKAGE[@SLOT]
 Run an installed application.
 .TP
-.B history, undo [ID], redo [ID]
-Inspect or replay recorded operations. Some operations cannot be reversed.
+.B history [\-\-limit N] [\-\-json | \-\-plain], history show ID
+Inspect recorded operations. Filter with \-\-package, \-\-operation,
+\-\-source or \-\-status.
+.TP
+.B undo [ID], redo [ID]
+Reverse or replay a recorded operation. Some operations cannot be reversed.
 .TP
 .B repo, key, lang, customize, config
 Manage repositories, signing keys, language runtimes, app settings or
 configuration. Use \-\-help after a command for its subcommands.
 .TP
 .B db
-Inspect and manage databases. Use db status to inspect the selected database,
-db list for the active selection,
-db upgrade \-\-all \-\-dry-run to preview standard and registered schemas, and
-db restore SOURCE [\-\-to DESTINATION] to restore to a new file.
-Without a destination, restore creates a uniquely named sibling.
-Downgrading can permanently discard records. Preview with \-\-dry-run.
+Inspect, select, back up and maintain SQLite databases. See DATABASE COMMANDS.
 .TP
 .B fix locks
 Inspect and remove stale package manager locks. Use \-\-dry-run to preview.
 .TP
-.B cleanup, build, demo
-Clean caches, build a PKGBUILD or display an animation demo.
+.B cleanup [\-\-all] [\-\-expired] [\-\-downloads] [\-\-git] [\-\-repo]
+Clean cache entries. Choose a cache category or expiration filter.
 .TP
-.B completions {bash|zsh|fish|tlsh}
-Print a bundled completion script.
+.B build PATH [\-\-install], demo
+Build a PKGBUILD, optionally installing it, or display an animation demo.
 .TP
-.B self-info, self-rollback, self-uninstall
-Inspect, restore or remove a standalone ii installation.
-Use \fBii update ii\fR to update an eligible standalone installation.
-Rollback checks the selected database schema against the previous receipt.
-See the database guide before downgrading.
+.B completions {bash|zsh|fish|tlsh} [\-\-workspace PATH] [\-\-force]
+Print a bundled completion script. With tlsh, \-\-workspace installs the
+completion into a workspace. Use \-\-force to replace a different file.
+.TP
+.B self-info [\-\-json]
+Inspect the running installation and its ownership.
+.TP
+.B self-rollback [\-\-yes] [\-\-dry-run]
+Restore the previous verified standalone binary. Rollback checks the selected
+database schema against the previous receipt. Preview with \-\-dry-run and
+consult DATABASE COMMANDS before downgrading.
+.TP
+.B self-uninstall [\-\-yes] [\-\-purge] [\-\-dry-run]
+Remove the standalone installation. \-\-purge also removes user data and
+configuration. Preview the paths with \-\-dry-run.
 .SH GLOBAL OPTIONS
 .TP
 .B \-q, \-\-quiet
@@ -83,7 +104,8 @@ Preview supported actions.
 Select user or system mode.
 .TP
 .B \-\-database NAME
-Select a registered database for this invocation.
+Select a registered database for this invocation. Use standard to select
+the standard path. The saved default remains unchanged.
 .TP
 .B \-y, \-\-yes
 Approve prompts where supported.
@@ -93,6 +115,47 @@ Fail when a prompt is required.
 .TP
 .B \-\-theme THEME, \-\-output-style STYLE, \-\-no-color
 Control terminal presentation.
+.SH DATABASE COMMANDS
+Database registrations and the saved default belong to the selected user or
+system scope. Use \-\-user or \-\-system to choose the scope explicitly.
+.TP
+.B db list [\-\-json]
+List the standard and registered databases, their paths, and the active and
+saved default selections. Missing files are marked. Use \-\-json for
+machine-readable output.
+.TP
+.B db status [\-\-json]
+Show the selected database path and schema version.
+.TP
+.B db use NAME
+Save a registered database as the default. Use standard to reset the default.
+.TP
+.B db add NAME PATH
+Register an existing database.
+.TP
+.B db create NAME PATH
+Create and register a new database.
+.TP
+.B db backup DESTINATION
+Save a consistent copy of the selected database to a new file.
+.TP
+.B db restore BACKUP [\-\-to DESTINATION] [\-\-dry-run]
+Restore to a new file. Without \-\-to, ii chooses a unique filename beside the
+backup, such as snapshot.restored.db. Existing files are never replaced.
+Use \-\-dry-run to preview the destination. The restored file is not
+automatically registered or selected.
+.TP
+.B db upgrade [\-\-all] [\-\-dry-run]
+After an ii update, older databases are normally upgraded when ii opens them.
+Use this command to upgrade in advance or resume after a downgrade.
+Without \-\-all, it targets the selected database. With \-\-all, it processes
+the standard and registered databases in the selected scope.
+Use \-\-dry-run for an optional schema preview.
+.TP
+.B db downgrade \-\-to VERSION [\-\-dry-run]
+Preview or downgrade the selected database. Downgrading can permanently
+discard records. The actual downgrade requires two interactive confirmations
+and creates a backup first.
 .SH FILES
 .TP
 .I ~/.config/ii/ii.conf
@@ -111,7 +174,12 @@ Default system database.
 sudo ii install htop
 ii list --slots
 ii history
+ii db list
 ii db status --json
+ii \-\-database standard db status
+ii db upgrade \-\-all \-\-dry-run
+ii db restore /path/to/backup.db \-\-dry-run
+ii db restore /path/to/backup.db
 ii self-info --json
 .fi
 .SH SEE ALSO

@@ -37,8 +37,7 @@ fn verification_requires_a_digest_or_explicit_opt_out() {
         checksum: None
     }
     .expected("test", None)
-    .unwrap()
-    .is_none());
+    .is_err());
     let digest = "A".repeat(64);
     assert_eq!(
         options.expected("test", Some(digest)).unwrap().unwrap(),
@@ -158,48 +157,31 @@ async fn release_without_a_checksum_is_rejected() {
 }
 
 #[tokio::test]
-async fn release_uses_only_the_matching_checksum_entry() {
-    std::env::set_var("II_ALLOW_HTTP", "1");
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/sums", listener.local_addr().unwrap());
-    let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut request = [0; 1024];
-        let _ = stream.read(&mut request);
-        let body = format!(
-            "{}  other.tar.gz\n{}  tool.tar.gz\n",
-            "a".repeat(64),
-            "b".repeat(64)
-        );
-        write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        )
-        .unwrap();
-    });
+async fn unsigned_sidecar_does_not_establish_trust() {
     let asset = ii::app::git::GitAsset::from_name_and_url(
         "tool.tar.gz".into(),
         "https://example.invalid/tool.tar.gz".into(),
         1,
     );
-    let sidecar = ii::app::git::GitAsset::from_name_and_url("SHASUMS256.txt".into(), url, 1);
     let release = ii::app::git::GitRelease {
-        version: "1".into(),
+        version: "v1".into(),
         name: None,
         prerelease: false,
-        assets: vec![asset.clone(), sidecar],
+        assets: vec![
+            asset.clone(),
+            ii::app::git::GitAsset::from_name_and_url(
+                "SHA256SUMS".into(),
+                "https://example.invalid/sums".into(),
+                1,
+            ),
+        ],
     };
-    let digest = ii::infra::verification::release_checksum(
+    let result = ii::infra::verification::release_checksum(
         &VerificationOptions::default(),
         &release,
         &asset,
         &mut Downloader::new(),
     )
-    .await
-    .unwrap()
-    .unwrap();
-    server.join().unwrap();
-    assert_eq!(digest, "b".repeat(64));
+    .await;
+    assert!(result.is_err());
 }

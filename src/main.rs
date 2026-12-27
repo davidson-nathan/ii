@@ -113,6 +113,31 @@ fn cmd_demo(animation: Option<&str>, process: &str, name: Option<&str>, verbose:
 
 /// Main entry point for ii
 fn main() {
+    // Used by the installer only after checking the archive against its embedded pin.
+    let raw: Vec<_> = std::env::args_os().collect();
+    if raw.get(1).is_some_and(|v| v == "__verify-release") {
+        let result = (|| -> std::result::Result<(), String> {
+            if raw.len() != 7 {
+                return Err("Invalid verification arguments".into());
+            }
+            let tag = raw[2].to_str().ok_or("Invalid tag")?;
+            let manifest = std::fs::read(&raw[3]).map_err(|e| e.to_string())?;
+            let signature = std::fs::read(&raw[4]).map_err(|e| e.to_string())?;
+            ii::release_verify::verify_manifest(tag, &manifest, &signature)?;
+            let manifest = std::str::from_utf8(&manifest).map_err(|e| e.to_string())?;
+            let asset = raw[5].to_str().ok_or("Invalid asset")?;
+            let expected = ii::release_verify::checksum(manifest, asset)?;
+            if raw[6].to_str() != Some(expected.as_str()) {
+                return Err("Signed checksum differs from bootstrap pin".into());
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let args = ii::cli::shortcuts::expand_args(std::env::args_os());
     let mut command = Cli::command();
     let no_color = args
@@ -185,7 +210,12 @@ fn run(cli: Cli) -> Result<()> {
             return Err(IiError::InvalidOperation("Database downgrade requires two interactive confirmations; remove -y and --non-interactive".into()));
         }
         return ii::core::db::management::run(
-            action, &root, &selected, &default, cli.database.as_deref(), overrides.dry_run,
+            action,
+            &root,
+            &selected,
+            &default,
+            cli.database.as_deref(),
+            overrides.dry_run,
         );
     }
     // Propagate the selected path to worker processes as well.

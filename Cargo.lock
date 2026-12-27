@@ -845,6 +845,7 @@ dependencies = [
  "libc",
  "quick-xml",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

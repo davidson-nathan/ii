@@ -29,7 +29,7 @@ fn help_styles() -> clap::builder::Styles {
   ii history                         Review recent changes")]
 #[command(author, version = crate::VERSION, about, long_about = None)]
 pub struct Cli {
-    /// Select a registered database for this invocation
+    /// Select a database for this invocation. Use 'standard' for the standard path.
     #[arg(long, global = true)]
     pub database: Option<String>,
 
@@ -214,15 +214,17 @@ pub enum Commands {
     },
 
     /// Print a bundled shell completion script
+    ///
+    /// Use --workspace with tlsh to install the completion in a workspace.
     Completions {
         #[arg(value_enum)]
         shell: CompletionShell,
 
-        /// Install the tlsh completion in a tlsh workspace
+        /// Install the tlsh completion in this workspace
         #[arg(long, value_name = "WORKSPACE")]
         workspace: Option<PathBuf>,
 
-        /// Replace a different existing tlsh completion
+        /// Replace a different existing tlsh completion in the workspace
         #[arg(long, requires = "workspace")]
         force: bool,
     },
@@ -234,11 +236,15 @@ pub enum Commands {
     },
 
     /// Install one or more packages
+    ///
+    /// Downloads require a trusted checksum when one cannot be obtained from
+    /// the source. Supply it with --checksum. The deprecated --insecure
+    /// option does not bypass verification.
     #[command(alias = "add", alias = "i")]
     Install {
         packages: Vec<String>,
 
-        /// Disable verification when no checksum is available
+        /// Deprecated option. Downloads still require a checksum
         #[arg(long)]
         insecure: bool,
 
@@ -340,12 +346,13 @@ pub enum Commands {
     ///
     /// Default: native system update. Use --all for every source, or a type
     /// selector (sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:) for one source.
+    /// Source-wide updates skip ii. Use ii update ii for a standalone install.
     #[command(alias = "up")]
     Update {
         /// Optional package names or type selectors (for example: ii update ii)
         packages: Vec<String>,
 
-        /// Disable verification when no checksum is available
+        /// Deprecated option. Downloads still require a checksum
         #[arg(long)]
         insecure: bool,
 
@@ -381,6 +388,7 @@ pub enum Commands {
         #[command(subcommand)]
         action: Option<HistoryAction>,
 
+        /// Maximum number of history entries to show
         #[arg(short, long)]
         limit: Option<usize>,
 
@@ -573,8 +581,12 @@ pub enum Commands {
     },
 
     /// Restore the previous verified standalone binary
+    ///
+    /// Checks the selected database against the previous receipt's schema.
+    /// Use --dry-run to check compatibility without replacing the binary.
     #[command(name = "self-rollback")]
     SelfRollback {
+        /// Skip the confirmation prompt
         #[arg(short = 'y', long)]
         yes: bool,
     },
@@ -996,45 +1008,70 @@ mod tests;
 
 #[derive(Subcommand, Debug)]
 pub enum DbAction {
+    /// Show the selected database and its schema version
     Status {
+        /// Print status as JSON
         #[arg(long)]
         json: bool,
     },
     /// List the standard and registered databases and the active selection
+    ///
+    /// The active selection applies to this invocation. The default is saved
+    /// for future commands. Missing database files are marked in the list.
     List {
+        /// Print database names, paths and selection information as JSON
         #[arg(long)]
         json: bool,
     },
+    /// Set the default database, or use 'standard' to reset it
     Use {
+        /// Registered database name or standard
         name: String,
     },
-    Add {
-        name: String,
-        path: PathBuf,
-    },
-    Create {
-        name: String,
-        path: PathBuf,
-    },
+    /// Register an existing database
+    Add { name: String, path: PathBuf },
+    /// Create and register a new database
+    Create { name: String, path: PathBuf },
+    /// Upgrade databases explicitly
+    ///
+    /// ii normally upgrades an older database when it opens it. Use this
+    /// command to upgrade in advance or resume upgrades after a downgrade.
     #[command(after_help = "Preview all databases with: ii db upgrade --all --dry-run")]
     Upgrade {
+        /// Show schema changes without upgrading
         #[arg(long)]
         dry_run: bool,
-        /// Prepare the standard and registered databases in this scope
+        /// Upgrade the standard and registered databases in this scope
         #[arg(long)]
         all: bool,
     },
+    /// Downgrade the selected database after interactive confirmation
+    ///
+    /// Downgrading can permanently discard records. A backup is created
+    /// before conversion. Preview the changes with --dry-run.
     Downgrade {
+        /// Target schema version
         #[arg(long)]
         to: u32,
+        /// Show the downgrade without changing the database
         #[arg(long)]
         dry_run: bool,
     },
+    /// Save a consistent copy of the selected database
     Backup {
+        /// New backup file
+        #[arg(value_name = "DESTINATION")]
         path: PathBuf,
     },
-    #[command(after_help = "Without --to, a new file is created beside the backup. Existing files are never replaced.")]
+    /// Restore a backup to a new file
+    ///
+    /// Without --to, ii creates a uniquely named file beside the backup,
+    /// such as snapshot.restored.db. Existing files are never replaced.
+    /// The restored database is not automatically registered or selected.
+    #[command(after_help = "Example: ii db restore snapshot.db --dry-run")]
     Restore {
+        /// Backup file to restore
+        #[arg(value_name = "BACKUP")]
         path: PathBuf,
         /// New destination file (defaults to a unique sibling of the backup)
         #[arg(long)]

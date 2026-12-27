@@ -34,13 +34,9 @@ impl VerificationOptions {
                 .map(Some)
                 .map_err(IiError::ValidationError);
         }
-        if self.insecure {
-            tracing::warn!("Proceeding without artifact verification (--insecure): {source}");
-            return Ok(None);
-        }
         Err(IiError::MissingVerification {
             source: source.into(),
-            hint: "Provide --checksum <SHA256> or explicitly use --insecure.".into(),
+            hint: "Provide a trusted --checksum <SHA256>.".into(),
         })
     }
 }
@@ -79,40 +75,67 @@ pub async fn release_checksum(
     asset: &crate::app::git::GitAsset,
     downloader: &mut Downloader,
 ) -> Result<Option<String>> {
-    if options.checksum.is_some() {
-        return options.expected(&asset.name, None);
+    // A checksum hosted beside an unsigned archive is not an independent trust anchor.
+    // Require an explicit digest unless a configured signing key authenticates the manifest.
+    let official = asset
+        .download_url
+        .starts_with("https://github.com/nathansandev/ii/releases/download/");
+    if !official && std::env::var_os("II_RELEASE_SIGNING_KEY").is_none() {
+        let checksum = options.expected(&asset.name, None)?;
+        eprintln!(
+            "{}: checksum verification only; publisher signature was not verified.",
+            asset.name
+        );
+        return Ok(checksum);
     }
-    let sidecar = release
+    let key = if official {
+        None
+    } else {
+        let key_path = std::env::var_os("II_RELEASE_SIGNING_KEY").unwrap();
+        let key_text = std::fs::read_to_string(key_path)?;
+        let key_text = key_text.trim();
+        if key_text.len() != 64 || !key_text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(IiError::VerificationFailed(
+                "Expected a 32-byte hex Ed25519 public key".into(),
+            ));
+        }
+        Some(
+            (0..32)
+                .map(|i| u8::from_str_radix(&key_text[i * 2..i * 2 + 2], 16).unwrap())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let manifest = release
         .assets
         .iter()
-        .find(|a| a.name == format!("{}.sha256", asset.name))
-        .or_else(|| {
-            release.assets.iter().find(|a| {
-                matches!(
-                    a.name.as_str(),
-                    "SHASUMS256.txt" | "SHA256SUMS" | "CHECKSUMS"
-                )
-            })
-        });
-    let discovered = if let Some(sidecar) = sidecar {
-        let text = downloader.download_to_string(&sidecar.download_url).await?;
-        let checksum = if sidecar.name == format!("{}.sha256", asset.name) {
-            parse_checksum(text.trim()).ok().or_else(|| {
-                crate::app::tar::verifier::TarVerifier::parse_shasums256(&text, &asset.name)
-            })
-        } else {
-            crate::app::tar::verifier::TarVerifier::parse_shasums256(&text, &asset.name)
-        };
-        Some(checksum.ok_or_else(|| {
-            IiError::IntegrityError(format!(
-                "No valid SHA256 for {} in {}",
-                asset.name, sidecar.name
-            ))
-        })?)
-    } else {
-        None
+        .find(|a| a.name == "SHA256SUMS")
+        .ok_or_else(|| IiError::VerificationFailed("Missing signed SHA256SUMS".into()))?;
+    let signature = release
+        .assets
+        .iter()
+        .find(|a| a.name == "SHA256SUMS.ed25519")
+        .ok_or_else(|| IiError::VerificationFailed("Missing release signature".into()))?;
+    let temp = tempfile::tempdir()?;
+    let manifest_path = temp.path().join("manifest");
+    let signature_path = temp.path().join("signature");
+    downloader
+        .download(&manifest.download_url, &manifest_path)
+        .await?;
+    downloader
+        .download(&signature.download_url, &signature_path)
+        .await?;
+    let bytes = std::fs::read(manifest_path)?;
+    let sig = std::fs::read(signature_path)?;
+    let verified = match key {
+        Some(key) => crate::release_verify::verify_with_key(&release.version, &bytes, &sig, &key),
+        None => crate::release_verify::verify_manifest(&release.version, &bytes, &sig),
     };
-    options.expected(&asset.name, discovered)
+    verified.map_err(IiError::VerificationFailed)?;
+    let manifest = std::str::from_utf8(&bytes)
+        .map_err(|_| IiError::VerificationFailed("Invalid signed manifest".into()))?;
+    let digest = crate::release_verify::checksum(manifest, &asset.name)
+        .map_err(IiError::VerificationFailed)?;
+    options.expected(&asset.name, Some(digest))
 }
 
 pub fn validate_asset_name(name: &str) -> Result<()> {

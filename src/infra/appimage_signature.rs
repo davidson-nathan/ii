@@ -44,7 +44,7 @@ fn section_data(
 /// public key is never used as a trust anchor.
 pub fn verify_if_configured(path: &Path) -> Result<Option<String>> {
     let Some(key) = std::env::var_os("II_APPIMAGE_SIGNING_KEY") else {
-        return Ok(None);
+        return Err(invalid());
     };
     verify(path, Path::new(&key))
 }
@@ -54,7 +54,7 @@ pub fn verify(path: &Path, key: &Path) -> Result<Option<String>> {
     let size = file.metadata()?.len();
     let mut header = [0u8; 64];
     if file.read(&mut header)? < 16 || &header[..4] != b"\x7fELF" || &header[8..11] != b"AI\x02" {
-        return Ok(None);
+        return Err(invalid());
     }
     let little = match header[5] {
         1 => true,
@@ -128,19 +128,12 @@ pub fn verify(path: &Path, key: &Path) -> Result<Option<String>> {
                     return Err(invalid());
                 }
                 let data = section_data(&mut file, offset, length, 1024 * 1024, size)?;
-                signature = Some(data.into_iter().take_while(|b| *b != 0).collect::<Vec<_>>());
+                signature = Some(data);
             }
         }
     }
-    let Some(signature) = signature else {
-        return Ok(None);
-    };
-    if signature.is_empty()
-        || (signature.len() == 64 && signature.iter().all(u8::is_ascii_hexdigit))
-    {
-        return Ok(None);
-    }
-    if !signature.starts_with(b"-----BEGIN PGP SIGNATURE-----") || ranges.len() != 2 {
+    let signature = signature.ok_or_else(invalid)?;
+    if signature.len() < 64 || signature[64..].iter().any(|b| *b != 0) || ranges.len() != 2 {
         return Err(invalid());
     }
     ranges.sort_unstable();
@@ -163,11 +156,21 @@ pub fn verify(path: &Path, key: &Path) -> Result<Option<String>> {
         hash.update(&buffer[..n]);
         position += n as u64;
     }
-    let temp = tempfile::tempdir()?;
-    let digest_path = temp.path().join("digest");
-    let sig_path = temp.path().join("signature.asc");
-    std::fs::write(&digest_path, format!("{:x}", hash.finalize()))?;
-    std::fs::write(&sig_path, signature)?;
-    crate::infra::gpg::verify_detached_signature_with_fingerprint(&digest_path, &sig_path, key)
-        .map(Some)
+    let key_text = std::fs::read_to_string(key)?;
+    let key_text = key_text.trim();
+    if key_text.len() != 64 || !key_text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(IiError::VerificationFailed(
+            "Expected hex Ed25519 public key".into(),
+        ));
+    }
+    let public: Vec<u8> = (0..32)
+        .map(|i| u8::from_str_radix(&key_text[i * 2..i * 2 + 2], 16).unwrap())
+        .collect();
+    let digest = hash.finalize();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &public)
+        .verify(&digest, &signature[..64])
+        .map_err(|_| {
+            IiError::VerificationFailed("AppImage signature verification failed".into())
+        })?;
+    Ok(Some(format!("{:x}", Sha256::digest(&public))))
 }

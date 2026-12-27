@@ -1,8 +1,9 @@
 # SQLite database management
 
-ii upgrades the selected database on first use after an application update.
-A current database opens without migration. A database from a newer ii is
-refused. Upgrading the binary does not require access to every user's files.
+After an application update, use ii normally. It upgrades an older selected
+database when it opens it, unless the database was explicitly held after a
+downgrade. A current database opens without migration. A database from a newer
+ii is refused. Upgrading the binary does not require access to every user's files.
 
 ## Select a database
 
@@ -22,6 +23,8 @@ system mode. Use `--user` or `--system` to choose the scope explicitly.
 The list shows the standard database and registered databases, the active
 selection and the saved default. Use `ii --database <name> db list` to see
 the selection for one invocation. `standard` selects the standard path.
+The list also marks missing files. Use `ii db status --json` to inspect the
+selected database's schema.
 A one-command override leaves the saved selection unchanged. Database
 selection changes ii's records and can affect future package operations.
 Verify the selected path and host state before installing or removing packages.
@@ -32,11 +35,15 @@ Verify the selected path and host state before installing or removing packages.
 ii db backup /absolute/path/snapshot.db
 ii db restore /absolute/path/snapshot.db --dry-run
 ii db restore /absolute/path/snapshot.db
+# Or choose a new destination
+ii db restore /absolute/path/snapshot.db --to /absolute/path/restored.db
 ```
 
-Restore creates a new file beside the backup. Use `--to <path>` to choose
-another destination. Existing files are never replaced. Register the restored
-database with `ii db add <name> <path>` after reviewing it.
+Restore creates a new file beside the backup, such as `snapshot.restored.db`.
+If that name exists, ii tries a numbered name. The dry run shows the proposed
+destination. Use `--to <path>` to choose another destination. Existing files
+and symlinks are never replaced. Restore leaves the active selection unchanged.
+Register the restored database with `ii db add <name> <path>` after reviewing it.
 
 ## Upgrade databases
 
@@ -45,8 +52,10 @@ ii db upgrade --all --dry-run
 ii db upgrade --all
 ```
 
-The `--all` option processes the standard and registered databases in the
-selected scope. Each database is committed independently. Migration snapshots
+The `--all` option processes the existing standard database and registered
+databases in the selected scope, counting each file once. The dry run reports
+schema versions without migrating files and fails if a database requires a
+newer ii. Each database is committed independently. Migration snapshots
 are retained beside the database in private `ii-migration-*` directories.
 Backups contain sensitive history.
 
@@ -60,8 +69,10 @@ ii db upgrade --all --dry-run
 ii update ii --check
 ```
 
-The preview does not migrate databases or guarantee that migration will succeed.
-Migration occurs when ii opens a database.
+The preview is optional and does not guarantee that migration will succeed.
+You can continue using ii normally. It migrates each database when it opens it.
+Use `ii db upgrade --all` when you want to migrate the databases in this scope
+in advance.
 
 ## Downgrade before rolling back ii
 

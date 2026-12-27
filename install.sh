@@ -89,6 +89,7 @@ BUILD_FROM_SOURCE=false
 BUILD_FEATURES="${BUILD_FEATURES:-cli}"
 RESOLVED_VERSION=""
 PREV_BIN_BACKUP=""
+ROLLBACK_READY=false
 INSTALLATION_FAILED=false
 UNINSTALL_MODE=false
 USER_CANCELLED=false
@@ -97,7 +98,7 @@ USER_CANCELLED=false
 VERBOSE=false
 QUIET=false
 LOG_FILE=""
-NO_COLOR=false
+NO_COLOR="${NO_COLOR:-false}"
 
 # Sudo detection
 HAS_SUDO=false
@@ -129,6 +130,13 @@ TMP_CHECKSUMS=""
 # COLOR DEFINITIONS
 # ==============================================================================
 
+# Resolve color options before initializing the readonly palette.
+for arg in "$@"; do
+    if [[ "$arg" == "--no-color" ]]; then
+        NO_COLOR=true
+    fi
+done
+
 # Check if colors should be disabled
 if [[ -t 1 ]] && [[ "${NO_COLOR:-}" != "true" ]] && [[ ! "${TERM:-}" =~ ^(dumb|unknown)$ ]]; then
     readonly COLOR_RESET='\033[0m'
@@ -149,6 +157,8 @@ else
     readonly COLOR_CYAN=''
     readonly COLOR_BOLD_RED=''
 fi
+
+readonly COLOR_BOLD_CYAN="${COLOR_BOLD}${COLOR_CYAN}"
 
 # ==============================================================================
 # OUTPUT FUNCTIONS
@@ -173,7 +183,7 @@ print_message() {
             color="$COLOR_YELLOW"
             ;;
         success)
-            prefix="[OK]"
+            prefix="✓"
             color="$COLOR_GREEN"
             ;;
         info)
@@ -199,9 +209,9 @@ print_message() {
     
     # Format output
     if [[ -n "$prefix" ]]; then
-        printf "${color}%s${COLOR_RESET} %s\n" "$prefix" "$message"
+        printf "    %b%s%b %s\n" "$color" "$prefix" "$COLOR_RESET" "$message"
     else
-        printf "%s\n" "$message"
+        printf "    %s\n" "$message"
     fi
     
     # Log to file if enabled
@@ -221,18 +231,60 @@ die() {
     exit "$exit_code"
 }
 
-# Print section header
-# Usage: print_header <title>
+# Print a centered installer banner.
+print_centered() {
+    local title="$1" padding
+    padding=$(( (60 - ${#title}) / 2 ))
+    printf '%*s%s\n' "$padding" '' "$title"
+}
+
+print_banner() {
+    printf '\n%b%s%b\n' "$COLOR_BOLD_CYAN" '============================================================' "$COLOR_RESET"
+    printf '%b' "$COLOR_BOLD_CYAN"
+    print_centered "ii INSTALLER"
+    printf '%b' "$COLOR_RESET"
+    print_centered "$SCRIPT_VERSION"
+    printf '%b%s%b\n' "$COLOR_BOLD_CYAN" '============================================================' "$COLOR_RESET"
+}
+
+# Keep the existing section heading for standalone actions such as uninstall.
 print_header() {
     local title="$1"
-    local width=60
-    local padding=$(( (width - ${#title} - 2) / 2 ))
-    
-    echo ""
-    printf "${COLOR_BOLD}${COLOR_CYAN}%${width}s${COLOR_RESET}\n" | tr ' ' '='
-    printf "${COLOR_BOLD}${COLOR_CYAN}%${padding}s %s %${padding}s${COLOR_RESET}\n" "" "$title" ""
-    printf "${COLOR_BOLD}${COLOR_CYAN}%${width}s${COLOR_RESET}\n" | tr ' ' '='
-    echo ""
+    printf '\n  %b%s%b\n' "$COLOR_BOLD_CYAN" "$title" "$COLOR_RESET"
+    printf '  %s\n' '------------------------------------------------'
+}
+
+print_stage() {
+    if [[ "$QUIET" == true ]]; then
+        return
+    fi
+    printf '\n  %b[%s/4] %s%b\n' "$COLOR_BOLD_CYAN" "$1" "$2" "$COLOR_RESET"
+}
+
+print_environment() {
+    if [[ "$QUIET" == true ]]; then
+        return
+    fi
+    printf '    %-12s %s\n' 'Distribution' "$1" 'Architecture' "$2" 'Install path' "$INSTALL_DIR"
+}
+
+print_completion() {
+    local release="$1"
+    print_stage 4 "Complete"
+    print_success "ii $release installed successfully"
+    if [[ "$QUIET" == true ]]; then
+        return
+    fi
+    if [[ "$2" == true ]]; then
+        printf '\n    %bSystem directories%b\n' "$COLOR_BOLD" "$COLOR_RESET"
+        printf '      %-8s %s\n' 'Config' "$SYSTEM_CONFIG_DIR" 'Data' "$SYSTEM_DATA_DIR" 'Cache' "$SYSTEM_CACHE_DIR" 'Logs' "$SYSTEM_LOG_DIR"
+    fi
+    printf '\n    %bUser directories%b\n' "$COLOR_BOLD" "$COLOR_RESET"
+    printf '      %-8s %s\n' 'Config' "$USER_CONFIG_DIR" 'Data' "$USER_DATA_DIR" 'Cache' "$USER_CACHE_DIR"
+    printf '\n    %b[####################]%b 100%%\n' "$COLOR_GREEN" "$COLOR_RESET"
+    printf '\n============================================================\n'
+    print_centered "Run: ii --help"
+    printf '============================================================\n'
 }
 
 # Print a progress step
@@ -355,7 +407,7 @@ cleanup_on_exit() {
     fi
     
     # Rollback on failure
-    if [[ "$exit_code" -ne 0 ]] && [[ "$INSTALLATION_FAILED" = false ]] && [[ "$USER_CANCELLED" = false ]]; then
+    if [[ "$exit_code" -ne 0 ]] && [[ "$ROLLBACK_READY" = true ]] && [[ "$INSTALLATION_FAILED" = false ]] && [[ "$USER_CANCELLED" = false ]]; then
         rollback_install
     fi
     
@@ -540,12 +592,19 @@ resolve_version_tag() {
 
 # Download and verify release binary
 # Usage: download_release <version> <distro> <architecture>
+# Populated in published installers by scripts/pin-installer.py.
+pinned_archive_hash() {
+    case "$1" in
+        # RELEASE_ARCHIVE_PINS
+        *) return 1 ;;
+    esac
+}
+
 download_release() {
     local requested_version="$1"
     local distro="$2"
     local architecture="$3"
     
-    print_header "Downloading Release"
     
     # Resolve version
     local version_tag
@@ -581,33 +640,11 @@ download_release() {
             "Try building from source: install.sh --build"
     fi
 
-    # Optional authenticity check when cosign is installed
-    if command -v cosign >/dev/null 2>&1; then
-        print_step "Verifying SHA256SUMS signature with cosign..."
-        local sig_path cert_path
-        sig_path="$TMP_BASE/SHA256SUMS.sig"
-        cert_path="$TMP_BASE/SHA256SUMS.pem"
-        if curl_secure -o "$sig_path" "${base_url}/SHA256SUMS.sig" 2>/dev/null \
-            && curl_secure -o "$cert_path" "${base_url}/SHA256SUMS.pem" 2>/dev/null; then
-            if cosign verify-blob \
-                --certificate-identity-regexp "https://github.com/${REPO_OWNER}/${REPO_NAME}/\\.github/workflows/release\\.yml@.*" \
-                --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-                --certificate "$cert_path" \
-                --signature "$sig_path" \
-                "$TMP_CHECKSUMS"; then
-                print_success "Release checksums signature verified"
-            else
-                die "$EXIT_INSTALLATION_FAILED" \
-                    "cosign signature verification failed for SHA256SUMS." \
-                    "If this is unexpected, do not install and report via SECURITY.md."
-            fi
-        else
-            die "$EXIT_INSTALLATION_FAILED" "Cosign is installed but release signature files are missing."
-        fi
-    else
-        print_info "cosign not found; verifying integrity via SHA256SUMS only (install cosign for authenticity checks)."
-    fi
-    
+    # Release builds inject archive pins into pinned_archive_hash.
+    local signature_path="$TMP_BASE/SHA256SUMS.ed25519"
+    curl_secure -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
+        || die "$EXIT_INSTALLATION_FAILED" "Missing release signature."
+
     # Try distro-specific binary, fallback to static
     local archive_name="ii-${version_tag}-${architecture}-${suffix}.tar.gz"
     local archive_path="$TMP_BASE/$archive_name"
@@ -620,27 +657,13 @@ download_release() {
         curl_secure -o "$archive_path" "${base_url}/${archive_name}"
     fi
     
-    # Verify checksum
-    print_step "Verifying checksum..."
-    local expected_checksum
-    expected_checksum=$(awk -v f="$archive_name" '{name=$2; sub(/^\*/, "", name); sub(/^\.\//, "", name); if (name == f) {print $1; exit}}' "$TMP_CHECKSUMS")
-    
-    if [[ -z "$expected_checksum" ]]; then
-        die "$EXIT_INSTALLATION_FAILED" "Missing checksum for ${archive_name} in SHA256SUMS."
-    fi
-    
-    local actual_checksum
+    # Authenticate the bootstrap archive with a pin embedded in this installer.
+    local pinned_hash actual_checksum
+    pinned_hash=$(pinned_archive_hash "$archive_name")
+    [[ -n "$pinned_hash" ]] || die "$EXIT_INSTALLATION_FAILED" "No trusted archive pin."
     actual_checksum=$(sha256sum "$archive_path" | awk '{print $1}')
-    
-    if [[ "$actual_checksum" != "$expected_checksum" ]]; then
-        die "$EXIT_INSTALLATION_FAILED" \
-            "Checksum verification failed!" \
-            "Expected: $expected_checksum" \
-            "Actual:   $actual_checksum"
-    fi
-    
-    print_success "Checksum verified"
-    
+    [[ "$actual_checksum" == "$pinned_hash" ]] || die "$EXIT_INSTALLATION_FAILED" "Archive pin mismatch."
+
     # Extract archive
     print_step "Extracting archive..."
     if file "$archive_path" | grep -q "gzip"; then
@@ -663,6 +686,8 @@ download_release() {
         TMP_BIN="$archive_path"
     fi
     
+    "$TMP_BIN" __verify-release "$version_tag" "$TMP_CHECKSUMS" "$signature_path" "$archive_name" "$actual_checksum" \
+        || die "$EXIT_INSTALLATION_FAILED" "Release signature verification failed."
     print_success "Binary downloaded and verified"
 }
 
@@ -672,7 +697,6 @@ download_release() {
 
 # Build from source using cargo
 build_from_source() {
-    print_header "Building from Source"
 
     # Check for cargo
     if ! command_exists cargo; then
@@ -714,7 +738,6 @@ build_from_source() {
 
 # Create system directories (requires sudo)
 create_system_directories() {
-    print_header "Creating System Directories"
     
     if [[ "$HAS_SUDO" = false ]]; then
         print_warning "sudo not available. Skipping system directories."
@@ -751,7 +774,6 @@ create_system_directories() {
 
 # Create user directories (no sudo required)
 create_user_directories() {
-    print_header "Creating User Directories"
     
     print_step "Creating directories..."
     
@@ -769,7 +791,6 @@ create_user_directories() {
 
 # Install the binary
 install_binary() {
-    print_header "Installing Binary"
     
     local target="${INSTALL_DIR}/ii"
     
@@ -800,6 +821,8 @@ install_binary() {
         print_info "Backed up existing binary"
     fi
     
+    # Rollback is safe only after the previous binary has been backed up.
+    ROLLBACK_READY=true
     # Install binary
     print_step "Installing to $target..."
     if [[ -w "$INSTALL_DIR" ]]; then
@@ -927,14 +950,13 @@ ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
 ${COLOR_BOLD}INTEGRITY${COLOR_RESET}
     All network fetches use HTTPS with TLS 1.2+ (curl --proto '=https').
     Pre-built release archives are verified against the release SHA256SUMS file
-    before extraction. When cosign is available, SHA256SUMS is also checked
-    against the keyless cosign signature attached to the release (see SECURITY.md).
+    using installer-pinned hashes and mandatory Ed25519 signatures.
 
     Recommended verification flow for install.sh:
       1. Download from a release (not unpinned main):
            curl -fsSL -o install.sh \\
              https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/install.sh
-      2. Optionally verify release SHA256SUMS with cosign (SECURITY.md).
+      2. Release signatures are verified by the pinned Rust binary.
       3. Run: bash install.sh
          or pin integrity: II_INSTALL_SHA256=<hash> bash install.sh
 
@@ -1090,12 +1112,9 @@ main() {
     fi
     
     # Display header
-    print_header "$SCRIPT_NAME $SCRIPT_VERSION"
-    
-    # Display system information
-    print_info "Distribution: $distro"
-    print_info "Architecture: $architecture"
-    print_info "Install directory: $INSTALL_DIR"
+    print_banner
+    print_stage 1 "System detection"
+    print_environment "$distro" "$architecture"
     
     if [[ "$VERBOSE" = true ]]; then
         print_info "Verbose mode: enabled"
@@ -1103,12 +1122,15 @@ main() {
     
     # Build or download
     if [[ "$BUILD_FROM_SOURCE" = true ]]; then
+        print_stage 2 "Build from source"
         build_from_source
     else
+        print_stage 2 "Download and verify release"
         download_release "$VERSION" "$distro" "$architecture"
     fi
     
     # Create directories and install
+    print_stage 3 "Install ii"
     if [[ "$INSTALL_DIR" == /usr/local/bin || "$INSTALL_DIR" == /usr/bin ]]; then
         create_system_directories
     fi
@@ -1124,27 +1146,14 @@ main() {
     
     # Mark success
     INSTALLATION_FAILED=false
+    ROLLBACK_READY=false
     
     # Show completion summary
-    print_header "Installation Complete"
-    
-    print_success "ii $RESOLVED_VERSION installed successfully!"
-    echo ""
-    
-    print_info "System directories (require sudo):"
-    print_info "  Config: $SYSTEM_CONFIG_DIR"
-    print_info "  Data:   $SYSTEM_DATA_DIR"
-    print_info "  Cache:  $SYSTEM_CACHE_DIR"
-    print_info "  Logs:   $SYSTEM_LOG_DIR"
-    echo ""
-    
-    print_info "User directories (no sudo required):"
-    print_info "  Config: $USER_CONFIG_DIR"
-    print_info "  Data:   $USER_DATA_DIR"
-    print_info "  Cache:  $USER_CACHE_DIR"
-    echo ""
-    
-    print_info "Run 'ii --help' to get started"
+    local system_dirs=false
+    if [[ ( "$INSTALL_DIR" == /usr/local/bin || "$INSTALL_DIR" == /usr/bin ) && "$HAS_SUDO" == true ]]; then
+        system_dirs=true
+    fi
+    print_completion "$RESOLVED_VERSION" "$system_dirs"
     
     if [[ -n "$LOG_FILE" ]]; then
         print_info "Installation log saved to: $LOG_FILE"

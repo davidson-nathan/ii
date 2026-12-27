@@ -415,9 +415,7 @@ fn select_asset<'a>(
 
 pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
     use crate::app::git::UpdateChecker;
-    use crate::app::tar::{
-        downloader::TarDownloader, installer::TarInstaller, verifier::TarVerifier,
-    };
+    use crate::app::tar::{downloader::TarDownloader, installer::TarInstaller};
     use crate::core::history::{compare_versions, VersionCompare};
     use std::process::Command;
     let binary = executable()?;
@@ -460,54 +458,31 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
         .find(|a| a.name == "SHA256SUMS")
         .ok_or_else(|| IiError::VerificationFailed("Missing SHA256SUMS".into()))?;
     let mut downloader = TarDownloader::new(None);
-    let manifest = downloader
-        .download_to_string(&sums.download_url)
+    let signature = latest
+        .release
+        .assets
+        .iter()
+        .find(|a| a.name == "SHA256SUMS.ed25519")
+        .ok_or_else(|| IiError::VerificationFailed("Missing release signature".into()))?;
+    let verification = tempfile::tempdir()?;
+    let manifest_path = verification.path().join("SHA256SUMS");
+    let signature_path = verification.path().join("SHA256SUMS.ed25519");
+    downloader
+        .download(&sums.download_url, &manifest_path, None)
         .await
         .map_err(operation)?;
-    if std::process::Command::new("cosign")
-        .arg("version")
-        .output()
-        .is_ok()
-    {
-        let verification = tempfile::tempdir()?;
-        let sums_path = verification.path().join("SHA256SUMS");
-        fs::write(&sums_path, &manifest)?;
-        for name in ["SHA256SUMS.sig", "SHA256SUMS.pem"] {
-            let item = latest
-                .release
-                .assets
-                .iter()
-                .find(|a| a.name == name)
-                .ok_or_else(|| IiError::VerificationFailed(format!("Missing {name}")))?;
-            downloader
-                .download(&item.download_url, &verification.path().join(name), None)
-                .await
-                .map_err(operation)?;
-        }
-        let status = Command::new("cosign")
-            .args([
-                "verify-blob",
-                "--certificate-identity-regexp",
-                r"https://github.com/nathansandev/ii/\.github/workflows/release\.yml@.*",
-                "--certificate-oidc-issuer",
-                "https://token.actions.githubusercontent.com",
-                "--certificate",
-            ])
-            .arg(verification.path().join("SHA256SUMS.pem"))
-            .arg("--signature")
-            .arg(verification.path().join("SHA256SUMS.sig"))
-            .arg(&sums_path)
-            .status()?;
-        if !status.success() {
-            return Err(IiError::VerificationFailed(
-                "Release signature verification failed".into(),
-            ));
-        }
-    } else {
-        eprintln!("Cosign unavailable; verifying archive checksum only.");
-    }
-    let checksum = TarVerifier::parse_shasums256(&manifest, &asset.name)
-        .ok_or_else(|| IiError::VerificationFailed("Missing asset checksum".into()))?;
+    downloader
+        .download(&signature.download_url, &signature_path, None)
+        .await
+        .map_err(operation)?;
+    let manifest = fs::read(&manifest_path)?;
+    let signature = fs::read(&signature_path)?;
+    crate::release_verify::verify_manifest(&latest.version, &manifest, &signature)
+        .map_err(IiError::VerificationFailed)?;
+    let manifest = std::str::from_utf8(&manifest)
+        .map_err(|_| IiError::VerificationFailed("Invalid checksum manifest".into()))?;
+    let checksum = crate::release_verify::checksum(manifest, &asset.name)
+        .map_err(IiError::VerificationFailed)?;
     let parent = binary
         .parent()
         .ok_or_else(|| invalid("Missing binary parent"))?;
