@@ -29,6 +29,10 @@ fn help_styles() -> clap::builder::Styles {
   ii history                         Review recent changes")]
 #[command(author, version = crate::VERSION, about, long_about = None)]
 pub struct Cli {
+    /// Select a registered database for this invocation
+    #[arg(long, global = true)]
+    pub database: Option<String>,
+
     /// Suppress normal stdout output. Errors still go to stderr.
     #[arg(short = 'q', long, global = true)]
     pub quiet: bool,
@@ -203,6 +207,12 @@ pub enum KeyAction {
 /// Main commands for ii.
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// Inspect and maintain SQLite databases
+    Db {
+        #[command(subcommand)]
+        action: DbAction,
+    },
+
     /// Print a bundled shell completion script
     Completions {
         #[arg(value_enum)]
@@ -611,6 +621,7 @@ impl Commands {
     /// rollback of an interrupted file transaction.
     pub fn mutates_state(&self) -> bool {
         match self {
+            Commands::Db { .. } => false,
             Commands::Completions { .. } | Commands::Run { .. } | Commands::Demo { .. } => false,
             Commands::Config { action } => {
                 matches!(action, ConfigAction::Set { .. } | ConfigAction::Edit)
@@ -982,3 +993,51 @@ pub fn print_root_help() -> crate::core::errors::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Subcommand, Debug)]
+pub enum DbAction {
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the standard and registered databases and the active selection
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    Use {
+        name: String,
+    },
+    Add {
+        name: String,
+        path: PathBuf,
+    },
+    Create {
+        name: String,
+        path: PathBuf,
+    },
+    #[command(after_help = "Preview all databases with: ii db upgrade --all --dry-run")]
+    Upgrade {
+        #[arg(long)]
+        dry_run: bool,
+        /// Prepare the standard and registered databases in this scope
+        #[arg(long)]
+        all: bool,
+    },
+    Downgrade {
+        #[arg(long)]
+        to: u32,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    Backup {
+        path: PathBuf,
+    },
+    #[command(after_help = "Without --to, a new file is created beside the backup. Existing files are never replaced.")]
+    Restore {
+        path: PathBuf,
+        /// New destination file (defaults to a unique sibling of the backup)
+        #[arg(long)]
+        to: Option<PathBuf>,
+    },
+}

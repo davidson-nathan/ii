@@ -19,8 +19,8 @@ Themes, loading animations, spinners, and color detection.
 4. Built-in default: `default`
 
 ```bash
-ii htop --theme dark
-II_THEME=dark ii htop
+ii --theme dark status
+II_THEME=dark ii status
 ```
 
 ## Output styles
@@ -78,20 +78,9 @@ ii demo --name "Alice"
 
 ## Non-native install and remove flow
 
-ii-managed sources (git, url, AppImage, tar, Flatpak, cross DEB/RPM/ZST) share one
-visual language:
-
-1. **Plan block**: package, version/source, slot, target path, asset, mode (user/system)
-2. **Phases**: `:: Resolving...`, `:: Downloading...`, `:: Extracting...`, `:: Linking...`, `:: Recording...` (subset per source)
-3. **Result**: stable lines such as `Installed foo v1.2.3 (git)` or `Removed bar (appimage)`
-4. **Multi-package tally**: `Installed 2/2` or `Removed 2, failed 1`
-
-Remove confirmation lists install path, launcher, and desktop entries when known
-(path lists are capped; remainder shown as a count). Quiet mode suppresses operation
-and phase lines but keeps the final success/error line. Spinners already skip
-animation when stdout is not a TTY.
-
-Native package manager install/remove still uses the distro PM's own output.
+ii displays the package, target and progress for managed installations.
+Native package managers use their own output. Quiet mode suppresses progress
+messages.
 
 ## Spinner themes
 
@@ -119,34 +108,15 @@ min_message_interval_ms = 500    # 50-10000
 | `COLORTERM` | `truecolor` or `24bit` enables true color |
 
 ```bash
-NO_COLOR=1 ii htop
-ii htop --theme monochrome
+NO_COLOR=1 ii status
+ii --theme monochrome status
 ```
 
-## CLI flags
-
-| Flag | Effect |
-| --- | --- |
-| `--theme <name>` | Theme for this run |
-| `--output-style <style>` | Output style for this run: polished or compact |
-| `--no-color` | Disable ANSI colors for this run |
-| `--no-progress` | Disable progress indicators |
-| `-v`, `--verbose` | Verbose output |
-| `-q`, `--quiet` | Suppress normal stdout |
-| `ii demo` | Animation demo command |
-| `demo --animation <type>` | Loading animation (demo only) |
-| `demo --process <type>` | Demo process type: fetch, install, compute |
-| `demo --name <name>` | Demo greeting name |
-
----
-
-| Previous | Next |
-| :--- | ---: |
-| [Configuration](configuration.md) | [Permissions](permissions.md) |
+See [Global options](commands.md#global-options) for CLI flags.
 
 ## Quiet and non-interactive output
 
-`ii --quiet` (or `ii -q`) suppresses normal stdout output while preserving errors on stderr. Quiet takes priority over `--verbose`. Centralized Output messages, spinners, loading-animation demos, and download progress honor this setting or non-interactive stdout. Legacy direct output outside these terminal UI owners is intentionally outside this scope.
+`ii --quiet` (or `ii -q`) suppresses normal stdout output while preserving errors on stderr. Quiet takes priority over `--verbose`. Spinners, loading-animation demos and download progress also respect quiet mode.
 
 When stdout is not a terminal, spinners and download bars are hidden and loading demos print one static completed line without animation delay.
 
@@ -157,13 +127,9 @@ is red. Error reports retain the backend diagnostic or internal cause, followed
 by a command-specific `Fix:` instruction such as `sudo ii refresh` when root
 privileges are required.
 
-## History tables
+## History output
 
-`ii history` uses the shared table renderer and the active theme for headers
-and status cells: green `● ok`, red `● failed`, and yellow `◌ undone`.
-`ii history --plain` disables ANSI styling and always uses the stable wide
-columns. `ii history --json` is machine output and contains only a JSON array
-on stdout. Package text is truncated by Unicode codepoint, not terminal display
-width. CJK double-width alignment is therefore a known limitation.
+Use `ii history --plain` for a color-free table or `ii history --json` for
+machine-readable output.
 
-Last reviewed: 2026-07-29
+[Documentation index](../README.md)

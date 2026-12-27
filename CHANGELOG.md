@@ -21,7 +21,7 @@ Release notes for ii are listed in reverse chronological order.
 
 ### Changed
 
-- Migrated default test runner to cargo-nextest
+- Updated the project test runner to cargo-nextest
 - Normalized package schema and git source identifiers
 - Batch native package installs and delegate PM prompts
 
@@ -63,11 +63,9 @@ Release notes for ii are listed in reverse chronological order.
 
 ### Changed
 
-- Clippy/CI makefile targets and pedantic lint cleanup
+- Improved lint and CI checks
 - README quick start and feature sections reorganized
 
 ### Fixed
 
 - Native package manager and distro mapping validation tests
-
-Last reviewed: 2026-07-31

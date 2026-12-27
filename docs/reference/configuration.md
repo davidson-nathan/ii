@@ -10,6 +10,7 @@ TOML config in standard Linux directories. Filenames: `ii.conf` or `config.toml`
 ~/.config/ii/
 ├── ii.conf              # Main configuration
 ├── repos.d/             # Repository configs (.conf)
+├── databases.json       # Registered databases and default selection
 ├── apps.d/              # App customizations (.conf)
 ├── user.d/              # User package configs
 ├── keyrings/            # GPG keys
@@ -40,7 +41,7 @@ TOML config in standard Linux directories. Filenames: `ii.conf` or `config.toml`
 | Cache | `~/.cache/ii/` | `/var/cache/ii/` |
 | Journal | `~/.local/share/ii/journal/` | `/var/lib/ii/journal/` |
 
-Repo and app files use `.conf` extension and TOML syntax.
+Repo and app files use the `.conf` extension and TOML syntax. User paths follow XDG settings when configured. `II_DATABASE_PATH` overrides the standard database path. See [Database management](commands.md#database-management) for named databases.
 
 ## Main config (`ii.conf`)
 
@@ -84,7 +85,7 @@ an error that names the accepted values.
 
 ### Package policy (`[policy]`)
 
-Pre-flight checks on install and update, before any system mutation. Banned names (including type prefixes like `deb:steam` or slots like `app@1.0`) hard-fail. Empty policy has no overhead.
+The policy checks installs and updates before modifying the system. Banned names may include type prefixes such as `deb:steam` or slots such as `app@1.0`. Matching operations are rejected.
 
 ```toml
 [policy]
@@ -169,33 +170,11 @@ script_path = "/path/to/post-install.sh"
 enabled = true
 ```
 
-### Service-dependent packages
+### System services
 
-After install, ii inspects **files the package already shipped** (no extra app config required).
-
-**Native / cross-format (DEB, RPM, ZST)**
-
-1. List package files via the host PM (`dpkg -L` / `rpm -ql` / `pacman -Ql`)
-2. Keep units under `*/systemd/system/*.service`
-3. Keep long-running daemons with an `[Install]` section; skip oneshots, templates (`@`), and units without `[Install]`
-
-**Extract-based (tar, git, url, AppImage)**
-
-Same unit rules; walk the extract tree for shipped `.service` files.
-
-**Interactive enable**
-
-If a suitable unit is found and inactive, ii asks:
-
-```text
-:: Enable and start 'mullvad-daemon.service' for 'mullvad-vpn'? (requires sudo) [Y/n]
-```
-
-- **Yes** (default): `systemctl enable --now` (with `sudo` when not root). Units only in an extract tree are copied to `/etc/systemd/system/` first.
-- **No**: install finishes without enabling.
-- `-y` / `--yes`: auto-accepts enable. `--non-interactive` fails if a prompt would be required.
-
-Enable failures are warnings; they do not roll back the install.
+When an installed package includes an eligible systemd service, ii prompts
+to enable and start it. This requires sudo. Use `--yes` to accept the prompt
+automatically. Service enablement failures do not roll back the installation.
 
 ### Hook environment
 
@@ -211,16 +190,12 @@ Hooks run on initial install and on updates.
 Highest wins:
 
 1. CLI flags (`ii --theme dark --output-style compact --cache-dir /path`)
-2. Environment variables (`II_THEME=dark`)
-3. Config file (`ii.conf`)
+2. Environment variables for cache settings
+3. Config files (`ii.conf`, then `config.toml`)
 4. Built-in defaults
 
-For example, this command uses compact output for one run and prints the
-version to stdout:
-
-```bash
-ii --output-style compact version
-```
+For themes, configuration files override `II_THEME`. Cache environment
+variables override configuration files.
 
 ## Environment variables
 
@@ -241,11 +216,10 @@ ii --output-style compact version
 | Variable | Default |
 | --- | --- |
 | `II_THEME` | `default` |
-| `II_CONFIG_DIR` | `~/.config/ii/` |
+| `II_DATABASE_PATH` | Standard database path |
 | `NO_COLOR` | (unset) |
-| `RUST_LOG` | `info` |
 
-Log levels: `error`, `warn`, `info`, `debug`, `trace`.
+Use `--verbose` for informational diagnostics or `--debug` for debug logging. User paths follow XDG directory settings when configured.
 
 ### Security / downloads
 
@@ -254,33 +228,20 @@ Log levels: `error`, `warn`, `info`, `debug`, `trace`.
 | `II_ALLOW_HTTP` | unset | Set `1`/`true`/`yes`/`on` to allow plain HTTP (trusted local or air-gapped mirrors only). Default is HTTPS only. |
 | `II_INSTALL_SHA256` | unset | Expected SHA-256 of `install.sh` for self-verify before continuing. |
 
-Network sources (URL, AppImage, tar, git releases, repo metadata, GPG keys) use the shared downloader:
-
-1. Reject non-HTTPS schemes by default
-2. TLS 1.2+ via reqwest (`https_only` unless `II_ALLOW_HTTP`)
-3. Optional SHA-256 verification of downloaded files
-
-Repository config accepts only HTTPS URLs.
-
-**Install script integrity**
-
-- `install.sh` fetches release assets over HTTPS and verifies archives against release `SHA256SUMS`.
-- To verify the script itself: download it, compare `sha256sum install.sh` to a trusted hash, then run with `II_INSTALL_SHA256=<hash>` or after manual comparison.
+Downloads require HTTPS by default. Remote URL and AppImage installs require
+a checksum. Repository URLs must use HTTPS. See
+[Signing and verification](../signing-keys.md).
 
 ```bash
-RUST_LOG=debug ii htop
-II_CACHE_DIR=/tmp/ii-cache ii htop
-II_CACHE_MAX_CACHE_SIZE=10GB ii htop
+ii --debug status
+II_CACHE_DIR=/tmp/ii-cache ii status
+II_CACHE_MAX_CACHE_SIZE=10GB ii status
 ```
-
----
-
-| Previous | Next |
-| :--- | ---: |
-| [Commands](commands.md) | [Display and themes](display.md) |
 
 ## Validate configuration
 
-Run `ii config check` to read and validate both `ii.conf` and `config.toml` in the selected configuration mode. The check is read-only: it does not create configuration directories, logs, or databases. Unknown keys are warnings. Invalid TOML, types, enum values, policy values, and cache sizes or durations are errors. The command exits zero for warnings-only or clean results and non-zero for errors.
+Run `ii config check` to validate `ii.conf` and `config.toml` in the selected
+mode. Unknown keys produce warnings; invalid values produce a nonzero exit
+status. The check is read-only.
 
-Last reviewed: 2026-07-29
+[Documentation index](../README.md)

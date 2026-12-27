@@ -1,120 +1,64 @@
 # Permissions
 
-Which commands need `sudo`, user vs system mode, and install paths.
+ii uses user and system installation modes. By default, a root process uses
+system mode and other processes use user mode. Use `--user` or `--system` to
+select a mode explicitly. System operations require root privileges.
 
-## Quick reference
+## Installations
 
-| Command | Without `sudo` | With `sudo` |
+| Source | User mode | System mode |
 | --- | --- | --- |
-| `ii <native-pkg>` | No | Native package manager |
-| `ii fpk:<pkg>` | User Flatpak | System Flatpak |
-| `ii git:<url>` | `~/.local/bin/` | `/usr/local/bin/` |
-| `ii url:<url>` | `~/.local/bin/` | `/usr/local/bin/` |
-| `ii app:<url>` | `~/.local/share/ii/appimage/` | `/opt/ii/appimage/` |
-| `ii deb:` / `rpm:` / `zst:` | No (needs native PM) | Via native package manager |
-| `ii tar:<pkg>` | User directories | System directories |
-| `ii remove <native>` | No | Via native PM |
-| `ii remove <pkg>` | ii-managed packages | System directories |
-| `ii update` | Needs root | Native system only |
-| `ii update --all` | Needs root before any update starts | Every source |
-| `ii update --check` | Read-only; reflects last refresh | Same |
-| `ii update git:` / `tar:` / `app:` / `fpk:` | Yes | System dirs when root |
-| `ii update deb:` / `rpm:` | No (makepkg + pacman -U on Arch) | System |
-| `ii refresh` | ii repos (deb/rpm/tar/zst); skips native | ii repos + native PM |
-| `ii refresh deb:` / `rpm:` / `tar:` | Metadata download only | Same |
-| `ii refresh sys:` | Needs root | Native PM cache |
-| `ii update --refresh` | Needs root | Refresh + native update |
-| `ii update --all --refresh` | Needs root before any update starts | Refresh + every source |
-| `ii search` / `ii list` | Read-only | Same |
-| `ii history` | `~/.local/share/ii/ii.db` | `/var/lib/ii/ii.db` |
-| `ii cleanup` | `~/.cache/ii` | `/var/cache/ii` |
-| `ii undo` / `ii redo` | Depends on original op | Same |
-| `ii repo <action>` | `~/.config/ii/repos.d/` | `/etc/ii/repos.d/` |
-| `ii lang <action>` | User ii data directory under `languages/` | System ii data directory under `languages/` |
-| `ii run` / `ii build` | Yes | Same |
-| `ii` (no args) | Prints help only | Prints help only |
+| Native packages | Unavailable | Root required |
+| DEB, RPM, ZST | Installation requires root | Root required |
+| Flatpak | User installation | System installation |
+| Git, URL, AppImage, tarball | User directories | System directories |
+| Language runtimes | User slots | System slots where supported |
 
-## Package categories
+For example, use `sudo ii install htop` for a native package. For an
+ii-managed application, run `ii` without sudo to install for the current
+user. Ensure `~/.local/bin` is on your `PATH`.
 
-| Category | Examples | Sudo | Notes |
-| --- | --- | --- | --- |
-| **Native** | apt, pacman, dnf | Always | ii shells out to the host PM |
-| **Flatpak** | `fpk:` | Optional | User vs system is Flatpak's model |
-| **ii-managed** | git, url, app, tar | No by default | Download, extract, link, history |
-| **Cross-format** | deb, rpm, zst | Always | Final install via native PM; no slots |
+## Updates and refresh
 
-On Arch, DEB/RPM conversion uses an internal PKGBUILD, then `makepkg` + `pacman -U`. Still requires root.
+| Task | Command | Privileges |
+| --- | --- | --- |
+| Update native packages | `sudo ii update` | Root |
+| Check native updates | `ii update --check` | User, uses last refreshed metadata |
+| Refresh native metadata | `sudo ii refresh sys:` | Root |
+| Refresh ii repositories | `ii refresh` | User, also refreshes native metadata when root |
+| Update a managed source | `ii update git:` | Depends on installation mode |
+| Update all sources | `sudo ii update --all` | Root |
 
-## Mode selection
-
-| Condition | Mode |
-| --- | --- |
-| `--system` | System |
-| `--user` | User |
-| Running as root | System |
-| Otherwise | User (default) |
-
-Native packages and DEB/RPM/ZST cross-format always need system-wide mode. User mode is for Flatpak, AppImage, tarball, git, URL, and build.
+Refreshing metadata changes the local cache. Use `ii update --refresh --check`
+to check after refreshing. Review the selected scope before running commands
+with sudo, since root uses system-mode configuration by default.
 
 ## Paths
 
-| | User mode | System mode |
+| Role | User mode | System mode |
 | --- | --- | --- |
-| Config | `~/.config/ii` | `/etc/ii` |
-| Cache | `~/.cache/ii` | `/var/cache/ii` |
-| Data | `~/.local/share/ii` | `/var/lib/ii` |
-
-### Install locations
-
-| Type | User binary / data | System binary / data |
-| --- | --- | --- |
-| Git / URL / tarball packages | `~/.local/bin/` · `~/.local/share/ii/apps/` | `/usr/local/bin/` · `/opt/ii/apps/` |
-| AppImage | `~/.local/bin/` · `~/.local/share/ii/appimage/` | `/usr/local/bin/` · `/opt/ii/appimage/` |
-| Tarball tools (`ii tar`) | `~/.local/bin/` · `~/.local/opt/ii-tar/` | `/usr/local/bin/` · `/usr/local/opt/ii-tar/` |
+| Config | `~/.config/ii/` | `/etc/ii/` |
+| Cache | `~/.cache/ii/` | `/var/cache/ii/` |
+| Data | `~/.local/share/ii/` | `/var/lib/ii/` |
+| Git, URL and tarball apps | `~/.local/share/ii/apps/` | `/opt/ii/apps/` |
+| AppImages | `~/.local/share/ii/appimage/` | `/opt/ii/appimage/` |
+| Launchers | `~/.local/bin/` | `/usr/local/bin/` |
 | Flatpak | `~/.local/share/flatpak/` | `/var/lib/flatpak/` |
-| Cross-format | Requires sudo | Package-defined via native PM |
 
-## Type filters
+User config, cache and data paths follow XDG settings when configured. Native
+and cross-format packages use locations selected by the native package manager.
 
-Canonical empty selectors expand to `ii update --refresh <type>:`:
+## Recovery and troubleshooting
 
-| Filter | Meaning |
-| --- | --- |
-| `sys:` | Native packages |
-| `deb:` / `rpm:` / `zst:` | Cross-format |
-| `tar:` | Tarball repos |
-| `git:` | Git releases |
-| `app:` | AppImage |
-| `fpk:` | Flatpak |
+- If a native transaction needs root, rerun it with sudo after reviewing the
+  command.
+- DEB and RPM conversion on Arch requires root for installation and the
+  appropriate build tools.
+- For mixed user and system installations, inspect history in the matching
+  mode. Use `ii undo` or `ii redo` in the same context as the original operation.
+- Repository commands use the configuration directory for the selected mode.
 
-`ii <package>` expands to `ii install <package>`.
+See [Cross-distribution installation](../guides/cross-install.md) and
+[Configuration](configuration.md).
 
-## Common workflows
-
-```bash
-sudo ii update --all --refresh       # Full refresh + update
-sudo ii install vim                 # Native package
-ii git:https://github.com/sharkdp/bat
-ii url:https://example.com/tool-1.0.tar.gz
-ii update git:                      # No sudo
-ii refresh                          # ii repos, no sudo
-ii refresh rpm:                     # RPM ii repos only, no sudo
-ii refresh deb:                     # DEB metadata only, no sudo
-sudo ii refresh sys:                # native PM only
-ii update --check                    # Read-only; reflects last refresh
-ii update --refresh --check          # refresh metadata, then check
-```
-
-## Troubleshooting
-
-- **Permission denied on native packages**: use `sudo ii <command>`.
-- **DEB/RPM update on Arch**: needs `sudo` (`makepkg` + `pacman -U`).
-- **Mixed modes**: check install location with `ii history`.
-
----
-
-| Previous | Next |
-| :--- | ---: |
-| [Display and themes](display.md) | [Cross-distro installation](../guides/cross-install.md) |
-
-Last reviewed: 2026-07-31
+[Documentation index](../README.md)

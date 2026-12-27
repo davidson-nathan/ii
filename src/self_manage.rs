@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 #[derive(Serialize, Deserialize)]
 struct Receipt {
     schema: u32,
+    #[serde(default)]
+    db_schema: Option<u32>,
     executable: PathBuf,
     version: String,
     sha256: String,
@@ -76,7 +78,7 @@ fn record_at(db_path: &Path, binary: &Path, version: &str, action: &str) -> Resu
         .parent()
         .ok_or_else(|| invalid("Missing history directory"))?;
     fs::create_dir_all(parent)?;
-    let mut db = rusqlite::Connection::open(db_path).map_err(IiError::DatabaseError)?;
+    let mut db = crate::core::db::open(db_path)?;
     db.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(IiError::DatabaseError)?;
     let tx = db.transaction().map_err(IiError::DatabaseError)?;
@@ -112,9 +114,15 @@ fn record_at(db_path: &Path, binary: &Path, version: &str, action: &str) -> Resu
     Ok(())
 }
 
-fn save_with_assets(binary: &Path, version: &str, assets: Vec<(PathBuf, String)>) -> Result<()> {
+fn save_with_assets(
+    binary: &Path,
+    version: &str,
+    assets: Vec<(PathBuf, String)>,
+    db_schema: Option<u32>,
+) -> Result<()> {
     let receipt = Receipt {
         schema: 1,
+        db_schema,
         executable: binary.to_path_buf(),
         version: version.into(),
         sha256: digest(binary)?,
@@ -165,7 +173,12 @@ pub fn register(version: &str, with_assets: bool) -> Result<()> {
         }
     }
     let previous = fs::read(receipt_path(&binary)).ok();
-    save_with_assets(&binary, version, assets)?;
+    save_with_assets(
+        &binary,
+        version,
+        assets,
+        Some(crate::core::schema::SCHEMA_VERSION),
+    )?;
     if let Err(error) = record_installation(&binary, version, "install") {
         if let Some(data) = previous {
             fs::write(receipt_path(&binary), data)?;
@@ -226,7 +239,7 @@ fn history_status(binary: &Path) -> &'static str {
 pub fn info(version: &str, json: bool) -> Result<()> {
     let binary = executable()?;
     let receipt = load(&binary);
-    let value = match receipt {
+    let mut value = match receipt {
         Ok(r) => {
             serde_json::json!({"executable": binary, "running_version": version, "recorded_version": r.version, "owner": "ii", "history_status": history_status(&binary), "prefix": binary.parent().and_then(Path::parent), "scope": if binary.starts_with("/usr") || binary.starts_with("/opt") { "system" } else { "user" }, "target": std::env::consts::ARCH, "update_eligible": !version.contains("-dev")})
         }
@@ -234,6 +247,7 @@ pub fn info(version: &str, json: bool) -> Result<()> {
             serde_json::json!({"executable": binary, "running_version": version, "owner": "unknown", "target": std::env::consts::ARCH, "update_eligible": false, "reason": e.to_string()})
         }
     };
+    value["supported_db_schema"] = serde_json::json!(crate::core::schema::SCHEMA_VERSION);
     if json {
         println!(
             "{}",
@@ -545,6 +559,16 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
     {
         return Err(invalid("Staged binary version does not match release"));
     }
+    // Older releases may not report their supported schema. Keep that
+    // information unknown rather than recording this process's schema.
+    let target_db_schema = Command::new(&staged)
+        .args(["self-info", "--json"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
+        .and_then(|info| info["supported_db_schema"].as_u64())
+        .and_then(|version| u32::try_from(version).ok());
     let backup = parent.join(".ii-previous");
     let backup_receipt = parent.join(".ii-previous.json");
     if backup.exists() || backup_receipt.exists() {
@@ -576,7 +600,9 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
     journal_file.write_all(&journal_data)?;
     journal_file.sync_all()?;
     fs::rename(&staged, &binary)?;
-    if let Err(error) = save_with_assets(&binary, &latest.version, installed.assets) {
+    if let Err(error) =
+        save_with_assets(&binary, &latest.version, installed.assets, target_db_schema)
+    {
         fs::rename(&backup, &binary)?;
         fs::remove_file(&journal)?;
         return Err(error);
@@ -588,6 +614,7 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
         return Err(error);
     }
     fs::remove_file(&journal)?;
+    println!("Your databases are upgraded automatically when this version of ii opens them.");
     println!(
         "Updated ii. Previous binary retained at {}",
         backup.display()
@@ -625,6 +652,19 @@ pub fn rollback(yes: bool, dry_run: bool) -> Result<()> {
     if receipt.schema != 1 || receipt.executable != binary || receipt.sha256 != digest(&previous)? {
         return Err(invalid("Previous installation failed verification"));
     }
+    let config = crate::config::Config::new()?;
+    let selected_schema = if config.db_path.is_file() {
+        let version = crate::core::db::migrations::inspect(&config.db_path)?;
+        let supported = receipt.db_schema.ok_or_else(|| invalid(
+            "The previous receipt has no database schema information. Keep the current installation and recover using a compatible binary and backup."
+        ))?;
+        if version > supported {
+            return Err(invalid(format!("Previous ii cannot read database schema {version}. Use the current ii to preview and perform a supported database downgrade before rollback.")));
+        }
+        Some(version)
+    } else {
+        None
+    };
     println!("Restore {} to {}", receipt.version, binary.display());
     if dry_run
         || (!yes
@@ -639,8 +679,18 @@ pub fn rollback(yes: bool, dry_run: bool) -> Result<()> {
     staged
         .persist(&binary)
         .map_err(|e| IiError::IoError(e.error))?;
-    save_with_assets(&binary, &receipt.version, receipt.assets)?;
-    record_installation(&binary, &receipt.version, "rollback")?;
+    save_with_assets(&binary, &receipt.version, receipt.assets, receipt.db_schema)?;
+    if selected_schema == Some(crate::core::schema::SCHEMA_VERSION)
+        && receipt
+            .db_schema
+            .is_some_and(|version| version >= crate::core::schema::SCHEMA_VERSION)
+    {
+        if let Err(error) = record_installation(&binary, &receipt.version, "rollback") {
+            eprintln!("Warning: rollback completed, but installation history could not be recorded: {error}");
+        }
+    } else {
+        println!("Installation history was not changed to preserve the older database schema.");
+    }
     if journal.exists() {
         fs::remove_file(journal)?;
     }
@@ -718,8 +768,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("ii");
         fs::write(&binary, b"original").unwrap();
-        save_with_assets(&binary, "v1.0.0", vec![]).unwrap();
+        save_with_assets(&binary, "v1.0.0", vec![], Some(1)).unwrap();
         assert_eq!(load(&binary).unwrap().version, "v1.0.0");
+        assert_eq!(load(&binary).unwrap().db_schema, Some(1));
         fs::write(&binary, b"modified").unwrap();
         assert!(load(&binary).is_err());
     }
@@ -729,7 +780,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("ii");
         fs::write(&binary, b"binary").unwrap();
-        save_with_assets(&binary, "v1.0.0", vec![]).unwrap();
+        save_with_assets(&binary, "v1.0.0", vec![], Some(1)).unwrap();
         let other = dir.path().join("other");
         fs::write(&other, b"binary").unwrap();
         assert!(load(&other).is_err());

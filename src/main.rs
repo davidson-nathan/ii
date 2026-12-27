@@ -157,6 +157,40 @@ fn run(cli: Cli) -> Result<()> {
         output::configure(verbosity, false, output::current_style());
     }
 
+    let mode = determine_config_mode(&overrides)?;
+    let db_config = Config::with_mode(mode)?;
+    let root = db_config.root_dir.clone();
+    let default = db_config.db_path.clone();
+    let registry_only = matches!(
+        cli.command.as_ref(),
+        Some(Commands::Db {
+            action: ii::cli::DbAction::List { .. }
+                | ii::cli::DbAction::Use { .. }
+                | ii::cli::DbAction::Add { .. }
+                | ii::cli::DbAction::Create { .. }
+                | ii::cli::DbAction::Restore { .. }
+                | ii::cli::DbAction::Upgrade { all: true, .. }
+        })
+    );
+    let selected = if registry_only {
+        default.clone()
+    } else {
+        ii::core::db::management::resolve(&root, &default, cli.database.as_deref())?
+    };
+    if let Some(Commands::Db { action }) = cli.command.as_ref() {
+        if matches!(action, ii::cli::DbAction::Downgrade { dry_run: false, .. })
+            && !overrides.dry_run
+            && (overrides.non_interactive || overrides.yes)
+        {
+            return Err(IiError::InvalidOperation("Database downgrade requires two interactive confirmations; remove -y and --non-interactive".into()));
+        }
+        return ii::core::db::management::run(
+            action, &root, &selected, &default, cli.database.as_deref(), overrides.dry_run,
+        );
+    }
+    // Propagate the selected path to worker processes as well.
+    std::env::set_var("II_DATABASE_PATH", &selected);
+
     match cli.command.as_ref() {
         Some(Commands::Update {
             packages, check, ..
@@ -637,6 +671,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(
             Commands::Completions { .. }
             | Commands::Demo { .. }
+            | Commands::Db { .. }
             | Commands::SelfInfo { .. }
             | Commands::SelfRegister { .. }
             | Commands::SelfRollback { .. },

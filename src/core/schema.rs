@@ -32,6 +32,12 @@ impl SchemaManager {
     ///
     /// Idempotent via `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`.
     pub fn apply(db: &Connection) -> Result<(), IiError> {
+        let version = crate::core::db::user_version(db)?;
+        if version > SCHEMA_VERSION {
+            return Err(IiError::InvalidOperation(format!(
+                "Database schema {version} is newer than supported {SCHEMA_VERSION}"
+            )));
+        }
         Self::create_keys_table(db)?;
         Self::create_repositories_table(db)?;
         Self::create_repository_keys_table(db)?;

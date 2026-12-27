@@ -32,7 +32,7 @@ tmp/
 *.bkp
 *.db.index
 
-# Disposable dev workflow state only (keep plans/issues/docs tracked)
+# Disposable dev workflow state only
 /dev
 
 # Agent / tool local state

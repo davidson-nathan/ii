@@ -1,18 +1,18 @@
 # Command Reference
 
-CLI reference for ii. See also [configuration](configuration.md) and [permissions](permissions.md).
+CLI reference for ii. Angle-bracketed values are placeholders. Replace them before running a command. Examples using `$SHA256` require a trusted digest for the specific artifact. See [configuration](configuration.md) and [permissions](permissions.md).
 
 ## Quick reference
 
 | Task | Command |
 | --- | --- |
-| Install native package | `ii htop` |
+| Install native package | `sudo ii install htop` |
 | Install GitHub release | `ii git:https://github.com/sharkdp/bat` |
 | Install Flatpak | `ii fpk:com.spotify.Client` |
-| Install AppImage | `ii app:https://example.com/App.AppImage` |
-| Install from URL | `ii url:https://example.com/app.tar.gz` |
+| Install AppImage | `ii app:https://example.com/App.AppImage --checksum "$SHA256"` |
+| Install from URL | `ii url:https://example.com/app.tar.gz --checksum "$SHA256"` |
 | Install cross-distro | `sudo ii deb:firefox` |
-| Remove | `ii remove <package>` |
+| Remove a user-local package | `ii remove <package>` |
 | Remove all slots | `ii remove <package> --all-slots` |
 | Update native system | `sudo ii update` |
 | Update every source | `sudo ii update --all` |
@@ -32,7 +32,7 @@ CLI reference for ii. See also [configuration](configuration.md) and [permission
 | Uninstall ii | `ii self-uninstall` |
 | Get help | `ii` or `ii --help` |
 
-Bare `ii` prints help and exits successfully. It does not refresh, update, write history, or invoke a backend.
+Running `ii` without arguments prints help.
 
 ## Contents
 
@@ -48,7 +48,8 @@ Bare `ii` prints help and exits successfully. It does not refresh, update, write
 - [History](#history)
 - [Fix (recovery)](#fix-recovery)
 - [Build and utility](#build-and-utility)
-- [Self-uninstall](#self-uninstall)
+- [Self-management](#self-management)
+- [Database management](#database-management)
 - [Environment variables](#environment-variables)
 - [Exit codes](#exit-codes)
 - [Completions](#completions)
@@ -66,6 +67,7 @@ Bare `ii` prints help and exits successfully. It does not refresh, update, write
 | `--user` | User-local mode. Conflicts with `--system`. |
 | `-y`, `--yes` | Auto-answer yes to prompts |
 | `--non-interactive` | Fail when a prompt would be required (scripts) |
+| `--database <NAME>` | Select a registered database for this invocation |
 | `--cache-dir <PATH>` | One-invocation cache directory override |
 | `--no-auto-cleanup` | Disable startup auto-cleanup |
 | `--cache-threshold <SIZE>` | Startup cleanup threshold (for example `500MB`, `2GB`) |
@@ -77,7 +79,7 @@ Bare `ii` prints help and exits successfully. It does not refresh, update, write
 | `-h`, `--help` | Help |
 | `-V`, `--version` | Version |
 
-Presentation flags never change transaction semantics. Warnings and errors write to stderr. Data and successful query results write to stdout.
+Warnings and errors go to stderr. Query results go to stdout.
 
 ## Output style
 
@@ -95,6 +97,8 @@ ii -V
 ### install
 
 Install one or more packages. The `install` keyword is optional for bare packages.
+Remote URL and AppImage downloads require a checksum. Git and tarball downloads
+also require one unless the source supplies it. See [Signing and verification](../signing-keys.md).
 
 ```bash
 ii install <package> [package...] [options]
@@ -104,6 +108,8 @@ ii <package> [package...] [options]
 | Option | Description |
 | --- | --- |
 | `--refresh` | Refresh relevant metadata before install |
+| `--checksum <SHA256>` | Expected digest for a downloaded artifact |
+| `--insecure` | Allow a download without an available checksum |
 | `--slot <SLOT>` | Install to a named slot |
 | `--format <FORMAT>` | Preferred git asset format |
 | `--asset <NUMBER\|NAME>` | Git asset by 1-based index or exact file name |
@@ -121,7 +127,7 @@ ii <package> [package...] [options]
 ii htop
 ii install --refresh curl
 ii git:https://github.com/sharkdp/bat --format tar.gz
-ii firefox --slot nightly
+ii git:https://github.com/jesseduffield/lazygit --slot nightly
 ```
 
 ### remove / purge
@@ -134,14 +140,14 @@ ii purge <package> [package...] [--all-slots]
 ### update
 
 ```bash
-ii update [package...|type:] [--refresh] [--check]
+ii update [package...|type:] [--refresh] [--check] [--checksum <SHA256>] [--insecure]
 ii update --all [--refresh] [--check]
 ```
 
 ```bash
-sudo ii update             # native system only
-sudo ii update --all       # every supported source
-ii update --all --check    # read-only discovery
+sudo ii update           # Native system packages
+sudo ii update --all     # All sources in system mode
+ii update --all --check # Check for updates
 ii update ii
 ii update git:
 ii git:                 # shorthand for update --refresh git:
@@ -181,7 +187,7 @@ ii run firefox@nightly
 
 ## Source-type prefixes
 
-Canonical selectors: `sys`, `git`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`.
+Source selectors include `sys`, `git`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported.
 
 Additive long-form synonyms (normalized to canonical): `system`/`native` -> `sys`, `tarball` -> `tar`, `appimage` -> `app`, `flatpak` -> `fpk`. Package-manager-specific selectors such as `apt:` and `dnf:` are rejected.
 
@@ -295,22 +301,34 @@ ii redo [id]
 | `--plain` | Stable wide table with no ANSI colors or footer hints |
 | `--json` | Stable JSON document on stdout (conflicts with `--plain`) |
 
-Update undo and redo are replay-based: instead of retaining replaced files, ii re-installs the recorded before (undo) or after (redo) version from the original source. Git release, tar, and AppImage updates are reversed by fetching the recorded version from the source repository or direct URL; AppImage updates are only reversible when the recorded asset URL resolves to the exact installed version, otherwise the error explains why no version-pinned URL is available. Flatpak updates record the exact prior commit and are reversed with `flatpak update --commit=<hash>`; a plain update error also names the commit needed for manual recovery. Cross-package (DEB/RPM/ZST) updates are reversed by re-downloading the recorded artifact URL. The same journal recovery path covers interrupted replacement, undo, and redo operations. An undo without an explicit id skips and warns about managed updates that cannot be replayed, then falls back to the next reversible operation.
+Undo and redo replay recorded versions when the original source can supply
+them. Inspect the operation with `ii history show <id>` first.
 
-Targeted native updates record exact before and after versions. Apt, DNF, Zypper, and APK attempt a version-specific repository install during undo; the `-y` / `--non-interactive` flags are forwarded to that package-manager downgrade command so scripted undo and redo do not block on its prompt. A package-manager solver can also downgrade dependencies, so review its transaction before confirming. The command fails with version-specific repository guidance if that version is unavailable. Pacman requires a retained package file and therefore reports the exact manual cache or archive action instead of claiming success. Full native upgrades are not automatically reversed because the backends cannot safely restore the complete prior transaction; they are skipped during undo and their errors identify the source, versions, and required recovery tool.
+- Git, tar and AppImage updates need a version-pinned source. A rolling
+  AppImage URL may not be reversible.
+- Flatpak updates can be reversed using the recorded commit.
+- Cross-format updates re-download the recorded artifact.
+- Targeted native downgrades depend on the package manager and available
+  versions. Review its proposed transaction because dependencies may also
+  change. Pacman requires a retained package file.
+- Full native upgrades cannot be automatically reversed. The error identifies
+  the recovery information available.
+
+Without an ID, `ii undo` may skip operations that cannot be reversed. Specify
+an ID to target a particular operation.
 
 ## Fix (recovery)
 
-Clear common local package-manager problems without manual `rm` of lock files.
+Inspect or remove stale package-manager locks:
 
 ```bash
-ii fix locks              # inspect locks (safe without root)
+ii fix locks --dry-run    # inspect without removing locks
 sudo ii fix locks         # remove only stale allowlisted locks
-ii fix locks --dry-run    # report what would be removed
 sudo ii fix locks -y      # remove stale locks without prompt
 ```
 
-`ii fix locks` only considers allowlisted paths (`pacman` `db.lck`, `dpkg`/`apt` locks, `rpm` `.rpm.lock`). It never removes a lock while a process holds it open. After clearing a stale lock, retry the original command (for example `sudo ii refresh`).
+`ii fix locks` only removes supported locks that no process holds open.
+Retry the original command after clearing a stale lock.
 
 ## Build and utility
 
@@ -320,11 +338,54 @@ ii cleanup [--all] [--expired] [--downloads] [--git] [--repo]
 ii demo [--animation <NAME>] [--process <TYPE>] [--name <NAME>]
 ```
 
-## Self-uninstall
+## Self-management
+
+```bash
+ii self-info --json
+ii update ii --check
+ii --dry-run update ii
+ii update ii
+ii self-rollback --dry-run
+ii self-rollback
+```
+
+Standalone updates and rollback require a matching receipt and write access to
+the binary directory. Update package-manager installations through their
+package manager.
+
+Rollback checks database compatibility. See
+[Database management](../guides/database-management.md) before downgrading.
+
+### Uninstall
 
 ```bash
 ii self-uninstall [-y|--yes] [--purge]
 ```
+
+## Database management
+
+Inspect the selected SQLite database before making changes. See [Database management](../guides/database-management.md) for backup and recovery guidance.
+
+```bash
+ii db status --json
+ii db list
+ii db list --json
+ii db backup /path/to/backup.db
+ii db restore /path/to/backup.db
+ii db create work /path/to/work.db
+ii db use work
+ii --database work db status
+ii db use standard
+```
+
+Use `db add <name> <path>` to register a database and `db use <name>` to
+change the default. `--database <name>` selects a database for one command.
+
+Opening an older database can upgrade its schema. Preview upgrades with
+`ii db upgrade --all --dry-run`. Restores never overwrite existing files.
+A downgrade can discard verification records and requires confirmation.
+See [Database management](../guides/database-management.md) for recovery
+instructions.
 
 ## Environment variables
 
@@ -332,8 +393,7 @@ Full list: [configuration](configuration.md#environment-variables).
 
 | Variable | Role | Default |
 | --- | --- | --- |
-| `RUST_LOG` | Log level | `info` |
-| `II_CONFIG_DIR` | Config directory | `~/.config/ii/` |
+| `II_DATABASE_PATH` | Override the standard database path | `~/.local/share/ii/ii.db` in user mode |
 | `II_THEME` | Theme | `default` |
 | `II_CACHE_DIR` | Cache directory | `~/.cache/ii/` |
 | `II_ALLOW_HTTP` | Allow plain HTTP downloads | unset (HTTPS only) |
@@ -350,10 +410,11 @@ Full list: [configuration](configuration.md#environment-variables).
 | 4 | Build failed |
 | 5 | Download failed |
 | 6 | Verification failed |
+| 26 | Required artifact verification information is missing |
 
 ## Completions
 
 `ii completions bash|zsh|fish|tlsh` writes the bundled script to stdout.
-`ii completions tlsh --workspace <WORKSPACE>` installs workspace-scoped tlsh completion.
+`ii completions tlsh --workspace <WORKSPACE>` installs workspace-scoped tlsh completion. Add `--force` to replace a different existing completion.
 
-Last reviewed: 2026-07-31
+[Documentation index](../README.md)

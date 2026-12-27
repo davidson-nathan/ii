@@ -1,81 +1,59 @@
 # Repository Management
 
-Distro-aware repo management. Cross-distro repos are always managed by ii.
+Manage repositories used by ii to find DEB, RPM and tarball packages. These
+commands store ii's repository configuration and synchronize it with its
+database. They do not configure your distribution's native package sources.
 
-## By distribution
+## Add a repository
 
-### Arch / Manjaro / EndeavourOS
-
-Official repos only (read-only). ii does not add or remove Arch repos.
-
-```bash
-# Errors on Arch:
-ii repo add zst custom https://example.com
-# Error: "Arch Linux only supports official repos"
-```
-
-Edit `/etc/pacman.conf` for official repos. Use AUR for user packages.
-
-### Debian / Ubuntu / Mint / Pop!_OS
-
-APT wrapper (`add-apt-repository`). Needs `software-properties-common`.
+Use an HTTPS URL from the repository operator. For signed DEB and RPM sources,
+obtain the key URL and verify its fingerprint independently before trusting it.
 
 ```bash
-sudo ii repo add deb mozilla https://packages.mozilla.org/apt \
+ii repo add deb mozilla https://packages.mozilla.org/apt \
   --dist mozilla --component main \
   --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg
-sudo ii repo remove mozilla
 ```
 
-### Fedora / RHEL / CentOS / Rocky / Alma
-
-DNF wrapper (`dnf config-manager`). Needs `dnf-plugins-core`.
+For an RPM repository, provide its base URL or a `.repo` file URL. ii attempts
+to detect the key when one is not supplied.
 
 ```bash
-sudo ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo
-sudo ii repo remove google-chrome
+ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo \
+  --key-url https://dl.google.com/linux/linux_signing_key.pub
 ```
 
-### openSUSE / SLES
-
-Zypper wrapper:
+A tarball repository points to an archive or download endpoint. Set `SHA256` to the trusted digest of the archive before installing it.
 
 ```bash
-sudo ii repo add rpm my-repo https://example.com/opensuse/repo
-sudo ii repo remove my-repo
+ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64' \
+  --archive-type tar.gz
+ii refresh tar:
+ii tar:vscode --checksum "$SHA256"
 ```
 
-## Cross-distro repositories
+DEB and RPM sources require a key URL or successful key detection. The
+`--no-key` option skips that requirement and weakens verification. Use it only
+when you understand the risk. See [Signing and verification](../signing-keys.md).
 
-Managed by ii on any host, stored under `~/.config/ii/repos.d/` (or `/etc/ii/repos.d/` in system mode):
-
-```bash
-ii repo add deb my-app https://example.com/deb-repo --dist stable --component main
-ii repo add rpm my-rpm-app https://example.com/rpm-repo
-ii repo add tarball vscode 'https://code.visualstudio.com/sha/download?build=stable&os=linux-x64'
-```
-
-## Commands
+## Inspect and remove repositories
 
 ```bash
 ii repo list
-ii repo search <package>
-ii repo remove <name>
-ii repo sync      # Apply config changes to database
-ii repo status    # Drift report only
+ii repo search firefox
+ii repo status
+ii repo sync
+ii repo remove mozilla
 ```
 
-## Principles
+`repo status` reports differences between configuration files and the database.
+`repo sync` applies those differences. Repository configuration is stored in
+`~/.config/ii/repos.d/` in user mode or `/etc/ii/repos.d/` in system mode.
 
-1. **Caller supplies sudo** when needed; ii does not invoke sudo itself
-2. **Arch official repos are read-only**
-3. **Native repos use native tools** (`add-apt-repository`, `dnf config-manager`, `zypper`)
-4. **Cross-distro repos are ii-managed** in `repos.d/`
+For system package operations, add and refresh ii repositories with sudo.
+User-mode repositories are stored separately.
 
----
+See [Permissions](../reference/permissions.md) and
+[Cross-distribution installation](cross-install.md).
 
-| Previous |
-| :--- |
-| [Slots](slots.md) |
-
-Last reviewed: 2026-07-29
+[Documentation index](../README.md)

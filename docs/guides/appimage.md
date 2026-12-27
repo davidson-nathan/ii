@@ -6,38 +6,33 @@ Canonical prefix: **`app:`**.
 
 ## Install
 
+Replace the example URL with the download URL and set `SHA256` to its trusted 64-digit SHA-256 digest. Use the digest for the specific artifact in each example. See [Signing and verification](../signing-keys.md).
+
 ```bash
-ii app:https://example.com/MyTool-x86_64.AppImage
-ii app:https://example.com/MyTool-x86_64.AppImage --slot nightly
+ii app:https://example.com/MyTool-x86_64.AppImage --checksum "$SHA256"
+ii app:https://example.com/MyTool-x86_64.AppImage --checksum "$SHA256" --slot nightly
 ```
 
-During install, ii shows an operation summary (package, source, slot, target, mode), then:
-
-1. Downloads the AppImage to managed storage
-2. Sets executable permissions
-3. Creates a launcher symlink on `PATH`
-4. Generates a `.desktop` entry (unless skipped)
-5. Records metadata in history
-
-Final line: `Installed <name> <version> (appimage)`.
+By default, ii creates a launcher and a desktop entry. Use `--cli` to skip
+the desktop entry or `--desktop` to request it explicitly.
 
 ```bash
-ii app:https://example.com/App.AppImage --desktop
-ii app:https://example.com/App.AppImage --cli
+ii app:https://example.com/App.AppImage --checksum "$SHA256" --desktop
+ii app:https://example.com/App.AppImage --checksum "$SHA256" --cli
 ```
 
 ## Update
 
-Updates use HTTP HEAD against the original source URL:
+Update AppImages from their original source URL:
 
 ```bash
-ii update app:
-ii app:                 # shortcut: refresh+update AppImages
+ii update app: --checksum "$SHA256"
+ii app: --checksum "$SHA256" # shortcut: refresh and update AppImages
 ```
 
-ii compares the remote version (from filename) to the installed version and replaces if newer.
-
-Updates require the original source to be **HTTPS** (plain HTTP only with `II_ALLOW_HTTP`). Locally installed AppImages without a remote URL cannot auto-update.
+Use the digest of the new artifact and update files with different digests
+separately. Updates require a remote URL over HTTPS, unless
+`II_ALLOW_HTTP` is enabled.
 
 ## Remove
 
@@ -51,9 +46,11 @@ Cleans launcher, desktop entry, and managed storage.
 
 ## Slots
 
+Set `SHA256_V1` and `SHA256_V2` to the trusted digests of the respective AppImages.
+
 ```bash
-ii app:https://example.com/App-1.0.AppImage --slot v1
-ii app:https://example.com/App-2.0.AppImage --slot v2
+ii app:https://example.com/App-1.0.AppImage --checksum "$SHA256_V1" --slot v1
+ii app:https://example.com/App-2.0.AppImage --checksum "$SHA256_V2" --slot v2
 ii run app@v1
 ii run app@v2
 ```
@@ -76,15 +73,4 @@ Filename patterns:
 
 Architectures: `x86_64`, `amd64`, `aarch64`, `arm64`, `armv7l`, `i386`, `ppc64le`, `riscv64`.
 
-## Notes
-
-- Prefer user-local installs unless system-wide access is required
-- Git release AppImage assets also support slots via `git:` (see [Git releases](git-releases.md))
-
----
-
-| Previous | Next |
-| :--- | ---: |
-| [Tarball packages](tarball.md) | [Slots](slots.md) |
-
-Last reviewed: 2026-07-29
+[Documentation index](../README.md)

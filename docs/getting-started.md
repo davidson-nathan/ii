@@ -1,46 +1,56 @@
 # Getting Started
 
-Install ii and run your first package in under two minutes.
+Install ii, try a package, and learn how to inspect your installations.
 
 ## 1. Install ii
 
-Download a pinned release (not unpinned `main`):
+Install the latest release system-wide. Run the command as your normal user;
+the installer may request sudo access to write to `/usr/local/bin`.
 
 ```bash
-curl -fsSL -o install.sh \
-  https://github.com/nathansandev/ii/releases/latest/download/install.sh
+curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.sh | bash
 ```
 
-Optionally verify with cosign (see [SECURITY.md](../SECURITY.md) for details):
+For a user-local installation without sudo, use
 
 ```bash
+curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.sh | bash -s -- --install-dir "$HOME/.local/bin"
+```
+
+For user-local installs, add `~/.local/bin` to your `PATH`. Check the version
+with `ii --version`.
+
+### Verify a pinned release
+
+To verify the installer itself, choose a release tag and download all files
+from that same release. Replace the tag below with the release you intend to use.
+
+```bash
+RELEASE=vX.Y.Z
+BASE="https://github.com/nathansandev/ii/releases/download/$RELEASE"
+curl -fsSL -o install.sh "$BASE/install.sh"
+curl -fsSL -o SHA256SUMS "$BASE/SHA256SUMS"
+curl -fsSL -o SHA256SUMS.sig "$BASE/SHA256SUMS.sig"
+curl -fsSL -o SHA256SUMS.pem "$BASE/SHA256SUMS.pem"
 cosign verify-blob \
   --certificate-identity-regexp 'https://github.com/nathansandev/ii/\.github/workflows/release\.yml@.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate SHA256SUMS.pem \
-  --signature SHA256SUMS.sig \
-  SHA256SUMS
+  --certificate SHA256SUMS.pem --signature SHA256SUMS.sig SHA256SUMS
+awk '$2 == "install.sh" { print }' SHA256SUMS | sha256sum --check
 ```
 
-Then install:
-
-```bash
-sudo bash install.sh
-```
-
-Verify:
-
-```bash
-ii -V
-```
+Continue only if both verification commands succeed. Review the script, then
+run `bash install.sh "$RELEASE"`. Cosign must be installed for this verification
+step. A checksum alone cannot establish the publisher's identity.
 
 ## 2. Install a native package
 
 ```bash
-ii htop
+sudo ii install htop
 ```
 
-This uses your distro's package manager (apt, pacman, dnf, zypper, or apk).
+This uses your distribution's package manager. Review its transaction before
+confirming.
 
 ## 3. Install from a GitHub release
 
@@ -48,7 +58,9 @@ This uses your distro's package manager (apt, pacman, dnf, zypper, or apk).
 ii git:https://github.com/sharkdp/bat
 ```
 
-ii detects your architecture and libc, picks the right release asset, downloads, extracts, links to `~/.local/bin/`, and records the operation for undo.
+ii selects a release asset for your platform and installs it for the current
+user. If no matching checksum is published, supply a trusted digest with
+`--checksum <sha256>`. Ensure `~/.local/bin` is on your `PATH`.
 
 ## 4. Install a Flatpak
 
@@ -56,55 +68,55 @@ ii detects your architecture and libc, picks the right release asset, downloads,
 ii fpk:com.spotify.Client
 ```
 
-Delegates to Flatpak. Without `sudo`, it installs in user mode.
+Flatpak must be installed and its source configured. Without sudo, ii uses
+user mode.
 
-## 5. Try slots (side-by-side versions)
+## 5. Try a named slot
+
+A slot keeps a version alongside other installations. This example installs
+only the named slot.
 
 ```bash
 ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
-ii run lazygit              # default
-ii run lazygit@v0.60        # named slot
+ii run lazygit@v0.60
 ```
 
-## 6. See what you have
+The same checksum requirement applies to Git assets.
+
+## 6. Inspect and update
 
 ```bash
 ii list
 ii list --slots
 ii history
+ii self-info --json
+ii update ii --check
+ii --dry-run update ii
 ```
+
+Standalone installations with a matching receipt can be updated with
+`ii update ii`. Update package-manager installations through their package
+manager.
+
+Back up the selected database before updating. See
+[Database management](guides/database-management.md) for migration and recovery.
+To restore the previous standalone binary, run `ii self-rollback --dry-run`
+before `ii self-rollback`.
 
 ## 7. Uninstall ii
 
 ```bash
-ii self-uninstall            # Remove binary, man page, and completions
-ii self-uninstall --purge    # Also remove configuration and data
+ii self-uninstall --dry-run
+ii self-uninstall
 ```
 
-If the binary itself is broken, use `install.sh --uninstall` or `make uninstall`.
+To include user data, preview with `ii self-uninstall --purge --dry-run`.
+Purging is refused if another copy of ii is on `PATH`.
 
 ## Next steps
 
-- [Command reference](reference/commands.md): full CLI with every option
-- [Guides](guides/): deep dives by source type (git, tar, URL, AppImage, cross-distro)
-- [Configuration](reference/configuration.md): themes, cache TTLs, repos, app hooks
-- [Permissions](reference/permissions.md): when you need `sudo` and where files land
-
-Last reviewed: 2026-07-29
-
-## 8. Inspect and update ii
-
-```bash
-ii self-info --json
-ii update ii --check
-ii --dry-run update ii
-ii update ii
-ii self-rollback --dry-run
-ii self-rollback
-```
-
-Standalone installs record a receipt beside the executable. Updates require a matching receipt and write a verified previous binary beside it. System installations require write access to the installation directory. Inspect the selected executable before using sudo, and use its absolute path to avoid selecting another copy.
-
-Source-wide updates skip ii. Package-manager installations should be upgraded with their owning manager. Older installations without a receipt require a verified reinstall. Development builds are never automatically replaced.
-
-Use `ii self-uninstall` to remove the selected standalone installation. The optional `--purge` previews user data removal and refuses when another copy is found on PATH. System data remains untouched. If an updated binary cannot start, preserve the current files and restore the verified `.ii-previous` binary and `.ii-previous.json` receipt to `ii` and `.ii-install.json` in the same directory using the appropriate owner account.
+- [Command reference](reference/commands.md)
+- [All guides](README.md)
+- [Configuration](reference/configuration.md)
+- [Permissions](reference/permissions.md)
+- [Signing and verification](signing-keys.md)

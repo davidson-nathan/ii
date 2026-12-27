@@ -137,7 +137,8 @@ fn next_package_run(args: &[OsString], prefix_index: usize) -> Option<(usize, us
 fn global_option_takes_value(arg: &OsStr) -> bool {
     matches!(
         arg.to_str(),
-        Some("--debug-log")
+        Some("--database")
+            | Some("--debug-log")
             | Some("--cache-dir")
             | Some("--cache-threshold")
             | Some("--theme")
@@ -168,6 +169,7 @@ fn is_known_command(token: &str) -> bool {
             | "undo"
             | "redo"
             | "repo"
+            | "key"
             | "build"
             | "search"
             | "s"
@@ -182,6 +184,7 @@ fn is_known_command(token: &str) -> bool {
             | "demo"
             | "internal-worker"
             | "completions"
+            | "db"
             | "self-info"
             | "self-register"
             | "self-rollback"
@@ -318,8 +321,17 @@ mod tests {
     #[test]
     fn known_commands_are_left_unchanged() {
         assert_eq!(
+            expand(&["ii", "--database", "standard", "db", "list"]),
+            vec!["ii", "--database", "standard", "db", "list"]
+        );
+        assert_eq!(
             expand(&["ii", "update", "git:"]),
             vec!["ii", "update", "git:"]
+        );
+        assert_eq!(expand(&["ii", "key", "list"]), vec!["ii", "key", "list"]);
+        assert_eq!(
+            expand(&["ii", "key", "remove", "example"]),
+            vec!["ii", "key", "remove", "example"]
         );
     }
 

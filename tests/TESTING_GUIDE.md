@@ -118,7 +118,7 @@ Schema and forward-compatibility contracts live at the top level of `tests/` (Ca
 | `extra_column_roundtrip_contract` | `extra` JSON + reserved columns round-trip |
 | `enum_forward_compat_contract` | Unknown enum values read as `Unknown(String)` |
 
-Pre-release: there is **no** upgrade path from older alpha DBs. Delete and recreate `ii.db` if needed. See `dev/docs/database.md`.
+Database opening uses the migration service. Test schema upgrades with isolated databases and verify that the pre-upgrade backup is retained. A downgrade can discard verification records; test it only with disposable database fixtures.
 
 **How to add a DB field without a table change:** extend the typed `*Extra` struct and serde mapping.
 

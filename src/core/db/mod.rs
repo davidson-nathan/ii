@@ -18,12 +18,11 @@ use rusqlite::Connection;
 use crate::core::errors::{IiError, Result};
 use crate::core::schema::SchemaManager;
 
-/// Open a file-backed SQLite database, apply pragmas, and create the current schema.
+pub mod migrations;
+
+/// Open a database through the migration service.
 pub fn open(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path).map_err(IiError::DatabaseError)?;
-    configure(&conn)?;
-    SchemaManager::apply(&conn)?;
-    Ok(conn)
+    migrations::open(path)
 }
 
 /// Open an in-memory SQLite database, apply pragmas, and create the current schema.
@@ -109,3 +108,5 @@ mod tests {
         assert_eq!(v1, SCHEMA_VERSION);
     }
 }
+
+pub mod management;

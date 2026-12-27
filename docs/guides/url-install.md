@@ -1,10 +1,6 @@
 # URL Installation
 
-Install from a direct download URL. No repository required.
-
-```bash
-ii url:https://example.com/app-1.0.0-x86_64-linux.tar.gz
-```
+Install from a direct download URL without configuring a repository.
 
 ## Supported formats
 
@@ -24,24 +20,23 @@ URLs without a clear extension (query strings, generic paths) use magic-byte det
 
 ## Usage
 
+Replace the example URLs and set `SHA256` to the trusted digest of each
+artifact. See [Signing and verification](../signing-keys.md).
+
 ```bash
-ii url:https://example.com/app-1.0.0-x86_64-linux.tar.gz
-ii url:https://example.com/downloads/v2/tool-x86_64.AppImage --name mytool
-ii url:https://example.com/app.tar.gz --desktop
-ii url:https://example.com/app.tar.gz --cli
+ii url:https://example.com/app-1.0.0-x86_64-linux.tar.gz --checksum "$SHA256"
+ii url:https://example.com/downloads/v2/tool-x86_64.AppImage --checksum "$SHA256" --name mytool
+ii url:https://example.com/app.tar.gz --checksum "$SHA256" --desktop
+ii url:https://example.com/app.tar.gz --checksum "$SHA256" --cli
 ```
-
-Install flow: **operation** (package, URL, slot, target, mode) → download → detect format →
-extract / place → launcher → optional desktop entry → history → `Installed <name> (url)`.
-
-Phases print as `:: Downloading...`, `:: Extracting...`, `:: Linking...`, and so on.
-Quiet mode keeps only the final success line.
 
 ### Slots
 
+Set `SHA256_V1` and `SHA256_V2` to the trusted digests of the respective archives.
+
 ```bash
-ii url:https://example.com/app-1.0.tar.gz --slot v1
-ii url:https://example.com/app-2.0.tar.gz --slot v2
+ii url:https://example.com/app-1.0.tar.gz --checksum "$SHA256_V1" --name app --slot v1
+ii url:https://example.com/app-2.0.tar.gz --checksum "$SHA256_V2" --name app --slot v2
 ii run app@v1
 ```
 
@@ -69,12 +64,10 @@ Use `--name` when the URL yields a bad name.
 
 ## Cache, update, remove
 
-Downloads: `<cache_dir>/downloads/`, keyed by URL hash. Dynamic query parameters always redownload.
-
-No automatic update channel. Reinstall with the new URL:
+Direct URL installations have no automatic update channel. Reinstall with the new URL and its checksum:
 
 ```bash
-ii url:https://example.com/app-2.0.tar.gz
+ii url:https://example.com/app-2.0.tar.gz --checksum "$SHA256"
 ii remove <package>
 ii remove <package>@<slot>
 ii remove <package> --all-slots
@@ -90,13 +83,7 @@ ii remove <package> --all-slots
 Trusted HTTP mirrors only:
 
 ```bash
-II_ALLOW_HTTP=1 ii url:http://mirror.local/package.tar.gz
+II_ALLOW_HTTP=1 ii url:http://mirror.local/package.tar.gz --checksum "$SHA256"
 ```
 
----
-
-| Previous | Next |
-| :--- | ---: |
-| [Cross-distro installation](cross-install.md) | [Git releases](git-releases.md) |
-
-Last reviewed: 2026-07-29
+[Documentation index](../README.md)

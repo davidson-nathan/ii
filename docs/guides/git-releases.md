@@ -1,6 +1,7 @@
 # Git Release Installation
 
 Install release assets from GitHub and GitLab with platform-aware asset selection.
+Downloads require a matching release checksum or an explicit `--checksum <sha256>`.
 
 | Platform | URL format |
 | --- | --- |
@@ -12,10 +13,6 @@ ii git:https://github.com/sharkdp/bat
 ii git:https://github.com/sharkdp/bat --version v0.26.1
 ii git:https://github.com/OWNER/REPO --prerelease
 ```
-
-What you see: a short install operation (package, version, source, slot, target, asset),
-then phase lines (`:: Downloading...`, extract/link/record as needed), and a stable
-final line `Installed <name> <version> (git)`.
 
 ## Asset selection
 
@@ -52,7 +49,7 @@ ii git:https://github.com/davidson-nathan/tulipscript --link-all
 ```bash
 ii git:https://github.com/jesseduffield/lazygit --slot v0.60 --version v0.60.0
 ii git:https://github.com/jesseduffield/lazygit --slot v0.61
-ii run lazygit
+ii run lazygit@v0.61
 ii run lazygit@v0.60
 ```
 
@@ -90,15 +87,17 @@ ii update git:
 
 ```bash
 export GITHUB_TOKEN="your_token_here"
-export GITLAB_TOKEN="your_token_here"   # private GitLab repos
 ```
+
+For GitHub, ii also accepts `II_GITHUB_TOKEN`. Keep tokens out of shell history and shared logs.
 
 ## Troubleshooting
 
 **No suitable asset**
 
+Inspect the release assets on the hosting site, then select an exact name or format. Replace the placeholders below.
+
 ```bash
-ii search git:https://github.com/OWNER/REPO
 ii git:https://github.com/OWNER/REPO --asset "asset-name.tar.gz"
 ii git:https://github.com/OWNER/REPO --format tar.xz
 ```
@@ -109,19 +108,4 @@ ii git:https://github.com/OWNER/REPO --format tar.xz
 ii git:https://github.com/OWNER/REPO --arch aarch64
 ```
 
-## Examples
-
-```bash
-ii git:https://github.com/sharkdp/bat
-ii git:https://github.com/jesseduffield/lazygit
-ii git:https://github.com/starship/starship --libc musl
-ii git:https://github.com/BurntSushi/ripgrep --cli
-```
-
----
-
-| Previous | Next |
-| :--- | ---: |
-| [URL installation](url-install.md) | [Tarball packages](tarball.md) |
-
-Last reviewed: 2026-07-29
+[Documentation index](../README.md)

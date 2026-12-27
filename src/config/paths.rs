@@ -66,7 +66,9 @@ impl Config {
                 ..RuntimeCacheConfig::default()
             },
             keyrings_dir: root_dir.join("keyrings"),
-            db_path: data_dir.join("ii.db"),
+            db_path: std::env::var_os("II_DATABASE_PATH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| data_dir.join("ii.db")),
             log_path,
             build_root: root_dir.join("build"),
             journal_dir: data_dir.join("journal"),
