@@ -113,19 +113,17 @@ fn normalize_packages(
     while let Some(token) = iter.next() {
         // Also accept `install git: owner/repo` and its native equivalents.
         let mut token = token.clone();
-        if install {
-            if token == "url:"
+        if install
+            && (token == "url:"
                 || matches!(
                     parse_source_selector(&token),
                     Some(SourceSelector::SourceOnly(_))
-                )
-            {
-                if iter.peek().is_some_and(|next| {
-                    parse_source_selector(next).is_none() && !next.starts_with('-')
-                }) {
-                    token.push_str(iter.next().expect("peeked package"));
-                }
-            }
+                ))
+            && iter.peek().is_some_and(|next| {
+                parse_source_selector(next).is_none() && !next.starts_with('-')
+            })
+        {
+            token.push_str(iter.next().expect("peeked package"));
         }
         let mut token = normalize_token(&token, native_package, manager)?;
         if install {
@@ -161,6 +159,46 @@ fn normalize_packages(
         normalized.push(token);
     }
     *packages = normalized;
+    Ok(())
+}
+
+/// Validate manager-specific selectors and normalize aliases before any work.
+pub fn normalize_command(command: &mut Option<Commands>) -> Result<()> {
+    normalize_with(command, || Ok(Distro::detect()?.package_manager().name()))
+}
+
+fn normalize_with(
+    command: &mut Option<Commands>,
+    mut manager: impl FnMut() -> Result<&'static str>,
+) -> Result<()> {
+    match command {
+        Some(Commands::Install { packages, .. }) => {
+            normalize_packages(packages, true, true, &mut manager)?
+        }
+        Some(Commands::Remove { packages, .. } | Commands::Purge { packages, .. }) => {
+            normalize_packages(packages, false, false, &mut manager)?;
+            if let Some(selector) = packages.iter().find(|p| {
+                matches!(
+                    parse_source_selector(p),
+                    Some(SourceSelector::SourceOnly(_))
+                )
+            }) {
+                return Err(IiError::ValidationError(format!(
+                    "Removal selector '{selector}' requires a package"
+                )));
+            }
+        }
+        Some(Commands::Update { packages, .. }) => {
+            normalize_packages(packages, false, false, &mut manager)?
+        }
+        Some(Commands::Refresh { type_filter } | Commands::List { type_filter, .. }) => {
+            normalize_filter(type_filter, &mut manager)?
+        }
+        Some(Commands::Info { package, .. } | Commands::Run { package, .. }) => {
+            *package = normalize_token(package, true, &mut manager)?;
+        }
+        _ => {}
+    }
     Ok(())
 }
 
@@ -285,44 +323,4 @@ mod tests {
             );
         }
     }
-}
-
-/// Validate manager-specific selectors and normalize aliases before any work.
-pub fn normalize_command(command: &mut Option<Commands>) -> Result<()> {
-    normalize_with(command, || Ok(Distro::detect()?.package_manager().name()))
-}
-
-fn normalize_with(
-    command: &mut Option<Commands>,
-    mut manager: impl FnMut() -> Result<&'static str>,
-) -> Result<()> {
-    match command {
-        Some(Commands::Install { packages, .. }) => {
-            normalize_packages(packages, true, true, &mut manager)?
-        }
-        Some(Commands::Remove { packages, .. } | Commands::Purge { packages, .. }) => {
-            normalize_packages(packages, false, false, &mut manager)?;
-            if let Some(selector) = packages.iter().find(|p| {
-                matches!(
-                    parse_source_selector(p),
-                    Some(SourceSelector::SourceOnly(_))
-                )
-            }) {
-                return Err(IiError::ValidationError(format!(
-                    "Removal selector '{selector}' requires a package"
-                )));
-            }
-        }
-        Some(Commands::Update { packages, .. }) => {
-            normalize_packages(packages, false, false, &mut manager)?
-        }
-        Some(Commands::Refresh { type_filter } | Commands::List { type_filter, .. }) => {
-            normalize_filter(type_filter, &mut manager)?
-        }
-        Some(Commands::Info { package, .. } | Commands::Run { package, .. }) => {
-            *package = normalize_token(package, true, &mut manager)?;
-        }
-        _ => {}
-    }
-    Ok(())
 }

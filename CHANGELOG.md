@@ -2,6 +2,32 @@
 
 Release notes for ii are listed in reverse chronological order.
 
+## [0.2.0] - 2026-12-27
+
+### Added
+
+- Add publisher trust policies and signed release verification
+- Add language toolchain management with named slots
+- Add database backup, restore, upgrade and downgrade commands
+- Add standalone installation receipts and self-management
+- Add GitHub, GitLab and native package manager selectors
+- Add package and path blocklists and service detection
+
+### Changed
+
+- Replace `ii tool` with `ii lang`
+- Scope default updates to native packages; use `--all` for all sources
+- Require HTTPS downloads by default
+- Verify downloaded artifacts and constrain archive extraction
+- Improve terminal output, completions and operation history
+- Replace direct chrono and regex usage with local helpers
+
+### Fixed
+
+- Preserve slot selection during targeted updates
+- Include standalone ii installations in all-source updates
+- Prevent dry runs from modifying package state
+
 ## [0.1.8] - 2026-05-07
 
 ### Added
