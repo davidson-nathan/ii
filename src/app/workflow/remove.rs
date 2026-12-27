@@ -222,6 +222,11 @@ pub async fn remove(
     let mut i = 0;
     while i < packages.len() {
         let package = &packages[i];
+        if let Some(name) = package.strip_prefix("sys:") {
+            native_packages.push(name.to_string());
+            i += 1;
+            continue;
+        }
         let (prefix, rest) = parse_cross_package_prefix(package);
 
         // Handle "url:" followed by another argument (shell splits "url: linux-x64" into two args)

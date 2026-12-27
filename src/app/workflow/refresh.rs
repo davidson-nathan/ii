@@ -326,7 +326,13 @@ mod tests {
             RefreshSpec::parse("native:").unwrap().kind,
             RefreshKind::Native
         );
-        for rejected in ["nat:", "distro:", "apt:", "dnf:", "pac:", "pacman:"] {
+        for selector in ["apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:"] {
+            assert_eq!(
+                RefreshSpec::parse(selector).unwrap().kind,
+                RefreshKind::Native
+            );
+        }
+        for rejected in ["nat:", "distro:"] {
             assert!(RefreshSpec::parse(rejected).is_none(), "{rejected}");
         }
     }

@@ -1,5 +1,5 @@
 complete -c ii -f
-complete -c ii -n __fish_use_subcommand -a 'install remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-info self-rollback self-uninstall config completions'
+complete -c ii -n __fish_use_subcommand -a 'install i add ri ru up sync rm s ls log clean remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-info self-rollback self-uninstall config completions'
 complete -c ii -n '__fish_seen_subcommand_from update' -l all -d 'Update every supported source'
 complete -c ii -n '__fish_seen_subcommand_from update' -l check -d 'Discover updates without applying'
 complete -c ii -n '__fish_seen_subcommand_from update' -l refresh -d 'Refresh metadata first'
@@ -23,3 +23,7 @@ complete -c ii -n '__fish_seen_subcommand_from lang' -l package-manager -xa 'npm
 complete -c ii -n '__fish_seen_subcommand_from lang' -l slot -r
 complete -c ii -n '__fish_seen_subcommand_from lang' -l garden
 complete -c ii -n '__fish_seen_subcommand_from lang' -l json
+
+complete -c ii -n '__fish_seen_subcommand_from install i add ri' -xa 'sys: native: system: apt: dnf: pac: pacman: zypper: apk: git: deb: rpm: zst: tar: tarball: app: appimage: fpk: flatpak: url: lang:'
+
+complete -c ii -n '__fish_seen_subcommand_from ru update up list ls refresh sync' -xa 'sys: native: system: apt: dnf: pac: pacman: zypper: apk: git: deb: rpm: zst: tar: tarball: app: appimage: fpk: flatpak: lang:'

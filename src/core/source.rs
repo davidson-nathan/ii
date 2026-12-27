@@ -30,17 +30,15 @@ pub enum SourceSelector {
     },
 }
 
-/// Parse canonical source selectors and the documented additive synonyms.
-///
-/// Canonical names are `sys`, `git`, `deb`, `rpm`, `zst`, `tar`, `app`, and
-/// `fpk`. The synonyms `system`, `native`, `tarball`, `appimage`, and `flatpak`
-/// are normalized to their canonical source. Package-manager-specific names
-/// such as `apt` and `dnf` are intentionally rejected.
+/// Parse source names and their aliases. Native manager names also require
+/// validation against the detected system before executing a command.
 pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
     let raw = raw.strip_prefix(':').unwrap_or(raw);
     let (prefix, name) = raw.split_once(':')?;
     let source = match prefix.to_ascii_lowercase().as_str() {
-        "sys" | "system" | "native" => CanonicalSource::Native,
+        "sys" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper" | "apk" => {
+            CanonicalSource::Native
+        }
         "git" => CanonicalSource::Git,
         "deb" => CanonicalSource::CrossDeb,
         "rpm" => CanonicalSource::CrossRpm,
@@ -58,6 +56,24 @@ pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
             source,
             name: name.to_string(),
         })
+    }
+}
+
+/// Return the native manager requested by a selector, if it names one.
+/// Generic native selectors do not constrain the detected manager.
+pub fn selector_native_manager(raw: &str) -> Option<&'static str> {
+    let (prefix, _) = raw
+        .strip_prefix(':')
+        .unwrap_or(raw)
+        .split_once(':')
+        .or_else(|| raw.strip_prefix(':').map(|prefix| (prefix, "")))?;
+    match prefix.to_ascii_lowercase().as_str() {
+        "apt" => Some("apt"),
+        "dnf" => Some("dnf"),
+        "pac" | "pacman" => Some("pacman"),
+        "zypper" => Some("zypper"),
+        "apk" => Some("apk"),
+        _ => None,
     }
 }
 
@@ -326,6 +342,12 @@ mod tests {
             ("tarball:", CanonicalSource::Tar),
             ("appimage:", CanonicalSource::AppImage),
             ("flatpak:", CanonicalSource::Flatpak),
+            ("apt:", CanonicalSource::Native),
+            ("dnf:", CanonicalSource::Native),
+            ("pac:", CanonicalSource::Native),
+            ("pacman:", CanonicalSource::Native),
+            ("zypper:", CanonicalSource::Native),
+            ("apk:", CanonicalSource::Native),
         ] {
             assert_eq!(
                 parse_source_selector(token),
@@ -340,7 +362,7 @@ mod tests {
                 name: "bat".to_string()
             })
         );
-        for rejected in ["apt:", "dnf:", "pacman:", "unknown:"] {
+        for rejected in ["fp:", "appi:", "nat:", "distro:", "unknown:"] {
             assert!(parse_source_selector(rejected).is_none(), "{rejected}");
         }
     }

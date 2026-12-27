@@ -1,4 +1,6 @@
-use crate::core::source::{canonical_source_token, parse_source_selector, SourceSelector};
+use crate::core::source::{
+    canonical_source_token, parse_source_selector, selector_native_manager, SourceSelector,
+};
 use std::ffi::{OsStr, OsString};
 
 /// User-facing shortcut command selected by the argument normalizer.
@@ -27,6 +29,18 @@ where
         return args;
     };
 
+    // Combined operations use the same flags and handlers as explicit commands.
+    let expanded = match token {
+        "ri" => Some("install"),
+        "ru" => Some("update"),
+        _ => None,
+    };
+    if let Some(command) = expanded {
+        args[index] = OsString::from(command);
+        args.insert(index + 1, OsString::from("--refresh"));
+        return args;
+    }
+
     if token.starts_with('-') || is_known_command(token) {
         return args;
     }
@@ -34,7 +48,7 @@ where
     // Bare type prefix followed by a package name:
     // `ii git: opencode` becomes `ii install git:opencode`.
     if is_empty_type_selector(token) {
-        if let Some((pkg_index, _)) = next_package_run(&args, index) {
+        if let Some(pkg_index) = next_package_index(&args, index) {
             let first_pkg = args[pkg_index].to_string_lossy().into_owned();
             let joined = join_type_selector(token, &first_pkg);
             args[pkg_index] = OsString::from(joined);
@@ -90,48 +104,13 @@ fn first_command_like_arg(args: &[OsString]) -> Option<usize> {
     None
 }
 
-/// Scans positional arguments after `prefix_index` to find the run of
-/// package-name tokens. Stops at the first known subcommand, global flag,
-/// `--` separator, or end of input.
-fn next_package_run(args: &[OsString], prefix_index: usize) -> Option<(usize, usize)> {
-    let mut index = prefix_index + 1;
-    let start = index;
-    let mut found_any = false;
-    while index < args.len() {
-        let arg = args[index].to_string_lossy();
-        if arg == "--" {
-            return if found_any {
-                Some((start, index - 1))
-            } else {
-                None
-            };
-        }
-        if arg.starts_with('-') {
-            if found_any {
-                return Some((start, index - 1));
-            }
-            index += if global_option_takes_value(args[index].as_os_str()) {
-                2
-            } else {
-                1
-            };
-            continue;
-        }
-        if is_known_command(&arg) {
-            return if found_any {
-                Some((start, index - 1))
-            } else {
-                None
-            };
-        }
-        found_any = true;
-        index += 1;
-    }
-    if found_any {
-        Some((start, index - 1))
-    } else {
-        None
-    }
+/// A positional immediately following a selector is its package name,
+/// even when that name also happens to be a command.
+fn next_package_index(args: &[OsString], prefix_index: usize) -> Option<usize> {
+    let index = prefix_index + 1;
+    let arg = args.get(index)?.to_string_lossy();
+    (!arg.starts_with('-') && parse_source_selector(&arg).is_none() && arg != "url:")
+        .then_some(index)
 }
 
 fn global_option_takes_value(arg: &OsStr) -> bool {
@@ -204,7 +183,10 @@ fn normalize_empty_selector(token: &str) -> Option<String> {
     if !bare {
         return None;
     }
-    Some(format!("{prefix}:"))
+    Some(format!(
+        "{}:",
+        selector_native_manager(token).unwrap_or(prefix)
+    ))
 }
 
 fn normalize_typed_package(token: &str) -> Option<String> {
@@ -212,33 +194,31 @@ fn normalize_typed_package(token: &str) -> Option<String> {
     if bare {
         return None;
     }
-    let rest = token
-        .strip_prefix(&format!("{prefix}:"))
-        .or_else(|| {
-            // Long-form synonym: system:pkg, native:pkg, appimage:pkg, flatpak:pkg
-            for synonym in synonym_forms(prefix) {
-                if let Some(rest) = token.strip_prefix(&format!("{synonym}:")) {
-                    return Some(rest);
-                }
-            }
-            None
-        })
-        .unwrap_or("");
+    let rest = token.split_once(':').map(|(_, rest)| rest).unwrap_or("");
     if rest.is_empty() {
         return None;
     }
-    Some(format!("{prefix}:{rest}"))
+    Some(format!(
+        "{}:{rest}",
+        selector_native_manager(token).unwrap_or(prefix)
+    ))
 }
 
 fn join_type_selector(token: &str, package: &str) -> String {
     if let Some((prefix, true)) = split_selector(token) {
-        return format!("{prefix}:{package}");
+        return format!(
+            "{}:{package}",
+            selector_native_manager(token).unwrap_or(prefix)
+        );
     }
     // Preserve legacy right-colon form `:tar` + pkg as `:tarpkg` only when
     // the token is already a known empty selector with leading colon.
     if let Some(rest) = token.strip_prefix(':') {
-        if canonical_prefix(rest).is_some() {
-            return format!(":{rest}{package}");
+        if let Some(prefix) = canonical_prefix(rest) {
+            return format!(
+                "{}:{package}",
+                selector_native_manager(token).unwrap_or(prefix)
+            );
         }
     }
     format!("{token}{package}")
@@ -269,16 +249,6 @@ fn canonical_prefix(value: &str) -> Option<&'static str> {
     match parse_source_selector(&format!("{value}:"))? {
         SourceSelector::SourceOnly(source) => Some(canonical_source_token(source)),
         SourceSelector::Package { .. } => None,
-    }
-}
-
-fn synonym_forms(prefix: &str) -> &'static [&'static str] {
-    match prefix {
-        "sys" => &["system", "native"],
-        "app" => &["appimage"],
-        "fpk" => &["flatpak"],
-        "tar" => &["tarball"],
-        _ => &[],
     }
 }
 
@@ -421,11 +391,13 @@ mod tests {
 
     #[test]
     fn ordinary_package_names_are_not_reinterpreted() {
-        // Tokens that merely resemble old selectors without a trailing colon
-        // remain package names. PM-specific aliases (apt:) are not selectors.
+        // Names without a colon remain package names.
         assert_eq!(expand(&["ii", "system"]), vec!["ii", "install", "system"]);
         assert_eq!(expand(&["ii", "flatpak"]), vec!["ii", "install", "flatpak"]);
-        assert_eq!(expand(&["ii", "apt:"]), vec!["ii", "install", "apt:"]);
+        assert_eq!(
+            expand(&["ii", "apt:"]),
+            vec!["ii", "update", "--refresh", "apt:"]
+        );
         // Documented synonym empty selectors normalize to the canonical form.
         assert_eq!(
             expand(&["ii", "tarball:"]),
@@ -513,7 +485,7 @@ mod tests {
     fn spaced_prefix_followed_by_subcommand_falls_back_to_update_refresh() {
         assert_eq!(
             expand(&["ii", "git:", "list"]),
-            vec!["ii", "update", "--refresh", "git:", "list"]
+            vec!["ii", "install", "git:list"]
         );
     }
 

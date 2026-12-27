@@ -125,6 +125,9 @@ ii <package> [package...] [options]
 
 ```bash
 ii htop
+ii apt:curl                  # requires APT as the native manager
+ii git: owner/repo           # spaced selector
+ii ri curl                   # install --refresh curl
 ii install --refresh curl
 ii git:https://github.com/sharkdp/bat --format tar.gz
 ii git:https://github.com/jesseduffield/lazygit --slot nightly
@@ -151,6 +154,7 @@ ii update --all --check # Check for updates
 ii update ii
 ii update git:
 ii git:                 # shorthand for update --refresh git:
+ii ru git:              # same operation
 ```
 
 `update` defaults to the native system only. `--all` is required to select
@@ -199,9 +203,15 @@ ii run firefox@nightly
 
 ## Source-type prefixes
 
-Source selectors include `sys`, `git`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported.
+Source selectors include `sys`, `git`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported. Direct URLs are install-only.
 
-Additive long-form synonyms (normalized to canonical): `system`/`native` -> `sys`, `tarball` -> `tar`, `appimage` -> `app`, `flatpak` -> `fpk`. Package-manager-specific selectors such as `apt:` and `dnf:` are rejected.
+Descriptive aliases normalize to the canonical selector. `system` and `native` mean `sys`, `tarball` means `tar`, `appimage` means `app`, and `flatpak` means `fpk`.
+
+Native manager selectors `apt:`, `dnf:`, `pac:` / `pacman:`, `zypper:` and `apk:` require the matching native backend. A mismatch fails before the command runs. Use `deb:` or `rpm:` for cross-distro package installation.
+
+Both `ii apt:curl` and `ii apt: curl` install through APT on an APT system. A bare `ii apt:` expands to `ii update --refresh sys:` after the backend check. The same selector checks apply to explicit commands, including `update`, `refresh` and `list`.
+
+The command shortcuts `ri` and `ru` expand to `install --refresh` and `update --refresh`. They accept the corresponding command options. Existing aliases include `i` / `add`, `rm`, `up`, `sync`, `s`, `ls`, `log` and `clean`.
 
 | Prefix | Install | Bulk update |
 | --- | --- | --- |

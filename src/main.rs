@@ -170,7 +170,8 @@ fn main() {
 
 /// Run the CLI after argument parsing so every returned top-level error is
 /// rendered through ErrorReporter instead of Rust's default termination text.
-fn run(cli: Cli) -> Result<()> {
+fn run(mut cli: Cli) -> Result<()> {
+    ii::cli::selectors::normalize_command(&mut cli.command)?;
     let overrides = RuntimeOverrides::from_cli(&cli)?;
     if let Some(Commands::Update {
         packages,

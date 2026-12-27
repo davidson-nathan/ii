@@ -1713,9 +1713,12 @@ mod tests {
             UpdateSpec::parse("native:").unwrap().kind,
             UpdateKind::Native
         );
-        assert!(UpdateSpec::parse("apt:").is_none());
-        assert!(UpdateSpec::parse("dnf:").is_none());
-        assert!(UpdateSpec::parse("pacman:").is_none());
+        for selector in ["apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:"] {
+            assert_eq!(
+                UpdateSpec::parse(selector).unwrap().kind,
+                UpdateKind::Native
+            );
+        }
         assert_eq!(UpdateSpec::parse("tarball:").unwrap().kind, UpdateKind::Tar);
     }
 }

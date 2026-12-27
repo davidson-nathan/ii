@@ -7,6 +7,7 @@ pub mod logo;
 pub mod output;
 pub mod prompts;
 pub mod render;
+pub mod selectors;
 pub mod shortcuts;
 pub mod theme;
 pub mod user_messages;

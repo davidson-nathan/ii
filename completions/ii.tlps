@@ -4,12 +4,15 @@ const completion = {
     description: "ii command-line application",
 
     subcommands: [
-        { name: "install" },
+        { name: "install", arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "url:", "lang:"] }] },
+        { name: "ri", description: "Install after refreshing metadata" },
+        { name: "ru", description: "Update after refreshing metadata" },
         { name: "remove" },
         { name: "purge" },
         { name: "run" },
         {
             name: "update",
+            arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "lang:"] }],
             options: [
                 { names: ["--all"], description: "Update every supported source" },
                 { names: ["--check"], description: "Discover updates without applying" },
@@ -18,7 +21,7 @@ const completion = {
                 { names: ["--insecure", "--skip-verification"], description: "Skip third-party verification (unsafe)" }
             ]
         },
-        { name: "refresh" },
+        { name: "refresh", arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "url:", "lang:"] }] },
         { name: "history" },
         { name: "cleanup" },
         { name: "undo" },
@@ -26,7 +29,7 @@ const completion = {
         { name: "repo" },
         { name: "build" },
         { name: "search" },
-        { name: "list" },
+        { name: "list", arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "url:", "lang:"] }] },
         { name: "info" },
         { name: "status" },
         { name: "fix" },
