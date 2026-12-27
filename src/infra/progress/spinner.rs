@@ -180,7 +180,7 @@ impl Spinner {
     }
 
     pub fn start_with_options(message: impl Into<String>, options: SpinnerOptions) -> Self {
-        let interactive = stdout_is_terminal();
+        let interactive = stdout_is_terminal() && crate::infra::terminal::progress_enabled();
         if interactive {
             Cursor::hide();
         }
@@ -243,12 +243,16 @@ impl Spinner {
     pub fn clear(&self) {
         self.pb.finish_and_clear();
         // Show cursor again after spinner finishes
-        Cursor::show();
+        if !self.pb.is_hidden() {
+            Cursor::show();
+        }
     }
 
     fn finish(&self, outcome: SpinnerOutcome, message: String) {
         // Show cursor again after spinner finishes
-        Cursor::show();
+        if !self.pb.is_hidden() {
+            Cursor::show();
+        }
 
         match outcome {
             SpinnerOutcome::Success => self.pb.finish_with_message(self.style_success(message)),
@@ -259,15 +263,30 @@ impl Spinner {
     }
 
     fn style_message(&self, message: String) -> String {
-        paint(message, message_color(self.options.theme))
+        let out = crate::cli::output::Output::new();
+        if out.uses_ansi() && !out.theme().is_monochrome() {
+            paint(message, message_color(self.options.theme))
+        } else {
+            message
+        }
     }
 
     fn style_success(&self, message: String) -> String {
-        paint(message, success_color(self.options.theme))
+        let out = crate::cli::output::Output::new();
+        if out.uses_ansi() && !out.theme().is_monochrome() {
+            paint(message, success_color(self.options.theme))
+        } else {
+            message
+        }
     }
 
     fn style_failure(&self, message: String) -> String {
-        paint(message, failure_color(self.options.theme))
+        let out = crate::cli::output::Output::new();
+        if out.uses_ansi() && !out.theme().is_monochrome() {
+            paint(message, failure_color(self.options.theme))
+        } else {
+            message
+        }
     }
 }
 

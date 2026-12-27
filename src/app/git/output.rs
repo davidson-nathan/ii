@@ -33,10 +33,10 @@ impl GitOutput {
         self.output
             .section_header(&format!("Git release: {} ({})", release.version, source));
         if let Some(name) = &release.name {
-            self.output.print(format!("Name: {}", name));
+            self.output.key_value("Name", name);
         }
         self.output
-            .print(format!("Assets: {}", release.assets.len()));
+            .key_value("Assets", release.assets.len().to_string());
         self.output.print(format!(
             "Type:   {}",
             if release.prerelease {
@@ -70,6 +70,9 @@ impl GitOutput {
 
     /// Show download progress for the selected release asset.
     pub fn show_download_progress(&self, asset_name: &str, downloaded: u64, total: u64) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output.section_header("Download");
         self.output
             .progress_line(asset_name, downloaded, total, None, None);
@@ -78,24 +81,22 @@ impl GitOutput {
     /// Show final summary.
     pub fn show_summary(&self, summary: &GitInstallSummary) {
         self.output.separator_with('=', 80);
-        self.output.print("Summary");
+        self.output.header("Summary");
         self.output.separator_with('=', 80);
-        self.output.print(format!(
-            "Package:      {} {}",
-            summary.package, summary.version
-        ));
-        self.output
-            .print(format!("Source:       {}", summary.source));
-        self.output
-            .print(format!("Asset:        {}", summary.selected_asset));
+        self.output.key_value(
+            "Package",
+            format!("{} {}", summary.package, summary.version),
+        );
+        self.output.key_value("Source", &summary.source);
+        self.output.key_value("Asset", &summary.selected_asset);
         if let Some(path) = &summary.install_path {
-            self.output.print(format!("Install Path: {}", path));
+            self.output.key_value("Install Path", path);
         }
         if let Some(path) = &summary.binary_path {
-            self.output.print(format!("Binary Path:  {}", path));
+            self.output.key_value("Binary Path", path);
         }
         if let Some(hint) = &summary.rollback_hint {
-            self.output.warning(format!("Rollback: {}", hint));
+            self.output.hint("Rollback", hint);
         }
     }
 }

@@ -146,7 +146,12 @@ impl UserError {
             eprintln!("{}", self.description);
         }
         if let Some(suggestion) = self.suggestions.first() {
-            eprintln!("Fix: {}", suggestion);
+            eprintln!(
+                "{} {}",
+                out.theme()
+                    .style_text("Fix:", out.theme().primary, true, false, out.uses_ansi()),
+                suggestion
+            );
         }
     }
 }

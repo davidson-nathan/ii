@@ -28,24 +28,27 @@ impl TarOutput {
 
     /// Display download progress for a tar package.
     pub fn show_download(&self, package: &str, downloaded: u64, total: u64) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output
-            .section_header(&format!("Downloading tar package: {}", package));
-        let percent = downloaded
-            .checked_div(total)
-            .map(|d| d * 100)
-            .unwrap_or(100);
-        self.output
-            .print(format!("Progress: {}/{} ({}%)", downloaded, total, percent));
+            .progress_line(package, downloaded, total, None, None);
     }
 
     /// Display extraction progress for a tar package.
     pub fn show_extract(&self, package: &str, percent: u8) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output
             .print(format!("Extracting {} - {}% complete", package, percent));
     }
 
     /// Display installation progress for a tar package.
     pub fn show_install(&self, slot: &str, percent: u8) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output.print(format!(
             "Installing to slot '{}' - {}% complete",
             slot, percent
@@ -55,22 +58,19 @@ impl TarOutput {
     /// Display a summary of the tar package installation.
     pub fn show_summary(&self, summary: &TarInstallSummary) {
         self.output.separator_with('=', 80);
-        self.output.print("Tar Package Installation Summary");
+        self.output.header("Tar Package Installation Summary");
         self.output.separator_with('=', 80);
-        self.output
-            .print(format!("Package:     {}", summary.package));
-        self.output
-            .print(format!("Version:     {}", summary.version));
-        self.output.print(format!("Slot:        {}", summary.slot));
-        self.output
-            .print(format!("Installed:   {}", summary.installed_path));
+        self.output.key_value("Package", &summary.package);
+        self.output.key_value("Version", &summary.version);
+        self.output.key_value("Slot", &summary.slot);
+        self.output.key_value("Installed", &summary.installed_path);
 
         if let Some(ref binary_path) = summary.binary_path {
-            self.output.print(format!("Binary:      {}", binary_path));
+            self.output.key_value("Binary", binary_path);
         }
 
         if let Some(ref hint) = summary.rollback_hint {
-            self.output.warning(format!("Rollback: {}", hint));
+            self.output.hint("Rollback", hint);
         }
 
         self.output.blank();

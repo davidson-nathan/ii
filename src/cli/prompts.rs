@@ -95,6 +95,25 @@ impl Prompt {
         }
     }
 
+    fn format_question(&self, message: &str, suffix: &str) -> String {
+        let out = crate::cli::output::Output::new();
+        let theme = out.theme();
+        let ansi = self.use_colors && out.uses_ansi();
+        let label = if out.style() == crate::cli::output::OutputStyle::Polished {
+            theme.style_text(message, theme.warning, true, false, ansi)
+        } else {
+            format!(
+                "{} {message}",
+                theme.style_text("::", theme.primary, true, false, ansi)
+            )
+        };
+        if suffix.is_empty() {
+            label
+        } else {
+            format!("{label} {suffix}")
+        }
+    }
+
     /// Set default to Yes
     pub fn default_yes(mut self) -> Self {
         self.default = PromptDefault::Yes;
@@ -166,11 +185,7 @@ impl Prompt {
 
         // Format the prompt (trailing space for cursor - same line like pacman/apt)
         let suffix = self.get_suffix();
-        let prompt_str = if self.use_colors {
-            format!("\x1b[1;36m::\x1b[0m {} {} ", self.message, suffix)
-        } else {
-            format!(":: {} {} ", self.message, suffix)
-        };
+        let prompt_str = format!("{} ", self.format_question(&self.message, suffix));
 
         // Print the prompt (cursor on same line with space after suffix)
         print!("{}", prompt_str);
@@ -309,12 +324,7 @@ impl Prompt {
             ));
         }
 
-        // Print the header
-        if self.use_colors {
-            println!("\x1b[1;36m::\x1b[0m {}", self.message);
-        } else {
-            println!(":: {}", self.message);
-        }
+        println!("{}", self.format_question(&self.message, ""));
 
         // Print the items
         for (i, item) in items.iter().enumerate() {
@@ -323,14 +333,10 @@ impl Prompt {
 
         // Print the prompt with default index shown
         let default_display = default_index + 1;
-        let prompt_str = if self.use_colors {
-            format!(
-                "\x1b[1;36m::\x1b[0m Enter a number (default={}): ",
-                default_display
-            )
-        } else {
-            format!(":: Enter a number (default={}): ", default_display)
-        };
+        let prompt_str = format!(
+            "{} ",
+            self.format_question("Enter a number", &format!("(default={default_display}):"))
+        );
 
         print!("{}", prompt_str);
         io::stdout().flush().to_io_result()?;

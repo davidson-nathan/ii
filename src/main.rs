@@ -1,4 +1,4 @@
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches};
 use ii::app::{get_app_state, AppState};
 use ii::cli::commands::{
     cmd_build, cmd_cleanup, cmd_config, cmd_customize, cmd_fix_locks, cmd_history,
@@ -113,7 +113,17 @@ fn cmd_demo(animation: Option<&str>, process: &str, name: Option<&str>, verbose:
 
 /// Main entry point for ii
 fn main() {
-    let cli = Cli::parse_from(ii::cli::shortcuts::expand_args(std::env::args_os()));
+    let args = ii::cli::shortcuts::expand_args(std::env::args_os());
+    let mut command = Cli::command();
+    if args
+        .iter()
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--no-color")
+    {
+        command = command.color(clap::ColorChoice::Never);
+    }
+    let mut matches = command.get_matches_from(args);
+    let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|err| err.exit());
     let command = command_name(cli.command.as_ref());
     if let Err(error) = run(cli) {
         ErrorReporter::show_error_for_command(&error, command);
@@ -126,15 +136,13 @@ fn main() {
 fn run(cli: Cli) -> Result<()> {
     let overrides = RuntimeOverrides::from_cli(&cli)?;
     let verbosity = overrides.verbosity();
+    ii::infra::terminal::set_progress_enabled(!overrides.no_progress && !cli.quiet);
     output::init(verbosity);
     if let Some(style) = overrides.output_style {
         output::set_style(style);
     }
     if overrides.no_color {
-        // Force plain presentation when colors are disabled for this run.
-        if overrides.output_style.is_none() {
-            output::set_style(output::OutputStyle::Plain);
-        }
+        output::configure(verbosity, false, output::current_style());
     }
 
     // Bare invocation: print help and exit successfully without mutation.
@@ -269,13 +277,9 @@ fn run(cli: Cli) -> Result<()> {
     let use_colors = if overrides.no_color {
         false
     } else {
-        ThemeConfig::should_use_colors()
+        ii::infra::terminal::stdout_is_terminal() && ThemeConfig::should_use_colors()
     };
-    let selected_output_style = if overrides.no_color && overrides.output_style.is_none() {
-        output::OutputStyle::Plain
-    } else {
-        config.output_style()
-    };
+    let selected_output_style = config.output_style();
     output::configure_with_theme(verbosity, use_colors, selected_output_style, output_theme);
 
     tracing::info!("ii v{} starting", VERSION);

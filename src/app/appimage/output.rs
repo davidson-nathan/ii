@@ -33,37 +33,41 @@ impl AppImageOutput {
         speed: Option<&str>,
         eta: Option<&str>,
     ) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output.separator_with('=', 80);
-        self.output.print("Download Progress");
+        self.output.header("Download Progress");
         self.output.separator_with('=', 80);
         self.output
             .progress_line(filename, downloaded, total, speed, eta);
     }
 
     pub fn show_install(&self, stage: &str, percent: u8) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output
             .print(render_stage_line(stage, percent.min(100)));
     }
 
     pub fn show_summary(&self, summary: &AppImageSummary) {
         self.output.separator_with('=', 80);
-        self.output.print("Summary");
+        self.output.header("Summary");
         self.output.separator_with('=', 80);
-        self.output.print(format!(
-            "Package:      {} {}",
-            summary.name, summary.version
-        ));
         self.output
-            .print(format!("Source:       {}", summary.source.to_lowercase()));
+            .key_value("Package", format!("{} {}", summary.name, summary.version));
+        self.output
+            .key_value("Source", summary.source.to_lowercase());
 
         if let Some(path) = &summary.installed_path {
-            self.output.print(format!("Installed:    {}", path));
+            self.output.key_value("Installed", path);
         }
         if let Some(path) = &summary.binary_path {
-            self.output.print(format!("Binary:       {}", path));
+            self.output.key_value("Binary", path);
         }
         if let Some(path) = &summary.desktop_path {
-            self.output.print(format!("Desktop:      {}", path));
+            self.output.key_value("Desktop", path);
         }
 
         self.output.blank();
@@ -83,21 +87,18 @@ impl AppImageOutput {
         self.output
             .section_header("Checking for AppImage updates...");
         self.output.separator_with('=', 80);
-        self.output.print("Update Available");
+        self.output.header("Update Available");
         self.output.separator_with('=', 80);
-        self.output.print(format!("Package:      {}", package));
-        self.output
-            .print(format!("Installed:    {}", installed_version));
-        self.output
-            .print(format!("Available:    {}", available_version));
+        self.output.key_value("Package", package);
+        self.output.key_value("Installed", installed_version);
+        self.output.key_value("Available", available_version);
         self.output.print("Source:       appimage");
 
         self.output.separator_with('=', 80);
-        self.output.print("Summary");
+        self.output.header("Summary");
         self.output.separator_with('=', 80);
         if let Some(bytes) = download_size_bytes {
-            self.output
-                .print(format!("Download size: {}", format_size(bytes)));
+            self.output.key_value("Download size", format_size(bytes));
         } else {
             self.output.print("Download size: unknown");
         }
@@ -113,7 +114,7 @@ impl Default for AppImageOutput {
 fn render_stage_line(stage: &str, percent: u8) -> String {
     const WIDTH: usize = 39;
     let filled = (WIDTH * percent as usize) / 100;
-    let bar = format!("{}{}", "#".repeat(filled), "-".repeat(WIDTH - filled));
+    let bar = crate::cli::render::progress::stage_bar(filled, WIDTH);
     format!(":: {:<24} [{}] {:>3}%", stage, bar, percent)
 }
 

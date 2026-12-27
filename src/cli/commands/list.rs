@@ -276,7 +276,14 @@ fn display_managed_table(
                 .cell(pkg.version.as_str())
                 .cell(get_type_label(&pkg.source))
                 .cell(pkg.repo_name.as_str())
-                .cell(package_status(pkg)),
+                .cell_with_color(
+                    package_status(pkg),
+                    if pkg.has_update() {
+                        CellColor::Cyan
+                    } else {
+                        CellColor::Dim
+                    },
+                ),
         );
     }
     out.table(&table);

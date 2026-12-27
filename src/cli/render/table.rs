@@ -195,7 +195,7 @@ impl Table {
 
     /// Format a cell value with alignment and width
     fn format_cell(&self, content: &str, width: usize, alignment: Alignment) -> String {
-        let content_len = content.chars().count();
+        let content_len = unicode_width::UnicodeWidthStr::width(content);
         let padding = width.saturating_sub(content_len);
 
         match alignment {
@@ -254,7 +254,7 @@ impl Table {
                     text.to_string()
                 }
             }
-            CellColor::Cyan => theme.style_text(text, "cyan", false, false, self.use_colors),
+            CellColor::Cyan => theme.style_text(text, theme.primary, false, false, self.use_colors),
             CellColor::Green => theme.style_text(text, "green", false, false, self.use_colors),
             CellColor::Yellow => theme.style_text(text, "yellow", false, false, self.use_colors),
             CellColor::Red => theme.style_text(text, "red", false, false, self.use_colors),
@@ -371,6 +371,54 @@ impl Table {
         table.render_internal(Some(theme))
     }
 
+    /// Fit columns to their contents. Stack fields on narrow terminals so
+    /// package names, versions and recovery instructions remain copyable.
+    pub(crate) fn polished(
+        &self,
+        theme: &ThemeConfig,
+        colors: bool,
+        width: Option<usize>,
+    ) -> String {
+        use unicode_width::UnicodeWidthStr;
+        let mut table = self.clone();
+        table.use_colors = colors;
+        table.show_borders = false;
+        table.alternate_rows = false;
+        for (i, col) in table.columns.iter_mut().enumerate() {
+            col.width = table
+                .rows
+                .iter()
+                .filter_map(|row| row.cells.get(i))
+                .map(|cell| cell.content.width())
+                .fold(col.name.width(), usize::max);
+        }
+        let required = table.columns.iter().map(|col| col.width).sum::<usize>()
+            + table.columns.len().saturating_sub(1) * 2;
+        if width.is_some_and(|available| required > available) {
+            let mut result = String::new();
+            for row in &table.rows {
+                for (col, cell) in table.columns.iter().zip(&row.cells) {
+                    if cell.content.is_empty() {
+                        continue;
+                    }
+                    let label = theme.style_text(&col.name, theme.dimmed, false, false, colors);
+                    let value = table.apply_theme_cell_color(
+                        theme,
+                        &cell.content,
+                        cell.color.unwrap_or(col.color),
+                        0,
+                    );
+                    result.push_str(&format!("{label}  {value}\n"));
+                }
+                result.push('\n');
+            }
+            return result;
+        }
+        let mut palette = *theme;
+        palette.table_header = theme.dimmed;
+        table.render_internal(Some(&palette))
+    }
+
     fn render_border(&self) -> String {
         let mut border = String::new();
         border.push('+');
@@ -394,6 +442,24 @@ impl Default for Table {
 mod tests {
     use super::*;
     use crate::cli::theme::ThemeConfig;
+
+    #[test]
+    fn polished_fits_unicode_and_preserves_values_when_stacked() {
+        let table = Table::new()
+            .add_column("Name", 24)
+            .add_column("Slot", 18)
+            .add_row(Row::new().cell("工具").cell("nightly"))
+            .add_row(Row::new().cell("bat").cell("default"));
+        let theme = ThemeConfig::default_theme();
+        assert_eq!(
+            table.polished(&theme, false, Some(13)),
+            "Name  Slot   \n工具  nightly\nbat   default\n"
+        );
+        let narrow = table.polished(&theme, false, Some(12));
+        assert!(narrow.contains("Name  工具\nSlot  nightly"));
+        assert!(!narrow.contains('\x1b'));
+        assert!(table.polished(&theme, true, None).contains("\x1b["));
+    }
 
     #[test]
     fn test_table_basic() {

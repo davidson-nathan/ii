@@ -10,9 +10,22 @@ pub mod shortcuts;
 pub mod theme;
 pub mod user_messages;
 
+fn help_styles() -> clap::builder::Styles {
+    use clap::builder::styling::AnsiColor;
+    clap::builder::Styles::styled()
+        .header(AnsiColor::Cyan.on_default().bold())
+        .usage(AnsiColor::Cyan.on_default().bold())
+        .literal(clap::builder::styling::Style::new().bold())
+        .placeholder(AnsiColor::Cyan.on_default())
+}
+
 /// CLI argument parser for ii.
 #[derive(Parser, Debug)]
-#[command(name = "ii")]
+#[command(name = "ii", styles = help_styles(), after_help = "Examples:
+  ii ripgrep                         Install a native package
+  ii git:https://github.com/sharkdp/bat
+  ii update --all --check            Check without applying updates
+  ii history                         Review recent changes")]
 #[command(author, version, about, long_about = None)]
 pub struct Cli {
     /// Suppress normal stdout output. Errors still go to stderr.
@@ -898,6 +911,9 @@ impl std::fmt::Display for RepoTypeArg {
 /// Print top-level clap help to stdout.
 pub fn print_root_help() -> crate::core::errors::Result<()> {
     let mut cmd = Cli::command();
+    if !output::Output::new().uses_ansi() {
+        cmd = cmd.color(clap::ColorChoice::Never);
+    }
     cmd.print_help()
         .map_err(crate::core::errors::IiError::IoError)?;
     println!();

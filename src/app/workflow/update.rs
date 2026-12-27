@@ -79,13 +79,25 @@ impl UpdateOutput {
             return;
         }
 
-        self.output.header("Available updates");
+        if self.output.style() == OutputStyle::Polished {
+            self.output.header(format!(
+                "{} {} available",
+                updates.len(),
+                if updates.len() == 1 {
+                    "update"
+                } else {
+                    "updates"
+                }
+            ));
+        } else {
+            self.output.header("Available updates");
+        }
 
         let mut table = Table::new()
-            .column(Column::new("Package", 20).color(CellColor::Cyan))
+            .column(Column::new("Package", 20).color(CellColor::Bold))
             .column(Column::new("Current", 16))
-            .column(Column::new("Available", 16))
-            .column(Column::new("Size", 12).color(CellColor::Yellow));
+            .column(Column::new("Available", 16).color(CellColor::Cyan))
+            .column(Column::new("Size", 12).color(CellColor::Dim));
 
         for update in updates {
             table = table.add_row(
@@ -118,6 +130,9 @@ impl UpdateOutput {
     }
 
     pub fn show_progress(&self, step: usize, total: usize, label: &str, percent: u8) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         self.output
             .print(render_stage_line(step, total, label, percent));
     }
@@ -149,7 +164,7 @@ fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> Str
     const WIDTH: usize = 39;
     let bounded = percent.min(100);
     let filled = (WIDTH * bounded as usize) / 100;
-    let bar = format!("{}{}", "#".repeat(filled), "-".repeat(WIDTH - filled));
+    let bar = crate::cli::render::progress::stage_bar(filled, WIDTH);
     format!(
         "[{}/{}] {:<24} [{}] {:>3}%",
         step, total, stage, bar, bounded
@@ -688,6 +703,15 @@ async fn execute_update_operation(
         }
     }
     outcome.render_summary();
+    if operation.mode == UpdateMode::CheckOnly && Output::new().style() == OutputStyle::Polished {
+        let out = Output::new();
+        out.info("Check complete. No updates applied.");
+        if matches!(request.scope, UpdateScope::All)
+            && outcome.by_source.values().any(|r| r.pending > 0)
+        {
+            out.hint("Update all", "sudo ii update --all");
+        }
+    }
     if outcome.has_failures() {
         return Err(IiError::InvalidOperation(
             "One or more selected update sources failed; see the update summary.".to_string(),
@@ -806,6 +830,10 @@ async fn check_source_group(
         }
         packages
     };
+    let out = Output::new();
+    if out.style() == OutputStyle::Polished {
+        out.subheader(group.kind.label());
+    }
     UpdateOutput::new().show_available_updates(&packages);
     Ok(packages.len())
 }

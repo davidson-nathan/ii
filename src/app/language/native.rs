@@ -148,7 +148,10 @@ pub async fn install(
         )));
     }
     if config.dry_run() {
-        println!("Would install system packages: {}", packages.join(" "));
+        crate::cli::output::info(format!(
+            "Would install system packages: {}",
+            packages.join(" ")
+        ));
         return Ok(());
     }
     let mut owned = Vec::new();
@@ -206,7 +209,10 @@ pub async fn remove(
 ) -> Result<()> {
     scope(config)?;
     if config.dry_run() {
-        println!("Would remove {}@{}", record.target.ecosystem, record.slot);
+        crate::cli::output::info(format!(
+            "Would remove {}@{}",
+            record.target.ecosystem, record.slot
+        ));
         return Ok(());
     }
     let others = store::list(&history.db, None)?

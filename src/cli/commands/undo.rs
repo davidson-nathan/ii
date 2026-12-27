@@ -68,10 +68,7 @@ pub async fn cmd_undo(
         "Operation #{} undone successfully (undo op #{})",
         operation.id, undo_id
     ));
-    out.print(format!(
-        "Use 'ii redo {}' to redo this operation.",
-        operation.id
-    ));
+    out.hint("Redo", &format!("ii redo {}", operation.id));
 
     Ok(())
 }

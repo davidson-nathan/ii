@@ -1,5 +1,6 @@
 //! Commands for language-owned runtimes.
 use crate::app::language::{catalog, environment, store, workflow, LanguageTarget};
+use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::LanguageAction;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
@@ -15,6 +16,7 @@ pub async fn cmd_language(
     action: LanguageAction,
     prompt: crate::cli::prompts::PromptBehavior,
 ) -> Result<()> {
+    let out = Output::new();
     match action {
         LanguageAction::Install {
             language,
@@ -98,17 +100,41 @@ pub async fn cmd_language(
                 })).collect::<Vec<_>>();
                 println!("{}", serde_json::to_string_pretty(&output)?);
             } else if records.is_empty() {
-                println!("No languages installed.");
-            } else {
-                println!("LANGUAGE\tVERSION\tSLOT\tDEFAULT");
+                out.print("No languages installed.");
+            } else if out.style() == OutputStyle::Polished {
+                out.header("Language runtimes");
+                let mut table = Table::new()
+                    .column(Column::new("Language", 12).color(CellColor::Bold))
+                    .add_column("Version", 12)
+                    .add_column("Slot", 12)
+                    .add_column("Default", 8);
                 for (r, default) in records {
-                    println!(
+                    table = table.add_row(
+                        Row::new()
+                            .cell(r.target.ecosystem)
+                            .cell(r.artifact.version)
+                            .cell(r.slot)
+                            .cell_with_color(
+                                if default { "✓ Yes" } else { "–" },
+                                if default {
+                                    CellColor::Green
+                                } else {
+                                    CellColor::Dim
+                                },
+                            ),
+                    );
+                }
+                out.table(&table);
+            } else {
+                out.print("LANGUAGE\tVERSION\tSLOT\tDEFAULT");
+                for (r, default) in records {
+                    out.print(format!(
                         "{}\t{}\t{}\t{}",
                         r.target.ecosystem,
                         r.artifact.version,
                         r.slot,
                         if default { "yes" } else { "no" }
-                    );
+                    ));
                 }
             }
             Ok(())
@@ -132,17 +158,17 @@ pub async fn cmd_language(
                     }))?
                 );
             } else {
-                println!("{} — {}", spec.name, spec.description);
-                println!("Providers: {}", providers.join(", "));
-                println!(
-                    "Package managers: {}",
+                out.header(format!("{} — {}", spec.name, spec.description));
+                out.key_value("Providers", providers.join(", "));
+                out.key_value(
+                    "Package managers",
                     spec.managers
                         .iter()
                         .map(|m| m.as_str())
                         .collect::<Vec<_>>()
-                        .join(", ")
+                        .join(", "),
                 );
-                println!("System only: {}", spec.system_only);
+                out.key_value("System only", spec.system_only.to_string());
             }
             Ok(())
         }

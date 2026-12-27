@@ -259,17 +259,17 @@ impl CrossRefresher {
                 Ok(detail) => {
                     spinner.clear();
                     if detail.cached {
-                        println!(" {} ... CACHED", repo.name);
+                        crate::cli::output::info(format!(" {} ... CACHED", repo.name));
                         result.cached += 1;
                     } else {
-                        println!(" {} ... OK", repo.name);
+                        crate::cli::output::success(format!(" {} ... OK", repo.name));
                         result.refreshed += 1;
                     }
                     result.details.push(detail);
                 }
                 Err(e) => {
                     spinner.clear();
-                    println!(" {} ... FAILED: {}", repo.name, e);
+                    crate::cli::output::warning(format!(" {} ... FAILED: {}", repo.name, e));
                     result.errors += 1;
                     result.details.push(RefreshDetail {
                         repo_name: repo.name.clone(),

@@ -109,19 +109,30 @@ fn config_check(config: &Config) -> Result<()> {
             "configuration check failed".to_string(),
         ));
     }
-    out.print("Configuration check passed.");
+    out.success("Configuration check passed.");
     Ok(())
 }
 
 fn config_show(config: &Config) -> Result<()> {
     let out = Output::new();
     out.header("Effective configuration");
-    out.print(format!("Mode: {:?}", config.mode));
-    out.print(format!("Root: {}", config.root_dir.display()));
+    out.key_value("Mode", format!("{:?}", config.mode));
+    out.key_value("Root", config.root_dir.display().to_string());
     out.blank();
     for key in ALLOWED_KEYS {
         let value = read_key(config, key)?;
         let source = key_source(config, key);
+        if out.style() == crate::cli::output::OutputStyle::Polished {
+            out.key_value(
+                key,
+                format!(
+                    "{}  {}",
+                    redact_if_secret(key, &value),
+                    out.muted(&format!("[{source}]"))
+                ),
+            );
+            continue;
+        }
         out.print(format!(
             "{} = {}  [{}]",
             key,

@@ -94,6 +94,45 @@ pub fn cmd_status(app_state: &AppState, history: &History, json: bool) -> Result
     }
 
     let out = Output::new();
+    if out.style() == OutputStyle::Polished {
+        out.header(format!(
+            "{} tracked package{}  ·  {} update{} available",
+            packages.len(),
+            if packages.len() == 1 { "" } else { "s" },
+            updates,
+            if updates == 1 { "" } else { "s" }
+        ));
+        if !by_source.is_empty() {
+            out.blank();
+            out.subheader("By source");
+            for (source, count) in by_source {
+                out.key_value(source, count.to_string());
+            }
+        }
+        out.blank();
+        if !drift.available {
+            out.warning(format!(
+                "Repository check unavailable ({})",
+                drift.message.as_deref().unwrap_or("unknown")
+            ));
+        } else if drift.added + drift.removed + drift.changed == 0 {
+            out.success("Repositories in sync");
+        } else {
+            out.warning(format!(
+                "Repositories: {} added, {} removed, {} changed",
+                drift.added, drift.removed, drift.changed
+            ));
+            out.hint("Inspect", "ii repo status");
+        }
+        out.key_value(
+            "Last check",
+            last_refresh.as_deref().unwrap_or("unavailable"),
+        );
+        if updates > 0 {
+            out.hint("Review", "ii list --updates");
+        }
+        return Ok(());
+    }
     out.header("System Status");
     out.key_value("Installed packages", packages.len().to_string());
     if by_source.is_empty() {

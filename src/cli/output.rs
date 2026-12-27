@@ -118,7 +118,6 @@ impl Output {
     pub fn with_theme(theme: ThemeConfig) -> Self {
         Self {
             theme,
-            use_colors: ThemeConfig::should_use_colors(),
             ..Default::default()
         }
     }
@@ -378,7 +377,12 @@ impl Output {
     /// Print a key-value pair
     pub fn key_value(&self, key: impl AsRef<str>, value: impl AsRef<str>) {
         if self.verbosity != Verbosity::Quiet {
-            println!("{}: {}", key.as_ref(), value.as_ref());
+            if self.style == OutputStyle::Polished {
+                let key = format!("{:<18}", key.as_ref());
+                println!("{}  {}", self.muted(&key), value.as_ref());
+            } else {
+                println!("{}: {}", key.as_ref(), value.as_ref());
+            }
         }
     }
 
@@ -386,8 +390,28 @@ impl Output {
     // Formatting Helpers (no emojis)
     // ============================================================
 
+    pub fn muted(&self, text: &str) -> String {
+        self.theme
+            .style_text(text, self.theme.dimmed, false, false, self.use_ansi())
+    }
+
+    pub fn hint(&self, label: &str, command: &str) {
+        if self.style == OutputStyle::Polished {
+            self.print(format!(
+                "{}  {}",
+                self.muted(&format!("{label:<14}")),
+                self.style_label(command, self.theme.primary)
+            ));
+        } else {
+            self.print(format!("{label}: {command}"));
+        }
+    }
+
     /// Format an error message
     pub fn format_error(&self, msg: &str) -> String {
+        if self.style == OutputStyle::Polished && self.use_ansi() {
+            return format!("{} {msg}", self.style_label("× Error:", self.theme.error));
+        }
         if !self.use_ansi() {
             if self.style == OutputStyle::Compact {
                 format!("error: {}", msg)
@@ -428,6 +452,9 @@ impl Output {
 
     /// Format a warning message
     pub fn format_warning(&self, msg: &str) -> String {
+        if self.style == OutputStyle::Polished {
+            return format!("{} {msg}", self.style_label("!", self.theme.warning));
+        }
         if !self.use_ansi() {
             format!("warning: {}", msg)
         } else {
@@ -441,6 +468,9 @@ impl Output {
 
     /// Format a success message
     pub fn format_success(&self, msg: &str) -> String {
+        if self.style == OutputStyle::Polished {
+            return format!("{} {msg}", self.style_label("✓", self.theme.success));
+        }
         if !self.use_ansi() {
             format!("success: {}", msg)
         } else {
@@ -454,6 +484,9 @@ impl Output {
 
     /// Format an info message
     pub fn format_info(&self, msg: &str) -> String {
+        if self.style == OutputStyle::Polished {
+            return format!("{} {msg}", self.style_label("›", self.theme.info));
+        }
         if !self.use_ansi() {
             format!("info: {}", msg)
         } else {
@@ -465,6 +498,9 @@ impl Output {
     pub fn format_header(&self, title: &str) -> String {
         if self.style == OutputStyle::Compact {
             return title.to_string();
+        }
+        if self.style == OutputStyle::Polished {
+            return self.style_label(title, self.theme.primary);
         }
         if !self.use_ansi() {
             format!("{}\n{}", title, "=".repeat(title.len()))
@@ -482,6 +518,9 @@ impl Output {
 
     /// Format a subheader
     pub fn format_subheader(&self, title: &str) -> String {
+        if self.style == OutputStyle::Polished {
+            return self.muted(title);
+        }
         if !self.use_ansi() {
             title.to_string()
         } else {
@@ -497,14 +536,14 @@ impl Output {
 
     /// Format a separator line
     pub fn separator(&self) {
-        if self.verbosity != Verbosity::Quiet {
+        if self.emits_stdout() && self.style != OutputStyle::Polished {
             println!("{}", "-".repeat(60));
         }
     }
 
     /// Format a separator line with custom character
     pub fn separator_with(&self, char: char, len: usize) {
-        if self.verbosity != Verbosity::Quiet {
+        if self.verbosity != Verbosity::Quiet && self.style != OutputStyle::Polished {
             println!("{}", char.to_string().repeat(len));
         }
     }
@@ -518,7 +557,9 @@ impl Output {
         if self.verbosity == Verbosity::Quiet {
             return;
         }
-        if !self.use_ansi() {
+        if self.style == OutputStyle::Polished {
+            self.header(text);
+        } else if !self.use_ansi() {
             println!(":: {}", text);
         } else {
             let prefix = self.theme.style_text(
@@ -542,7 +583,15 @@ impl Output {
 
     /// Print a table
     pub fn table(&self, table: &Table) {
-        let rendered = table.render_with_theme_and_colors(&self.theme, self.use_ansi());
+        let rendered = if self.style == OutputStyle::Polished {
+            table.polished(
+                &self.theme,
+                self.use_ansi(),
+                crate::infra::terminal::stdout_width(),
+            )
+        } else {
+            table.render_with_theme_and_colors(&self.theme, self.use_ansi())
+        };
         if !rendered.is_empty() {
             self.print(rendered.trim_end());
         }
@@ -600,27 +649,38 @@ impl Output {
         if self.verbosity == Verbosity::Quiet {
             return;
         }
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         let percent = if total > 0 {
-            ((downloaded as f64 / total as f64) * 100.0) as u8
+            ((downloaded.min(total) as f64 / total as f64) * 100.0) as u8
         } else {
             0
         };
 
         // Fixed-width name column (25 chars)
-        let name_display = if name.len() > 25 { &name[..25] } else { name };
+        let name_display: String = name.chars().take(25).collect();
 
         // Size
         let size = format_size(downloaded);
 
         // Progress bar (40 chars)
-        let bar_len = 40;
+        let bar_len = crate::infra::terminal::stdout_width()
+            .unwrap_or(100)
+            .saturating_sub(65)
+            .clamp(4, 40);
         let filled = if total > 0 {
             (bar_len as f64 * (percent as f64 / 100.0)) as usize
         } else {
             0
         };
+        let filled = filled.min(bar_len);
         let empty = bar_len - filled;
-        let bar = format!("[{}{}]", "#".repeat(filled), "-".repeat(empty));
+        let bar = if self.style == OutputStyle::Polished {
+            format!("{}{}", "━".repeat(filled), "·".repeat(empty))
+        } else {
+            format!("[{}{}]", "#".repeat(filled), "-".repeat(empty))
+        };
 
         // Build the line
         let mut line = format!("{:<25} {:>10}", name_display, size);
@@ -674,7 +734,9 @@ impl Default for Output {
         Self {
             verbosity: current_verbosity(),
             style: current_style(),
-            use_colors: ThemeConfig::should_use_colors(),
+            use_colors: COLORS.lock().ok().and_then(|v| *v).unwrap_or_else(|| {
+                crate::infra::terminal::stdout_is_terminal() && ThemeConfig::should_use_colors()
+            }),
             theme,
         }
     }
@@ -682,6 +744,7 @@ impl Default for Output {
 
 /// Global output instance
 use std::sync::Mutex;
+static COLORS: Mutex<Option<bool>> = Mutex::new(None);
 
 fn init_global_theme() -> Mutex<ThemeConfig> {
     Mutex::new(ThemeConfig::default_theme())
@@ -748,6 +811,9 @@ pub fn init(verbosity: Verbosity) {
 
 /// Initialize global output with custom settings
 pub fn configure(verbosity: Verbosity, use_colors: bool, style: OutputStyle) {
+    if let Ok(mut colors) = COLORS.lock() {
+        *colors = Some(use_colors);
+    }
     if let Ok(mut active_verbosity) = GLOBAL_VERBOSITY.lock() {
         *active_verbosity = verbosity;
     }
@@ -944,7 +1010,7 @@ mod tests {
     fn test_format_warning() {
         let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_warning("be careful");
-        assert!(formatted.contains("warning:"));
+        assert!(formatted.contains("!"));
         assert!(formatted.contains("be careful"));
     }
 
@@ -952,7 +1018,7 @@ mod tests {
     fn test_format_success() {
         let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_success("it worked");
-        assert!(formatted.contains("success:"));
+        assert!(formatted.contains("✓"));
         assert!(formatted.contains("it worked"));
     }
 
@@ -960,7 +1026,7 @@ mod tests {
     fn test_format_info() {
         let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_info("some info");
-        assert!(formatted.contains("info:"));
+        assert!(formatted.contains("›"));
         assert!(formatted.contains("some info"));
     }
 
@@ -985,7 +1051,7 @@ mod tests {
         let out = Output::with_style(OutputStyle::Polished);
         let formatted = out.format_header("Test Title");
         assert!(formatted.contains("Test Title"));
-        assert!(formatted.contains("=========="));
+        assert!(!formatted.contains('='));
     }
 
     #[test]

@@ -22,8 +22,14 @@ pub struct MultiProgressManager {
 impl MultiProgressManager {
     /// Create a new multi-progress bar manager
     pub fn new() -> Self {
+        let multi = MultiProgress::new();
+        if !crate::infra::terminal::progress_enabled()
+            || !crate::infra::terminal::stdout_is_terminal()
+        {
+            multi.set_draw_target(indicatif::ProgressDrawTarget::hidden());
+        }
         Self {
-            multi: Arc::new(MultiProgress::new()),
+            multi: Arc::new(multi),
             bars: Arc::new(Mutex::new(HashMap::new())),
             use_colors: true,
         }

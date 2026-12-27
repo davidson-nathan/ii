@@ -36,7 +36,7 @@ impl CrossUpdater {
         let mut updates = Vec::with_capacity(installed_packages.len());
 
         for (index, pkg) in installed_packages.iter().enumerate() {
-            println!("==> Checking {}/{}: {}", index + 1, total, pkg.name);
+            crate::cli::output::info(format!("Checking {}/{}: {}", index + 1, total, pkg.name));
 
             let repo_info = repo_mgr.get_by_name(&pkg.repo_name).ok().flatten();
             if let Some(repo_info) = repo_info {
@@ -231,7 +231,7 @@ impl CrossUpdater {
 
         if !download_path.exists() {
             std::fs::create_dir_all(&downloads_dir)?;
-            println!("==> Downloading source...");
+            crate::cli::output::info("Downloading source...");
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
             downloader
@@ -243,7 +243,7 @@ impl CrossUpdater {
         // STEP 2: Extract to TEMPORARY location
         // DON'T touch existing files yet!
         // ============================================================
-        println!("==> Extracting package to temporary location...");
+        crate::cli::output::info("Extracting package to temporary location...");
 
         let is_root = crate::security::Security::is_root();
         let install_root = if is_root {
@@ -278,7 +278,7 @@ impl CrossUpdater {
         // STEP 3: Extraction succeeded! Now rename old version to backup
         // This is our backup - use mv (fast!)
         // ============================================================
-        println!("==> Backing up current version...");
+        crate::cli::output::info("Backing up current version...");
 
         let backup_dir = if install_dir.exists() {
             let backup = install_dir.with_extension("old");
@@ -294,7 +294,7 @@ impl CrossUpdater {
         // ============================================================
         // STEP 4: Move extracted files to final location (atomic)
         // ============================================================
-        println!("==> Installing new version...");
+        crate::cli::output::info("Installing new version...");
 
         let install_result = || -> Result<()> {
             // Move temp extract to final location
@@ -380,7 +380,7 @@ impl CrossUpdater {
             Ok(_) => {
                 // Success! Clean up backup
                 if let Some(backup) = backup_dir {
-                    println!("==> Cleaning up backup...");
+                    crate::cli::output::info("Cleaning up backup...");
                     let _ = std::fs::remove_dir_all(&backup);
                 }
 
@@ -389,13 +389,13 @@ impl CrossUpdater {
                     let _ = std::fs::remove_dir_all(&temp_extract_dir);
                 }
 
-                println!("==> Successfully updated {}", update_info.name);
+                crate::cli::output::success(format!("Successfully updated {}", update_info.name));
                 Ok(())
             }
             Err(e) => {
                 // Installation failed - restore backup
                 eprintln!("error: Installation failed: {}", e);
-                println!("==> Restoring previous version...");
+                crate::cli::output::info("Restoring previous version...");
 
                 if let Some(backup) = backup_dir {
                     // Delete failed installation
@@ -409,7 +409,7 @@ impl CrossUpdater {
                         return Err(e);
                     }
 
-                    println!("==> Backup restored successfully");
+                    crate::cli::output::success("Backup restored successfully");
                 }
 
                 // Clean up temp dir
@@ -471,14 +471,14 @@ impl CrossUpdater {
 
         if need_download {
             std::fs::create_dir_all(&downloads_dir)?;
-            println!(
-                "==> Downloading source ({} MiB)...",
+            crate::cli::output::info(format!(
+                "Downloading source ({} MiB)...",
                 download_path
                     .metadata()
                     .map(|m| m.len() / 1_048_576)
                     .unwrap_or(0)
                     .max(1)
-            );
+            ));
             let mut downloader = crate::infra::download::Downloader::new()
                 .with_rate_limiter(self.config.rate_limiter.clone());
             downloader
@@ -528,12 +528,12 @@ impl CrossUpdater {
         std::fs::write(&pkgbuild_path, pkgbuild_content)?;
 
         // Build the package (unsandboxed - bwrap may not be available)
-        println!("==> Building package...");
+        crate::cli::output::info("Building package...");
         let built_pkg =
             crate::builder::MakepkgBuilder::build_unsandboxed(&build_dir.join("PKGBUILD"), true)?;
 
         // Install the package using pacman
-        println!("==> Installing package...");
+        crate::cli::output::info("Installing package...");
         use std::process::Command;
         let built_pkg_str = built_pkg
             .to_str()

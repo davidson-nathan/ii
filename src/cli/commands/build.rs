@@ -28,13 +28,15 @@ pub fn cmd_build(_config: &Config, path: &Path, install: bool) -> Result<()> {
         ));
     }
 
+    let out = crate::cli::output::Output::new();
+    out.header(format!("Building {}", canonical_path.display()));
     // Build package using makepkg
     if install {
         MakepkgBuilder::build_and_install(&pkgbuild_path, true)?;
-        tracing::info!("Package built and installed successfully");
+        out.success("Package built and installed");
     } else {
         let pkg_path = MakepkgBuilder::build(&pkgbuild_path, true)?;
-        tracing::info!("Package built successfully: {}", pkg_path.display());
+        out.success(format!("Built {}", pkg_path.display()));
     }
 
     Ok(())

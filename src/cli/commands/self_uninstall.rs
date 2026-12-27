@@ -361,7 +361,7 @@ pub fn cmd_self_uninstall(config: &Config, yes: bool, purge: bool) -> Result<()>
     }
 
     // --- Step 3: Preview ---
-    out.print("The following ii components will be removed:\n");
+    out.warning("The following ii components will be removed:");
     for action in &file_actions {
         match action {
             RemovalAction::RemoveFile(a) => {
@@ -373,7 +373,8 @@ pub fn cmd_self_uninstall(config: &Config, yes: bool, purge: bool) -> Result<()>
         }
     }
     if !data_actions.is_empty() {
-        out.print("\nData and configuration directories (--purge):");
+        out.blank();
+        out.warning("Data and configuration directories (--purge):");
         for action in &data_actions {
             if let RemovalAction::RemoveDir {
                 label,
@@ -493,7 +494,8 @@ pub fn cmd_self_uninstall(config: &Config, yes: bool, purge: bool) -> Result<()>
     ));
 
     if failed_count > 0 {
-        out.print("Some items could not be removed. Try: sudo ii self-uninstall");
+        out.warning("Some items could not be removed.");
+        out.hint("Retry", "sudo ii self-uninstall");
     }
 
     Ok(())

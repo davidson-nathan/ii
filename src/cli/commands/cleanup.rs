@@ -149,7 +149,7 @@ fn run_cleanup_mode(
 fn render_stats(out: &Output, stats: &crate::core::cache::CacheStats) {
     out.blank();
     out.section_header("Cache statistics");
-    out.print(format!("Location:      {}", stats.base_path.display()));
+    out.key_value("Location", stats.base_path.display().to_string());
     out.print(format!(
         "Downloads:     {} files ({})",
         stats.downloads.files,
@@ -175,7 +175,7 @@ fn render_stats(out: &Output, stats: &crate::core::cache::CacheStats) {
 fn render_cleanup_summary(out: &Output, cleaned: CleanupStats) {
     out.blank();
     out.section_header("Cleanup complete");
-    out.print(format!("Removed files: {}", cleaned.files_removed));
+    out.key_value("Removed files", cleaned.files_removed.to_string());
     out.print(format!(
         "Freed space:   {}",
         human_size(cleaned.bytes_freed)

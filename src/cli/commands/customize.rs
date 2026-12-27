@@ -52,14 +52,14 @@ pub async fn cmd_customize_list(config: &Config) -> Result<()> {
     }
 
     for config in &configs {
-        out.print(format!("Package: {}", config.package_name));
+        out.key_value("Package", &config.package_name);
 
         if let Some(name) = &config.custom_name {
-            out.print(format!("  Custom Name: {}", name));
+            out.key_value("Custom Name", name);
         }
 
         if let Some(desktop) = &config.custom_desktop {
-            out.print(format!("  Custom Desktop: {}", desktop));
+            out.key_value("Custom Desktop", desktop);
         }
 
         if let Some(hook) = &config.post_hook {
@@ -100,32 +100,32 @@ pub async fn cmd_customize_show(config: &Config, package: &str) -> Result<()> {
     match app_config {
         Some(cfg) => {
             out.header(format!("Application Customization: {}", package));
-            out.print(format!("Package Name: {}", cfg.package_name));
+            out.key_value("Package Name", &cfg.package_name);
 
             if let Some(name) = &cfg.custom_name {
-                out.print(format!("Custom Name: {}", name));
+                out.key_value("Custom Name", name);
             } else {
                 out.print("Custom Name: (not set)");
             }
 
             if let Some(desktop) = &cfg.custom_desktop {
-                out.print(format!("Custom Desktop: {}", desktop));
+                out.key_value("Custom Desktop", desktop);
             } else {
                 out.print("Custom Desktop: (not set)");
             }
 
             if let Some(hook) = &cfg.post_hook {
                 out.print("Post Hook:");
-                out.print(format!("  Script: {}", hook.script_path));
-                out.print(format!("  Enabled: {}", hook.enabled));
+                out.key_value("Script", &hook.script_path);
+                out.key_value("Enabled", hook.enabled.to_string());
             } else {
                 out.print("Post Hook: (not set)");
             }
 
             if let Some(hook) = &cfg.pre_hook {
                 out.print("Pre Hook:");
-                out.print(format!("  Script: {}", hook.script_path));
-                out.print(format!("  Enabled: {}", hook.enabled));
+                out.key_value("Script", &hook.script_path);
+                out.key_value("Enabled", hook.enabled.to_string());
             } else {
                 out.print("Pre Hook: (not set)");
             }
@@ -137,7 +137,7 @@ pub async fn cmd_customize_show(config: &Config, package: &str) -> Result<()> {
             ));
         }
         None => {
-            out.print(format!("No customization found for package: {}", package));
+            out.info(format!("No customization found for {package}"));
             out.blank();
             out.print(format!(
                 "Use 'ii customize set {} [options]' to add customizations.",
@@ -168,12 +168,12 @@ pub async fn cmd_customize_set(
 
     if let Some(name) = custom_name {
         app_config.custom_name = Some(name);
-        out.print(format!("Set custom name for: {}", package));
+        out.success(format!("Set custom name for {package}"));
     }
 
     if let Some(desktop) = custom_desktop {
         app_config.custom_desktop = Some(desktop);
-        out.print(format!("Set custom desktop for: {}", package));
+        out.success(format!("Set custom desktop for {package}"));
     }
 
     if let Some(hook_path) = post_hook {
@@ -183,12 +183,12 @@ pub async fn cmd_customize_set(
             enabled: true,
         };
         app_config.post_hook = Some(hook);
-        out.print(format!("Set post hook for: {}", package));
+        out.success(format!("Set post hook for {package}"));
     }
 
     manager.save(&app_config)?;
     out.blank();
-    out.print(format!("Customization saved for: {}", package));
+    out.success(format!("Customization saved for {package}"));
     out.blank();
     out.print(format!(
         "Use 'ii customize show {}' to view the configuration.",
@@ -208,7 +208,7 @@ pub async fn cmd_customize_edit(config: &Config, package: &str) -> Result<()> {
     let config_path = manager.config_path(package)?;
 
     if !config_path.exists() {
-        out.print(format!("No customization found for package: {}", package));
+        out.info(format!("No customization found for {package}"));
         out.blank();
         out.print(format!(
             "Use 'ii customize set {} [options]' to add customizations.",
@@ -226,7 +226,7 @@ pub async fn cmd_customize_edit(config: &Config, package: &str) -> Result<()> {
         })?;
 
     if status.success() {
-        out.print(format!("Customization edited for: {}", package));
+        out.success(format!("Customization edited for {package}"));
         out.blank();
         out.print(format!(
             "Use 'ii customize show {}' to view the updated configuration.",
@@ -248,12 +248,12 @@ pub async fn cmd_customize_delete(config: &Config, package: &str) -> Result<()> 
     let manager = AppConfigManager::new(config)?;
 
     if !manager.has_config(package) {
-        out.print(format!("No customization found for package: {}", package));
+        out.info(format!("No customization found for {package}"));
         return Ok(());
     }
 
     manager.delete(package)?;
-    out.print(format!("Customization deleted for: {}", package));
+    out.success(format!("Customization deleted for {package}"));
 
     Ok(())
 }

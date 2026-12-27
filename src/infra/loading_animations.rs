@@ -119,6 +119,9 @@ impl LoadingAnimator {
 
     /// Show a loading animation for the specified duration (sync version)
     pub fn show<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         if !should_animate(stdout_is_terminal()) {
             let _ = writeln!(writer, "{} Done!", message);
             return;
@@ -132,6 +135,9 @@ impl LoadingAnimator {
 
     /// Show a loading animation for the specified duration without printing "Completed!"
     pub fn show_silent<W: Write>(&self, writer: &mut W, message: &str, duration: u64) {
+        if !crate::infra::terminal::progress_enabled() {
+            return;
+        }
         if !should_animate(stdout_is_terminal()) {
             let _ = writeln!(writer, "{}", message);
             return;

@@ -4,7 +4,7 @@
 //! (git, url, appimage, tar, flatpak, cross). Formatters are pure
 //! strings so unit tests do not need a terminal.
 
-use crate::cli::output::{Output, Verbosity};
+use crate::cli::output::{Output, OutputStyle, Verbosity};
 
 /// Fixed phase vocabulary for non-native operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,7 +279,27 @@ pub fn print_install_operation(out: &Output, operation: &InstallOperation) {
     if out.verbosity() == Verbosity::Quiet {
         return;
     }
-    out.print(format_install_operation(operation));
+    if out.style() == OutputStyle::Polished {
+        let marker = if operation.dry_run { "  [dry-run]" } else { "" };
+        out.header(format!(
+            "Install {}  ·  {}{marker}",
+            operation.package, operation.source_kind
+        ));
+        for (key, value) in [
+            ("Version", &operation.version),
+            ("Source", &operation.source),
+            ("Slot", &operation.slot),
+            ("Target", &operation.target),
+            ("Asset", &operation.asset),
+            ("Mode", &operation.mode),
+        ] {
+            if let Some(value) = value {
+                out.key_value(key, value);
+            }
+        }
+    } else {
+        out.print(format_install_operation(operation));
+    }
     out.blank();
 }
 
@@ -288,7 +308,33 @@ pub fn print_remove_operation(out: &Output, operation: &RemoveOperation) {
     if out.verbosity() == Verbosity::Quiet {
         return;
     }
-    out.print(format_remove_operation(operation));
+    if out.style() == OutputStyle::Polished {
+        out.warning(format!(
+            "Remove {}  ·  {}",
+            operation.package, operation.source_kind
+        ));
+        if let Some(slot) = &operation.slot {
+            out.key_value("Slot", slot);
+        }
+        if let Some(source) = &operation.source {
+            out.key_value("Source", source);
+        }
+        if !operation.paths.is_empty() {
+            out.subheader("Paths to remove");
+            for path in operation.paths.iter().take(operation.max_paths) {
+                out.list_item(path);
+            }
+            let remaining = operation.paths.len().saturating_sub(operation.max_paths);
+            if remaining > 0 {
+                out.print(format!("  … and {remaining} more"));
+            }
+        }
+        for note in &operation.notes {
+            out.key_value("Note", note);
+        }
+    } else {
+        out.print(format_remove_operation(operation));
+    }
     out.blank();
 }
 
@@ -297,7 +343,12 @@ pub fn print_remove_operation(out: &Output, operation: &RemoveOperation) {
 /// At quiet verbosity nothing is emitted (final success lines still print).
 /// Spinners are owned by callers and already no-op when not a TTY.
 pub fn phase(out: &Output, phase: OpPhase, detail: Option<&str>) {
-    out.section_header(&format_phase(phase, detail));
+    let line = format_phase(phase, detail);
+    if out.style() == OutputStyle::Polished {
+        out.info(line);
+    } else {
+        out.section_header(&line);
+    }
 }
 
 /// Print install success via `out.success` (always, including quiet).

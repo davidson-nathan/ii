@@ -185,11 +185,11 @@ pub async fn install(
     let adapter = archives::resolve(&target)?;
     confirm_source_build(config, &target, prompt)?;
     if config.dry_run() {
-        println!(
+        crate::cli::output::info(format!(
             "Would install {} using {}",
             target.ecosystem,
             adapter.identity()
-        );
+        ));
         return Ok(());
     }
     if target.package_manager == Some(super::PackageManagerId::Pnpm) {
@@ -357,13 +357,13 @@ async fn install_with_archive(
         let _ = fs::rename(&destination, temp.path().join("rollback"));
         return Err(error);
     }
-    println!(
+    crate::cli::output::success(format!(
         "Installed {} {} in {}",
         record.target.ecosystem,
         record.artifact.version,
         destination.display()
-    );
-    println!("Add to PATH: {}", root.join("bin").display());
+    ));
+    crate::cli::output::info(format!("Add to PATH: {}", root.join("bin").display()));
     Ok(())
 }
 
@@ -392,7 +392,10 @@ fn select_internal(
         return Ok(());
     }
     if config.dry_run() {
-        println!("Would select {}@{}", target.ecosystem, selected.slot);
+        crate::cli::output::info(format!(
+            "Would select {}@{}",
+            target.ecosystem, selected.slot
+        ));
         return Ok(());
     }
     let root = base(config, &target.ecosystem);
@@ -438,7 +441,7 @@ fn select_internal(
         }
         return Err(error);
     }
-    println!("Selected {}@{}", target.ecosystem, selected.slot);
+    crate::cli::output::success(format!("Selected {}@{}", target.ecosystem, selected.slot));
     Ok(())
 }
 
@@ -476,7 +479,7 @@ pub fn remove(config: &Config, history: &History, target: LanguageTarget, log: b
         ));
     }
     if config.dry_run() {
-        println!("Would remove {}@{}", target.ecosystem, record.slot);
+        crate::cli::output::info(format!("Would remove {}@{}", target.ecosystem, record.slot));
         return Ok(());
     }
     if *default && current(&root)?.as_deref() != Some(Path::new(&record.slot)) {
@@ -504,7 +507,7 @@ pub fn remove(config: &Config, history: &History, target: LanguageTarget, log: b
         }
         return Err(error);
     }
-    println!("Removed {}@{}", target.ecosystem, record.slot);
+    crate::cli::output::success(format!("Removed {}@{}", target.ecosystem, record.slot));
     Ok(())
 }
 
@@ -564,7 +567,7 @@ pub async fn execute(
         let binary = which::which(executable)
             .map_err(|_| IiError::PackageManagerNotFound(executable.into()))?;
         if config.dry_run() {
-            println!("Would run {} {:?}", binary.display(), forwarded);
+            crate::cli::output::info(format!("Would run {} {:?}", binary.display(), forwarded));
             return Ok(());
         }
         use crate::traits::{CommandExecutor, RealCommandExecutor};
@@ -618,7 +621,7 @@ pub async fn execute(
         return Err(fail("selected tool is not installed"));
     }
     if config.dry_run() {
-        println!("Would run {} {:?}", binary.display(), forwarded);
+        crate::cli::output::info(format!("Would run {} {:?}", binary.display(), forwarded));
         return Ok(());
     }
     let command = binary
@@ -782,11 +785,14 @@ pub async fn update(
         .resolve_version(&next, spec)
         .await?;
     if artifact.version == old.artifact.version {
-        println!("{} is up to date.", next.ecosystem);
+        crate::cli::output::info(format!("{} is up to date.", next.ecosystem));
         return Ok(());
     }
     if config.dry_run() {
-        println!("Would update {} to {}", next.ecosystem, artifact.version);
+        crate::cli::output::info(format!(
+            "Would update {} to {}",
+            next.ecosystem, artifact.version
+        ));
         return Ok(());
     }
     let existing = records.iter().any(|(r, _)| r.slot == artifact.version);
@@ -927,7 +933,7 @@ async fn set_pnpm(
 ) -> Result<()> {
     check_scope(config, &record.target)?;
     if config.dry_run() {
-        println!("Would install pnpm for node@{}", record.slot);
+        crate::cli::output::info(format!("Would install pnpm for node@{}", record.slot));
         return Ok(());
     }
     if record.pnpm_version.is_some() {
@@ -989,7 +995,7 @@ async fn set_pnpm(
         }
         return Err(error);
     }
-    println!("Installed pnpm for node@{}", record.slot);
+    crate::cli::output::success(format!("Installed pnpm for node@{}", record.slot));
     Ok(())
 }
 
@@ -1031,7 +1037,7 @@ fn remove_pnpm(
         return Err(fail("runtime has untracked or modified files"));
     }
     if config.dry_run() {
-        println!("Would remove pnpm from node@{}", record.slot);
+        crate::cli::output::info(format!("Would remove pnpm from node@{}", record.slot));
         return Ok(());
     }
     let is_default = store::list(&history.db, Some("node"))?
@@ -1076,7 +1082,7 @@ fn remove_pnpm(
         }
         return Err(error);
     }
-    println!("Removed pnpm from node@{}", record.slot);
+    crate::cli::output::success(format!("Removed pnpm from node@{}", record.slot));
     Ok(())
 }
 

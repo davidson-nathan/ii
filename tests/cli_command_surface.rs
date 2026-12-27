@@ -140,3 +140,43 @@ fn exit_codes_are_stable() {
     assert_eq!(IiError::DownloadFailed("x".into()).exit_code(), 5);
     assert_eq!(IiError::VerificationFailed("x".into()).exit_code(), 6);
 }
+
+#[test]
+fn polished_default_and_script_modes_are_distinct() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_ii"))
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_CACHE_HOME", home.path().join("cache"))
+            .args(["--user", "--no-auto-cleanup"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(!text.contains('\x1b'));
+        text
+    };
+    let default = run(&["status"]);
+    assert!(default.contains("0 tracked packages"));
+    assert_eq!(
+        default,
+        run(&["--no-color", "--output-style", "polished", "status"])
+    );
+    assert!(run(&["--output-style", "compact", "status"]).contains("System Status"));
+    assert!(run(&["--quiet", "status"]).is_empty());
+    let json: serde_json::Value = serde_json::from_str(&run(&["status", "--json"])).unwrap();
+    assert_eq!(json["installed_total"], 0);
+    assert_eq!(
+        run(&["--no-progress", "demo", "--name", "test"])
+            .lines()
+            .count(),
+        1
+    );
+}

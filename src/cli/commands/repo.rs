@@ -398,6 +398,30 @@ async fn cmd_repo_list(app_state: &AppState, json: bool) -> Result<()> {
         out.print("No repositories configured.");
         return Ok(());
     }
+    if out.style() == crate::cli::output::OutputStyle::Polished {
+        use crate::cli::output::{CellColor, Row, Table};
+        let mut table = Table::new()
+            .add_column("Repository", 16)
+            .add_column("Type", 10)
+            .add_column("State", 10)
+            .add_column("URL", 30);
+        for repo in repos {
+            let (state, color) = if repo.enabled {
+                ("enabled", CellColor::Green)
+            } else {
+                ("disabled", CellColor::Dim)
+            };
+            table = table.add_row(
+                Row::new()
+                    .cell_with_color(repo.name.to_string(), CellColor::Bold)
+                    .cell(repo.repo_type.to_string())
+                    .cell_with_color(state, color)
+                    .cell(repo.url.to_string()),
+            );
+        }
+        out.table(&table);
+        return Ok(());
+    }
     for repo in repos {
         out.print(format!(
             "{}  {}  {}  {}",

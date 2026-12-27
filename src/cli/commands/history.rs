@@ -162,16 +162,22 @@ pub fn cmd_history(
         out.blank();
         out.print(format!("  {}", footer_summary(&operations)));
         out.blank();
-        if let Some(newest) = operations.first() {
-            out.print(format!("  View details: ii history show {}", newest.id));
+        if let Some(failed) = operations
+            .iter()
+            .find(|op| !op.success)
+            .filter(|_| out.style() == OutputStyle::Polished)
+        {
+            out.hint("Inspect failure", &format!("ii history show {}", failed.id));
+        } else if let Some(newest) = operations.first() {
+            out.hint("View details", &format!("ii history show {}", newest.id));
         }
         if let Some(undoable) = operations.iter().find(|operation| is_undoable(operation)) {
-            out.print(format!("  Undo: ii undo {}", undoable.id));
+            out.hint("Undo", &format!("ii undo {}", undoable.id));
         }
         if let Some(undone) = operations.iter().find(|operation| {
             operation.undone && operation.success && operation.action.is_undoable()
         }) {
-            out.print(format!("  Redo: ii redo {}", undone.id));
+            out.hint("Redo", &format!("ii redo {}", undone.id));
         }
     }
     Ok(())
@@ -202,6 +208,8 @@ fn parse_source(value: Option<&str>) -> Result<Option<PackageSource>> {
 }
 
 fn render_history_table(operations: &[Operation], layout: HistoryLayout, plain: bool) -> String {
+    let out = Output::new();
+    let polished = !plain && out.style() == OutputStyle::Polished;
     let package_width = match layout {
         HistoryLayout::Wide => 34,
         HistoryLayout::WithoutAction => 30,
@@ -210,18 +218,30 @@ fn render_history_table(operations: &[Operation], layout: HistoryLayout, plain: 
     let mut table = Table::new()
         .use_colors(!plain)
         .column(Column::new("ID", 5).color(CellColor::Cyan))
-        .column(Column::new("WHEN", 14).color(CellColor::Dim));
+        .column(Column::new(if polished { "When" } else { "WHEN" }, 14).color(CellColor::Dim));
     if layout == HistoryLayout::Wide {
-        table = table.column(Column::new("ACTION", 17));
+        table = table.column(Column::new(if polished { "Action" } else { "ACTION" }, 17));
     }
     if layout != HistoryLayout::Narrow {
-        table = table.column(Column::new("SOURCE", 10));
+        table = table.column(Column::new(if polished { "Source" } else { "SOURCE" }, 10));
     }
     table = table
-        .column(Column::new("STATUS", 10))
-        .column(Column::new("PACKAGE", package_width).color(CellColor::Bold));
+        .column(Column::new(if polished { "Status" } else { "STATUS" }, 10))
+        .column(
+            Column::new(if polished { "Package" } else { "PACKAGE" }, package_width)
+                .color(CellColor::Bold),
+        );
     for operation in operations {
         let (status, status_color) = status_token(operation);
+        let status = if !polished {
+            status
+        } else if operation.undone {
+            "↶ Undone"
+        } else if operation.success {
+            "✓ Done"
+        } else {
+            "× Failed"
+        };
         let mut row = Row::new()
             .cell_with_color(operation.id.to_string(), CellColor::Cyan)
             .cell_with_color(short_timestamp(operation.timestamp), CellColor::Dim);
@@ -232,12 +252,31 @@ fn render_history_table(operations: &[Operation], layout: HistoryLayout, plain: 
             row = row.cell(source_display_label(&operation.source));
         }
         row = row.cell_with_color(status, status_color).cell_with_color(
-            truncate_ellipsis(&package_display(operation), package_width),
+            if polished {
+                package_display(operation)
+            } else {
+                truncate_ellipsis(&package_display(operation), package_width)
+            },
             CellColor::Bold,
         );
         table = table.add_row(row);
     }
-    table.render().trim_end().to_string()
+    if polished {
+        table
+            .polished(
+                &out.theme(),
+                out.uses_ansi(),
+                stdout_width().map(|w| w.saturating_sub(2)),
+            )
+            .trim_end()
+            .to_string()
+    } else {
+        table
+            .use_colors(!plain && out.uses_ansi())
+            .render()
+            .trim_end()
+            .to_string()
+    }
 }
 
 /// Show the full details of one history operation.
@@ -315,6 +354,10 @@ pub fn cmd_history_show(history: &History, id: i64, verbose: bool) -> Result<()>
 }
 
 fn print_section(out: &Output, name: &str) {
+    if out.style() == OutputStyle::Polished {
+        out.subheader(name);
+        return;
+    }
     out.print(format!("  {name}"));
     out.print("  ------------------------------------------------------------");
 }

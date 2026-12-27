@@ -1,6 +1,17 @@
 //! Minimal terminal capability checks for terminal-owned UI.
 
 use std::io::IsTerminal;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static PROGRESS: AtomicBool = AtomicBool::new(true);
+
+pub fn set_progress_enabled(enabled: bool) {
+    PROGRESS.store(enabled, Ordering::Relaxed);
+}
+
+pub fn progress_enabled() -> bool {
+    PROGRESS.load(Ordering::Relaxed)
+}
 
 /// Returns whether stdout can safely receive interactive terminal controls.
 /// This uses the Rust 1.70 standard library and deliberately has no env-based

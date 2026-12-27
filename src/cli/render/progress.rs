@@ -8,6 +8,20 @@ use std::fmt;
 
 use crate::cli::theme::ThemeConfig;
 
+pub(crate) fn stage_bar(filled: usize, width: usize) -> String {
+    let (active, rest) =
+        if crate::cli::output::current_style() == crate::cli::output::OutputStyle::Polished {
+            ("━", "·")
+        } else {
+            ("#", "-")
+        };
+    format!(
+        "{}{}",
+        active.repeat(filled.min(width)),
+        rest.repeat(width.saturating_sub(filled))
+    )
+}
+
 /// Progress bar style
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BarStyle {

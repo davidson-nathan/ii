@@ -278,7 +278,7 @@ impl TransactionDisplay {
             .column(Column::new("Package", 22).color(CellColor::Cyan))
             .column(Column::new("Version", 24))
             .column(Column::new("Source", 16))
-            .column(Column::new("Size", 12).color(CellColor::Yellow));
+            .column(Column::new("Size", 12).color(CellColor::Dim));
         for pkg in &self.installs {
             table = table.add_row(
                 Row::new()
@@ -338,7 +338,7 @@ impl TransactionDisplay {
         let count =
             self.installs.len() + self.upgrades.len() + self.removes.len() + self.keeps.len();
         let mut output = format!("Transaction preview: {} package(s)\n", count);
-        output.push_str(&table.render_with_theme_and_colors(theme, use_colors));
+        output.push_str(&table.polished(theme, use_colors, crate::infra::terminal::stdout_width()));
         output.push_str(&format!(
             "Total installed size: {}",
             TransactionSummary::format_size(summary.install_size)
