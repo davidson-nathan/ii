@@ -17,6 +17,9 @@ jobs:
       - name: Install Rust
         run: bash scripts/ci-install-rust.sh
 
+      - name: Install OpenPGP build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+
       - name: Cache cargo registry
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -66,6 +69,9 @@ jobs:
 
       - name: Install Rust
         run: bash scripts/ci-install-rust.sh
+
+      - name: Install OpenPGP build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
 
       - name: Cache cargo registry
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3

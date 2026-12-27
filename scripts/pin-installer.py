@@ -1,9 +1,9 @@
 """Inject bootstrap hashes into the published installer before signing its manifest."""
 import hashlib
 import os
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 artifacts = Path(sys.argv[1])
 tag = os.environ.get("GITHUB_REF_NAME", "")

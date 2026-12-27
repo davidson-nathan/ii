@@ -25,7 +25,11 @@ your installation with `ii --version`.
 
 ### Build from source
 
-Install the Rust toolchain specified in `rust-toolchain.toml`, then run
+Install the Rust toolchain specified in `rust-toolchain.toml`, a C compiler,
+Make, Perl, and libclang development files. OpenSSL is built from source and
+linked statically. On Debian/Ubuntu, install `build-essential perl libclang-dev`.
+On Fedora, install `gcc make perl-core clang-devel`.
+Then run
 
 ```bash
 git clone https://github.com/davidson-nathan/ii.git

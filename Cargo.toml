@@ -25,7 +25,6 @@ description = "Install It - A unified package management interface for Linux"
 authors = ["ii Contributors"]
 license = "GPL-3.0-only"
 repository = "https://github.com/davidson-nathan/ii"
-homepage = "https://github.com/davidson-nathan/ii"
 readme = "README.md"
 keywords = ["package-manager", "linux", "apt", "pacman", "flatpak"]
 categories = ["command-line-utilities", "os"]
@@ -77,9 +76,12 @@ quick-xml = "=0.41.0"
 sha2 = "=0.10.9"
 ring = "=0.17.14"
 minisign-verify = "=0.3.2"
-sequoia-openpgp = { version = "=2.6.0", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto", "compression"] }
+# Use OpenSSL for OpenPGP to avoid the affected rsa/cx448 dependency chain.
+sequoia-openpgp = { version = "=2.6.0", default-features = false, features = ["crypto-openssl", "compression"] }
+# Statically link OpenSSL, including for the musl release target.
+openssl-sys = { version = "=0.9.119", features = ["vendored"] }
 sigstore-verifier = "=2.7.1"
-anyhow = "=1.0.102"
+anyhow = "=1.0.103"
 
 # Progress bars
 indicatif = "=0.18.6"
