@@ -206,6 +206,7 @@ pub enum UpdateMode {
 pub struct PackageTarget {
     pub kind: Option<UpdateKind>,
     pub name: String,
+    pub slot: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +263,7 @@ pub fn build_update_request(
                 targets.push(PackageTarget {
                     kind: Some(update_kind_for_source(source)),
                     name,
+                    slot: None,
                 });
             }
             None if token.contains(':') => {
@@ -280,6 +282,7 @@ pub fn build_update_request(
                 targets.push(PackageTarget {
                     kind: None,
                     name: token,
+                    slot: None,
                 });
             }
         }
@@ -332,19 +335,90 @@ pub async fn update(
 ) -> Result<()> {
     let request = build_update_request(packages, all, check, refreshed, prompt_behavior)?;
     let operation = build_update_operation(history, &request)?;
-    preflight_update(config, &operation)?;
+    validate_checksum_scope(config, &operation)?;
+    if config.dry_run() && request.mode == UpdateMode::Apply {
+        let out = Output::new();
+        for group in &operation.groups {
+            if group.targets.is_empty()
+                && matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak)
+            {
+                out.info(format!("Would update all {} packages", group.kind.label()));
+            } else {
+                for target in &group.targets {
+                    out.info(format!(
+                        "Would update {}:{}",
+                        group.kind.label(),
+                        target.name
+                    ));
+                }
+            }
+        }
+        return Ok(());
+    }
+    preflight_update(config, &operation, &request.scope)?;
     execute_update_operation(config, history, &operation, &request).await
+}
+
+fn validate_checksum_scope(
+    config: &Config,
+    operation: &crate::app::workflow::update_operation::UpdateOperation,
+) -> Result<()> {
+    if config.verification.checksum.is_some()
+        && (operation.groups.len() != 1
+            || operation.groups[0].targets.len() != 1
+            || matches!(
+                operation.groups[0].kind,
+                UpdateKind::Native | UpdateKind::Flatpak | UpdateKind::Language
+            ))
+    {
+        return Err(IiError::ValidationError(
+            "--checksum requires one downloadable package target".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn installed_target(
+    history: &History,
+    kind: UpdateKind,
+    target: &PackageTarget,
+) -> Result<PackageInfo> {
+    matching_installed_packages(history, kind, Some(&target.name))?
+        .into_iter()
+        .find(|package| {
+            target
+                .slot
+                .as_ref()
+                .is_none_or(|slot| slot == &package.slot)
+        })
+        .ok_or_else(|| IiError::PackageNotInstalled(target.name.clone()))
+}
+
+/// Resolve package identities before refreshing metadata.
+pub fn validate_update_targets(
+    config: &Config,
+    history: &History,
+    packages: &[String],
+    all: bool,
+    check: bool,
+    prompt: PromptBehavior,
+) -> Result<()> {
+    let request = build_update_request(packages.to_vec(), all, check, false, prompt)?;
+    let operation = build_update_operation(history, &request)?;
+    validate_checksum_scope(config, &operation)?;
+    Ok(())
 }
 
 async fn update_native_system(
     config: &Config,
     history: &mut History,
     prompt_behavior: PromptBehavior,
+    allow_sudo: bool,
 ) -> Result<()> {
     let is_root = crate::app::workflow::is_running_as_root();
     let out = Output::new();
 
-    if !is_root {
+    if !is_root && !allow_sudo {
         return Err(IiError::PrivilegeError(
             "Native package updates require root privileges.".to_string(),
         ));
@@ -353,6 +427,14 @@ async fn update_native_system(
     let mut pm = PackageManagerExecutor::new(config)?
         .with_animation(config.loading_animation())
         .with_auto_yes(prompt_behavior.pm_auto_yes()?);
+    if !is_root && allow_sudo {
+        if prompt_behavior.non_interactive {
+            return Err(IiError::PrivilegeError(
+                "Native updates require root or an interactive sudo session".into(),
+            ));
+        }
+        pm = pm.with_sudo();
+    }
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
@@ -524,23 +606,15 @@ fn build_update_operation(
                     continue;
                 }
                 let kind = match target.kind {
-                    Some(kind) => {
-                        let installed = history
-                            .get_package(&target.name)?
-                            .ok_or_else(|| IiError::PackageNotInstalled(target.name.to_string()))?;
-                        let recorded = kind_for_installed_package(history, &installed)?;
-                        if recorded != Some(kind) {
-                            return Err(IiError::InvalidOperation(format!(
-                                "Package target '{}' is not installed from source '{}'",
-                                target.name,
-                                kind.label()
-                            )));
-                        }
-                        kind
-                    }
+                    Some(UpdateKind::Native) => UpdateKind::Native,
+                    Some(kind) => kind,
                     None => {
+                        let name = target
+                            .name
+                            .split_once('@')
+                            .map_or(target.name.as_str(), |(name, _)| name);
                         let installed = history
-                            .get_package(&target.name)?
+                            .get_package(name)?
                             .ok_or_else(|| IiError::PackageNotInstalled(target.name.to_string()))?;
                         kind_for_installed_package(history, &installed)?.ok_or_else(|| {
                             IiError::InvalidOperation(format!(
@@ -550,9 +624,39 @@ fn build_update_operation(
                         })?
                     }
                 };
+                let (name, slot) = if kind == UpdateKind::Native {
+                    (target.name.clone(), None)
+                } else {
+                    let (name, requested_slot) = target
+                        .name
+                        .split_once('@')
+                        .map_or((target.name.as_str(), None), |(name, slot)| {
+                            (name, Some(slot))
+                        });
+                    let candidates = matching_installed_packages(history, kind, Some(name))?;
+                    let preferred = history.get_package(name)?.map(|p| p.slot);
+                    let package = candidates
+                        .iter()
+                        .find(|p| {
+                            requested_slot
+                                .map_or(preferred.as_deref() == Some(p.slot.as_str()), |slot| {
+                                    p.slot == slot
+                                })
+                        })
+                        .or_else(|| {
+                            if requested_slot.is_none() {
+                                candidates.first()
+                            } else {
+                                None
+                            }
+                        })
+                        .ok_or_else(|| IiError::PackageNotInstalled(target.name.clone()))?;
+                    (name.to_string(), Some(package.slot.clone()))
+                };
                 requested.entry(kind).or_default().push(PackageTarget {
                     kind: Some(kind),
-                    name: target.name.clone(),
+                    name,
+                    slot,
                 });
             }
         }
@@ -564,10 +668,21 @@ fn build_update_operation(
         if source_wide && kind == UpdateKind::Language {
             targets = crate::app::language::store::list(&history.db, None)?
                 .into_iter()
-                .filter(|(_, default)| *default)
+                .filter(|(record, _)| {
+                    if record.target.provider == crate::app::language::OfficialProvider::Native {
+                        Output::new().info(format!(
+                            "Skipping {}: managed by the distribution package manager.",
+                            record.target.ecosystem
+                        ));
+                        false
+                    } else {
+                        true
+                    }
+                })
                 .map(|(record, _)| PackageTarget {
                     kind: Some(kind),
                     name: record.target.ecosystem,
+                    slot: Some(record.slot),
                 })
                 .collect();
         } else if source_wide && !matches!(kind, UpdateKind::Native | UpdateKind::Flatpak) {
@@ -576,6 +691,7 @@ fn build_update_operation(
                 .map(|package| PackageTarget {
                     kind: Some(kind),
                     name: package.name,
+                    slot: Some(package.slot),
                 })
                 .collect();
         }
@@ -622,10 +738,12 @@ fn all_update_kinds() -> [UpdateKind; 9] {
 fn preflight_update(
     config: &Config,
     operation: &crate::app::workflow::update_operation::UpdateOperation,
+    scope: &UpdateScope,
 ) -> Result<()> {
     if operation.mode == UpdateMode::Apply
         && operation.groups.iter().any(|group| group.requires_root)
         && !crate::app::workflow::is_running_as_root()
+        && !matches!(scope, UpdateScope::All)
     {
         return Err(IiError::PrivilegeError(
             "The selected native or cross-package update scope requires root privileges."
@@ -639,10 +757,11 @@ fn preflight_update(
         }
     }
 
-    if operation
-        .groups
-        .iter()
-        .any(|group| group.kind == UpdateKind::Native && !group.targets.is_empty())
+    if operation.mode == UpdateMode::Apply
+        && operation
+            .groups
+            .iter()
+            .any(|group| group.kind == UpdateKind::Native && !group.targets.is_empty())
     {
         let pm = PackageManagerExecutor::new(config)?;
         if !pm.supports_targeted_update() {
@@ -674,17 +793,55 @@ async fn execute_update_operation(
 
     let mut outcome = UpdateOutcome::default();
     for group in &operation.groups {
-        let result = if operation.mode == UpdateMode::CheckOnly {
-            check_source_group(config, history, group, request.refreshed).await
-        } else {
-            apply_source_group(config, history, group, request.prompt).await
-        };
+        if operation.mode == UpdateMode::Apply {
+            let result =
+                apply_source_group(config, history, group, request.prompt, &request.scope).await;
+            outcome.by_source.insert(group.kind, result);
+            continue;
+        }
+        if !matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak) {
+            let mut result = SourceResult::default();
+            for target in &group.targets {
+                if matches!(request.scope, UpdateScope::All | UpdateScope::Sources(_))
+                    && group.kind == UpdateKind::Git
+                    && is_running_ii_target(history, target)
+                {
+                    result.skipped += 1;
+                    continue;
+                }
+                let single = crate::app::workflow::update_operation::SourceOperation {
+                    targets: vec![target.clone()],
+                    ..group.clone()
+                };
+                match check_source_group(config, history, &single, request.refreshed).await {
+                    Ok(count) => {
+                        result.pending += count;
+                        if count == 0 {
+                            result.unchanged += 1;
+                        }
+                    }
+                    Err(error) => {
+                        result.failed += 1;
+                        let message = format!("{}: {}", target.name, error);
+                        result.error = Some(match result.error.take() {
+                            Some(previous) => format!("{previous}; {message}"),
+                            None => message,
+                        });
+                    }
+                }
+            }
+            outcome.by_source.insert(group.kind, result);
+            continue;
+        }
+        let result = check_source_group(config, history, group, request.refreshed).await;
         match result {
             Ok(count) => {
-                outcome.by_source.insert(
-                    group.kind,
-                    source_result_from_count(operation.mode, count, group.targets.is_empty()),
-                );
+                let mut result =
+                    source_result_from_count(operation.mode, count, group.targets.is_empty());
+                if !group.targets.is_empty() {
+                    result.unchanged = group.targets.len().saturating_sub(count);
+                }
+                outcome.by_source.insert(group.kind, result);
             }
             Err(error) => {
                 outcome.by_source.insert(
@@ -705,7 +862,7 @@ async fn execute_update_operation(
         if matches!(request.scope, UpdateScope::All)
             && outcome.by_source.values().any(|r| r.pending > 0)
         {
-            out.hint("Update all", "sudo ii update --all");
+            out.hint("Update all", "ii update --all");
         }
     }
     if outcome.has_failures() {
@@ -721,27 +878,185 @@ async fn apply_source_group(
     history: &mut History,
     group: &crate::app::workflow::update_operation::SourceOperation,
     prompt_behavior: PromptBehavior,
-) -> Result<usize> {
-    if group.targets.is_empty() {
-        // Whole-source native/flatpak runs do not expose a reliable package count.
-        update_kind(config, history, group.kind, None, prompt_behavior).await?;
-        return Ok(0);
+    scope: &UpdateScope,
+) -> crate::app::workflow::update_operation::SourceResult {
+    use crate::app::workflow::update_operation::SourceResult;
+    let mut result = SourceResult::default();
+    if matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak) && group.targets.is_empty() {
+        if group.kind == UpdateKind::Flatpak && which::which("flatpak").is_err() {
+            result.skipped = 1;
+            Output::new().info("Skipping Flatpak updates: flatpak is not installed.");
+            return result;
+        }
+        let update = if group.kind == UpdateKind::Native {
+            update_native_system(
+                config,
+                history,
+                prompt_behavior,
+                matches!(scope, UpdateScope::All),
+            )
+            .await
+        } else {
+            update_kind(config, history, group.kind, None, prompt_behavior).await
+        };
+        match update {
+            Ok(()) => result.whole_source = true,
+            Err(error) => {
+                result.failed = 1;
+                result.error = Some(error.to_string());
+            }
+        }
+        return result;
     }
     for target in &group.targets {
-        if target.name == "ii" && group.kind == UpdateKind::Git {
-            Output::new().info("Skipping ii in source-wide updates; run ii update ii explicitly.");
+        if group.kind == UpdateKind::Git
+            && matches!(scope, UpdateScope::All | UpdateScope::Sources(_))
+            && is_running_ii_target(history, target)
+        {
+            Output::new().info(
+                "Skipping the running ii binary in Git updates; standalone self-update handles it.",
+            );
+            result.skipped += 1;
             continue;
         }
-        update_kind(
-            config,
-            history,
-            group.kind,
-            Some(&target.name),
-            prompt_behavior,
-        )
-        .await?;
+        let before = match latest_operation_id(history) {
+            Ok(id) => id,
+            Err(error) => {
+                result.failed += 1;
+                result.error = Some(error.to_string());
+                continue;
+            }
+        };
+        let update = if group.kind == UpdateKind::Language {
+            let name = match &target.slot {
+                Some(slot) => format!("{}@{}", target.name, slot),
+                None => target.name.clone(),
+            };
+            crate::app::language::workflow::update(config, history, &name, prompt_behavior).await
+        } else if matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak) {
+            update_kind(
+                config,
+                history,
+                group.kind,
+                Some(&target.name),
+                prompt_behavior,
+            )
+            .await
+        } else {
+            match installed_target(history, group.kind, target) {
+                Ok(package) => {
+                    update_installed_target(config, history, group.kind, &package, prompt_behavior)
+                        .await
+                }
+                Err(error) => Err(error),
+            }
+        };
+        match update {
+            Ok(()) => match latest_operation_id(history) {
+                Ok(after) if after != before => result.updated += 1,
+                Ok(_) => result.unchanged += 1,
+                Err(error) => {
+                    result.failed += 1;
+                    result.error = Some(error.to_string());
+                }
+            },
+            Err(error) => {
+                result.failed += 1;
+                let message = format!("{}: {}", target.name, error);
+                result.error = Some(match result.error.take() {
+                    Some(previous) => format!("{previous}; {message}"),
+                    None => message,
+                });
+            }
+        }
     }
-    Ok(group.targets.len())
+    result
+}
+
+fn is_running_ii_target(history: &History, target: &PackageTarget) -> bool {
+    if target.name != "ii" {
+        return false;
+    }
+    installed_target(history, UpdateKind::Git, target)
+        .ok()
+        .and_then(|package| std::env::current_exe().ok().zip(package.install_dir))
+        .and_then(|(exe, dir)| {
+            Path::new(&dir)
+                .canonicalize()
+                .ok()
+                .map(|dir| exe.starts_with(dir))
+        })
+        .unwrap_or(false)
+}
+
+fn latest_operation_id(history: &History) -> Result<i64> {
+    history
+        .db
+        .query_row("SELECT COALESCE(MAX(id), 0) FROM operations", [], |row| {
+            row.get(0)
+        })
+        .map_err(IiError::DatabaseError)
+}
+
+async fn update_installed_target(
+    config: &Config,
+    history: &mut History,
+    kind: UpdateKind,
+    package: &PackageInfo,
+    prompt: PromptBehavior,
+) -> Result<()> {
+    config.policy.check_package(&package.name)?;
+    if matches!(
+        kind,
+        UpdateKind::Git | UpdateKind::Tar | UpdateKind::AppImage
+    ) {
+        let system = is_system_installation(package);
+        let root = crate::app::workflow::is_running_as_root();
+        if system != root {
+            return Err(IiError::PrivilegeError(if system {
+                format!("System installation '{}' requires root", package.name)
+            } else {
+                format!(
+                    "Run the update for user-local installation '{}' as its owning user",
+                    package.name
+                )
+            }));
+        }
+    }
+    match kind {
+        UpdateKind::Git => {
+            crate::app::git::update_git_package(config, history, package, false, false, prompt)
+                .await
+        }
+        UpdateKind::Tar => {
+            crate::app::tar::update_tar_package(config, history, package, prompt).await
+        }
+        UpdateKind::AppImage => update_appimage_package(config, history, package).await,
+        UpdateKind::CrossDeb | UpdateKind::CrossRpm | UpdateKind::CrossZst => {
+            if prompt.non_interactive && !crate::app::workflow::is_running_as_root() {
+                return Err(IiError::PrivilegeError(
+                    "Cross-package updates require an interactive privileged package-manager operation".into(),
+                ));
+            }
+            if history
+                .get_package(&package.name)?
+                .is_some_and(|p| p.id != package.id)
+            {
+                return Err(IiError::UnsupportedOperation(
+                    "Cross-package updates currently require the default slot".into(),
+                ));
+            }
+            update_cross_package(config, history, package).await
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn is_system_installation(package: &PackageInfo) -> bool {
+    package.install_mode == "system"
+        || package.install_dir.as_deref().is_some_and(|path| {
+            Path::new(path).starts_with("/opt/ii") || Path::new(path).starts_with("/usr/local")
+        })
 }
 
 async fn check_source_group(
@@ -754,7 +1069,11 @@ async fn check_source_group(
         use crate::app::language::{archives, catalog, store, workflow, OfficialProvider};
         let mut packages = Vec::new();
         for requested in &group.targets {
-            let target = workflow::parse(&requested.name)?;
+            let name = match &requested.slot {
+                Some(slot) => format!("{}@{}", requested.name, slot),
+                None => requested.name.clone(),
+            };
+            let target = workflow::parse(&name)?;
             let records = store::list(&history.db, Some(&target.ecosystem))?;
             let (record, _) = records
                 .iter()
@@ -800,6 +1119,9 @@ async fn check_source_group(
         pm.available_updates()
             .await?
             .into_iter()
+            .filter(|name| {
+                group.targets.is_empty() || group.targets.iter().any(|target| &target.name == name)
+            })
             .map(|name| UpdatePackage {
                 name,
                 current_version: "installed".to_string(),
@@ -807,21 +1129,16 @@ async fn check_source_group(
                 ..UpdatePackage::default()
             })
             .collect()
+    } else if group.kind == UpdateKind::Flatpak {
+        check_flatpak_updates(group).await?
     } else {
         let mut packages = Vec::new();
         for target in &group.targets {
-            let Some(package) = history.get_package(&target.name)? else {
-                continue;
-            };
-            if package.has_update() {
-                packages.push(UpdatePackage {
-                    name: package.name,
-                    current_version: package.version,
-                    new_version: package
-                        .latest_available
-                        .unwrap_or_else(|| "available".to_string()),
-                    ..UpdatePackage::default()
-                });
+            let package = installed_target(history, group.kind, target)?;
+            if let Some(update) =
+                check_installed_target(config, history, group.kind, &package).await?
+            {
+                packages.push(update);
             }
         }
         packages
@@ -834,6 +1151,143 @@ async fn check_source_group(
     Ok(packages.len())
 }
 
+async fn check_installed_target(
+    config: &Config,
+    history: &History,
+    kind: UpdateKind,
+    package: &PackageInfo,
+) -> Result<Option<UpdatePackage>> {
+    use crate::core::history::{compare_versions, VersionCompare};
+    let latest = match kind {
+        UpdateKind::Git => {
+            let Some(OperationDetails::Git(details)) =
+                latest_install_details(history, &package.name, &package.slot)?
+            else {
+                return Err(IiError::InvalidOperation(format!(
+                    "Missing Git metadata for '{}'",
+                    package.name
+                )));
+            };
+            crate::app::git::UpdateChecker::new(std::time::Duration::from_secs(300))?
+                .check_latest(&details.url, false)
+                .await?
+                .version
+        }
+        UpdateKind::Tar => {
+            let repo = crate::core::dal::repository::RepositoryManager::new(&history.db)
+                .get_by_name(&package.repo_name)?
+                .filter(|repo| repo.enabled)
+                .ok_or_else(|| {
+                    IiError::InvalidOperation(format!(
+                        "Repository '{}' is unavailable",
+                        package.repo_name
+                    ))
+                })?;
+            let config = crate::app::tar::common::repo_to_config(&repo)?;
+            crate::backends::tarball::TarballHandler
+                .find_package(&config, &repo.name, &package.name)
+                .await?
+                .ok_or_else(|| {
+                    IiError::PackageNotFoundInRepo(package.name.clone(), repo.name.clone())
+                })?
+                .version
+        }
+        UpdateKind::AppImage => {
+            let Some(OperationDetails::AppImage(details)) =
+                latest_install_details(history, &package.name, &package.slot)?
+            else {
+                return Err(IiError::InvalidOperation(format!(
+                    "Missing AppImage metadata for '{}'",
+                    package.name
+                )));
+            };
+            let handler = crate::app::appimage::AppImageHandler::new(
+                config,
+                is_system_installation(package),
+                true,
+            );
+            return Ok(handler
+                .check_for_update(&package.version, &details.url)
+                .await?
+                .map(|info| UpdatePackage {
+                    name: package.name.clone(),
+                    current_version: package.version.clone(),
+                    new_version: info.latest_version,
+                    ..UpdatePackage::default()
+                }));
+        }
+        UpdateKind::CrossDeb | UpdateKind::CrossRpm | UpdateKind::CrossZst => {
+            if history
+                .get_package(&package.name)?
+                .is_some_and(|p| p.id != package.id)
+            {
+                return Err(IiError::UnsupportedOperation(
+                    "Cross-package checks currently require the default slot".into(),
+                ));
+            }
+            let updater =
+                crate::app::common::updater::CrossUpdater::new(std::sync::Arc::new(config.clone()));
+            let Some(info) = updater
+                .check_update_for_package(history, &package.name)
+                .await?
+            else {
+                return Ok(None);
+            };
+            info.latest_version
+        }
+        _ => unreachable!(),
+    };
+    Ok(
+        (compare_versions(&package.version, &latest) == VersionCompare::Greater).then(|| {
+            UpdatePackage {
+                name: package.name.clone(),
+                current_version: package.version.clone(),
+                new_version: latest,
+                ..UpdatePackage::default()
+            }
+        }),
+    )
+}
+
+async fn check_flatpak_updates(
+    group: &crate::app::workflow::update_operation::SourceOperation,
+) -> Result<Vec<UpdatePackage>> {
+    if which::which("flatpak").is_err() && group.targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = tokio::process::Command::new("flatpak")
+        .args(["remote-ls", "--updates", "--columns=application,version"])
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Err(IiError::PackageOperationFailed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| {
+            let mut columns = line.split('\t');
+            let name = columns.next()?.trim();
+            if name.is_empty()
+                || (!group.targets.is_empty() && !group.targets.iter().any(|t| t.name == name))
+            {
+                return None;
+            }
+            Some(UpdatePackage {
+                name: name.into(),
+                current_version: "installed".into(),
+                new_version: columns
+                    .next()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or("available")
+                    .into(),
+                ..UpdatePackage::default()
+            })
+        })
+        .collect())
+}
+
 async fn update_kind(
     config: &Config,
     history: &mut History,
@@ -841,95 +1295,18 @@ async fn update_kind(
     package: Option<&str>,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    if kind == UpdateKind::Native {
-        return match package {
-            Some(package) => update_native_target(config, history, package, prompt_behavior).await,
-            None => update_native_system(config, history, prompt_behavior).await,
-        };
-    }
-
-    if kind == UpdateKind::Language {
-        if let Some(name) = package {
-            return crate::app::language::workflow::update(config, history, name, prompt_behavior)
-                .await;
+    match (kind, package) {
+        (UpdateKind::Native, Some(package)) => {
+            update_native_target(config, history, package, prompt_behavior).await
         }
-        let records = crate::app::language::store::list(&history.db, None)?;
-        for (record, default) in records {
-            if default {
-                crate::app::language::workflow::update(
-                    config,
-                    history,
-                    &record.target.ecosystem,
-                    prompt_behavior,
-                )
-                .await?;
-            }
+        (UpdateKind::Native, None) => {
+            update_native_system(config, history, prompt_behavior, false).await
         }
-        return Ok(());
+        (UpdateKind::Flatpak, package) => update_flatpak_packages(config, history, package).await,
+        _ => Err(IiError::InvalidOperation(
+            "Expected a native or Flatpak operation".into(),
+        )),
     }
-
-    if kind == UpdateKind::Flatpak {
-        return update_flatpak_packages(config, history, package).await;
-    }
-
-    // For tar packages, use the dedicated query function
-    let installed: Vec<crate::core::history::PackageInfo> = if kind == UpdateKind::Tar {
-        crate::app::tar::list_installed_tar_packages(history)?
-    } else {
-        matching_installed_packages(history, kind, package)?
-    };
-
-    let out = Output::new();
-    if installed.is_empty() {
-        let target = package.unwrap_or_else(|| update_kind_label(kind));
-        out.info(format!("No installed {} packages found.", target));
-        return Ok(());
-    }
-
-    // Track updated packages to prevent duplicates
-    let mut updated_packages = std::collections::HashSet::new();
-
-    for pkg in installed {
-        // Create a unique key for this package (name + slot to prevent duplicates)
-        let package_key = format!("{}#{}", pkg.name, pkg.slot);
-
-        // Skip if we've already updated this package
-        if !updated_packages.insert(package_key) {
-            continue;
-        }
-
-        // Policy: refuse to update banned packages (hard-fail before mutation)
-        if let Err(e) = config.policy.check_package(&pkg.name) {
-            out.error(e.to_string());
-            return Err(e);
-        }
-
-        match kind {
-            UpdateKind::Git => {
-                crate::app::git::update_git_package(
-                    config,
-                    history,
-                    &pkg,
-                    false,
-                    false,
-                    prompt_behavior,
-                )
-                .await?;
-            }
-            UpdateKind::AppImage => {
-                update_appimage_package(config, history, &pkg).await?;
-            }
-            UpdateKind::Tar => {
-                crate::app::tar::update_tar_package(config, history, &pkg, prompt_behavior).await?;
-            }
-            UpdateKind::CrossDeb | UpdateKind::CrossRpm | UpdateKind::CrossZst => {
-                update_cross_package(config, history, &pkg).await?;
-            }
-            UpdateKind::Native | UpdateKind::Flatpak | UpdateKind::Language => unreachable!(),
-        }
-    }
-
-    Ok(())
 }
 
 fn matching_installed_packages(
@@ -1034,7 +1411,7 @@ async fn update_cross_package(
         }
         out.success(result.message);
     } else {
-        out.error(result.message);
+        return Err(IiError::PackageOperationFailed(result.message));
     }
     Ok(())
 }
@@ -1107,7 +1484,7 @@ async fn update_appimage_package(
                 pkg.name
             ))
         })?;
-    let system_mode = pkg.install_mode == "system";
+    let system_mode = is_system_installation(pkg);
     let handler = crate::app::appimage::AppImageHandler::new(config, system_mode, config.dry_run());
     let update = handler
         .update(&details.url, &pkg.version, Path::new(installed_path))
@@ -1190,6 +1567,47 @@ fn update_kind_label(kind: UpdateKind) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_preserves_each_installed_slot_and_targeted_tar_stays_scoped() {
+        let temp = tempfile::tempdir().unwrap();
+        let history = History::new(&temp.path().join("ii.db")).unwrap();
+        history.init().unwrap();
+        for (name, slot) in [
+            ("alpha", "default"),
+            ("alpha", "nightly"),
+            ("beta", "default"),
+        ] {
+            history.db.execute(
+                "INSERT INTO packages (name, version, source_type, source_name, install_mode, slot, install_path)
+                 VALUES (?1, '1.0', 'tar', 'repo', 'user', ?2, '/tmp/example')",
+                rusqlite::params![name, slot],
+            ).unwrap();
+        }
+        let all = build_update_operation(&history, &request(&[], true).unwrap()).unwrap();
+        let tar = all
+            .groups
+            .iter()
+            .find(|group| group.kind == UpdateKind::Tar)
+            .unwrap();
+        assert_eq!(tar.targets.len(), 3);
+        let target = tar
+            .targets
+            .iter()
+            .find(|t| t.name == "alpha" && t.slot.as_deref() == Some("nightly"))
+            .unwrap();
+        let installed = installed_target(&history, UpdateKind::Tar, target).unwrap();
+        assert_eq!(
+            (installed.name.as_str(), installed.slot.as_str()),
+            ("alpha", "nightly")
+        );
+
+        let targeted =
+            build_update_operation(&history, &request(&["tar:beta"], false).unwrap()).unwrap();
+        assert_eq!(targeted.groups.len(), 1);
+        assert_eq!(targeted.groups[0].targets.len(), 1);
+        assert_eq!(targeted.groups[0].targets[0].name, "beta");
+    }
 
     fn request(tokens: &[&str], all: bool) -> Result<UpdateRequest> {
         build_update_request(

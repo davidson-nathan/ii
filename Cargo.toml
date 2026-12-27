@@ -19,13 +19,13 @@ module_name_repetitions = "allow"  # Repetition improves clarity
 
 [package]
 name = "ii"
-version = "0.1.8"
+version = "0.2.0"
 edition = "2021"
 description = "Install It - A unified package management interface for Linux"
 authors = ["ii Contributors"]
 license = "GPL-3.0-only"
-repository = "https://github.com/nathansandev/ii"
-homepage = "https://github.com/nathansandev/ii"
+repository = "https://github.com/davidson-nathan/ii"
+homepage = "https://github.com/davidson-nathan/ii"
 readme = "README.md"
 keywords = ["package-manager", "linux", "apt", "pacman", "flatpak"]
 categories = ["command-line-utilities", "os"]
@@ -51,6 +51,9 @@ tokio = { version = "=1.55.0", features = ["rt", "rt-multi-thread", "sync", "tim
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 toml = "=0.9.12"
+
+# Error types
+thiserror = "=2.0.24"
 
 # Database
 rusqlite = { version = "=0.44.0", features = ["bundled"] }

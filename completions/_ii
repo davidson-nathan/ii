@@ -18,7 +18,7 @@ _ii() {
       _values 'language or option' c c++ go rust node python java dotnet csharp ruby php kotlin scala perl tulipscript --version --channel --toolchain --provider --package-manager --slot --garden --json
     fi
   elif [[ $words[2] == update ]]; then
-    _values 'update option or selector' --all --check --refresh sys: git: deb: rpm: zst: tar: app: fpk: lang:
+    _values 'update option or selector' --all --check --refresh --checksum --insecure --skip-verification sys: git: deb: rpm: zst: tar: app: fpk: lang:
   elif (( CURRENT == 2 )) && [[ $words[2] == config ]]; then
     _values action check
   else

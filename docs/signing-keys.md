@@ -76,20 +76,10 @@ ii tar:tool --insecure
 
 ## ii releases
 
-The installer and self-updater require an Ed25519 signature on SHA256SUMS.
+The self-updater requires an Ed25519 signature on SHA256SUMS.
 Verification uses the public key embedded in ii. Users need no Cosign or
-additional cryptographic tools. The published installer contains hashes of
-its release archives to establish trust before running the verifier.
-
-Release maintainers must configure the protected GitHub Actions secret
-`II_SIGNING_KEY` with the PEM private key corresponding to the public key
-in `src/release_verify.rs`. Keep the key outside the repository. The release
-workflow rejects a mismatched key. Rotate keys through a reviewed release
-that trusts the replacement before changing the signer.
-
-The signed message consists of the ASCII bytes `ii-release-v1`, a NUL,
-the exact release tag, another NUL and the exact SHA256SUMS bytes.
-The detached signature is 64 raw bytes in SHA256SUMS.ed25519.
+additional cryptographic tools for self-updates. Releases contain native
+packages and binary archives, along with the signed checksum manifest.
 
 ## Third-party release signatures
 
@@ -162,10 +152,8 @@ location. Obtain keys and identities independently of the download.
 Prefixes must be HTTPS URLs ending in a slash. Overlapping matches fail
 verification. Use a distinct prefix per publisher. GPG accepts an armored or
 binary public certificate and a detached signature. Minisign uses a public key
-file and a modern prehashed signature. Sigstore uses a JSON bundle and exact
-certificate identity and issuer against the library's embedded public trust
-roots. Its verifier requires transparency evidence and supports the bundle
-formats and algorithms implemented by sigstore-verifier.
+file and a modern prehashed signature. Sigstore requires a JSON bundle and the
+expected certificate identity and issuer.
 
 For Git releases the policy verifies a checksum manifest or a detached signature over the selected file. For SHA256SUMS, use the
 release asset `SHA256SUMS.minisig`, `SHA256SUMS.asc` or

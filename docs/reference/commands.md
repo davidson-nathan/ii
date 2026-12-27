@@ -15,8 +15,8 @@ CLI reference for ii. Angle-bracketed values are placeholders. Replace them befo
 | Remove a user-local package | `ii remove <package>` |
 | Remove all slots | `ii remove <package> --all-slots` |
 | Update native system | `sudo ii update` |
-| Update every source | `sudo ii update --all` |
-| Check for updates | `ii update --refresh --check` |
+| Update every source | `ii update --all` |
+| Check for updates | `ii update --all --check` |
 | Update by type | `ii update git:` or `ii git:` |
 | Search | `ii search <query>` |
 | List | `ii list` |
@@ -146,7 +146,7 @@ ii update --all [--refresh] [--check]
 
 ```bash
 sudo ii update           # Native system packages
-sudo ii update --all     # All sources in system mode
+ii update --all          # All eligible sources, including standalone ii
 ii update --all --check # Check for updates
 ii update ii
 ii update git:
@@ -155,10 +155,22 @@ ii git:                 # shorthand for update --refresh git:
 
 `update` defaults to the native system only. `--all` is required to select
 every source and cannot be combined with package names. A source selector
-updates only that source. `--check` discovers pending updates without applying
-them. Native `--check` is read-only and reports against the last refreshed
-package databases; use `ii update --refresh --check` (or `sudo ii refresh sys:`
-first) for the latest remote state. Native and cross-format transactions are
+updates only that source. `--all` includes the running standalone installation
+when it has a valid installation receipt. Distribution-owned installations are
+updated through their package manager. Managed language slots are checked
+individually, and non-default slots retain their selection status.
+
+Run `ii update --all` as your normal user to include user-local installations.
+Native package-manager commands request sudo when needed. Root-owned standalone
+ii installations request sudo for self-update when their executable and path
+are safe to elevate. Other system-owned ii-managed files may still require root.
+Review the selected database and scope before using sudo.
+
+`--check` discovers pending updates without applying them. Native checks report
+against the last refreshed package databases. Add `--refresh` to explicitly
+refresh metadata first, including with `--check`. `--dry-run` prevents
+refresh, cleanup and update history writes. `--checksum` requires one
+downloadable package target. Native and cross-format transactions are
 confirmed by the native package manager, Flatpak owns its transaction, and ii
 confirms ii-managed replacements. With `--non-interactive`, pass `-y`/`--yes`
 so the native package manager can proceed without prompting.

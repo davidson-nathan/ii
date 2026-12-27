@@ -408,7 +408,7 @@ pub struct Package {
     pub status: PackageStatus,
     /// CPU architecture (reserved column)
     pub arch: Option<String>,
-    /// SPDX or free-form license (reserved column)
+    /// License identifier or free-form license (reserved column)
     pub license: Option<String>,
     /// Cosign/GPG signing identity (reserved column)
     pub signed_by: Option<String>,

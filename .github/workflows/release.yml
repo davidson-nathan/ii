@@ -478,6 +478,30 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Prefer the release section committed by the maintainer.
+          python3 - <<'PYNOTES'
+          import os
+          from pathlib import Path
+          import re
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tag.removeprefix("v")
+          changelog = Path("CHANGELOG.md").read_text()
+          heading = re.compile(r"^## \[v?" + re.escape(version) + r"\](?:[ \t][^\n]*)?$", re.M)
+          matches = list(heading.finditer(changelog))
+          if len(matches) > 1:
+              raise SystemExit(f"Duplicate changelog sections for {tag}")
+          if matches:
+              rest = changelog[matches[0].end():]
+              section = re.split(r"(?m)^## ", rest, maxsplit=1)[0].strip()
+              if not section:
+                  raise SystemExit(f"Empty changelog section for {tag}")
+              Path("release-notes.md").write_text(section + "\n")
+          PYNOTES
+          if [[ -s release-notes.md ]]; then
+            exit 0
+          fi
+
           CURRENT_TAG="${GITHUB_REF_NAME}"
           git fetch --force --tags
 
@@ -498,13 +522,6 @@ jobs:
             echo "- No code changes in this release." >> release-notes.md
           fi
 
-      - name: Stage install.sh for release
-        run: |
-          set -euo pipefail
-          cp "${GITHUB_WORKSPACE}/install.sh" artifacts/install.sh
-          chmod 755 artifacts/install.sh
-          python3 scripts/pin-installer.py artifacts
-
       - name: Generate SHA256SUMS
         run: |
           set -euo pipefail
@@ -515,7 +532,7 @@ jobs:
           import hashlib
           from pathlib import Path
           files = sorted(p for p in Path(".").rglob("*") if p.is_file() and
-                         (p.name.endswith((".tar.gz", ".deb", ".rpm", ".pkg.tar.zst")) or p.name == "install.sh"))
+                         p.name.endswith((".tar.gz", ".deb", ".rpm", ".pkg.tar.zst")))
           if len({p.name for p in files}) != len(files):
               raise SystemExit("Duplicate release asset names")
           Path("SHA256SUMS").write_text("".join(
@@ -544,15 +561,6 @@ jobs:
           PYMSG
           openssl pkeyutl -sign -rawin -inkey "$key" -in "$RUNNER_TEMP/ii-message" -out SHA256SUMS.ed25519
 
-      - name: Generate SBOM
-        uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
-        with:
-          path: .
-          format: spdx-json
-          output-file: artifacts/sbom.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
       - name: Smoke test release binaries
         run: |
           set -euo pipefail
@@ -572,10 +580,8 @@ jobs:
             artifacts/**/*.deb
             artifacts/**/*.rpm
             artifacts/**/*.pkg.tar.zst
-            artifacts/install.sh
             artifacts/SHA256SUMS
             artifacts/SHA256SUMS.ed25519
-            artifacts/sbom.spdx.json
           body_path: release-notes.md
           draft: false
           prerelease: false

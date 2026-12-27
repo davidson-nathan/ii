@@ -27,9 +27,15 @@ user. Ensure `~/.local/bin` is on your `PATH`.
 | Refresh native metadata | `sudo ii refresh sys:` | Root |
 | Refresh ii repositories | `ii refresh` | User, also refreshes native metadata when root |
 | Update a managed source | `ii update git:` | Depends on installation mode |
-| Update all sources | `sudo ii update --all` | Root |
+| Update all sources | `ii update --all` | Requests sudo for native package-manager commands when needed |
 
-Refreshing metadata changes the local cache. Use `ii update --refresh --check`
+Run `ii update --all` as your normal user to include user-local installations.
+Root-owned standalone ii installations request sudo for self-update when their
+executable and path are safe to elevate.
+Running the entire command with sudo selects system-mode configuration by default.
+System-owned ii installations can still require root.
+
+Refreshing metadata changes the local cache. Use `ii update --all --refresh --check`
 to check after refreshing. Review the selected scope before running commands
 with sudo, since root uses system-mode configuration by default.
 

@@ -8,17 +8,16 @@ Git releases, Flatpaks, AppImages, and more.
 
 ## Install
 
-Install the latest release system-wide. Run the command as your normal user; the
-installer writes to `/usr/local/bin` and requests sudo access when needed.
+For a system-wide install, run
 
 ```bash
-curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/davidson-nathan/ii/main/install.sh | sudo bash
 ```
 
-To install for your user account without sudo, use
+For a user-local install without sudo, run
 
 ```bash
-curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.sh | bash -s -- --install-dir "$HOME/.local/bin"
+curl -fsSL https://raw.githubusercontent.com/davidson-nathan/ii/main/install.sh | bash -s -- --install-dir "$HOME/.local/bin"
 ```
 
 Ensure `~/.local/bin` is on your `PATH` for the user-local installation. Check
@@ -29,7 +28,7 @@ your installation with `ii --version`.
 Install the Rust toolchain specified in `rust-toolchain.toml`, then run
 
 ```bash
-git clone https://github.com/nathansandev/ii.git
+git clone https://github.com/davidson-nathan/ii.git
 cd ii
 cargo build --release --locked
 ./target/release/ii --version
@@ -43,8 +42,8 @@ ii fpk:com.spotify.Client                       # User Flatpak
 ii git:https://github.com/davidson-nathan/cfx   # Git release
 ```
 
-The Git example selects a release asset for the host. If the release has no
-matching checksum file, supply a trusted SHA-256 digest with `--checksum`. See
+The Git example selects a release asset for the host. If no matching checksum
+or asset digest is available, supply a trusted SHA-256 digest with `--checksum`. See
 [Signing and verification](docs/signing-keys.md).
 
 Native package installations and updates require root privileges. Git releases,
@@ -59,11 +58,14 @@ AppImages, and Flatpaks normally install for the current user. See
 | List installed packages | `ii list` |
 | Check for updates | `ii update --all --check` |
 | Update native packages | `sudo ii update` |
-| Update all sources | `sudo ii update --all` |
+| Update all sources | `ii update --all` |
 | Remove a user-local package | `ii remove <package>` |
 | View operation history | `ii history` |
 | Undo or redo an operation | `ii undo` / `ii redo` |
 | Show help | `ii --help` |
+
+Run `ii update --all` as your normal user to include user-local packages and
+standalone ii installations. Native package commands request sudo when needed.
 
 ## Package sources
 
@@ -87,6 +89,7 @@ Use slots to keep multiple versions of a supported package. This example
 requires the named release and its checksum to be available.
 
 ```bash
+ii git:https://github.com/davidson-nathan/termage
 ii git:https://github.com/davidson-nathan/termage --slot v0.3.1 --version v0.3.1
 ii run termage@v0.3.1
 ii list --slots

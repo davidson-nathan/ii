@@ -13,7 +13,9 @@ const completion = {
             options: [
                 { names: ["--all"], description: "Update every supported source" },
                 { names: ["--check"], description: "Discover updates without applying" },
-                { names: ["--refresh"], description: "Refresh metadata first" }
+                { names: ["--refresh"], description: "Refresh metadata first" },
+                { names: ["--checksum"], description: "SHA256 for one artifact" },
+                { names: ["--insecure", "--skip-verification"], description: "Skip third-party verification (unsafe)" }
             ]
         },
         { name: "refresh" },

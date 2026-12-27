@@ -206,6 +206,74 @@ fn load(binary: &Path) -> Result<Receipt> {
     Ok(receipt)
 }
 
+/// Whether this executable has a valid standalone installation receipt.
+/// Package-manager-owned and unregistered binaries are managed externally.
+pub fn managed_installation() -> Result<bool> {
+    let binary = executable()?;
+    if external_owner(&binary).is_some() {
+        return Ok(false);
+    }
+    match fs::symlink_metadata(receipt_path(&binary)) {
+        Ok(_) => {
+            load(&binary)?;
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Update the standalone binary, elevating only this operation for a
+/// root-owned installation. Never elevate a user-writable executable.
+pub async fn update_for_all(
+    version: &str,
+    check: bool,
+    dry_run: bool,
+    non_interactive: bool,
+) -> Result<()> {
+    let binary = executable()?;
+    if check || dry_run || crate::security::Security::is_root() {
+        return update(version, check, dry_run).await;
+    }
+    let parent = binary
+        .parent()
+        .ok_or_else(|| invalid("Missing binary parent"))?;
+    use std::os::unix::ffi::OsStrExt;
+    let parent_c = std::ffi::CString::new(parent.as_os_str().as_bytes())
+        .map_err(|_| invalid("Invalid binary path"))?;
+    if unsafe { libc::access(parent_c.as_ptr(), libc::W_OK) } == 0 {
+        return update(version, false, false).await;
+    }
+    use std::os::unix::fs::MetadataExt;
+    let receipt = receipt_path(&binary);
+    for path in binary.ancestors().chain(std::iter::once(receipt.as_path())) {
+        let metadata = fs::symlink_metadata(path)?;
+        if metadata.uid() != 0 || metadata.mode() & 0o022 != 0 || metadata.file_type().is_symlink()
+        {
+            return Err(invalid(format!(
+                "Cannot elevate an installation with an untrusted path: {}",
+                path.display()
+            )));
+        }
+    }
+    let mut command = tokio::process::Command::new("sudo");
+    if non_interactive {
+        command.arg("-n");
+    }
+    let status = command
+        .arg("--")
+        .arg(&binary)
+        .args(["update", "ii"])
+        .status()
+        .await?;
+    if !status.success() {
+        return Err(IiError::PackageOperationFailed(format!(
+            "Standalone ii update exited with {status}"
+        )));
+    }
+    Ok(())
+}
+
 fn history_status(binary: &Path) -> &'static str {
     let config = if binary.starts_with("/usr") || binary.starts_with("/opt") {
         crate::config::Config::system()
@@ -427,7 +495,7 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
     }
     let checker = UpdateChecker::new(std::time::Duration::from_secs(300))?;
     let latest = checker
-        .check_latest("https://github.com/nathansandev/ii", false)
+        .check_latest("https://github.com/davidson-nathan/ii", false)
         .await?;
     if latest.release.prerelease
         || compare_versions(

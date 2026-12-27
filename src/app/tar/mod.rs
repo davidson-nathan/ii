@@ -1,6 +1,6 @@
-use std::error::Error as StdError;
-use std::fmt;
 use std::path::PathBuf;
+
+use thiserror::Error;
 
 use crate::core::errors::IiError;
 
@@ -22,60 +22,21 @@ pub mod install;
 // Re-export the install function for easier access
 pub use install::install;
 
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum TarInstallError {
+    #[error("tar install failed: {0}")]
     Install(String),
+    #[error("checksum verification failed: {0}")]
     Checksum(String),
+    #[error("invalid tar package metadata: {0}")]
     InvalidMetadata(String),
-    Io(std::io::Error),
-    Database(rusqlite::Error),
-    Ii(IiError),
-}
-
-impl fmt::Display for TarInstallError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            TarInstallError::Install(msg) => write!(f, "tar install failed: {}", msg),
-            TarInstallError::Checksum(msg) => {
-                write!(f, "checksum verification failed: {}", msg)
-            }
-            TarInstallError::InvalidMetadata(msg) => {
-                write!(f, "invalid tar package metadata: {}", msg)
-            }
-            TarInstallError::Io(e) => write!(f, "io error: {}", e),
-            TarInstallError::Database(e) => write!(f, "database error: {}", e),
-            TarInstallError::Ii(e) => write!(f, "{}", e),
-        }
-    }
-}
-
-impl StdError for TarInstallError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            TarInstallError::Io(e) => Some(e),
-            TarInstallError::Database(e) => Some(e),
-            TarInstallError::Ii(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<std::io::Error> for TarInstallError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error)
-    }
-}
-
-impl From<rusqlite::Error> for TarInstallError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Database(error)
-    }
-}
-
-impl From<IiError> for TarInstallError {
-    fn from(error: IiError) -> Self {
-        Self::Ii(error)
-    }
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+    // A display-only wrapper keeps the wrapped error in the source chain.
+    #[error("{0}")]
+    Ii(#[from] IiError),
 }
 
 pub type TarInstallResult<T> = std::result::Result<T, TarInstallError>;
@@ -101,3 +62,49 @@ pub use output::{TarInstallSummary, TarOutput};
 
 // Re-export update functions
 pub use update::{list_installed_tar_packages, reinstall_tar_package, update_tar_package};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn error_messages_and_sources_are_preserved() {
+        for (error, expected) in [
+            (
+                TarInstallError::Install("x".into()),
+                "tar install failed: x",
+            ),
+            (
+                TarInstallError::Checksum("x".into()),
+                "checksum verification failed: x",
+            ),
+            (
+                TarInstallError::InvalidMetadata("x".into()),
+                "invalid tar package metadata: x",
+            ),
+        ] {
+            assert_eq!(error.to_string(), expected);
+            assert!(error.source().is_none());
+        }
+
+        let io: TarInstallError = std::io::Error::other("x").into();
+        assert_eq!(io.to_string(), "io error: x");
+        assert!(io.source().unwrap().is::<std::io::Error>());
+
+        let database: TarInstallError = rusqlite::Error::InvalidQuery.into();
+        assert_eq!(
+            database.to_string(),
+            "database error: Query is not read-only"
+        );
+        assert!(database.source().unwrap().is::<rusqlite::Error>());
+
+        let inner = IiError::security("bad", "ctx");
+        let wrapped: TarInstallError = inner.into();
+        assert_eq!(
+            wrapped.to_string(),
+            "Security Violation: bad (Context: ctx)"
+        );
+        assert!(wrapped.source().unwrap().is::<IiError>());
+    }
+}

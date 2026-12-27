@@ -343,9 +343,9 @@ pub enum Commands {
 
     /// Update installed packages
     ///
-    /// Default: native system update. Use --all for every source, or a type
-    /// selector (sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:) for one source.
-    /// Source-wide updates skip ii. Use ii update ii for a standalone install.
+    /// Default: native system update. Use --all for every eligible source,
+    /// including a self-managed ii installation. Type selectors are
+    /// sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:, and lang:.
     #[command(alias = "up")]
     Update {
         /// Optional package names or type selectors (for example: ii update ii)
@@ -420,7 +420,7 @@ pub enum Commands {
     #[command(alias = "clean")]
     Cleanup {
         /// Clean all cache entries
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["expired", "downloads", "git", "repo"])]
         all: bool,
 
         /// Clean only expired entries
@@ -493,7 +493,7 @@ pub enum Commands {
     List {
         /// Optional source type filter
         ///
-        /// Supported: sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:
+        /// Supported: sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:, lang:
         type_filter: Option<String>,
 
         /// Filter by package name (case-insensitive substring match)
@@ -768,7 +768,7 @@ pub enum WorkerTask {
         #[arg(long)]
         binary_path: PathBuf,
         /// Repository URL
-        #[arg(long, default_value = "https://github.com/nathansandev/ii")]
+        #[arg(long, default_value = "https://github.com/davidson-nathan/ii")]
         repository_url: String,
     },
 }

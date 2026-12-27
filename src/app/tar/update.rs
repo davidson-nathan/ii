@@ -129,8 +129,15 @@ pub async fn update_tar_package(
     ));
 
     // ── 4. Perform the tarball update ────────────────────────────────
-    let (transaction, proof) =
-        perform_tarball_update(config, &latest, &repo_config.url, prompt_behavior).await?;
+    let (transaction, proof) = perform_tarball_update(
+        config,
+        &latest,
+        &repo_config.url,
+        &installed_pkg.slot,
+        installed_pkg.install_dir.as_deref().map(Path::new),
+        prompt_behavior,
+    )
+    .await?;
 
     // ── 5. Update history database before committing the swap ────────
     // A database failure rolls the transaction back instead of leaving the
@@ -178,7 +185,8 @@ pub async fn reinstall_tar_package(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let (transaction, _) =
-        perform_tarball_update(config, pkg_info, &pkg_info.url, prompt_behavior).await?;
+        perform_tarball_update(config, pkg_info, &pkg_info.url, slot, None, prompt_behavior)
+            .await?;
     if let Err(error) = history.update_package_version(package_name, slot, &pkg_info.version) {
         transaction.rollback()?;
         return Err(error);
@@ -262,8 +270,15 @@ pub async fn reinstall_tar_version(
         desktop_entry_path: None,
     };
 
-    let (transaction, _) =
-        perform_tarball_update(config, &pkg_info, &repo_config.url, prompt_behavior).await?;
+    let (transaction, _) = perform_tarball_update(
+        config,
+        &pkg_info,
+        &repo_config.url,
+        slot,
+        None,
+        prompt_behavior,
+    )
+    .await?;
     if let Err(error) = history.update_package_version(package_name, slot, version) {
         transaction.rollback()?;
         return Err(error);
@@ -287,9 +302,13 @@ async fn perform_tarball_update(
     config: &Config,
     pkg_info: &PackageInfo,
     repo_url: &str,
+    slot: &str,
+    installed_path: Option<&Path>,
     prompt_behavior: PromptBehavior,
 ) -> Result<(Transaction, crate::infra::verification::Provenance)> {
-    let is_root = crate::security::Security::is_root();
+    let is_root = installed_path.map_or_else(crate::security::Security::is_root, |path| {
+        path.starts_with("/opt/ii")
+    });
 
     // ── Resolve paths ────────────────────────────────────────────────
     let install_root = if is_root {
@@ -300,8 +319,16 @@ async fn perform_tarball_update(
             .join("ii/apps")
     };
 
-    let install_dir = install_root.join(&pkg_info.name);
-    let temp_extract_dir = install_dir.with_extension("tmp");
+    let install_dir = installed_path.map(Path::to_path_buf).unwrap_or_else(|| {
+        install_root.join(if slot == "default" {
+            pkg_info.name.clone()
+        } else {
+            format!("{}-{slot}", pkg_info.name)
+        })
+    });
+    config.policy.check_path(&install_dir)?;
+    let id = crate::infra::random::random_uuid_v4()?;
+    let temp_extract_dir = install_dir.with_file_name(format!(".ii-update-{id}.tmp"));
 
     // ================================================================
     // STEP 1: Download
@@ -346,10 +373,7 @@ async fn perform_tarball_update(
 
     // STEP 2: Extract to temporary location
     // ================================================================
-    if temp_extract_dir.exists() {
-        std::fs::remove_dir_all(&temp_extract_dir)?;
-    }
-    std::fs::create_dir_all(&temp_extract_dir)?;
+    std::fs::create_dir(&temp_extract_dir)?;
 
     let estimated_size = estimate_extracted_size(&download_path, &pkg_info.filename);
 
@@ -360,9 +384,8 @@ async fn perform_tarball_update(
     // ================================================================
     // STEP 3: Backup current version to a temp sibling path
     // ================================================================
-    let id = crate::infra::random::random_uuid_v4()?;
     let transaction_id = format!("update-tar-{id}");
-    let backup_dir = install_dir.with_extension(format!("ii-prev-{id}"));
+    let backup_dir = install_dir.with_file_name(format!(".ii-prev-{id}"));
     let mut transaction = Transaction::new(&transaction_id, &config.journal_dir)?;
     if install_dir.exists() {
         transaction.backup_existing(&install_dir, &backup_dir)?;
@@ -375,6 +398,7 @@ async fn perform_tarball_update(
         &temp_extract_dir,
         &install_dir,
         &pkg_info.name,
+        slot,
         is_root,
         prompt_behavior,
         &mut transaction,
@@ -412,6 +436,7 @@ fn install_new_version(
     temp_extract_dir: &Path,
     install_dir: &Path,
     package_name: &str,
+    slot: &str,
     is_root: bool,
     prompt_behavior: PromptBehavior,
     transaction: &mut Transaction,
@@ -436,7 +461,11 @@ fn install_new_version(
     let bin_dir = tar_launcher_bin_dir(is_root)?;
     std::fs::create_dir_all(&bin_dir)?;
 
-    let launcher_path = bin_dir.join(package_name);
+    let launcher_path = bin_dir.join(if slot == "default" {
+        package_name.to_string()
+    } else {
+        format!("{package_name}-{slot}")
+    });
 
     // Remove old symlink if it exists
     if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
@@ -452,11 +481,11 @@ fn install_new_version(
 
     let desktop_dir = desktop::managed_applications_dir(is_root)?;
     std::fs::create_dir_all(&desktop_dir).map_err(IiError::IoError)?;
-    let desktop_path = desktop_dir.join(desktop::entry_filename(package_name, None));
+    let desktop_path = desktop_dir.join(desktop::entry_filename(package_name, Some(slot)));
 
     // Also check legacy system path used by older installs
     let legacy_path = std::path::PathBuf::from(desktop::SYSTEM_APPLICATIONS_DIR)
-        .join(desktop::entry_filename(package_name, None));
+        .join(desktop::entry_filename(package_name, Some(slot)));
 
     if desktop_path.exists() {
         desktop::write_desktop_entry(package_name, &desktop_path, &launcher_path, None)?;
@@ -466,7 +495,7 @@ fn install_new_version(
         let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(package_name, None);
         let _ = desktop::maybe_create_desktop_entry(
             package_name,
-            None,
+            Some(slot),
             is_root,
             &launcher_path,
             None,

@@ -26,7 +26,7 @@ _ii() {
                 mapfile -t COMPREPLY < <(compgen -W "c c++ go rust node python java dotnet csharp ruby php kotlin scala perl tulipscript --version --channel --toolchain --provider --package-manager --slot --garden --json $globals" -- "$cur")
             fi ;;
         config) mapfile -t COMPREPLY < <(compgen -W "check" -- "$cur") ;;
-        update) mapfile -t COMPREPLY < <(compgen -W "--all --check --refresh sys: git: deb: rpm: zst: tar: app: fpk: lang: $globals" -- "$cur") ;;
+        update) mapfile -t COMPREPLY < <(compgen -W "--all --check --refresh --checksum --insecure --skip-verification sys: git: deb: rpm: zst: tar: app: fpk: lang: $globals" -- "$cur") ;;
         *) mapfile -t COMPREPLY < <(compgen -W "$commands $globals" -- "$cur") ;;
     esac
 }

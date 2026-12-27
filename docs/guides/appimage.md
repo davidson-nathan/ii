@@ -26,8 +26,8 @@ ii app:https://example.com/App.AppImage --checksum "$SHA256" --cli
 Update AppImages from their original source URL:
 
 ```bash
-ii update app: --checksum "$SHA256"
-ii app: --checksum "$SHA256" # shortcut: refresh and update AppImages
+ii update app:myapp --checksum "$SHA256"
+ii update app: --check       # check all AppImages
 ```
 
 Use the digest of the new artifact and update files with different digests

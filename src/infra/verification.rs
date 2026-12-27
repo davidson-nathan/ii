@@ -51,7 +51,7 @@ impl VerificationOptions {
                 .map_err(IiError::ValidationError);
         }
         Err(IiError::MissingVerification {
-            source: source.into(),
+            origin: source.into(),
             hint: "Provide a trusted --checksum <SHA256>.".into(),
         })
     }
@@ -92,7 +92,7 @@ fn official_url(source: &str) -> bool {
         u.host_str() == Some("github.com")
             && u.path()
                 .to_ascii_lowercase()
-                .starts_with("/nathansandev/ii/releases/")
+                .starts_with("/davidson-nathan/ii/releases/")
     })
 }
 fn failure(e: impl ToString) -> IiError {
@@ -295,7 +295,7 @@ async fn resolve_release(
 ) -> Result<ReleaseCheck> {
     let options = &config.verification;
     let official = official_url(&asset.download_url)
-        || repo.eq_ignore_ascii_case("https://github.com/nathansandev/ii/");
+        || repo.eq_ignore_ascii_case("https://github.com/davidson-nathan/ii/");
     if !official && options.insecure {
         return Ok((options.expected(&asset.download_url, None)?, None, None));
     }
@@ -546,7 +546,7 @@ mod adaptive_tests {
             &cfg,
             &release,
             &asset,
-            "https://github.com/nathansandev/ii/"
+            "https://github.com/davidson-nathan/ii/"
         )
         .await
         .is_err());

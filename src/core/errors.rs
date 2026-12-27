@@ -1,345 +1,201 @@
-use std::error::Error as StdError;
-use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
 /// Centralized error type for all ii operations
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum IiError {
     // --- NEW ARCHITECTURE ERRORS (Strict & Structured) ---
 
     // Security Actionable Errors
-    SecurityError {
-        reason: String,
-        context: String,
-    },
+    #[error("Security Violation: {reason} (Context: {context})")]
+    SecurityError { reason: String, context: String },
 
+    #[error("Privilege Violation: {0}")]
     PrivilegeError(String),
 
-    PrivilegeToolMissing {
-        tool: String,
-        context: String,
-    },
+    #[error("Privilege-separation tool '{tool}' not available: {context}")]
+    PrivilegeToolMissing { tool: String, context: String },
 
-    PrivilegeDropFailed {
-        reason: String,
-        context: String,
-    },
+    #[error("Failed to drop privileges: {reason} ({context})")]
+    PrivilegeDropFailed { reason: String, context: String },
 
-    PrivilegeViolation {
-        operation: String,
-        context: String,
-    },
+    #[error("Privilege violation in {operation}: {context}")]
+    PrivilegeViolation { operation: String, context: String },
 
+    #[error("Integrity Check Failed: {0}")]
     IntegrityError(String),
 
-    MissingVerification {
-        source: String,
-        hint: String,
-    },
+    #[error("Verification required for {origin}. {hint}")]
+    MissingVerification { origin: String, hint: String },
 
     // --- LEGACY / EXISTING ERRORS (Maintained for compatibility) ---
 
     // Configuration errors
+    #[error("Configuration not found at {}", .0.display())]
     ConfigNotFound(PathBuf),
 
+    #[error("Failed to parse configuration: {0}")]
     ConfigParseError(String),
 
+    #[error("Failed to save configuration: {0}")]
     ConfigSaveError(String),
 
     // Distribution detection errors
+    #[error("Failed to detect Linux distribution")]
     DistroDetectionFailed,
 
+    #[error("Unsupported distribution: {0}")]
     UnsupportedDistro(String),
 
     // Package manager errors
+    #[error("Package manager not found for: {0}")]
     PackageManagerNotFound(String),
 
+    #[error("Package operation failed: {0}")]
     PackageOperationFailed(String),
 
+    #[error("Package {0} is not installed")]
     PackageNotInstalled(String),
 
+    #[error("Package {0} is already installed")]
     PackageAlreadyInstalled(String),
 
+    #[error("Validation error: {0}")]
     ValidationError(String),
 
     /// Package or path blocked by operator policy (blocklist).
     ///
     /// Raised during install/update pre-flight before any system mutation.
+    #[error("Blocked by package policy: {0}")]
     PolicyViolation(String),
 
+    #[error("Invalid size value: {0}")]
     InvalidSize(String),
 
+    #[error("Invalid duration value: {0}")]
     InvalidDuration(String),
 
+    #[error("Invalid operation: {0}")]
     InvalidOperation(String),
 
+    #[error("Invalid package name: {0}")]
     InvalidPackageName(String),
 
+    #[error("Failed to execute sudo: {0}")]
     SudoExecutionFailed(String),
 
+    #[error("Command '{0}' not in allowed list")]
     CommandNotAllowed(String),
 
     // Repository errors
+    #[error("Repository not found: {0}")]
     RepoNotFound(String),
 
+    #[error("Failed to parse repository: {0}")]
     RepoParseError(String),
 
+    #[error("Failed to download repository metadata: {0}")]
     MetadataDownloadFailed(String),
 
+    #[error("Package {0} not found in repository {1}")]
     PackageNotFoundInRepo(String, String),
 
+    #[error("Repository already exists: {0}")]
     RepoAlreadyExists(String),
 
+    #[error("Could not automatically detect GPG key for repository '{name}'.\n\nTo fix this, re-add the repository with the --key-url flag:\n\n  ii repo add {repo_type} {name} <url> --key-url <key-url>\n\nCommon key locations for this repository:\n- {base_url}/repository-key.asc\n- {base_url}/gpg-key\n- {base_url}/archive-key.asc")]
     KeyDetectionFailed {
         name: String,
         repo_type: String,
         base_url: String,
     },
 
+    #[error("Invalid repository URL: {0}")]
     InvalidRepoUrl(String),
 
+    #[error("Invalid .deb file: {0}")]
     InvalidDebFile(String),
 
+    #[error("Invalid .rpm file: {0}")]
     InvalidRpmFile(String),
 
+    #[error("Invalid package path: {0}")]
     InvalidPackagePath(String),
 
+    #[error("Invalid path (non-UTF8): {}", .0.display())]
     InvalidPath(PathBuf),
 
+    #[error("Unsupported operation: {0}")]
     UnsupportedOperation(String),
 
     // Smart User Mode errors
+    #[error("Native packages (apt/pacman/dnf) require root privileges.\n\nTo install {0}, run:\n  sudo ii {0}\n\nOr use the --system flag:\n  sudo ii {0} --system")]
     NativePackageRequiresSudo(String),
 
+    #[error("--user flag is not valid for native packages. Native packages are always system-wide.\n\nTo install {0}, run:\n  sudo ii {0}\n\nOr use the --system flag:\n  sudo ii {0} --system")]
     InvalidUserFlagForNative(String),
 
+    #[error("WARNING: {0} is designed for user-local installation. System-wide installation may cause issues.\n\nConsider using:\n  ii {0} --user")]
     SudoNotRecommended(String),
 
+    #[error("Operation aborted by user")]
     AbortedByUser,
 
+    #[error("Failed to detect package type for: {0}")]
     PackageTypeDetectionFailed(String),
 
     // Download errors
+    #[error("Download failed: {0}")]
     DownloadFailed(String),
 
+    #[error("Version check failed: {0}")]
     VersionCheckFailed(String),
 
+    #[error("SHA256 verification failed for {0}")]
     VerificationFailed(String),
 
+    #[error("File not found: {}", .0.display())]
     FileNotFound(PathBuf),
 
     // Build errors
+    #[error("Build failed: {0}")]
     BuildFailed(String),
 
+    #[error("makepkg failed: {0}")]
     MakepkgFailed(String),
 
+    #[error("PKGBUILD generation failed: {0}")]
     PkgbuildGenerationFailed(String),
 
     // Database errors
-    DatabaseError(rusqlite::Error),
+    #[error("Database error: {0}")]
+    DatabaseError(#[from] rusqlite::Error),
 
     // IO errors
-    IoError(io::Error),
+    #[error("IO error: {0}")]
+    IoError(#[from] io::Error),
 
     // Other errors
+    #[error("Command execution failed: {0}")]
     CommandFailed(String),
 
-    JsonError(serde_json::Error),
+    #[error("JSON error: {0}")]
+    JsonError(#[from] serde_json::Error),
 
-    TomlParseError(toml::de::Error),
+    #[error("TOML parsing error: {0}")]
+    TomlParseError(#[from] toml::de::Error),
 
-    HttpError(reqwest::Error),
+    #[error("HTTP request error: {0}")]
+    HttpError(#[from] reqwest::Error),
 
-    XmlParseError(quick_xml::Error),
+    #[error("XML parsing error: {0}")]
+    XmlParseError(#[from] quick_xml::Error),
 
+    #[error("Third party tool error: {0}\nOutput: {1}")]
     ThirdPartyToolError(String, String),
 
+    #[error("Unknown error: {0}")]
     Unknown(String),
-}
-
-impl fmt::Display for IiError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            IiError::SecurityError { reason, context } => {
-                write!(
-                    f,
-                    "Security Violation: {} (Context: {})",
-                    reason, context
-                )
-            }
-            IiError::PrivilegeError(msg) => write!(f, "Privilege Violation: {}", msg),
-            IiError::PrivilegeToolMissing { tool, context } => write!(
-                f,
-                "Privilege-separation tool '{}' not available: {}",
-                tool, context
-            ),
-            IiError::PrivilegeDropFailed { reason, context } => {
-                write!(f, "Failed to drop privileges: {} ({})", reason, context)
-            }
-            IiError::PrivilegeViolation { operation, context } => {
-                write!(
-                    f,
-                    "Privilege violation in {}: {}",
-                    operation, context
-                )
-            }
-            IiError::IntegrityError(msg) => write!(f, "Integrity Check Failed: {}", msg),
-            IiError::MissingVerification { source, hint } => write!(f, "Verification required for {source}. {hint}"),
-            IiError::ConfigNotFound(path) => {
-                write!(f, "Configuration not found at {}", path.display())
-            }
-            IiError::ConfigParseError(msg) => write!(f, "Failed to parse configuration: {}", msg),
-            IiError::ConfigSaveError(msg) => write!(f, "Failed to save configuration: {}", msg),
-            IiError::DistroDetectionFailed => {
-                write!(f, "Failed to detect Linux distribution")
-            }
-            IiError::UnsupportedDistro(msg) => write!(f, "Unsupported distribution: {}", msg),
-            IiError::PackageManagerNotFound(msg) => {
-                write!(f, "Package manager not found for: {}", msg)
-            }
-            IiError::PackageOperationFailed(msg) => {
-                write!(f, "Package operation failed: {}", msg)
-            }
-            IiError::PackageNotInstalled(name) => write!(f, "Package {} is not installed", name),
-            IiError::PackageAlreadyInstalled(name) => {
-                write!(f, "Package {} is already installed", name)
-            }
-            IiError::ValidationError(msg) => write!(f, "Validation error: {}", msg),
-            IiError::PolicyViolation(msg) => write!(f, "Blocked by package policy: {}", msg),
-            IiError::InvalidSize(msg) => write!(f, "Invalid size value: {}", msg),
-            IiError::InvalidDuration(msg) => write!(f, "Invalid duration value: {}", msg),
-            IiError::InvalidOperation(msg) => write!(f, "Invalid operation: {}", msg),
-            IiError::InvalidPackageName(msg) => write!(f, "Invalid package name: {}", msg),
-            IiError::SudoExecutionFailed(msg) => write!(f, "Failed to execute sudo: {}", msg),
-            IiError::CommandNotAllowed(cmd) => {
-                write!(f, "Command '{}' not in allowed list", cmd)
-            }
-            IiError::RepoNotFound(msg) => write!(f, "Repository not found: {}", msg),
-            IiError::RepoParseError(msg) => write!(f, "Failed to parse repository: {}", msg),
-            IiError::MetadataDownloadFailed(msg) => {
-                write!(f, "Failed to download repository metadata: {}", msg)
-            }
-            IiError::PackageNotFoundInRepo(pkg, repo) => {
-                write!(f, "Package {} not found in repository {}", pkg, repo)
-            }
-            IiError::RepoAlreadyExists(msg) => write!(f, "Repository already exists: {}", msg),
-            IiError::KeyDetectionFailed {
-                name,
-                repo_type,
-                base_url,
-            } => write!(
-                f,
-                "Could not automatically detect GPG key for repository '{}'.\n\n\
-           To fix this, re-add the repository with the --key-url flag:\n\
-           \n  ii repo add {} {} <url> --key-url <key-url>\n\n\
-           Common key locations for this repository:\n\
-           - {}/repository-key.asc\n\
-           - {}/gpg-key\n\
-           - {}/archive-key.asc",
-                name, repo_type, name, base_url, base_url, base_url
-            ),
-            IiError::InvalidRepoUrl(msg) => write!(f, "Invalid repository URL: {}", msg),
-            IiError::InvalidDebFile(msg) => write!(f, "Invalid .deb file: {}", msg),
-            IiError::InvalidRpmFile(msg) => write!(f, "Invalid .rpm file: {}", msg),
-            IiError::InvalidPackagePath(msg) => write!(f, "Invalid package path: {}", msg),
-            IiError::InvalidPath(path) => {
-                write!(f, "Invalid path (non-UTF8): {}", path.display())
-            }
-            IiError::UnsupportedOperation(msg) => write!(f, "Unsupported operation: {}", msg),
-            IiError::NativePackageRequiresSudo(name) => write!(
-                f,
-                "Native packages (apt/pacman/dnf) require root privileges.\n\nTo install {}, run:\n  sudo ii {}\n\nOr use the --system flag:\n  sudo ii {} --system",
-                name, name, name
-            ),
-            IiError::InvalidUserFlagForNative(name) => write!(
-                f,
-                "--user flag is not valid for native packages. Native packages are always system-wide.\n\nTo install {}, run:\n  sudo ii {}\n\nOr use the --system flag:\n  sudo ii {} --system",
-                name, name, name
-            ),
-            IiError::SudoNotRecommended(name) => write!(
-                f,
-                "WARNING: {} is designed for user-local installation. System-wide installation may cause issues.\n\nConsider using:\n  ii {} --user",
-                name, name
-            ),
-            IiError::AbortedByUser => write!(f, "Operation aborted by user"),
-            IiError::PackageTypeDetectionFailed(msg) => {
-                write!(f, "Failed to detect package type for: {}", msg)
-            }
-            IiError::DownloadFailed(msg) => write!(f, "Download failed: {}", msg),
-            IiError::VersionCheckFailed(msg) => write!(f, "Version check failed: {}", msg),
-            IiError::VerificationFailed(name) => {
-                write!(f, "SHA256 verification failed for {}", name)
-            }
-            IiError::FileNotFound(path) => write!(f, "File not found: {}", path.display()),
-            IiError::BuildFailed(msg) => write!(f, "Build failed: {}", msg),
-            IiError::MakepkgFailed(msg) => write!(f, "makepkg failed: {}", msg),
-            IiError::PkgbuildGenerationFailed(msg) => {
-                write!(f, "PKGBUILD generation failed: {}", msg)
-            }
-            IiError::DatabaseError(e) => write!(f, "Database error: {}", e),
-            IiError::IoError(e) => write!(f, "IO error: {}", e),
-            IiError::CommandFailed(msg) => write!(f, "Command execution failed: {}", msg),
-            IiError::JsonError(e) => write!(f, "JSON error: {}", e),
-            IiError::TomlParseError(e) => write!(f, "TOML parsing error: {}", e),
-            IiError::HttpError(e) => write!(f, "HTTP request error: {}", e),
-            IiError::XmlParseError(e) => write!(f, "XML parsing error: {}", e),
-            IiError::ThirdPartyToolError(tool, output) => {
-                write!(f, "Third party tool error: {}\nOutput: {}", tool, output)
-            }
-            IiError::Unknown(msg) => write!(f, "Unknown error: {}", msg),
-        }
-    }
-}
-
-impl StdError for IiError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match self {
-            IiError::DatabaseError(e) => Some(e),
-            IiError::IoError(e) => Some(e),
-            IiError::JsonError(e) => Some(e),
-            IiError::TomlParseError(e) => Some(e),
-            IiError::HttpError(e) => Some(e),
-            IiError::XmlParseError(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<rusqlite::Error> for IiError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::DatabaseError(error)
-    }
-}
-
-impl From<io::Error> for IiError {
-    fn from(error: io::Error) -> Self {
-        Self::IoError(error)
-    }
-}
-
-impl From<serde_json::Error> for IiError {
-    fn from(error: serde_json::Error) -> Self {
-        Self::JsonError(error)
-    }
-}
-
-impl From<toml::de::Error> for IiError {
-    fn from(error: toml::de::Error) -> Self {
-        Self::TomlParseError(error)
-    }
-}
-
-impl From<reqwest::Error> for IiError {
-    fn from(error: reqwest::Error) -> Self {
-        Self::HttpError(error)
-    }
-}
-
-impl From<quick_xml::Error> for IiError {
-    fn from(error: quick_xml::Error) -> Self {
-        Self::XmlParseError(error)
-    }
 }
 
 // Helper constructors for better ergonomics
@@ -410,6 +266,108 @@ pub type Result<T> = std::result::Result<T, IiError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::error::Error as StdError;
+
+    #[test]
+    fn display_matches_legacy_messages() {
+        let cases = [
+            (IiError::DistroDetectionFailed, "Failed to detect Linux distribution"),
+            (IiError::AbortedByUser, "Operation aborted by user"),
+            (IiError::PrivilegeError("VALUE".into()), "Privilege Violation: VALUE"),
+            (IiError::IntegrityError("VALUE".into()), "Integrity Check Failed: VALUE"),
+            (IiError::ConfigParseError("VALUE".into()), "Failed to parse configuration: VALUE"),
+            (IiError::ConfigSaveError("VALUE".into()), "Failed to save configuration: VALUE"),
+            (IiError::UnsupportedDistro("VALUE".into()), "Unsupported distribution: VALUE"),
+            (IiError::PackageManagerNotFound("VALUE".into()), "Package manager not found for: VALUE"),
+            (IiError::PackageOperationFailed("VALUE".into()), "Package operation failed: VALUE"),
+            (IiError::PackageNotInstalled("VALUE".into()), "Package VALUE is not installed"),
+            (IiError::PackageAlreadyInstalled("VALUE".into()), "Package VALUE is already installed"),
+            (IiError::ValidationError("VALUE".into()), "Validation error: VALUE"),
+            (IiError::PolicyViolation("VALUE".into()), "Blocked by package policy: VALUE"),
+            (IiError::InvalidSize("VALUE".into()), "Invalid size value: VALUE"),
+            (IiError::InvalidDuration("VALUE".into()), "Invalid duration value: VALUE"),
+            (IiError::InvalidOperation("VALUE".into()), "Invalid operation: VALUE"),
+            (IiError::InvalidPackageName("VALUE".into()), "Invalid package name: VALUE"),
+            (IiError::SudoExecutionFailed("VALUE".into()), "Failed to execute sudo: VALUE"),
+            (IiError::CommandNotAllowed("VALUE".into()), "Command 'VALUE' not in allowed list"),
+            (IiError::RepoNotFound("VALUE".into()), "Repository not found: VALUE"),
+            (IiError::RepoParseError("VALUE".into()), "Failed to parse repository: VALUE"),
+            (IiError::MetadataDownloadFailed("VALUE".into()), "Failed to download repository metadata: VALUE"),
+            (IiError::RepoAlreadyExists("VALUE".into()), "Repository already exists: VALUE"),
+            (IiError::InvalidRepoUrl("VALUE".into()), "Invalid repository URL: VALUE"),
+            (IiError::InvalidDebFile("VALUE".into()), "Invalid .deb file: VALUE"),
+            (IiError::InvalidRpmFile("VALUE".into()), "Invalid .rpm file: VALUE"),
+            (IiError::InvalidPackagePath("VALUE".into()), "Invalid package path: VALUE"),
+            (IiError::UnsupportedOperation("VALUE".into()), "Unsupported operation: VALUE"),
+            (IiError::NativePackageRequiresSudo("VALUE".into()), "Native packages (apt/pacman/dnf) require root privileges.\n\nTo install VALUE, run:\n  sudo ii VALUE\n\nOr use the --system flag:\n  sudo ii VALUE --system"),
+            (IiError::InvalidUserFlagForNative("VALUE".into()), "--user flag is not valid for native packages. Native packages are always system-wide.\n\nTo install VALUE, run:\n  sudo ii VALUE\n\nOr use the --system flag:\n  sudo ii VALUE --system"),
+            (IiError::SudoNotRecommended("VALUE".into()), "WARNING: VALUE is designed for user-local installation. System-wide installation may cause issues.\n\nConsider using:\n  ii VALUE --user"),
+            (IiError::PackageTypeDetectionFailed("VALUE".into()), "Failed to detect package type for: VALUE"),
+            (IiError::DownloadFailed("VALUE".into()), "Download failed: VALUE"),
+            (IiError::VersionCheckFailed("VALUE".into()), "Version check failed: VALUE"),
+            (IiError::VerificationFailed("VALUE".into()), "SHA256 verification failed for VALUE"),
+            (IiError::BuildFailed("VALUE".into()), "Build failed: VALUE"),
+            (IiError::MakepkgFailed("VALUE".into()), "makepkg failed: VALUE"),
+            (IiError::PkgbuildGenerationFailed("VALUE".into()), "PKGBUILD generation failed: VALUE"),
+            (IiError::CommandFailed("VALUE".into()), "Command execution failed: VALUE"),
+            (IiError::Unknown("VALUE".into()), "Unknown error: VALUE"),
+            (IiError::PackageNotFoundInRepo("FIRST".into(), "SECOND".into()), "Package FIRST not found in repository SECOND"),
+            (IiError::ThirdPartyToolError("FIRST".into(), "SECOND".into()), "Third party tool error: FIRST\nOutput: SECOND"),
+            (IiError::SecurityError { reason: "REASON".into(), context: "CONTEXT".into() }, "Security Violation: REASON (Context: CONTEXT)"),
+            (IiError::PrivilegeToolMissing { tool: "TOOL".into(), context: "CONTEXT".into() }, "Privilege-separation tool 'TOOL' not available: CONTEXT"),
+            (IiError::PrivilegeDropFailed { reason: "REASON".into(), context: "CONTEXT".into() }, "Failed to drop privileges: REASON (CONTEXT)"),
+            (IiError::PrivilegeViolation { operation: "OPERATION".into(), context: "CONTEXT".into() }, "Privilege violation in OPERATION: CONTEXT"),
+            (IiError::KeyDetectionFailed { name: "NAME".into(), repo_type: "REPO_TYPE".into(), base_url: "BASE_URL".into() }, "Could not automatically detect GPG key for repository 'NAME'.\n\nTo fix this, re-add the repository with the --key-url flag:\n\n  ii repo add REPO_TYPE NAME <url> --key-url <key-url>\n\nCommon key locations for this repository:\n- BASE_URL/repository-key.asc\n- BASE_URL/gpg-key\n- BASE_URL/archive-key.asc"),
+            (IiError::MissingVerification { origin: "SRC".into(), hint: "HINT".into() }, "Verification required for SRC. HINT"),
+            (IiError::ConfigNotFound("path".into()), "Configuration not found at path"),
+            (IiError::InvalidPath("path".into()), "Invalid path (non-UTF8): path"),
+            (IiError::FileNotFound("path".into()), "File not found: path"),
+        ];
+        for (error, expected) in cases {
+            assert_eq!(error.to_string(), expected, "{error:?}");
+            assert!(error.source().is_none(), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn wrapped_errors_preserve_sources_and_conversions() {
+        fn check<E: StdError + 'static>(error: E, prefix: &str)
+        where
+            IiError: From<E>,
+        {
+            let expected = error.to_string();
+            let wrapped = IiError::from(error);
+            assert_eq!(wrapped.to_string(), format!("{prefix}: {expected}"));
+            assert!(wrapped.source().unwrap().is::<E>());
+        }
+
+        check(rusqlite::Error::InvalidQuery, "Database error");
+        check(io::Error::other("io"), "IO error");
+        check(
+            serde_json::from_str::<serde_json::Value>("{").unwrap_err(),
+            "JSON error",
+        );
+        check(
+            toml::from_str::<toml::Value>("=").unwrap_err(),
+            "TOML parsing error",
+        );
+        check(
+            quick_xml::Error::from(io::Error::other("xml")),
+            "XML parsing error",
+        );
+    }
+
+    #[tokio::test]
+    async fn http_error_preserves_source_and_conversion() {
+        let error = reqwest::Client::new().get("not a url").build().unwrap_err();
+        let expected = error.to_string();
+        let wrapped: IiError = error.into();
+        assert_eq!(
+            wrapped.to_string(),
+            format!("HTTP request error: {expected}")
+        );
+        assert!(wrapped.source().unwrap().is::<reqwest::Error>());
+    }
 
     #[test]
     fn display_security_and_key_detection() {

@@ -172,6 +172,23 @@ fn main() {
 /// rendered through ErrorReporter instead of Rust's default termination text.
 fn run(cli: Cli) -> Result<()> {
     let overrides = RuntimeOverrides::from_cli(&cli)?;
+    if let Some(Commands::Update {
+        packages,
+        all,
+        check,
+        checksum,
+        insecure,
+        ..
+    }) = &cli.command
+    {
+        ii::cli::commands::update::validate_update(
+            packages,
+            *all,
+            *check,
+            checksum.as_deref(),
+            *insecure,
+        )?;
+    }
     let verbosity = overrides.verbosity();
     ii::infra::terminal::set_progress_enabled(!overrides.no_progress && !cli.quiet);
     output::init(verbosity);
@@ -323,24 +340,52 @@ fn run(cli: Cli) -> Result<()> {
         determine_config_mode(&overrides)?
     };
 
-    let mut app_state = match config_mode {
-        ConfigMode::System => match get_app_state_with_mode(ConfigMode::System) {
-            Ok(state) => {
-                tracing::info!("Using system-wide configuration");
-                state
-            }
-            Err(e) if language_command => return Err(e),
-            Err(e) => {
-                tracing::warn!(
+    let update_or_cleanup = matches!(
+        cli.command,
+        Some(Commands::Update { .. } | Commands::Cleanup { .. })
+    );
+    let mut preview_config = Config::with_mode(config_mode)?;
+    if update_or_cleanup {
+        preview_config.load_main_config()?;
+    }
+    let preview = update_or_cleanup
+        && (overrides.dry_run
+            || preview_config.dry_run()
+            || matches!(
+                cli.command,
+                Some(Commands::Update {
+                    check: true,
+                    refresh: false,
+                    ..
+                })
+            ));
+    let preview_dir = if preview {
+        Some(tempfile::tempdir()?)
+    } else {
+        None
+    };
+    let mut app_state = if let Some(directory) = &preview_dir {
+        ii::app::initialize_preview(preview_config, directory.path())?
+    } else {
+        match config_mode {
+            ConfigMode::System => match get_app_state_with_mode(ConfigMode::System) {
+                Ok(state) => {
+                    tracing::info!("Using system-wide configuration");
+                    state
+                }
+                Err(e) if language_command => return Err(e),
+                Err(e) => {
+                    tracing::warn!(
                     "System configuration not accessible ({}), falling back to user configuration",
                     e
                 );
+                    get_app_state()?
+                }
+            },
+            ConfigMode::User => {
+                tracing::info!("Using user-local configuration");
                 get_app_state()?
             }
-        },
-        ConfigMode::User => {
-            tracing::info!("Using user-local configuration");
-            get_app_state()?
         }
     };
 
@@ -361,11 +406,6 @@ fn run(cli: Cli) -> Result<()> {
     if overrides.dry_run {
         app_state.config.set_dry_run(true);
     }
-    // update --check is a non-mutating discovery path.
-    if matches!(cli.command, Some(Commands::Update { check: true, .. })) {
-        app_state.config.set_dry_run(true);
-    }
-
     if let Some(
         Commands::Install {
             insecure,
@@ -399,12 +439,18 @@ fn run(cli: Cli) -> Result<()> {
 
     let config = &app_state.config;
 
-    init_logging(config, overrides.verbose, overrides.debug)?;
-    let debug_log_path = ii::infra::debug::init(
-        config,
-        overrides.debug || overrides.debug_log.is_some(),
-        overrides.debug_log.as_deref(),
-    );
+    if !preview {
+        init_logging(config, overrides.verbose, overrides.debug)?;
+    }
+    let debug_log_path = if preview {
+        None
+    } else {
+        ii::infra::debug::init(
+            config,
+            overrides.debug || overrides.debug_log.is_some(),
+            overrides.debug_log.as_deref(),
+        )
+    };
 
     let selected_theme = if let Some(theme) = overrides.theme.as_deref() {
         theme
@@ -449,7 +495,7 @@ fn run(cli: Cli) -> Result<()> {
     // only run it for commands that can mutate state. Read-only commands such
     // as `ii history` or `ii update --check` must not trigger it.
     let mutating_command = matches!(cli.command, Some(ref command) if command.mutates_state());
-    if mutating_command {
+    if mutating_command && !overrides.dry_run && !config.dry_run() {
         let recovery = ii::core::transaction::Transaction::recover_pending(&config.journal_dir)?;
         for transaction_id in recovery.recovered {
             out.warning(format!(
@@ -464,10 +510,16 @@ fn run(cli: Cli) -> Result<()> {
         }
     }
     let prompt_behavior = overrides.prompt_behavior();
-    let skip_auto_cleanup = matches!(
-        cli.command.as_ref(),
-        Some(Commands::Cleanup { .. } | Commands::InternalWorker { .. })
-    );
+    let skip_auto_cleanup = overrides.dry_run
+        || config.dry_run()
+        || matches!(
+            cli.command.as_ref(),
+            Some(
+                Commands::Cleanup { .. }
+                    | Commands::InternalWorker { .. }
+                    | Commands::Update { check: true, .. }
+            )
+        );
 
     if !skip_auto_cleanup {
         ii::app::common::cleanup::check_auto_cleanup(config, prompt_behavior)?;

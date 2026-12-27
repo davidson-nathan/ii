@@ -16,10 +16,15 @@ pub fn cmd_cleanup(
     repo: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    if all && (downloads || git || repo) {
+    if all && (expired || downloads || git || repo) {
         return Err(IiError::InvalidOperation(
-            "--all cannot be combined with cache-target flags".to_string(),
+            "--all cannot be combined with --expired or cache-target flags".to_string(),
         ));
+    }
+
+    if config.dry_run() {
+        Output::new().info("Dry run: no cache entries removed.");
+        return Ok(());
     }
 
     let manager = CacheManager::new(config.cache_runtime_config())?;

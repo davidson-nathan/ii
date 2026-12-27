@@ -30,7 +30,7 @@ IFS=$'\n\t'
 # ==============================================================================
 
 readonly SCRIPT_NAME="Install It"
-readonly REPO_OWNER="nathansandev"
+readonly REPO_OWNER="davidson-nathan"
 readonly REPO_NAME="ii"
 readonly MIN_BASH_VERSION=4
 readonly INSTALLER_RELEASE_TAG="" # RELEASE_TAG_PIN
@@ -570,7 +570,7 @@ download_release() {
     # Resolve version
     local version_tag
     if [[ -z "$INSTALLER_RELEASE_TAG" ]]; then
-        die "$EXIT_INSTALLATION_FAILED" "This source installer has no release pins. Use a published installer or --build."
+        die "$EXIT_INSTALLATION_FAILED" "This source installer has no release pins. Use --build from a source checkout."
     fi
     if [[ "$requested_version" == latest ]]; then
         requested_version="$INSTALLER_RELEASE_TAG"
@@ -988,12 +988,11 @@ ${COLOR_BOLD}BACKEND FEATURES${COLOR_RESET}
                     Optional enhancement for CLI backend
 
     For complete backend documentation, see:
-    https://github.com/nathansandev/ii/blob/main/dev/docs/backends.md
+    https://github.com/davidson-nathan/ii/blob/main/dev/docs/backends.md
 
 ${COLOR_BOLD}ARGUMENTS${COLOR_RESET}
-    VERSION                  Version pinned to this installer (default: latest)
-                             'latest' selects this installer's release tag.
-                             Download a different installer to select another tag.
+    VERSION                  For legacy release installers only.
+                             Source checkouts require --build.
 
 ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
     INSTALL_DIR              Override installation directory
@@ -1007,24 +1006,11 @@ ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
 
 ${COLOR_BOLD}INTEGRITY${COLOR_RESET}
     All network fetches use HTTPS with TLS 1.2+ (curl --proto '=https').
-    Pre-built release archives are verified against the release SHA256SUMS file
-    using installer-pinned hashes and mandatory Ed25519 signatures.
-
-    Recommended verification flow for install.sh:
-      1. Download from a release (not unpinned main):
-           curl -fsSL -o install.sh \\
-             https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/install.sh
-      2. Release signatures are verified by the pinned Rust binary.
-      3. Run: bash install.sh
-         or pin integrity: II_INSTALL_SHA256=<hash> bash install.sh
+    Release archives require a signed SHA256SUMS manifest and trusted pins.
+    The source checkout has no release pins. Build from the checkout with
+    install.sh --build, or download a verified package from the release page.
 
 ${COLOR_BOLD}EXAMPLES${COLOR_RESET}
-    ${COLOR_CYAN}# Install latest release (uses default CLI backend)${COLOR_RESET}
-    install.sh
-
-    ${COLOR_CYAN}# Install specific version${COLOR_RESET}
-    install.sh 1.0.0
-
     ${COLOR_CYAN}# Build from source with CLI backend${COLOR_RESET}
     install.sh --build
 
@@ -1035,10 +1021,10 @@ ${COLOR_BOLD}EXAMPLES${COLOR_RESET}
     install.sh --build --features "backend,cli"
 
     ${COLOR_CYAN}# Install to custom directory${COLOR_RESET}
-    install.sh --install-dir ~/.local/bin
+    install.sh --build --install-dir ~/.local/bin
 
     ${COLOR_CYAN}# Verbose installation with logging${COLOR_RESET}
-    install.sh --verbose --log-file install.log
+    install.sh --build --verbose --log-file install.log
 
     ${COLOR_CYAN}# Uninstall ii${COLOR_RESET}
     install.sh --uninstall

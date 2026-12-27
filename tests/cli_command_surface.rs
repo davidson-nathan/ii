@@ -8,6 +8,57 @@ use ii::cli::shortcuts::expand_args;
 use ii::{Cli, Commands, RuntimeOverrides};
 
 #[test]
+fn update_dry_run_does_not_create_user_state() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_ii"))
+        .args(["--user", "--dry-run", "update", "--all", "--refresh"])
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env("II_DATABASE_PATH", root.join("ii.db"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(std::fs::read_dir(root).unwrap().count(), 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Would update"));
+}
+
+#[test]
+fn update_scope_and_flag_contract() {
+    use ii::cli::commands::update::validate_update;
+    for args in [
+        ["ii", "update", "--all", "--check"].as_slice(),
+        ["ii", "update", "--all", "--refresh"].as_slice(),
+        ["ii", "update", "tar:foo", "--checksum", &"a".repeat(64)].as_slice(),
+        ["ii", "update", "lang:rust", "--check"].as_slice(),
+    ] {
+        assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+    }
+    assert!(Cli::try_parse_from(["ii", "update", "--all", "foo"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "cleanup", "--all", "--expired"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "cleanup", "--all", "--git"]).is_err());
+    let checksum = "a".repeat(64);
+    for packages in [
+        vec![],
+        vec!["git:".into()],
+        vec!["sys:foo".into()],
+        vec!["lang:rust".into()],
+        vec!["foo".into(), "bar".into()],
+        vec!["ii".into()],
+    ] {
+        assert!(validate_update(&packages, false, false, Some(&checksum), false).is_err());
+    }
+    assert!(validate_update(&["tar:foo".into()], false, false, Some(&checksum), false).is_ok());
+    assert!(validate_update(&["ii".into()], false, false, None, true).is_err());
+}
+
+#[test]
 fn bare_invocation_parses_as_no_command() {
     let args = expand_args(["ii"]);
     let cli = Cli::parse_from(args);

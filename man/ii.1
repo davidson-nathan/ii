@@ -27,12 +27,17 @@ checksums and publisher signatures for one invocation. Use \-\-slot to install a
 .B remove [PACKAGE ...], purge [PACKAGE ...]
 Remove packages. Purge also removes configuration where supported.
 .TP
-.B update [PACKAGE ...|TYPE:] [\-\-all] [\-\-check] [\-\-refresh]
+.B update [PACKAGE ...|TYPE:] [\-\-all] [\-\-check] [\-\-refresh] [\-\-checksum SHA256] [\-\-insecure]
 Update native packages by default. Use \-\-all for every source or TYPE: for
 one source. The \-\-check option checks without applying updates.
-Source-wide updates skip ii itself. Use
+All-source updates include a registered standalone ii installation.
+Package-manager installations are updated by their package manager. Use
 .B ii update ii
-to update an eligible standalone installation explicitly.
+to update an eligible standalone installation explicitly. Run all-source updates
+as the normal user to include user-local installations. Native package-manager
+commands request sudo when needed. System-owned ii-managed files may require root.
+The \-\-refresh option explicitly refreshes metadata, including with \-\-check.
+The global \-\-dry-run option skips changes.
 .TP
 .B refresh [TYPE]
 Refresh metadata. Native package manager refresh requires root.

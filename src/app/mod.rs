@@ -173,6 +173,27 @@ pub fn initialize_app(mut config: Config) -> Result<AppState> {
     Ok(app_state)
 }
 
+/// Initialize a preview against a temporary snapshot of the selected database.
+/// Configuration and installed paths are still read from the selected scope.
+pub fn initialize_preview(mut config: Config, directory: &std::path::Path) -> Result<AppState> {
+    config.load_main_config()?;
+    let snapshot = directory.join("ii.db");
+    if config.db_path.is_file() {
+        let source = rusqlite::Connection::open_with_flags(
+            &config.db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(IiError::DatabaseError)?;
+        source
+            .execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])
+            .map_err(IiError::DatabaseError)?;
+    }
+    config.db_path = snapshot;
+    let conn = crate::core::db::open(&config.db_path)?;
+    ConfigSync::sync_all(&config, &conn)?;
+    Ok(AppState::new(config, Arc::new(Mutex::new(conn))))
+}
+
 /// Initialize the application with an in-memory database for testing
 ///
 /// This is useful for integration tests that need a full AppState
@@ -231,6 +252,32 @@ mod tests {
     use crate::config::{ConfigMode, RepoConfig, RepoType};
     use crate::core::dal::repository::RepositoryManager;
     use tempfile::TempDir;
+
+    #[test]
+    fn preview_uses_a_separate_database() {
+        let temp = TempDir::new().unwrap();
+        let mut config = create_test_config(&temp);
+        config.db_path = temp.path().join("source.db");
+        let source = crate::core::db::open(&config.db_path).unwrap();
+        source.execute_batch("CREATE TABLE preview_test (value TEXT); INSERT INTO preview_test VALUES ('original');").unwrap();
+        drop(source);
+        let preview = temp.path().join("preview");
+        std::fs::create_dir(&preview).unwrap();
+        let state = initialize_preview(config.clone(), &preview).unwrap();
+        state
+            .db()
+            .execute("UPDATE preview_test SET value = 'changed'", [])
+            .unwrap();
+        let source = rusqlite::Connection::open_with_flags(
+            &config.db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let value: String = source
+            .query_row("SELECT value FROM preview_test", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, "original");
+    }
 
     fn create_test_config(temp_dir: &TempDir) -> Config {
         let root = temp_dir.path().join("config");

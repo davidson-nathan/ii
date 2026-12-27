@@ -95,12 +95,12 @@ main() {
 Package: ii
 Version: ${VERSION}~ubuntu1
 Architecture: ${ARCH}
-Maintainer: ii Contributors <https://github.com/nathansandev/ii>
+Maintainer: ii Contributors <https://github.com/davidson-nathan/ii>
 Installed-Size: $(du -sk "$PKGDIR" | cut -f1)
 Depends: libc6, libflatpak1, libostree-1-0, libglib2.0-0
 Section: utils
 Priority: optional
-Homepage: https://github.com/nathansandev/ii
+Homepage: https://github.com/davidson-nathan/ii
 Description: Install It - A unified package management interface for Linux
  ii is a universal package manager that provides a unified interface
  for managing packages across multiple Linux distributions.
@@ -121,7 +121,7 @@ ii (${VERSION}~ubuntu1) unstable; urgency=medium
   * Universal package manager supporting multiple distributions
   * Flatpak integration included
 
- -- ii Contributors <https://github.com/nathansandev/ii>  $(date -R)
+ -- ii Contributors <https://github.com/davidson-nathan/ii>  $(date -R)
 EOF
 
     gzip -9 "$PKGDIR/usr/share/doc/ii/changelog"

@@ -4,37 +4,30 @@ Install ii, try a package, and learn how to inspect your installations.
 
 ## 1. Install ii
 
-Install the latest release system-wide. Run the command as your normal user;
-the installer may request sudo access to write to `/usr/local/bin`.
+Download the appropriate package from the
+[latest release](https://github.com/davidson-nathan/ii/releases/latest).
+Verify the package against the signed `SHA256SUMS` manifest using the public
+key described in [Signing and verification](signing-keys.md).
+
+Install the verified package using your distribution's package manager. For
+example, on Debian or Ubuntu, replace the filename with the downloaded package.
 
 ```bash
-curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.sh | bash
+sudo apt install ./ii-v0.2.0-amd64-debian.deb
 ```
 
-For a user-local installation without sudo, use
+Alternatively, build from source.
 
 ```bash
-curl -fsSL https://github.com/nathansandev/ii/releases/latest/download/install.sh | bash -s -- --install-dir "$HOME/.local/bin"
+git clone https://github.com/davidson-nathan/ii.git
+cd ii
+cargo build --release --locked
+./target/release/ii --version
 ```
 
-For user-local installs, add `~/.local/bin` to your `PATH`. Check the version
-with `ii --version`.
-
-### Install a pinned release
-
-Download the installer from the release you intend to use, review it and
-run it with that tag. The published installer verifies its pinned archive
-and the signed release manifest automatically.
-
-```bash
-RELEASE=v0.1.8
-curl -fsSL -o install.sh "https://github.com/nathansandev/ii/releases/download/$RELEASE/install.sh"
-less install.sh
-bash install.sh "$RELEASE"
-```
-
-The installer itself must come from a trusted source. See
-[Signing and verification](signing-keys.md) for release signing details.
+For a portable installation, verify and extract the Linux archive and place
+`ii` in a directory on your `PATH`. Check the installed version with
+`ii --version`.
 
 ## 2. Install a native package
 
@@ -83,13 +76,15 @@ ii list
 ii list --slots
 ii history
 ii self-info --json
+ii update --all --check
 ii update ii --check
 ii --dry-run update ii
 ```
 
-Standalone installations with a matching receipt can be updated with
-`ii update ii`. Update package-manager installations through their package
-manager.
+Run `ii update --all` as your normal user to update all eligible sources,
+including standalone installations with a matching receipt. Use
+`ii update ii` for a standalone-only update. Package-manager installations
+are updated through their package manager.
 
 After updating, use ii normally. It upgrades the selected database when it opens
 it, unless the database was held after a downgrade. Back up important

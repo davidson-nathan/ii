@@ -757,7 +757,7 @@ pub async fn update(
         ));
     }
     let records = store::list(&history.db, Some(&target.ecosystem))?;
-    let (old, _) = records
+    let (old, was_default) = records
         .iter()
         .find(|(r, d)| {
             target
@@ -798,6 +798,17 @@ pub async fn update(
     let existing = records.iter().any(|(r, _)| r.slot == artifact.version);
     if !existing {
         install_artifact(config, history, next.clone(), artifact.clone(), false).await?;
+    }
+    if !*was_default {
+        if !existing {
+            let record = store::list(&history.db, Some(&next.ecosystem))?
+                .into_iter()
+                .find(|(record, _)| record.slot == artifact.version)
+                .ok_or_else(|| fail("updated slot missing"))?
+                .0;
+            record_history(history, Action::Install, &record)?;
+        }
+        return Ok(());
     }
     if let Err(error) = select_internal(config, history, &next.ecosystem, &artifact.version, false)
     {

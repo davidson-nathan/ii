@@ -389,11 +389,9 @@ pub async fn remove(
         let (package_name, slot) = parse_package_and_slot(package);
 
         if package_name == "ii" {
-            let reinstall_cmd =
-                "curl -fsSL https://raw.githubusercontent.com/nathansandev/ii/main/install.sh | sh";
             out.warning("WARNING: This will remove ii itself.");
             out.warning("After removal, you will not have the ii package manager available.");
-            out.warning(format!("Reinstall with: {}", reinstall_cmd));
+            out.warning("Reinstall from https://github.com/davidson-nathan/ii/releases/latest");
             let confirmed = Prompt::new("Continue removing ii?")
                 .default_no()
                 .ask_behavior(prompt_behavior)?;

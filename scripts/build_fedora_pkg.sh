@@ -121,7 +121,7 @@ Release:        1%{?dist}
 Summary: Install It - A unified package management interface for Linux
 
 License:        GPL-3.0
-URL:            https://github.com/nathansandev/ii
+URL:            https://github.com/davidson-nathan/ii
 Source0:        %{name}-%{version}.tar.gz
 BuildArch:      ${ARCH}
 
@@ -157,7 +157,7 @@ install -m 0644 %{_builddir}/%{name}-%{version}/usr/share/doc/ii/README.md %{bui
 %license %{_licensedir}/%{name}/LICENSE
 
 %changelog
-* $(date +'%a %b %d %Y') ii Contributors <https://github.com/nathansandev/ii> - ${VERSION}-1
+* $(date +'%a %b %d %Y') ii Contributors <https://github.com/davidson-nathan/ii> - ${VERSION}-1
 - Automated release build
 EOF
 
