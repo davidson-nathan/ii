@@ -270,6 +270,10 @@ fn verify_gpgv(key_path: &Path, files: &[&Path]) -> Result<String> {
         )));
     }
     let fingerprint = fingerprint.expect("fingerprint checked above");
+    check_blocklist(&key_path, fingerprint)
+}
+
+pub(crate) fn check_blocklist(key_path: &Path, fingerprint: String) -> Result<String> {
     let blocklist = key_path
         .parent()
         .unwrap_or(Path::new("."))

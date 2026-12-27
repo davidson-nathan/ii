@@ -227,30 +227,16 @@ pub async fn update_git_package(
     let mut downloader =
         crate::infra::download::Downloader::new().with_rate_limiter(config.rate_limiter.clone());
 
-    let checksum = crate::infra::verification::release_checksum(
-        &config.verification,
+    let repo = format!("https://{}/{}/", target.host, target.project_path);
+    let provenance = crate::infra::verification::git_download(
+        config,
         &release,
         &selected_asset,
+        &repo,
+        &download_path,
         &mut downloader,
     )
     .await?;
-    crate::infra::verification::download(
-        &mut downloader,
-        &selected_asset.download_url,
-        &download_path,
-        checksum.as_deref(),
-    )
-    .await?;
-    let fingerprint = if matches!(selected_asset.format, AssetFormat::AppImage) {
-        crate::infra::appimage_signature::verify_if_configured(&download_path)?
-    } else {
-        None
-    };
-    let provenance = crate::infra::verification::Provenance::from_file(
-        &download_path,
-        checksum.as_deref(),
-        fingerprint,
-    )?;
 
     // DEB/RPM updates use direct extraction (same as install, preserves slots).
     if matches!(selected_asset.format, AssetFormat::Deb | AssetFormat::Rpm) {

@@ -328,11 +328,13 @@ pub async fn install(
         spinner = Spinner::start_with_options("Using cached download...", config.spinner_options());
     }
 
-    let fingerprint = if UrlFormat::from_path(&download_path) == UrlFormat::AppImage {
-        crate::infra::appimage_signature::verify_if_configured(&download_path)?
-    } else {
-        None
-    };
+    let fingerprint = crate::infra::verification::verify_download(
+        config,
+        &url,
+        &download_path,
+        UrlFormat::from_path(&download_path) == UrlFormat::AppImage,
+    )
+    .await?;
     let provenance = crate::infra::verification::Provenance::from_file(
         &download_path,
         checksum.as_deref(),

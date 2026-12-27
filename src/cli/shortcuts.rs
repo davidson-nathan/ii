@@ -170,6 +170,7 @@ fn is_known_command(token: &str) -> bool {
             | "redo"
             | "repo"
             | "key"
+            | "trust"
             | "build"
             | "search"
             | "s"

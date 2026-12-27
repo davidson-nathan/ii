@@ -238,14 +238,13 @@ pub enum Commands {
     /// Install one or more packages
     ///
     /// Downloads require a trusted checksum when one cannot be obtained from
-    /// the source. Supply it with --checksum. The deprecated --insecure
-    /// option does not bypass verification.
+    /// the source. Supply it with --checksum. Use --insecure only for trusted third-party files.
     #[command(alias = "add", alias = "i")]
     Install {
         packages: Vec<String>,
 
-        /// Deprecated option. Downloads still require a checksum
-        #[arg(long)]
+        /// Skip third-party artifact checksums and publisher signatures for this command (unsafe)
+        #[arg(long, visible_alias = "skip-verification", conflicts_with = "checksum")]
         insecure: bool,
 
         /// Expected SHA256 digest for the downloaded artifact
@@ -352,8 +351,8 @@ pub enum Commands {
         /// Optional package names or type selectors (for example: ii update ii)
         packages: Vec<String>,
 
-        /// Deprecated option. Downloads still require a checksum
-        #[arg(long)]
+        /// Skip third-party artifact checksums and publisher signatures for this command (unsafe)
+        #[arg(long, visible_alias = "skip-verification", conflicts_with = "checksum")]
         insecure: bool,
 
         /// Expected SHA256 digest for a single updated artifact
@@ -447,6 +446,11 @@ pub enum Commands {
     /// Redo the last undone operation, or a specific operation by ID
     Redo { id: Option<i64> },
 
+    /// Manage publisher trust for third-party downloads
+    Trust {
+        #[command(subcommand)]
+        action: crate::infra::trust::Action,
+    },
     /// Manage trusted repository signing keys
     Key {
         #[command(subcommand)]
@@ -633,7 +637,7 @@ impl Commands {
     /// rollback of an interrupted file transaction.
     pub fn mutates_state(&self) -> bool {
         match self {
-            Commands::Db { .. } => false,
+            Commands::Db { .. } | Commands::Trust { .. } => false,
             Commands::Completions { .. } | Commands::Run { .. } | Commands::Demo { .. } => false,
             Commands::Config { action } => {
                 matches!(action, ConfigAction::Set { .. } | ConfigAction::Edit)

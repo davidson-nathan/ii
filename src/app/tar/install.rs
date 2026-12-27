@@ -95,6 +95,7 @@ pub async fn install(
 
     let tarball_handler = TarballHandler;
     let mut pkg_info: Option<PackageInfo> = None;
+    let mut repo_url = String::new();
     let mut found_repo_name: String = String::new();
 
     for repo in repos {
@@ -117,6 +118,7 @@ pub async fn install(
         {
             Ok(Some(info)) => {
                 pkg_info = Some(info);
+                repo_url = repo_config.url.clone();
                 found_repo_name = repo.name.clone();
                 break;
             }
@@ -196,10 +198,18 @@ pub async fn install(
         .await?;
     }
 
+    let pin = crate::infra::verification::verify_download_from(
+        config,
+        &repo_url,
+        &pkg_info.url,
+        &download_path,
+        false,
+    )
+    .await?;
     let provenance = crate::infra::verification::Provenance::from_file(
         &download_path,
         checksum.as_deref(),
-        None,
+        pin,
     )?;
 
     // ── 5. Backup existing installation (if any) ─────────────────────────

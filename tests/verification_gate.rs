@@ -37,7 +37,8 @@ fn verification_requires_a_digest_or_explicit_opt_out() {
         checksum: None
     }
     .expected("test", None)
-    .is_err());
+    .unwrap()
+    .is_none());
     let digest = "A".repeat(64);
     assert_eq!(
         options.expected("test", Some(digest)).unwrap().unwrap(),
@@ -157,7 +158,7 @@ async fn release_without_a_checksum_is_rejected() {
 }
 
 #[tokio::test]
-async fn unsigned_sidecar_does_not_establish_trust() {
+async fn listed_sidecar_with_invalid_transport_is_rejected() {
     let asset = ii::app::git::GitAsset::from_name_and_url(
         "tool.tar.gz".into(),
         "https://example.invalid/tool.tar.gz".into(),
@@ -171,7 +172,7 @@ async fn unsigned_sidecar_does_not_establish_trust() {
             asset.clone(),
             ii::app::git::GitAsset::from_name_and_url(
                 "SHA256SUMS".into(),
-                "https://example.invalid/sums".into(),
+                "file:///sums".into(),
                 1,
             ),
         ],
@@ -184,4 +185,90 @@ async fn unsigned_sidecar_does_not_establish_trust() {
     )
     .await;
     assert!(result.is_err());
+}
+
+#[test]
+fn explicit_bypass_and_trust_have_distinct_cli_paths() {
+    use clap::Parser;
+    use ii::{Cli, Commands};
+    for target in [
+        "git:https://github.com/owner/tool",
+        "app:https://example.org/a.AppImage",
+        "url:https://example.org/tool",
+        "tar:tool",
+    ] {
+        let args = ii::cli::shortcuts::expand_args(["ii", target, "--skip-verification"]);
+        assert!(matches!(
+            Cli::try_parse_from(args).unwrap().command,
+            Some(Commands::Install { insecure: true, .. })
+        ));
+    }
+    assert!(Cli::try_parse_from([
+        "ii",
+        "install",
+        "tar:tool",
+        "--insecure",
+        "--checksum",
+        &"a".repeat(64)
+    ])
+    .is_err());
+    let args = ii::cli::shortcuts::expand_args(["ii", "trust", "list"]);
+    assert!(matches!(
+        Cli::try_parse_from(args).unwrap().command,
+        Some(Commands::Trust { .. })
+    ));
+}
+
+#[tokio::test]
+async fn release_sidecar_selects_exact_archive_and_insecure_skips_lookup() {
+    std::env::set_var("II_ALLOW_HTTP", "1");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/sums", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut buf = [0; 1024];
+        let _ = stream.read(&mut buf);
+        let body = format!("{}  other\n{}  tool\n", "a".repeat(64), "b".repeat(64));
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let asset = ii::app::git::GitAsset::from_name_and_url(
+        "tool".into(),
+        "https://example.invalid/tool".into(),
+        1,
+    );
+    let release = ii::app::git::GitRelease {
+        version: "v1".into(),
+        name: None,
+        prerelease: false,
+        assets: vec![
+            asset.clone(),
+            ii::app::git::GitAsset::from_name_and_url("SHA256SUMS.txt".into(), url, 1),
+        ],
+    };
+    let mut downloader = Downloader::new();
+    let check = ii::infra::verification::release_checksum(
+        &VerificationOptions::default(),
+        &release,
+        &asset,
+        &mut downloader,
+    )
+    .await
+    .unwrap();
+    assert_eq!(check, Some("b".repeat(64)));
+    server.join().unwrap();
+    let bypass = VerificationOptions {
+        insecure: true,
+        checksum: None,
+    };
+    assert_eq!(
+        ii::infra::verification::release_checksum(&bypass, &release, &asset, &mut downloader)
+            .await
+            .unwrap(),
+        None
+    );
 }

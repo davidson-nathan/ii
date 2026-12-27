@@ -38,9 +38,9 @@ cargo build --release --locked
 ## Quick start
 
 ```bash
-sudo ii install htop                  # Native package
-ii fpk:com.spotify.Client              # User Flatpak
-ii git:https://github.com/davidson-nathan/cfx  # Git release
+sudo ii install htop                            # Native package
+ii fpk:com.spotify.Client                       # User Flatpak
+ii git:https://github.com/davidson-nathan/cfx   # Git release
 ```
 
 The Git example selects a release asset for the host. If the release has no

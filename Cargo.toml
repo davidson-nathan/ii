@@ -73,6 +73,10 @@ quick-xml = "=0.41.0"
 # Cryptography
 sha2 = "=0.10.9"
 ring = "=0.17.14"
+minisign-verify = "=0.3.2"
+sequoia-openpgp = { version = "=2.6.0", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto", "compression"] }
+sigstore-verifier = "=2.7.1"
+anyhow = "=1.0.102"
 
 # Progress bars
 indicatif = "=0.18.6"

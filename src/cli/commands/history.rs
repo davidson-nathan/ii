@@ -123,7 +123,18 @@ pub fn cmd_history(
     if json {
         let mut output = Output::new();
         output.set_style(OutputStyle::Plain);
-        output.print(serialize_history_json(&operations)?);
+        let mut envelope: serde_json::Value =
+            serde_json::from_str(&serialize_history_json(&operations)?)?;
+        for (index, op) in operations.iter().enumerate() {
+            if let Some(v) = history.verification(op.id)? {
+                envelope["operations"][index]["verification"] = serde_json::json!({
+                    "publisher":v.verified_key_fingerprint,
+                    "expected_sha256":v.expected_checksum,
+                    "computed_sha256":v.computed_checksum
+                });
+            }
+        }
+        output.print(envelope.to_string());
         return Ok(());
     }
 
@@ -313,7 +324,11 @@ pub fn cmd_history_show(history: &History, id: i64, verbose: bool) -> Result<()>
     out.key_value("Command", recorded_command(&operation));
     if let Some(evidence) = history.verification(id)? {
         if let Some(fingerprint) = evidence.verified_key_fingerprint {
-            out.key_value("Verified key fingerprint", fingerprint);
+            out.key_value("Verified publisher", fingerprint);
+        } else if evidence.expected_checksum.is_some() {
+            out.key_value("Verification", "SHA-256 only");
+        } else {
+            out.key_value("Verification", "No expected checksum recorded");
         }
         if let Some(expected) = evidence.expected_checksum {
             out.key_value("Expected SHA256", expected);

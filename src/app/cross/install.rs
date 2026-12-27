@@ -392,7 +392,7 @@ pub async fn install_cross_package(
     let config_ref: &Config = config;
     let source = resolve_cross_artifact(pkg_info);
     let prepared = crate::infra::verification::prepare_artifact(
-        &config.verification,
+        config,
         &source,
         &pkg_info.filename,
         pkg_info.sha256.clone(),
@@ -631,7 +631,7 @@ pub async fn install_cross_package_direct_internal_with_desktop(
 ) -> Result<()> {
     let source = resolve_cross_artifact(pkg_info);
     let prepared = crate::infra::verification::prepare_artifact(
-        &config.verification,
+        config,
         &source,
         &pkg_info.filename,
         pkg_info.sha256.clone(),

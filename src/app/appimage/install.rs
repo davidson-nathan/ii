@@ -90,7 +90,13 @@ impl AppImageHandler {
         let provenance = if self.dry_run {
             None
         } else {
-            let fingerprint = crate::infra::appimage_signature::verify_if_configured(&downloaded)?;
+            let fingerprint = crate::infra::verification::verify_download(
+                &self.config,
+                source,
+                &downloaded,
+                true,
+            )
+            .await?;
             let checksum = if is_url(source) {
                 self.config.verification.expected(source, None)?
             } else {

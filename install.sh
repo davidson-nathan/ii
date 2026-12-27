@@ -9,6 +9,7 @@
 #
 # Requirements:
 #   - curl (for downloading releases)
+#   - python3 (for verifying an existing installation)
 #   - cargo (only for --build option)
 #   - sudo (optional, for system-wide installation)
 #
@@ -32,9 +33,21 @@ readonly SCRIPT_NAME="Install It"
 readonly REPO_OWNER="nathansandev"
 readonly REPO_NAME="ii"
 readonly MIN_BASH_VERSION=4
+readonly INSTALLER_RELEASE_TAG="" # RELEASE_TAG_PIN
 
 # Compute version from git tags (same logic as generate_version.sh)
 compute_script_version() {
+    if [[ -n "$INSTALLER_RELEASE_TAG" ]]; then
+        echo "$INSTALLER_RELEASE_TAG"
+        return
+    fi
+    local script_dir
+    if [[ -z "${BASH_SOURCE[0]:-}" ]]; then
+        echo "v0.0.0-dev"
+        return
+    fi
+    script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || return
+    git() { command git -C "$script_dir" "$@"; }
     # Check if we're in a git repo
     if ! git rev-parse --git-dir > /dev/null 2>&1; then
         echo "v0.0.0-dev"
@@ -70,7 +83,6 @@ SCRIPT_VERSION=$(compute_script_version)
 # ==============================================================================
 
 readonly EXIT_SUCCESS=0
-readonly EXIT_GENERAL_ERROR=1
 readonly EXIT_INVALID_ARGS=2
 readonly EXIT_DEPENDENCY_MISSING=3
 readonly EXIT_NETWORK_ERROR=4
@@ -89,8 +101,8 @@ BUILD_FROM_SOURCE=false
 BUILD_FEATURES="${BUILD_FEATURES:-cli}"
 RESOLVED_VERSION=""
 PREV_BIN_BACKUP=""
+PREV_RECEIPT_BACKUP=""
 ROLLBACK_READY=false
-INSTALLATION_FAILED=false
 UNINSTALL_MODE=false
 USER_CANCELLED=false
 
@@ -227,7 +239,7 @@ print_message() {
 die() {
     local exit_code="$1"
     shift
-    print_message error "$*"
+    print_message error "$*" >&2
     exit "$exit_code"
 }
 
@@ -316,7 +328,7 @@ print_info() {
 # Print debug message (only in verbose mode)
 # Usage: print_debug <message>
 print_debug() {
-    print_message debug "$*"
+    print_message debug "$*" >&2
 }
 
 # ==============================================================================
@@ -390,29 +402,23 @@ init_temp_dir() {
 # Handle user interruption (Ctrl+C, etc.)
 handle_interrupt() {
     USER_CANCELLED=true
-    echo ""
     print_warning "Installation cancelled by user."
-    print_info "Cleaning up temporary files..."
-    [[ -n "$TMP_BASE" ]] && rm -rf "$TMP_BASE"
     exit "$EXIT_USER_CANCELLED"
 }
 
-# Cleanup on error or exit
+# Roll back before removing temporary backups, including on interruption.
 cleanup_on_exit() {
     local exit_code=$?
-    
-    # Skip cleanup if user cancelled (already handled)
-    if [[ "$exit_code" -eq "$EXIT_USER_CANCELLED" ]]; then
-        return
+    trap '' INT TERM
+    if [[ "$exit_code" -ne 0 && "$ROLLBACK_READY" == true ]]; then
+        if ! rollback_install; then
+            printf 'Rollback failed. Recovery files retained at %s\n' "$TMP_BASE" >&2
+            return
+        fi
     fi
-    
-    # Rollback on failure
-    if [[ "$exit_code" -ne 0 ]] && [[ "$ROLLBACK_READY" = true ]] && [[ "$INSTALLATION_FAILED" = false ]] && [[ "$USER_CANCELLED" = false ]]; then
-        rollback_install
+    if [[ -n "$TMP_BASE" ]]; then
+        rm -rf -- "$TMP_BASE"
     fi
-    
-    # Clean temp directory
-    [[ -n "$TMP_BASE" ]] && rm -rf "$TMP_BASE"
 }
 
 # Set up signal handlers
@@ -457,7 +463,10 @@ detect_distro() {
             arch|manjaro|endeavouros|garuda)
                 echo "arch"
                 ;;
-            debian|ubuntu|linuxmint|pop|elementary|kali)
+            ubuntu)
+                echo "ubuntu"
+                ;;
+            debian|linuxmint|pop|elementary|kali)
                 echo "debian"
                 ;;
             fedora|rhel|centos|rocky|alma|ol)
@@ -485,13 +494,8 @@ detect_distro() {
 
 # Check if sudo is available and user has permissions
 check_sudo_availability() {
-    if command_exists sudo; then
-        # Test if user can use sudo (may prompt for password)
-        if sudo -n true 2>/dev/null || [[ $EUID -eq 0 ]]; then
-            HAS_SUDO=true
-        else
-            HAS_SUDO=true  # sudo exists, will prompt when needed
-        fi
+    if [[ $EUID -eq 0 ]] || command_exists sudo; then
+        HAS_SUDO=true
     else
         HAS_SUDO=false
     fi
@@ -502,11 +506,9 @@ check_sudo_availability() {
 # Run command with sudo if available
 # Usage: run_sudo <command> [args...]
 run_sudo() {
-    if [[ "$USER_CANCELLED" = true ]]; then
-        return 1
-    fi
-    
-    if [[ "$HAS_SUDO" = true ]]; then
+    if [[ $EUID -eq 0 ]]; then
+        "$@"
+    elif [[ "$HAS_SUDO" = true ]]; then
         sudo "$@"
     else
         "$@"
@@ -535,54 +537,13 @@ curl_secure() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
 }
 
-# Resolve version tag from GitHub
-# Usage: resolve_version_tag <version>
+# Normalize an explicit version tag. Published installers use their pinned tag.
 resolve_version_tag() {
     local requested="$1"
-    
-    if [[ "$requested" == "latest" ]]; then
-        local api_url="https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
-        local api_response_file="$TMP_BASE/api-response.json"
-        
-        print_debug "Fetching latest release from GitHub API..."
-        
-        local http_status
-        http_status=$(curl --proto '=https' --tlsv1.2 -sSL \
-            -w "%{http_code}" \
-            -o "$api_response_file" \
-            "$api_url" 2>/dev/null) || true
-        
-        if [[ -z "$http_status" ]]; then
-            die "$EXIT_NETWORK_ERROR" "Failed to connect to GitHub API. Check your internet connection."
-        fi
-        
-        if [[ "$http_status" == "403" ]]; then
-            die "$EXIT_NETWORK_ERROR" \
-                "GitHub API rate limit exceeded." \
-                "Solutions:" \
-                "  1. Wait for rate limit reset (typically 1 hour)" \
-                "  2. Specify explicit version: install.sh 1.0.0" \
-                "  3. Build from source: install.sh --build"
-        elif [[ "$http_status" != "200" ]]; then
-            die "$EXIT_NETWORK_ERROR" "GitHub API returned HTTP $http_status."
-        fi
-        
-        local latest_tag
-        latest_tag=$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$api_response_file" | head -n1)
-        
-        if [[ -z "$latest_tag" ]]; then
-            die "$EXIT_GENERAL_ERROR" "Failed to parse latest release tag from GitHub API response."
-        fi
-        
-        echo "$latest_tag"
-        return 0
-    fi
-    
-    # Add 'v' prefix if not present
     if [[ "$requested" == v* ]]; then
-        echo "$requested"
+        printf '%s\n' "$requested"
     else
-        echo "v${requested}"
+        printf 'v%s\n' "$requested"
     fi
 }
 
@@ -608,7 +569,15 @@ download_release() {
     
     # Resolve version
     local version_tag
+    if [[ -z "$INSTALLER_RELEASE_TAG" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" "This source installer has no release pins. Use a published installer or --build."
+    fi
+    if [[ "$requested_version" == latest ]]; then
+        requested_version="$INSTALLER_RELEASE_TAG"
+    fi
     version_tag=$(resolve_version_tag "$requested_version")
+    [[ "$version_tag" == "$INSTALLER_RELEASE_TAG" ]] || die "$EXIT_INVALID_ARGS" \
+        "This installer is pinned to $INSTALLER_RELEASE_TAG. Download the installer for $version_tag."
     RESOLVED_VERSION="$version_tag"
     print_info "Version: $RESOLVED_VERSION"
     
@@ -625,6 +594,7 @@ download_release() {
     case "$distro" in
         arch)      suffix="arch" ;;
         debian)    suffix="debian" ;;
+        ubuntu)    suffix="ubuntu" ;;
         fedora)    suffix="fedora" ;;
         opensuse)  suffix="opensuse" ;;
         *)         suffix="linux" ;;
@@ -659,7 +629,9 @@ download_release() {
     
     # Authenticate the bootstrap archive with a pin embedded in this installer.
     local pinned_hash actual_checksum
-    pinned_hash=$(pinned_archive_hash "$archive_name")
+    if ! pinned_hash=$(pinned_archive_hash "$archive_name"); then
+        die "$EXIT_INSTALLATION_FAILED" "No trusted archive pin for $archive_name."
+    fi
     [[ -n "$pinned_hash" ]] || die "$EXIT_INSTALLATION_FAILED" "No trusted archive pin."
     actual_checksum=$(sha256sum "$archive_path" | awk '{print $1}')
     [[ "$actual_checksum" == "$pinned_hash" ]] || die "$EXIT_INSTALLATION_FAILED" "Archive pin mismatch."
@@ -704,6 +676,14 @@ build_from_source() {
             "cargo not found. Install Rust toolchain: https://rustup.rs/"
     fi
 
+    local source_dir
+    if [[ -z "${BASH_SOURCE[0]:-}" ]]; then
+        die "$EXIT_INVALID_ARGS" "Run --build from an installer file in the ii source checkout."
+    fi
+    source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+    if [[ ! -f "$source_dir/Cargo.toml" || ! -f "$source_dir/src/main.rs" ]]; then
+        die "$EXIT_INVALID_ARGS" "The installer must be in the ii source checkout for --build."
+    fi
     local distro
     distro=$(detect_distro)
 
@@ -716,12 +696,12 @@ build_from_source() {
     print_step "Running: cargo build --release --features $BUILD_FEATURES"
     echo ""
 
-    if ! cargo build --release --features "$BUILD_FEATURES"; then
+    if ! cargo build --manifest-path "$source_dir/Cargo.toml" --target-dir "$source_dir/target" --release --features "$BUILD_FEATURES"; then
         die "$EXIT_INSTALLATION_FAILED" "Build failed. Check error messages above."
     fi
 
     # Copy binary to temp location
-    cp target/release/ii "$TMP_BIN"
+    cp "$source_dir/target/release/ii" "$TMP_BIN"
 
     # Use the same version logic as the script
     RESOLVED_VERSION="$SCRIPT_VERSION"
@@ -747,11 +727,6 @@ create_system_directories() {
     
     print_step "Creating directories..."
     
-    for dir in "$SYSTEM_CONFIG_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_LOG_DIR"; do
-        run_sudo mkdir -p "$dir"
-        run_sudo chmod 755 "$dir"
-    done
-    
     # Set up ii group for shared access
     local group_owner="root:root"
     if ! getent group ii &>/dev/null; then
@@ -764,9 +739,15 @@ create_system_directories() {
         group_owner="root:ii"
     fi
     
+    local dir
     for dir in "$SYSTEM_CONFIG_DIR" "$SYSTEM_DATA_DIR" "$SYSTEM_CACHE_DIR" "$SYSTEM_LOG_DIR"; do
-        run_sudo chown "$group_owner" "$dir" 2>/dev/null || \
-            run_sudo chown root:root "$dir"
+        if [[ -L "$dir" ]]; then
+            die "$EXIT_PERMISSION_DENIED" "Refusing symlinked system directory: $dir"
+        elif [[ -d "$dir" ]]; then
+            continue
+        fi
+        run_sudo mkdir -m 755 "$dir"
+        run_sudo chown "$group_owner" "$dir"
     done
     
     print_success "System directories created"
@@ -779,7 +760,6 @@ create_user_directories() {
     
     for dir in "$USER_CONFIG_DIR" "$USER_DATA_DIR" "$USER_CACHE_DIR"; do
         mkdir -p "$dir"
-        chmod 755 "$dir"
     done
     
     print_success "User directories created"
@@ -788,6 +768,78 @@ create_user_directories() {
 # ==============================================================================
 # INSTALLATION FUNCTIONS
 # ==============================================================================
+
+# Validate ownership without executing the installed binary. Privileged
+# operations additionally require a root-controlled path and receipt.
+verify_managed_install() {
+    local target="$INSTALL_DIR/ii" privileged=false
+    if ! command_exists python3; then
+        die "$EXIT_DEPENDENCY_MISSING" "python3 is required to verify an existing installation."
+    fi
+    if [[ $EUID -eq 0 || ! -w "$INSTALL_DIR" ]]; then
+        privileged=true
+    fi
+    if ! python3 - "$target" "$privileged" <<'PYVERIFY'
+import hashlib
+import json
+import os
+import stat
+import sys
+
+try:
+    target, privileged = sys.argv[1:]
+    path = os.path.abspath(target)
+    if os.path.realpath(target) != path:
+        raise ValueError("symlinked installation paths are not supported")
+    receipt = os.path.join(os.path.dirname(path), ".ii-install.json")
+    for entry in (path, receipt):
+        info = os.lstat(entry)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("binary and receipt must be regular files")
+        if privileged == "true" and (info.st_uid != 0 or info.st_mode & 0o022):
+            raise ValueError("privileged installation files must be root-controlled")
+    if not os.access(path, os.X_OK):
+        raise ValueError("installed binary is not executable")
+    if privileged == "true":
+        parent = os.path.dirname(path)
+        while True:
+            info = os.lstat(parent)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise ValueError("privileged installation directories must be root-controlled")
+            if parent == "/":
+                break
+            parent = os.path.dirname(parent)
+    with open(receipt, encoding="utf-8") as file:
+        record = json.load(file)
+    digest = hashlib.sha256()
+    with open(path, "rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    if record.get("schema") != 1 or record.get("executable") != path or record.get("sha256") != digest.hexdigest():
+        raise ValueError("installation receipt does not match the binary")
+except (OSError, ValueError, TypeError, AttributeError) as error:
+    print(f"Installation verification failed: {error}", file=sys.stderr)
+    sys.exit(1)
+PYVERIFY
+    then
+        die "$EXIT_INSTALLATION_FAILED" "Refusing to modify an unverified installation."
+    fi
+    local query
+    for query in dpkg-query rpm pacman; do
+        if command_exists "$query"; then
+            local owned=false
+            case "$query" in
+                dpkg-query) if "$query" -S "$target" &>/dev/null; then owned=true; fi ;;
+                rpm) if "$query" -qf "$target" &>/dev/null; then owned=true; fi ;;
+                pacman) if "$query" -Qo "$target" &>/dev/null; then owned=true; fi ;;
+            esac
+            if [[ "$owned" == true ]]; then
+                die "$EXIT_INSTALLATION_FAILED" "Use the distribution package manager for $target."
+            fi
+        fi
+    done
+    return 0
+}
 
 # Install the binary
 install_binary() {
@@ -809,15 +861,17 @@ install_binary() {
         if [[ -L "$target" || ! -f "$INSTALL_DIR/.ii-install.json" ]]; then
             die "$EXIT_INSTALLATION_FAILED" "Existing ii has no standalone receipt. Use its owner or move it after verification."
         fi
-        if ! "$target" self-info --json | grep -q '"update_eligible":true'; then
-            die "$EXIT_INSTALLATION_FAILED" "Existing ii does not match its receipt."
-        fi
+        verify_managed_install
+    elif [[ -e "$INSTALL_DIR/.ii-install.json" || -L "$INSTALL_DIR/.ii-install.json" ]]; then
+        die "$EXIT_INSTALLATION_FAILED" "An orphaned installation receipt exists. Recover it before installing."
     fi
 
     # Backup existing binary
     if [[ -f "$target" ]]; then
         PREV_BIN_BACKUP="$TMP_BASE/ii.prev.backup"
         cp "$target" "$PREV_BIN_BACKUP"
+        PREV_RECEIPT_BACKUP="$TMP_BASE/ii.prev.receipt"
+        cp "$INSTALL_DIR/.ii-install.json" "$PREV_RECEIPT_BACKUP"
         print_info "Backed up existing binary"
     fi
     
@@ -843,17 +897,19 @@ rollback_install() {
     if [[ -n "$PREV_BIN_BACKUP" ]] && [[ -f "$PREV_BIN_BACKUP" ]]; then
         print_info "Restoring previous binary..."
         if [[ -w "$INSTALL_DIR" ]]; then
-            cp "$PREV_BIN_BACKUP" "$target"
+            install -m 755 "$PREV_BIN_BACKUP" "$target" || return 1
+            install -m 644 "$PREV_RECEIPT_BACKUP" "$INSTALL_DIR/.ii-install.json" || return 1
         else
-            run_sudo cp "$PREV_BIN_BACKUP" "$target"
+            run_sudo install -m 755 "$PREV_BIN_BACKUP" "$target" || return 1
+            run_sudo install -m 644 "$PREV_RECEIPT_BACKUP" "$INSTALL_DIR/.ii-install.json" || return 1
         fi
         print_info "Previous binary restored"
     elif [[ -f "$target" ]]; then
         print_info "Removing partially installed binary..."
         if [[ -w "$INSTALL_DIR" ]]; then
-            rm -f "$target"
+            rm -f -- "$target" "$INSTALL_DIR/.ii-install.json" || return 1
         else
-            run_sudo rm -f "$target"
+            run_sudo rm -f -- "$target" "$INSTALL_DIR/.ii-install.json" || return 1
         fi
     else
         print_info "No installation to roll back"
@@ -874,6 +930,7 @@ uninstall_binary() {
     if [[ ! -x "$target" ]]; then
         die "$EXIT_INSTALLATION_FAILED" "Installed binary unavailable. Verify ownership and recover manually."
     fi
+    verify_managed_install
     if [[ -w "$INSTALL_DIR" ]]; then
         "$target" self-uninstall
     else
@@ -934,8 +991,9 @@ ${COLOR_BOLD}BACKEND FEATURES${COLOR_RESET}
     https://github.com/nathansandev/ii/blob/main/dev/docs/backends.md
 
 ${COLOR_BOLD}ARGUMENTS${COLOR_RESET}
-    VERSION                  Version to install (default: latest)
-                             Can be a version number (e.g., 1.0.0) or 'latest'
+    VERSION                  Version pinned to this installer (default: latest)
+                             'latest' selects this installer's release tag.
+                             Download a different installer to select another tag.
 
 ${COLOR_BOLD}ENVIRONMENT VARIABLES${COLOR_RESET}
     INSTALL_DIR              Override installation directory
@@ -1145,7 +1203,6 @@ main() {
     fi
     
     # Mark success
-    INSTALLATION_FAILED=false
     ROLLBACK_READY=false
     
     # Show completion summary

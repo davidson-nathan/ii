@@ -50,6 +50,7 @@ fn test_git_install() {
 
     let assets = vec![
         GitAsset {
+            digest: None,
             name: "bat-v1.0.0-x86_64-unknown-linux-gnu.tar.gz".to_string(),
             download_url: "https://example.com/bat.tar.gz".to_string(),
             size: 1024,
@@ -59,6 +60,7 @@ fn test_git_install() {
             operating_system: Some(OperatingSystem::Linux),
         },
         GitAsset {
+            digest: None,
             name: "bat_1.0.0_amd64.deb".to_string(),
             download_url: "https://example.com/bat.deb".to_string(),
             size: 2048,

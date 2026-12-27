@@ -21,8 +21,8 @@ for the command list.
 .B install [PACKAGE ...]
 Install packages. A package can also be supplied directly after ii.
 For downloads without a source checksum, supply a trusted digest with
-\-\-checksum SHA256. The deprecated \-\-insecure option does not bypass
-verification. Use \-\-slot to install a separate version.
+\-\-checksum SHA256. The unsafe \-\-insecure option skips third-party artifact
+checksums and publisher signatures for one invocation. Use \-\-slot to install a separate version.
 .TP
 .B remove [PACKAGE ...], purge [PACKAGE ...]
 Remove packages. Purge also removes configuration where supported.

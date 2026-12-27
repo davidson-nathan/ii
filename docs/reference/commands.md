@@ -109,7 +109,7 @@ ii <package> [package...] [options]
 | --- | --- |
 | `--refresh` | Refresh relevant metadata before install |
 | `--checksum <SHA256>` | Expected digest for a downloaded artifact |
-| `--insecure` | Allow a download without an available checksum |
+| `--insecure` | Skip third-party artifact checksums and publisher signatures for this command (alias `--skip-verification`). Conflicts with `--checksum`. |
 | `--slot <SLOT>` | Install to a named slot |
 | `--format <FORMAT>` | Preferred git asset format |
 | `--asset <NUMBER\|NAME>` | Git asset by 1-based index or exact file name |
@@ -426,3 +426,9 @@ Full list: [configuration](configuration.md#environment-variables).
 `ii completions tlsh --workspace <WORKSPACE>` installs workspace-scoped tlsh completion. Add `--force` to replace a different existing completion.
 
 [Documentation index](../README.md)
+
+
+## Publisher trust
+
+Use `ii trust add`, `list`, `show`, `revoke`, `remove` and `mode` to manage
+[adaptive verification](../signing-keys.md#adaptive-verification).

@@ -248,6 +248,13 @@ impl CrossUpdater {
         }
 
         crate::infra::verification::verify_file(&download_path, checksum.as_deref())?;
+        crate::infra::verification::verify_download(
+            &self.config,
+            &update_info.package_info.url,
+            &download_path,
+            false,
+        )
+        .await?;
 
         // ============================================================
         // STEP 2: Extract to TEMPORARY location
@@ -464,7 +471,7 @@ impl CrossUpdater {
 
         // Check if we need to download (either doesn't exist or is corrupt)
         let need_download = if download_path.exists() {
-            if let Some(expected_sha256) = &update_info.package_info.sha256 {
+            if let Some(expected_sha256) = &checksum {
                 if let Ok(metadata) = std::fs::metadata(&download_path) {
                     if metadata.len() == 0 {
                         true
@@ -510,7 +517,7 @@ impl CrossUpdater {
             )
             .await?;
 
-            if let Some(expected_sha256) = &update_info.package_info.sha256 {
+            if let Some(expected_sha256) = &checksum {
                 let downloader = crate::infra::download::Downloader::new();
                 if let Ok(false) = downloader.verify_sha256(&download_path, expected_sha256) {
                     return Err(IiError::VerificationFailed(format!(
@@ -524,7 +531,7 @@ impl CrossUpdater {
                 cache.set(
                     &update_info.package_info.url,
                     &download_path,
-                    update_info.package_info.sha256.clone(),
+                    checksum.clone(),
                 )?;
             }
         }

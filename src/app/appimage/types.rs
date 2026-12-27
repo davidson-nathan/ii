@@ -37,6 +37,7 @@ pub struct AppImageInstallResult {
 
 #[derive(Debug)]
 pub struct AppImageUpdateInfo {
+    pub provenance: Option<crate::infra::verification::Provenance>,
     pub current_version: String,
     pub latest_version: String,
     pub download_url: String,

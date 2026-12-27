@@ -160,6 +160,7 @@ mod tests {
     #[test]
     fn render_asset_row_includes_detected_metadata() {
         let asset = GitAsset {
+            digest: None,
             name: "tool-v1.0.0-x86_64-linux-gnu.tar.gz".to_string(),
             download_url: "https://example.com/tool-v1.0.0-x86_64-linux-gnu.tar.gz".to_string(),
             size: 10_485_760,

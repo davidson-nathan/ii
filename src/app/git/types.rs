@@ -146,6 +146,8 @@ pub struct GitTarget {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitAsset {
+    #[serde(default)]
+    pub digest: Option<String>,
     pub name: String,
     pub download_url: String,
     pub size: u64,
@@ -158,6 +160,7 @@ pub struct GitAsset {
 impl GitAsset {
     pub fn from_name_and_url(name: String, download_url: String, size: u64) -> Self {
         Self {
+            digest: None,
             format: super::releases::detect_format(&name),
             architecture: super::releases::extract_architecture(&name),
             libc: super::releases::extract_libc(&name),
@@ -664,8 +667,13 @@ impl GitHubReleaseResponse {
             assets: self
                 .assets
                 .into_iter()
-                .map(|asset| {
-                    GitAsset::from_name_and_url(asset.name, asset.browser_download_url, asset.size)
+                .map(|asset| GitAsset {
+                    digest: asset.digest,
+                    ..GitAsset::from_name_and_url(
+                        asset.name,
+                        asset.browser_download_url,
+                        asset.size,
+                    )
                 })
                 .collect(),
         }
@@ -674,6 +682,7 @@ impl GitHubReleaseResponse {
 
 #[derive(Debug, Deserialize)]
 struct GitHubAssetResponse {
+    digest: Option<String>,
     name: String,
     browser_download_url: String,
     #[serde(default)]

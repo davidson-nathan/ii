@@ -21,6 +21,7 @@ struct InfoJson {
     install_date: String,
     latest_available: Option<String>,
     has_update: bool,
+    verification: Option<serde_json::Value>,
     recent_history: Vec<HistoryEntryJson>,
 }
 
@@ -47,10 +48,22 @@ pub fn cmd_info(history: &History, package: &str, json: bool) -> Result<()> {
         .collect();
 
     let recent = history.get_package_history(package)?;
+    let evidence = recent
+        .iter()
+        .find(|op| {
+            op.slot == pkg.slot
+                && op.success
+                && !op.undone
+                && matches!(op.action.as_str(), "install" | "update")
+        })
+        .map(|op| history.verification(op.id))
+        .transpose()?
+        .flatten();
     let recent: Vec<_> = recent.into_iter().take(10).collect();
 
     if json {
         let payload = InfoJson {
+            verification:evidence.as_ref().map(|v|serde_json::json!({"publisher":v.verified_key_fingerprint,"expected_sha256":v.expected_checksum,"computed_sha256":v.computed_checksum})),
             schema_version: JSON_SCHEMA_VERSION,
             name: pkg.name.clone(),
             source: pkg.source.clone(),
@@ -84,6 +97,16 @@ pub fn cmd_info(history: &History, package: &str, json: bool) -> Result<()> {
     out.key_value("Source", &pkg.source);
     out.key_value("Version", &pkg.version);
     out.key_value("Slot", &pkg.slot);
+    if let Some(v) = evidence {
+        if let Some(pin) = v.verified_key_fingerprint {
+            out.key_value("Verified publisher", pin);
+        } else if v.expected_checksum.is_some() {
+            out.key_value("Verification", "SHA-256 only");
+        } else {
+            out.key_value("Verification", "No expected checksum recorded");
+        }
+        out.key_value("Computed SHA256", v.computed_checksum);
+    }
     if slots.len() > 1 {
         out.key_value("Slots", slots.join(", "));
     }

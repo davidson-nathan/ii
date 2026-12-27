@@ -1114,10 +1114,13 @@ async fn update_appimage_package(
         .await?;
 
     if let Some(update) = update {
+        if config.dry_run() {
+            return Ok(());
+        }
         // The handler already swapped the file atomically; record the
         // resolved artifact URL so undo can re-fetch this exact version.
         history.update_package_version(&pkg.name, &pkg.slot, &update.latest_version)?;
-        history.record_update_with_context(
+        let id = history.record_update_with_context(
             &pkg.name,
             PackageSource::AppImage,
             &pkg.slot,
@@ -1128,6 +1131,9 @@ async fn update_appimage_package(
             None,
             None,
         )?;
+        if let Some(proof) = update.provenance {
+            history.record_verification(id, &proof)?;
+        }
         out.success(format!(
             "Updated '{}' from {} to {}",
             pkg.name, update.current_version, update.latest_version

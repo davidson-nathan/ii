@@ -3,6 +3,10 @@
 **/*.rs.bk
 Cargo.lock.bak
 
+# Python bytecode
+__pycache__/
+*.py[cod]
+
 # Auto-generated version source (produced by scripts/generate_version.sh).
 # Git-derived; never committed. Tracked fallback lives in src/ii_version.rs.
 /src/ii_version_generated.rs

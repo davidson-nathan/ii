@@ -320,10 +320,17 @@ impl PackageManagerExecutor {
         };
 
         let provenance = if is_remote {
+            let pin = crate::infra::verification::verify_download(
+                &self.config,
+                package,
+                std::path::Path::new(&tarball_path),
+                false,
+            )
+            .await?;
             Some(crate::infra::verification::Provenance::from_file(
                 std::path::Path::new(&tarball_path),
                 checksum.as_deref(),
-                None,
+                pin,
             )?)
         } else {
             None

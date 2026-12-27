@@ -56,6 +56,7 @@ impl AppImageHandler {
                 content_length,
             );
             return Ok(Some(AppImageUpdateInfo {
+                provenance: None,
                 current_version: current_version.to_string(),
                 latest_version,
                 download_url: resolved_url,
@@ -105,7 +106,19 @@ impl AppImageHandler {
             checksum.as_deref(),
         )
         .await?;
-        crate::infra::appimage_signature::verify_if_configured(&temp_path)?;
+        let pin = crate::infra::verification::verify_download_from(
+            &self.config,
+            source_url,
+            &update.download_url,
+            &temp_path,
+            true,
+        )
+        .await?;
+        let proof = crate::infra::verification::Provenance::from_file(
+            &temp_path,
+            checksum.as_deref(),
+            pin,
+        )?;
         self.make_executable(&temp_path)?;
         self.output.show_install("Making executable...", 100);
 
@@ -131,7 +144,10 @@ impl AppImageHandler {
         self.output.show_install("Replacing old version...", 100);
         let _ = fs::remove_file(&temp_path);
 
-        Ok(Some(AppImageUpdateInfo { ..update }))
+        Ok(Some(AppImageUpdateInfo {
+            provenance: Some(proof),
+            ..update
+        }))
     }
 }
 

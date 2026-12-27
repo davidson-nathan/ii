@@ -129,14 +129,15 @@ pub async fn update_tar_package(
     ));
 
     // ── 4. Perform the tarball update ────────────────────────────────
-    let transaction = perform_tarball_update(config, &latest, prompt_behavior).await?;
+    let (transaction, proof) =
+        perform_tarball_update(config, &latest, &repo_config.url, prompt_behavior).await?;
 
     // ── 5. Update history database before committing the swap ────────
     // A database failure rolls the transaction back instead of leaving the
     // new version installed without a history entry.
     let record_result = (|| -> Result<()> {
         history.update_package_version(package_name, &installed_pkg.slot, &latest.version)?;
-        history.record_update_with_context(
+        let id = history.record_update_with_context(
             package_name,
             crate::core::source::PackageSource::Tar,
             &installed_pkg.slot,
@@ -147,6 +148,7 @@ pub async fn update_tar_package(
             None,
             None,
         )?;
+        history.record_verification(id, &proof)?;
         Ok(())
     })();
     if let Err(error) = record_result {
@@ -175,7 +177,8 @@ pub async fn reinstall_tar_package(
     pkg_info: &PackageInfo,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    let transaction = perform_tarball_update(config, pkg_info, prompt_behavior).await?;
+    let (transaction, _) =
+        perform_tarball_update(config, pkg_info, &pkg_info.url, prompt_behavior).await?;
     if let Err(error) = history.update_package_version(package_name, slot, &pkg_info.version) {
         transaction.rollback()?;
         return Err(error);
@@ -259,7 +262,8 @@ pub async fn reinstall_tar_version(
         desktop_entry_path: None,
     };
 
-    let transaction = perform_tarball_update(config, &pkg_info, prompt_behavior).await?;
+    let (transaction, _) =
+        perform_tarball_update(config, &pkg_info, &repo_config.url, prompt_behavior).await?;
     if let Err(error) = history.update_package_version(package_name, slot, version) {
         transaction.rollback()?;
         return Err(error);
@@ -282,8 +286,9 @@ pub async fn reinstall_tar_version(
 async fn perform_tarball_update(
     config: &Config,
     pkg_info: &PackageInfo,
+    repo_url: &str,
     prompt_behavior: PromptBehavior,
-) -> Result<Transaction> {
+) -> Result<(Transaction, crate::infra::verification::Provenance)> {
     let is_root = crate::security::Security::is_root();
 
     // ── Resolve paths ────────────────────────────────────────────────
@@ -325,7 +330,19 @@ async fn perform_tarball_update(
     }
 
     // ================================================================
-    crate::infra::verification::verify_file(&download_path, checksum.as_deref())?;
+    let pin = crate::infra::verification::verify_download_from(
+        config,
+        repo_url,
+        &pkg_info.url,
+        &download_path,
+        false,
+    )
+    .await?;
+    let proof = crate::infra::verification::Provenance::from_file(
+        &download_path,
+        checksum.as_deref(),
+        pin,
+    )?;
 
     // STEP 2: Extract to temporary location
     // ================================================================
@@ -372,7 +389,7 @@ async fn perform_tarball_update(
             if temp_extract_dir.exists() {
                 let _ = std::fs::remove_dir_all(&temp_extract_dir);
             }
-            Ok(transaction)
+            Ok((transaction, proof))
         }
         Err(e) => {
             let out = crate::cli::output::Output::new();

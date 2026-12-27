@@ -39,12 +39,12 @@ fn section_data(
     Ok(data)
 }
 
-/// The signature covers the hexadecimal SHA256 of the file with the
+/// The signature covers the raw SHA256 of the file with the
 /// .sha256_sig and .sig_key sections replaced by zero bytes. The embedded
 /// public key is never used as a trust anchor.
 pub fn verify_if_configured(path: &Path) -> Result<Option<String>> {
     let Some(key) = std::env::var_os("II_APPIMAGE_SIGNING_KEY") else {
-        return Err(invalid());
+        return Ok(None);
     };
     verify(path, Path::new(&key))
 }
@@ -133,7 +133,10 @@ pub fn verify(path: &Path, key: &Path) -> Result<Option<String>> {
         }
     }
     let signature = signature.ok_or_else(invalid)?;
-    if signature.len() < 64 || signature[64..].iter().any(|b| *b != 0) || ranges.len() != 2 {
+    let armored = signature.starts_with(b"-----BEGIN PGP SIGNATURE-----");
+    if ranges.len() != 2
+        || (!armored && (signature.len() < 64 || signature[64..].iter().any(|b| *b != 0)))
+    {
         return Err(invalid());
     }
     ranges.sort_unstable();
@@ -155,6 +158,23 @@ pub fn verify(path: &Path, key: &Path) -> Result<Option<String>> {
         }
         hash.update(&buffer[..n]);
         position += n as u64;
+    }
+    if armored {
+        let end = signature
+            .iter()
+            .position(|b| *b == 0)
+            .unwrap_or(signature.len());
+        if signature[end..].iter().any(|b| *b != 0) {
+            return Err(invalid());
+        }
+        let digest = format!("{:x}", hash.finalize());
+        return super::publisher_signatures::verify_openpgp(
+            digest.as_bytes(),
+            &signature[..end],
+            key,
+        )
+        .map(Some)
+        .map_err(IiError::IntegrityError);
     }
     let key_text = std::fs::read_to_string(key)?;
     let key_text = key_text.trim();

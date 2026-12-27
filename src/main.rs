@@ -183,7 +183,11 @@ fn run(cli: Cli) -> Result<()> {
     }
 
     let mode = determine_config_mode(&overrides)?;
-    let db_config = Config::with_mode(mode)?;
+    let mut db_config = Config::with_mode(mode)?;
+    if let Some(Commands::Trust { action }) = cli.command {
+        db_config.set_dry_run(overrides.dry_run);
+        return ii::infra::trust::run(&db_config, action, overrides.yes, overrides.non_interactive);
+    }
     let root = db_config.root_dir.clone();
     let default = db_config.db_path.clone();
     let registry_only = matches!(
@@ -223,8 +227,16 @@ fn run(cli: Cli) -> Result<()> {
 
     match cli.command.as_ref() {
         Some(Commands::Update {
-            packages, check, ..
+            packages,
+            check,
+            insecure,
+            ..
         }) if packages.len() == 1 && packages[0] == "ii" => {
+            if *insecure {
+                return Err(IiError::ValidationError(
+                    "Official ii updates always require verification".into(),
+                ));
+            }
             let rt = tokio::runtime::Runtime::new().map_err(|e| IiError::Unknown(e.to_string()))?;
             return rt.block_on(ii::self_manage::update(VERSION, *check, overrides.dry_run));
         }
@@ -634,6 +646,7 @@ fn run(cli: Cli) -> Result<()> {
                 overrides.non_interactive,
             ))?;
         }
+        Some(Commands::Trust { .. }) => unreachable!("trust handled before database startup"),
         Some(Commands::Key { action }) => match action {
             ii::cli::KeyAction::List => {
                 for key in ii::infra::gpg::list_keys()? {

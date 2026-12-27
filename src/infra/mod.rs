@@ -22,3 +22,6 @@ pub mod terminal;
 pub mod unix;
 pub mod verification;
 pub mod version_text;
+
+pub mod publisher_signatures;
+pub mod trust;
