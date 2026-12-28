@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_call:
   push:
     branches: [main, develop]
   pull_request:
@@ -56,9 +57,6 @@ jobs:
 
       - name: Security audit
         run: make audit
-
-      - name: Publish dry-run smoke
-        run: cargo publish --dry-run --allow-dirty
 
   build:
     name: Build

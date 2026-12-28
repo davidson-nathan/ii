@@ -1,5 +1,9 @@
 name: Release
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 on:
   push:
     tags:
@@ -10,6 +14,20 @@ permissions:
   id-token: write
 
 jobs:
+  quality:
+    name: CI
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  integration:
+    name: Docker integration
+    permissions:
+      contents: read
+    uses: ./.github/workflows/system-tests.yml
+    with:
+      target: all
+
   build-arch:
     name: Build Arch
     runs-on: ubuntu-latest
@@ -120,7 +138,7 @@ jobs:
           apt-get update
           apt-get install -y \
             pkg-config libssl-dev libclang-dev build-essential \
-            libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
+            libdpkg-dev libmd-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
             libzstd-dev libarchive-dev dpkg-dev
 
       - name: Make scripts executable
@@ -201,7 +219,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bash curl ca-certificates pkg-config libssl-dev libclang-dev build-essential \
-            libdpkg-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
+            libdpkg-dev libmd-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
             libzstd-dev libarchive-dev dpkg-dev
 
       - name: Make scripts executable
@@ -422,6 +440,8 @@ jobs:
   release:
     name: Create Release
     needs:
+      - quality
+      - integration
       - build-arch
       - build-debian
       - build-ubuntu
@@ -574,22 +594,39 @@ jobs:
             rm -rf "$tmp"
           done
 
-      - name: Create Release and Upload All Assets
-        uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
-        with:
-          files: |
-            artifacts/**/*.tar.gz
-            artifacts/**/*.deb
-            artifacts/**/*.rpm
-            artifacts/**/*.pkg.tar.zst
-            artifacts/SHA256SUMS
-            artifacts/SHA256SUMS.ed25519
-          body_path: release-notes.md
-          draft: false
-          prerelease: false
-          generate_release_notes: false
+      - name: Upload, verify and publish release
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t files < <(find artifacts -type f \
+            \( -name '*.tar.gz' -o -name '*.deb' -o -name '*.rpm' \
+               -o -name '*.pkg.tar.zst' -o -name SHA256SUMS \
+               -o -name SHA256SUMS.ed25519 \) -print0)
+          (("${#files[@]}" > 0))
+          test -s artifacts/SHA256SUMS
+          test -s artifacts/SHA256SUMS.ed25519
+          test -s release-notes.md
+
+          release_id=""
+          cleanup_draft() {
+            if [[ -n "$release_id" ]]; then
+              is_draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq .draft) || return
+              if [[ "$is_draft" == true ]]; then
+                gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$release_id"
+              fi
+            fi
+          }
+          trap cleanup_draft EXIT
+          release_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            --raw-field "tag_name=$GITHUB_REF_NAME" --raw-field "name=$GITHUB_REF_NAME" \
+            --raw-field "body=$(cat release-notes.md)" -F draft=true -F prerelease=false --jq .id)
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY"
+          diff -u \
+            <(printf '%s\n' "${files[@]##*/}" | sort) \
+            <(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" --jq '.[].name' | sort)
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F draft=false -F prerelease=false --jq .html_url
 
       - name: Debug release job on failure
         if: ${{ failure() }}

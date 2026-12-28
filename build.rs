@@ -44,6 +44,8 @@ fn main() {
 
     if cfg!(feature = "dpkg") {
         println!("cargo:rustc-link-lib=dpkg");
+        // libdpkg's static archive uses the BSD libmd MD5 interface.
+        println!("cargo:rustc-link-lib=md");
     }
 
     if cfg!(feature = "flatpak") {

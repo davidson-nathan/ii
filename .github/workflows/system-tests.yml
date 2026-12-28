@@ -1,5 +1,10 @@
 name: Docker integration
 on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
   pull_request:
     branches: [main, develop]
   push:

@@ -99,18 +99,29 @@ mod tests {
 
     #[test]
     fn test_get_user_ids_current_user() {
-        // Get current user's IDs - should work on any system
-        // Use HOME or USER env vars to get current user
-        let username = env::var("USER")
-            .or_else(|_| env::var("USERNAME"))
-            .unwrap_or_else(|_| "root".to_string());
+        let username = std::process::Command::new("id")
+            .arg("-un")
+            .output()
+            .expect("id must be available");
+        assert!(username.status.success());
+        let username = String::from_utf8(username.stdout).unwrap();
+        let username = username.trim();
+        let (uid, gid) = Security::get_user_ids(username).unwrap();
 
-        let result = Security::get_user_ids(&username);
-        assert!(result.is_ok());
-
-        let (uid, gid) = result.unwrap();
-        assert!(uid > 0);
-        assert!(gid > 0);
+        // Root legitimately has UID and GID zero in the native Docker jobs.
+        for (flag, actual) in [("-u", uid), ("-g", gid)] {
+            let expected = std::process::Command::new("id")
+                .args([flag, username])
+                .output()
+                .expect("id must be available");
+            assert!(expected.status.success());
+            let expected: u32 = String::from_utf8(expected.stdout)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert_eq!(actual, expected);
+        }
     }
 
     #[test]
