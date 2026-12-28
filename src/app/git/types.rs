@@ -749,6 +749,44 @@ struct GitLabSourceAsset {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn pinned_github_release_uses_single_request() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api_base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let size = stream.read(&mut request).unwrap();
+            assert!(String::from_utf8_lossy(&request[..size])
+                .starts_with("GET /repos/owner/tool/releases/tags/v1.0.0 "));
+            let body = r#"{"tag_name":"v1.0.0","assets":[{"name":"tool-linux-x86_64.tar.gz","browser_download_url":"https://example.com/tool.tar.gz"}]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let target = GitTarget {
+            platform: GitPlatform::GitHub,
+            original_url: "https://github.com/owner/tool".into(),
+            host: "github.com".into(),
+            owner: "owner".into(),
+            repo: "tool".into(),
+            project_path: "owner/tool".into(),
+            api_base_url,
+        };
+        let client = GitHubClient::new(reqwest::Client::builder().no_proxy().build().unwrap());
+        let release = client.fetch_release(&target, "v1.0.0").await.unwrap();
+        assert_eq!(release.version, "v1.0.0");
+        assert_eq!(release.assets[0].format, AssetFormat::TarGz);
+        server.join().unwrap();
+    }
+
     #[test]
     fn detect_format_and_metadata_from_filename() {
         let asset = GitAsset::from_name_and_url(

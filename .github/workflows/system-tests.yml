@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   ubuntu:
-    name: Ubuntu hosted lifecycle
+    name: Ubuntu hosted
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -51,6 +51,29 @@ jobs:
           fi
           sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" RUNNER_OS="$RUNNER_OS" \
             II_GITHUB_HOSTED_UBUNTU=1 "$test_binary" --ignored --exact native_lifecycle --nocapture
+      - name: Live source installation smoke test
+        env:
+          II_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Run pinned live Git and URL installs once on Ubuntu.
+          target_dir=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+          binary="$target_dir/debug/ii"
+          test -x "$binary"
+          export HOME
+          HOME=$(mktemp -d)
+          export XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" \
+            XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state"
+          args=(--user --yes --non-interactive)
+          checksum=1e8738e5e96877428e342cca1ec248c8f5b275246a91ebbc991b706ede8e4d7f
+
+          timeout -k 10s 5m "$binary" "${args[@]}" install git:https://github.com/davidson-nathan/cfx \
+            --version v0.1.0 --asset cfx-linux-x86_64.tar.gz --checksum "$checksum" --slot smoke --cli
+          timeout -k 10s 2m "$binary" "${args[@]}" remove cfx@smoke
+          timeout -k 10s 5m "$binary" "${args[@]}" install \
+            url:https://github.com/davidson-nathan/cfx/releases/download/v0.1.0/cfx-linux-x86_64.tar.gz \
+            --name cfx --checksum "$checksum" --slot smoke --cli
+          timeout -k 10s 2m "$binary" "${args[@]}" remove cfx@smoke
 
   docker:
     name: Docker ${{ matrix.suite }}

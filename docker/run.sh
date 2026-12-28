@@ -35,25 +35,13 @@ PY
     done
     test -s "$fixture_dir/port"
     port=$(cat "$fixture_dir/port")
-    for kind in git url; do
-      HOME=$(mktemp -d)
-      export HOME XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" \
-        XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state"
-      args=(--user --yes --non-interactive)
-      if [[ $kind == git ]]; then
-        spec=git:https://github.com/sharkdp/bat
-      else
-        spec="url:http://127.0.0.1:$port/tool.tar.gz"
-      fi
-      extra=()
-      if [[ $kind == url ]]; then
-        extra=(--name bat --checksum "$checksum")
-      else
-        extra=(--format tar.gz)
-      fi
-      II_ALLOW_HTTP=1 timeout -k 10s 5m ii "${args[@]}" install "$spec" --slot smoke --cli "${extra[@]}"
-      timeout -k 10s 2m ii "${args[@]}" remove bat@smoke
-    done
+    HOME=$(mktemp -d)
+    export HOME XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache" \
+      XDG_DATA_HOME="$HOME/data" XDG_STATE_HOME="$HOME/state"
+    args=(--user --yes --non-interactive)
+    II_ALLOW_HTTP=1 timeout -k 10s 5m ii "${args[@]}" install \
+      "url:http://127.0.0.1:$port/tool.tar.gz" --slot smoke --cli --name bat --checksum "$checksum"
+    timeout -k 10s 2m ii "${args[@]}" remove bat@smoke
     ;;
   debian|ubuntu|arch|fedora)
     [[ $(cat /opt/ii/distro) == "$1" ]] || exit 2
