@@ -103,6 +103,8 @@ RESOLVED_VERSION=""
 PREV_BIN_BACKUP=""
 PREV_RECEIPT_BACKUP=""
 ROLLBACK_READY=false
+PATH_REFRESH_NEEDED=false
+PATH_CONFIG_DIR=""
 UNINSTALL_MODE=false
 USER_CANCELLED=false
 
@@ -297,6 +299,9 @@ print_completion() {
     printf '\n============================================================\n'
     print_centered "Run: ii --help"
     printf '============================================================\n'
+    if [[ "$PATH_REFRESH_NEEDED" == true ]]; then
+        print_info "Open a new terminal to load $PATH_CONFIG_DIR into PATH."
+    fi
 }
 
 # Print a progress step
@@ -790,6 +795,70 @@ create_user_directories() {
     print_success "User directories created"
 }
 
+# Add user-owned installations to the user's shell startup files. A child
+# installer cannot change the environment of the shell that launched it.
+configure_user_path() {
+    [[ $EUID -ne 0 ]] || return 0
+    local install_path
+    install_path=$(cd -- "$INSTALL_DIR" && pwd -P) || return 0
+    case "$install_path" in
+        "$HOME"/*) ;;
+        *) return 0 ;;
+    esac
+    # Leave startup files and the completion output alone when already on PATH.
+    case ":${PATH:-}:" in
+        *:"$install_path":*) return 0 ;;
+    esac
+
+    local shell_name="${SHELL:-}"
+    shell_name="${shell_name##*/}"
+    case "$shell_name" in
+        bash|zsh|fish) ;;
+        *)
+            print_warning "Add $install_path to PATH in your shell configuration."
+            return 0
+            ;;
+    esac
+    if ! python3 - "$install_path" "$shell_name" <<'PY'
+import os
+import shlex
+import sys
+from pathlib import Path
+
+directory, shell = sys.argv[1:]
+home = Path.home()
+if shell == "bash":
+    login = next((home / name for name in (".bash_profile", ".bash_login", ".profile")
+                  if (home / name).exists()), home / ".profile")
+    files = [home / ".bashrc", login]
+elif shell == "zsh":
+    files = [Path(os.environ.get("ZDOTDIR") or home) / ".zshrc"]
+else:
+    files = [Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "fish/conf.d/ii-path.fish"]
+
+if shell == "fish":
+    quoted = "'" + directory.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    line = "fish_add_path -- " + quoted
+else:
+    quoted = shlex.quote(directory)
+    line = 'case ":$PATH:" in *:' + quoted + ':*) ;; *) export PATH=' + quoted + ':"$PATH" ;; esac'
+marker = "# ii installer PATH"
+for file in files:
+    file.parent.mkdir(parents=True, exist_ok=True)
+    content = file.read_text() if file.exists() else ""
+    block = marker + "\n" + line + "\n"
+    if block not in content:
+        with file.open("a") as stream:
+            stream.write(("\n" if content and not content.endswith("\n") else "") + block)
+PY
+    then
+        print_warning "Could not update shell startup files. Add $install_path to PATH manually."
+        return 0
+    fi
+    PATH_REFRESH_NEEDED=true
+    PATH_CONFIG_DIR="$install_path"
+}
+
 # ==============================================================================
 # INSTALLATION FUNCTIONS
 # ==============================================================================
@@ -984,6 +1053,7 @@ ${COLOR_BOLD}OPTIONS${COLOR_RESET}
     -q, --quiet              Suppress non-essential output
     --install-dir <PATH>     Override installation directory
                              (default: /usr/local/bin)
+                             User-local installs update shell startup PATH.
     --log-file <PATH>        Log installation details to file
     --no-color               Disable colored output
     --uninstall              Uninstall ii from the system
@@ -1215,6 +1285,7 @@ main() {
     
     # Mark success
     ROLLBACK_READY=false
+    configure_user_path
     
     # Show completion summary
     local system_dirs=false

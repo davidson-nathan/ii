@@ -18,6 +18,99 @@ fn guided_setup_contains_stages_and_completion() {
 }
 
 #[test]
+fn user_path_setup_is_idempotent_and_quotes_directories() {
+    use std::fs;
+    use std::process::Command;
+
+    let script = include_str!("../install.sh");
+    let setup = script
+        .split_once("if ! python3 - \"$install_path\" \"$shell_name\" <<'PY'\n")
+        .unwrap()
+        .1
+        .split_once("\nPY\n")
+        .unwrap()
+        .0;
+    for shell in ["bash", "zsh", "fish"] {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join("my tools' bin");
+        fs::create_dir(&bin).unwrap();
+        let run = || {
+            Command::new("python3")
+                .args(["-c", setup, bin.to_str().unwrap(), shell])
+                .env("HOME", home.path())
+                .env_remove("ZDOTDIR")
+                .env_remove("XDG_CONFIG_HOME")
+                .output()
+                .unwrap()
+        };
+        assert!(run().status.success());
+        let file = home.path().join(match shell {
+            "bash" => ".bashrc",
+            "zsh" => ".zshrc",
+            _ => ".config/fish/conf.d/ii-path.fish",
+        });
+        let first = fs::read_to_string(&file).unwrap();
+        assert!(run().status.success());
+        assert_eq!(fs::read_to_string(&file).unwrap(), first);
+        if shell == "bash" {
+            let output = Command::new("bash")
+                .args(["-c", "source \"$HOME/.bashrc\"; printf '%s' \"$PATH\""])
+                .env("HOME", home.path())
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            assert!(String::from_utf8(output.stdout)
+                .unwrap()
+                .starts_with(bin.to_str().unwrap()));
+        }
+    }
+}
+
+#[test]
+fn installer_skips_path_setup_when_directory_is_already_on_path() {
+    use std::fs;
+    use std::process::Command;
+
+    // User-local setup intentionally does not modify root's shell files.
+    if Command::new("id").arg("-u").output().unwrap().stdout == b"0\n" {
+        return;
+    }
+    let script = include_str!("../install.sh");
+    let function = script
+        .split_once("configure_user_path() {")
+        .unwrap()
+        .1
+        .split_once("# ==============================================================================\n# INSTALLATION FUNCTIONS")
+        .unwrap()
+        .0;
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let harness = format!(
+        "set -eu\nprint_warning() {{ exit 1; }}\nPATH_REFRESH_NEEDED=false\nconfigure_user_path() {{ {function}\nconfigure_user_path\nprintf '%s' \"$PATH_REFRESH_NEEDED\""
+    );
+    let run = |path: &str| {
+        Command::new("bash")
+            .args(["-c", &harness])
+            .env("HOME", home.path())
+            .env("SHELL", "/bin/bash")
+            .env("INSTALL_DIR", &bin)
+            .env("PATH", path)
+            .output()
+            .unwrap()
+    };
+    let base = std::env::var("PATH").unwrap();
+    let present = run(&format!("{}:{base}", bin.display()));
+    assert!(present.status.success());
+    assert_eq!(present.stdout, b"false");
+    assert!(!home.path().join(".bashrc").exists());
+    let missing = run(&base);
+    assert!(missing.status.success());
+    assert_eq!(missing.stdout, b"true");
+    assert!(home.path().join(".bashrc").exists());
+}
+
+#[test]
 fn invalid_option_does_not_remove_existing_binary() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;

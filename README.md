@@ -8,20 +8,24 @@ Git releases, Flatpaks, AppImages, and more.
 
 ## Install
 
-For a system-wide install, run
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/davidson-nathan/ii/main/install.sh | sudo bash
-```
-
-For a user-local install without sudo, run
+For a personal install, run without sudo
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/davidson-nathan/ii/main/install.sh | bash -s -- --install-dir "$HOME/.local/bin"
 ```
 
-Ensure `~/.local/bin` is on your `PATH` for the user-local installation. Check
-your installation with `ii --version`.
+For a system-wide install, including use with `sudo ii`, run
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/davidson-nathan/ii/main/install.sh | sudo bash
+```
+
+For user-local installs, the installer adds the directory to the startup files
+for Bash, Zsh, or Fish only when it is missing from PATH. If it adds the
+directory, open a new terminal when prompted. Check with `ii --version`.
+
+**Warning:** System package management and other system-wide operations require
+sudo. Install ii system-wide to use `sudo ii`.
 
 ### Build from source
 
