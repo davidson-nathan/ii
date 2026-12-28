@@ -103,6 +103,14 @@ RESOLVED_VERSION=""
 PREV_BIN_BACKUP=""
 PREV_RECEIPT_BACKUP=""
 ROLLBACK_READY=false
+DOWNLOAD_PID=""
+DOWNLOAD_LINE_ACTIVE=false
+WORK_PID=""
+WORK_GROUP=false
+CREATED_DIRS=()
+CREATED_SYSTEM_DIRS=()
+CREATED_II_GROUP=false
+CREATED_II_GID=""
 PATH_REFRESH_NEEDED=false
 PATH_CONFIG_DIR=""
 UNINSTALL_MODE=false
@@ -399,6 +407,62 @@ init_temp_dir() {
     print_debug "Created temporary directory: $TMP_BASE"
 }
 
+# Track only directories that this invocation actually creates.
+create_tracked_directory() {
+    local dir="$1" privileged="$2" parent
+    [[ ! -d "$dir" ]] || return 0
+    parent=$(dirname -- "$dir")
+    if [[ "$parent" != "$dir" && ! -d "$parent" ]]; then
+        create_tracked_directory "$parent" "$privileged"
+    fi
+    if [[ "$privileged" == true ]]; then
+        run_sudo mkdir -m 755 -- "$dir"
+        CREATED_SYSTEM_DIRS+=("$dir")
+    else
+        mkdir -- "$dir"
+        CREATED_DIRS+=("$dir")
+    fi
+}
+
+# Never recursively remove installation directories. Preserve anything that
+# gained contents, including data created by another process.
+cleanup_created_directories() {
+    local i dir
+    for ((i=${#CREATED_DIRS[@]}-1; i>=0; i--)); do
+        dir=${CREATED_DIRS[i]}
+        if [[ -d "$dir" ]] && ! rmdir -- "$dir" 2>/dev/null; then
+            print_warning "Retained non-empty or inaccessible directory: $dir"
+        fi
+    done
+    for ((i=${#CREATED_SYSTEM_DIRS[@]}-1; i>=0; i--)); do
+        dir=${CREATED_SYSTEM_DIRS[i]}
+        if (( EUID == 0 )); then
+            rmdir -- "$dir" 2>/dev/null || :
+        else
+            sudo -n rmdir -- "$dir" 2>/dev/null || :
+        fi
+        if [[ -d "$dir" ]]; then
+            print_warning "Retained non-empty or inaccessible directory: $dir"
+        fi
+    done
+    if [[ "$CREATED_II_GROUP" == true && -n "$CREATED_II_GID" ]]; then
+        for dir in "${CREATED_SYSTEM_DIRS[@]}"; do
+            [[ ! -e "$dir" && ! -L "$dir" ]] || return 0
+        done
+        local entry name password gid members
+        entry=$(getent group ii 2>/dev/null) || return 0
+        IFS=: read -r name password gid members <<< "$entry"
+        if [[ "$gid" == "$CREATED_II_GID" && -z "$members" ]] &&
+            ! getent passwd | awk -F: -v gid="$gid" '$4 == gid {found=1} END {exit !found}'; then
+            if (( EUID == 0 )); then
+                groupdel ii 2>/dev/null || :
+            else
+                sudo -n groupdel ii 2>/dev/null || :
+            fi
+        fi
+    fi
+}
+
 # ==============================================================================
 # CLEANUP & SIGNAL HANDLING
 # ==============================================================================
@@ -406,28 +470,55 @@ init_temp_dir() {
 # Handle user interruption (Ctrl+C, etc.)
 handle_interrupt() {
     USER_CANCELLED=true
-    print_warning "Installation cancelled by user."
-    exit "$EXIT_USER_CANCELLED"
+    exit "${1:-$EXIT_USER_CANCELLED}"
 }
 
 # Roll back before removing temporary backups, including on interruption.
 cleanup_on_exit() {
     local exit_code=$?
+    trap - EXIT
     trap '' INT TERM
+    set +e
+    if [[ -n "${WORK_PID:-}" ]]; then
+        if [[ "$WORK_GROUP" == true ]]; then
+            kill -TERM -- "-$WORK_PID" 2>/dev/null
+        else
+            kill -TERM "$WORK_PID" 2>/dev/null
+        fi
+        wait "$WORK_PID" 2>/dev/null
+        WORK_PID=""
+    fi
+    if [[ -n "$DOWNLOAD_PID" ]]; then
+        kill -TERM "$DOWNLOAD_PID" 2>/dev/null
+        wait "$DOWNLOAD_PID" 2>/dev/null
+        DOWNLOAD_PID=""
+    fi
+    if [[ "$DOWNLOAD_LINE_ACTIVE" == true ]]; then
+        printf '\r\033[2K' >&2
+        DOWNLOAD_LINE_ACTIVE=false
+    fi
     if [[ "$exit_code" -ne 0 && "$ROLLBACK_READY" == true ]]; then
         if ! rollback_install; then
             printf 'Rollback failed. Recovery files retained at %s\n' "$TMP_BASE" >&2
-            return
+            exit "$exit_code"
         fi
     fi
-    if [[ -n "$TMP_BASE" ]]; then
-        rm -rf -- "$TMP_BASE"
+    if (( exit_code != 0 )); then
+        cleanup_created_directories
     fi
+    if [[ "$TMP_BASE" =~ ^/tmp/ii-install\.[[:alnum:]]+$ && -d "$TMP_BASE" && ! -L "$TMP_BASE" ]]; then
+        rm -rf -- "$TMP_BASE" || printf 'Could not remove temporary directory: %s\n' "$TMP_BASE" >&2
+    fi
+    if [[ "$USER_CANCELLED" == true ]]; then
+        print_warning "Installation cancelled."
+    fi
+    exit "$exit_code"
 }
 
 # Set up signal handlers
 setup_signal_handlers() {
-    trap handle_interrupt INT TERM
+    trap 'handle_interrupt 130' INT
+    trap 'handle_interrupt 143' TERM
     trap cleanup_on_exit EXIT
 }
 
@@ -535,24 +626,75 @@ require_sudo() {
 # NETWORK FUNCTIONS
 # ==============================================================================
 
+# Secure curl options shared by foreground and interruptible downloads.
+CURL_OPTIONS=(--proto '=https' --tlsv1.2 -fsSL)
+
 # Secure curl wrapper with TLS 1.2+
 # Usage: curl_secure <url> [curl_options...]
 curl_secure() {
-    curl --proto '=https' --tlsv1.2 -fsSL "$@"
+    curl "${CURL_OPTIONS[@]}" "$@"
 }
 
-# Show curl's live progress only for downloads in an interactive terminal.
-curl_download() {
-    if [[ "$QUIET" == true || ! -t 2 ]]; then
-        curl_secure "$@"
-        return
+# Render a compact progress line below the current installer step.
+render_download_progress() {
+    local bytes="$1" total="$2" percent filled_count filled empty
+    if [[ "$total" =~ ^[0-9]+$ ]] && (( total > 0 )); then
+        percent=$((bytes * 100 / total))
+        (( percent <= 100 )) || percent=100
+        filled_count=$((percent * 24 / 100))
+        printf -v filled '%*s' "$filled_count" ''
+        printf -v empty '%*s' "$((24 - filled_count))" ''
+        filled=${filled// /━}
+        empty=${empty// /─}
+        printf '\r\033[2K    %b[%b%s%b%s%b] %3d%%%b' \
+            "$COLOR_BLUE" "$COLOR_CYAN" "$filled" "$COLOR_BLUE" "$empty" \
+            "$COLOR_BLUE" "$percent" "$COLOR_RESET" >&2
+    else
+        printf '\r\033[2K    %b→%b %d KiB downloaded' \
+            "$COLOR_BLUE" "$COLOR_RESET" "$((bytes / 1024))" >&2
     fi
+}
 
-    local status=0
-    curl_secure --no-silent --progress-bar "$@" || status=$?
-    if (( status == 0 )); then
-        # curl ends its progress bar with a newline. Clear that line.
-        printf '\033[1A\r\033[2K' >&2
+# Keep curl quiet and render progress ourselves. The tracked PID lets the
+# EXIT trap stop the actual download before removing its temporary files.
+curl_download() {
+    local destination="$2"
+    local headers="$TMP_BASE/download.headers" errors="$TMP_BASE/download.errors"
+    local bytes=0 total="" status=0 interactive=false
+    if [[ "$QUIET" != true && -t 1 && -t 2 && "${TERM:-}" != dumb ]]; then
+        interactive=true
+    fi
+    curl "${CURL_OPTIONS[@]}" --dump-header "$headers" "$@" 2>"$errors" &
+    DOWNLOAD_PID=$!
+    if [[ "$interactive" == true ]]; then
+        DOWNLOAD_LINE_ACTIVE=true
+        while kill -0 "$DOWNLOAD_PID" 2>/dev/null; do
+            if [[ -f "$destination" ]]; then
+                bytes=$(wc -c < "$destination")
+            fi
+            # Redirect headers can include their own Content-Length. Read
+            # the final response only after the destination receives data.
+            if [[ -f "$headers" && -z "$total" ]] && (( bytes > 0 )); then
+                total=$(awk '
+                    tolower($0) ~ /^http\// { length_value = "" }
+                    tolower($0) ~ /^content-length:/ {
+                        gsub(/\r/, "", $2); length_value = $2
+                    }
+                    END { if (length_value ~ /^[0-9]+$/) print length_value }
+                ' "$headers")
+            fi
+            render_download_progress "$bytes" "$total"
+            sleep 0.15
+        done
+    fi
+    wait "$DOWNLOAD_PID" || status=$?
+    DOWNLOAD_PID=""
+    if [[ "$DOWNLOAD_LINE_ACTIVE" == true ]]; then
+        printf '\r\033[2K' >&2
+    fi
+    DOWNLOAD_LINE_ACTIVE=false
+    if (( status != 0 )) && [[ "$VERBOSE" == true ]]; then
+        cat "$errors" >&2
     fi
     return "$status"
 }
@@ -659,7 +801,8 @@ PYKEY
         print_info "Distro-specific binary not found, trying Linux build..."
         archive_name="ii-${version_tag}-${architecture}-linux.tar.gz"
         archive_path="$TMP_BASE/$archive_name"
-        curl_download -o "$archive_path" "${base_url}/${archive_name}"
+        curl_download -o "$archive_path" "${base_url}/${archive_name}" \
+            || die "$EXIT_NETWORK_ERROR" "Failed to download the release archive."
     fi
     
     local pinned_hash actual_checksum
@@ -741,7 +884,18 @@ build_from_source() {
     print_step "Running: cargo build --release --features $BUILD_FEATURES"
     echo ""
 
-    if ! cargo build --manifest-path "$source_dir/Cargo.toml" --target-dir "$source_dir/target" --release --features "$BUILD_FEATURES"; then
+    if command_exists setsid; then
+        setsid cargo build --manifest-path "$source_dir/Cargo.toml" --target-dir "$source_dir/target" --release --features "$BUILD_FEATURES" &
+        WORK_GROUP=true
+    else
+        cargo build --manifest-path "$source_dir/Cargo.toml" --target-dir "$source_dir/target" --release --features "$BUILD_FEATURES" &
+        WORK_GROUP=false
+    fi
+    WORK_PID=$!
+    local build_status=0
+    wait "$WORK_PID" || build_status=$?
+    WORK_PID=""
+    if (( build_status != 0 )); then
         die "$EXIT_INSTALLATION_FAILED" "Build failed. Check error messages above."
     fi
 
@@ -777,6 +931,8 @@ create_system_directories() {
     if ! getent group ii &>/dev/null; then
         if run_sudo groupadd -r ii 2>/dev/null; then
             group_owner="root:ii"
+            CREATED_II_GROUP=true
+            CREATED_II_GID=$(getent group ii | cut -d: -f3)
         else
             print_warning "Could not create 'ii' group. Using root ownership."
         fi
@@ -791,7 +947,7 @@ create_system_directories() {
         elif [[ -d "$dir" ]]; then
             continue
         fi
-        run_sudo mkdir -m 755 "$dir"
+        create_tracked_directory "$dir" true
         run_sudo chown "$group_owner" "$dir"
     done
     
@@ -804,7 +960,7 @@ create_user_directories() {
     print_step "Creating directories..."
     
     for dir in "$USER_CONFIG_DIR" "$USER_DATA_DIR" "$USER_CACHE_DIR"; do
-        mkdir -p "$dir"
+        create_tracked_directory "$dir" false
     done
     
     print_success "User directories created"
@@ -958,10 +1114,15 @@ install_binary() {
     # Create install directory if needed
     if [[ ! -d "$INSTALL_DIR" ]]; then
         print_step "Creating install directory: $INSTALL_DIR"
-        if [[ -w "$(dirname "$INSTALL_DIR")" ]]; then
-            mkdir -p "$INSTALL_DIR"
+        local parent
+        parent=$(dirname -- "$INSTALL_DIR")
+        while [[ ! -d "$parent" && "$parent" != / && "$parent" != . ]]; do
+            parent=$(dirname -- "$parent")
+        done
+        if [[ -w "$parent" ]]; then
+            create_tracked_directory "$INSTALL_DIR" false
         else
-            run_sudo mkdir -p "$INSTALL_DIR"
+            create_tracked_directory "$INSTALL_DIR" true
         fi
     fi
     
