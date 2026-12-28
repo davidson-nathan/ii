@@ -32,9 +32,9 @@ fn test_source_name_defaults_from_type() {
     assert_eq!(source_name, "custom");
 }
 
-/// Test that FromStr accepts canonical forms only
+/// Test that source types and CLI aliases resolve to canonical forms.
 #[test]
-fn test_source_type_from_str_canonical_only() {
+fn test_source_type_from_str_canonical_forms() {
     assert_eq!(
         SourceType::from_str("git-github").unwrap(),
         SourceType::Github
@@ -47,9 +47,9 @@ fn test_source_type_from_str_canonical_only() {
     assert_eq!(SourceType::Github.as_str(), "git-github");
     assert_eq!(SourceType::Gitlab.as_str(), "git-gitlab");
 
-    // Bare legacy aliases must fail
-    assert!(SourceType::from_str("github").is_err());
-    assert!(SourceType::from_str("gitlab").is_err());
+    // CLI source aliases normalize to the canonical package types.
+    assert_eq!(SourceType::from_str("github").unwrap(), SourceType::Github);
+    assert_eq!(SourceType::from_str("gitlab").unwrap(), SourceType::Gitlab);
 }
 
 /// Test slot isolation - multiple slots for same package coexist
@@ -73,6 +73,7 @@ fn test_slot_isolation() -> Result<(), Box<dyn std::error::Error>> {
         None,
         "/tmp/ii/apps/bat",
         "/tmp/bin/bat",
+        "/tmp/bin/bat",
         None,
         None,
         false,
@@ -88,6 +89,7 @@ fn test_slot_isolation() -> Result<(), Box<dyn std::error::Error>> {
         "0.24.0",
         None,
         "/tmp/ii/apps/bat-musl",
+        "/tmp/bin/bat-musl",
         "/tmp/bin/bat-musl",
         None,
         None,
@@ -136,6 +138,7 @@ fn test_query_with_canonical_source_type() -> Result<(), Box<dyn std::error::Err
         "0.24.0",
         None,
         "/tmp/ii/apps/bat",
+        "/tmp/bin/bat",
         "/tmp/bin/bat",
         None,
         None,

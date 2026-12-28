@@ -415,8 +415,8 @@ to register a database and `db use <name>` to change the default.
 `--database <name>` selects a database for one command. Use `--database standard`
 to select the standard path for one command.
 
-After an ii update, older databases are upgraded automatically when ii opens
-them, unless held after a downgrade. Use `ii db upgrade --all --dry-run` for an
+After an ii update, supported databases are upgraded automatically when ii opens
+them, unless held after a downgrade. Databases from before v0.2.0 are unsupported. Use `ii db upgrade --all --dry-run` for an
 optional preview of the standard and registered databases. Use
 `ii db upgrade --all` to migrate them in advance. Restores never overwrite
 existing files.

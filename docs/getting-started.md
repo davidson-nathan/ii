@@ -86,8 +86,8 @@ including standalone installations with a matching receipt. Use
 `ii update ii` for a standalone-only update. Package-manager installations
 are updated through their package manager.
 
-After updating, use ii normally. It upgrades the selected database when it opens
-it, unless the database was held after a downgrade. Back up important
+After updating, use ii normally. Supported databases are upgraded when opened,
+unless held after a downgrade. Databases from before v0.2.0 are unsupported. Back up important
 databases before updating. To inspect available databases, run `ii db list`.
 For an optional preview of schema changes, run
 `ii db upgrade --all --dry-run`. See

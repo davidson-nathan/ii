@@ -1039,7 +1039,7 @@ pub enum DbAction {
     Create { name: String, path: PathBuf },
     /// Upgrade databases explicitly
     ///
-    /// ii normally upgrades an older database when it opens it. Use this
+    /// ii upgrades supported databases when it opens them. Use this
     /// command to upgrade in advance or resume upgrades after a downgrade.
     #[command(after_help = "Preview all databases with: ii db upgrade --all --dry-run")]
     Upgrade {

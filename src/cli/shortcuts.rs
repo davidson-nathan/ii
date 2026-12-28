@@ -211,16 +211,6 @@ fn join_type_selector(token: &str, package: &str) -> String {
             selector_native_manager(token).unwrap_or(prefix)
         );
     }
-    // Preserve legacy right-colon form `:tar` + pkg as `:tarpkg` only when
-    // the token is already a known empty selector with leading colon.
-    if let Some(rest) = token.strip_prefix(':') {
-        if let Some(prefix) = canonical_prefix(rest) {
-            return format!(
-                "{}:{package}",
-                selector_native_manager(token).unwrap_or(prefix)
-            );
-        }
-    }
     format!("{token}{package}")
 }
 
@@ -228,12 +218,6 @@ fn join_type_selector(token: &str, package: &str) -> String {
 fn split_selector(token: &str) -> Option<(&'static str, bool)> {
     if let Some(rest) = token.strip_suffix(':') {
         if let Some(prefix) = canonical_prefix(rest) {
-            return Some((prefix, true));
-        }
-    }
-    if let Some(rest) = token.strip_prefix(':') {
-        if let Some(prefix) = canonical_prefix(rest) {
-            // Leading-colon empty form (`:tar`) is an empty selector.
             return Some((prefix, true));
         }
     }
@@ -282,10 +266,6 @@ mod tests {
         assert_eq!(
             expand(&["ii", "deb:"]),
             vec!["ii", "update", "--refresh", "deb:"]
-        );
-        assert_eq!(
-            expand(&["ii", ":tar"]),
-            vec!["ii", "update", "--refresh", "tar:"]
         );
     }
 

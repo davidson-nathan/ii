@@ -128,9 +128,7 @@ fn restore_candidate(source: &Path, index: usize) -> Result<PathBuf> {
 }
 
 fn restore(source: &Path, destination: Option<&Path>, dry_run: bool) -> Result<()> {
-    if migrations::inspect(source)? > SCHEMA_VERSION {
-        return Err(err("Backup requires newer ii"));
-    }
+    migrations::check_upgrade(migrations::inspect(source)?)?;
     let parent = destination
         .unwrap_or(source)
         .parent()
@@ -189,12 +187,15 @@ fn restore(source: &Path, destination: Option<&Path>, dry_run: bool) -> Result<(
     Ok(())
 }
 
-fn confirm(path: &Path, to: u32, from: u32, count: i64) -> Result<bool> {
+fn confirm(path: &Path, to: u32, from: u32, impact: &str) -> Result<bool> {
     use std::io::{self, Write};
     if !std::io::IsTerminal::is_terminal(&io::stdin()) {
         return Err(err("Downgrade requires an interactive terminal"));
     }
-    eprintln!("WARNING — PERMANENT DATA LOSS. Downgrading {} from {from} to {to} discards {count} verification records. Upgrading again cannot recover them.", path.display());
+    eprintln!(
+        "WARNING — Downgrading {} from {from} to {to} can permanently discard data. {impact}",
+        path.display()
+    );
     eprint!("Continue reviewing this downgrade? [y/N] ");
     io::stderr().flush()?;
     let mut line = String::new();
@@ -206,19 +207,12 @@ fn confirm(path: &Path, to: u32, from: u32, count: i64) -> Result<bool> {
         "DOWNGRADE {} FROM {from} TO {to}",
         path.file_name().unwrap_or_default().to_string_lossy()
     );
-    eprintln!("WARNING — PERMANENT DATA LOSS of {count} records. A backup will be created before conversion.");
+    eprintln!("A backup will be created before conversion.");
     eprint!("Type {phrase}: ");
     io::stderr().flush()?;
     line.clear();
     io::stdin().read_line(&mut line)?;
     Ok(line.trim() == phrase)
-}
-
-fn count_evidence(conn: &Connection) -> Result<i64> {
-    conn.query_row("SELECT count(*) FROM operation_verifications", [], |r| {
-        r.get(0)
-    })
-    .map_err(IiError::DatabaseError)
 }
 
 fn preview_upgrade(path: &Path) -> Result<String> {
@@ -229,6 +223,7 @@ fn preview_upgrade(path: &Path) -> Result<String> {
             path.display()
         )));
     }
+    migrations::check_upgrade(version)?;
     Ok(format!("schema {version} -> {SCHEMA_VERSION}"))
 }
 
@@ -248,7 +243,7 @@ pub fn run(
                 None
             };
             let value = serde_json::json!({"path": path, "version": version, "supported": SCHEMA_VERSION,
-                "compatible": version.map(|v| v <= SCHEMA_VERSION).unwrap_or(true)});
+                "compatible": version.map(|v| migrations::check_upgrade(v).is_ok()).unwrap_or(true)});
             if *json {
                 println!("{value}");
             } else {
@@ -283,9 +278,7 @@ pub fn run(
                 migrations::open(path)?;
             }
             let absolute = path.canonicalize()?;
-            if migrations::inspect(&absolute)? > SCHEMA_VERSION {
-                return Err(err("Unsupported database version"));
-            }
+            migrations::check_upgrade(migrations::inspect(&absolute)?)?;
             if registry.databases.values().any(|p| p == &absolute) {
                 return Err(err("Database already registered"));
             }
@@ -301,9 +294,7 @@ pub fn run(
                     .databases
                     .get(name)
                     .ok_or_else(|| err("Unknown database"))?;
-                if migrations::inspect(selected)? > SCHEMA_VERSION {
-                    return Err(err("Database requires a newer ii"));
-                }
+                migrations::check_upgrade(migrations::inspect(selected)?)?;
                 registry.active = Some(name.clone());
             }
             println!(
@@ -375,16 +366,11 @@ pub fn run(
             let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(IiError::DatabaseError)?;
             let from = user_version(&conn)?;
-            if from != 2 || *to != 1 {
-                return Err(err("Only schema 2 to 1 is supported"));
-            }
-            let count = count_evidence(&conn)?;
-            println!(
-                "{}: {from} -> {to}. Lose {count} operation verification records.",
-                path.display()
-            );
+            let step = migrations::downgrade_step(from, *to)?;
+            let impact = (step.preview)(&conn)?;
+            println!("{}: {from} -> {to}. {impact}", path.display());
             drop(conn);
-            if dry_run || *preview || !confirm(path, *to, from, count)? {
+            if dry_run || *preview || !confirm(path, *to, from, &impact)? {
                 return Ok(());
             }
             let mut conn = Connection::open(path).map_err(IiError::DatabaseError)?;
@@ -393,7 +379,7 @@ pub fn run(
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(IiError::DatabaseError)?;
-            if user_version(&tx)? != from || count_evidence(&tx)? != count {
+            if user_version(&tx)? != from || (step.preview)(&tx)? != impact {
                 return Err(err("Database changed; review downgrade again"));
             }
             let dir = tempfile::Builder::new()
@@ -403,9 +389,11 @@ pub fn run(
             let saved = dir.keep();
             eprintln!("Backup: {}", saved.join("before.db").display());
             let hold = migrations::hold_path(path);
-            fs::write(&hold, b"Explicit schema downgrade to 1")?;
-            tx.execute_batch("DROP TABLE operation_verifications; PRAGMA user_version=1;")
-                .map_err(IiError::DatabaseError)?;
+            (step.apply)(&tx)?;
+            if user_version(&tx)? != *to {
+                return Err(err("Downgrade did not stamp its target version"));
+            }
+            fs::write(&hold, format!("Explicit schema downgrade to {to}"))?;
             tx.commit().map_err(IiError::DatabaseError)?;
         }
     }

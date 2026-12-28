@@ -13,6 +13,10 @@ pub struct SlotManager {
     db: Connection,
 }
 
+fn slot_source(source_type: &str) -> Result<PackageSource> {
+    source_type.parse().map_err(IiError::InvalidOperation)
+}
+
 impl SlotManager {
     /// Create a new slot manager
     pub fn new(db: Connection) -> Self {
@@ -36,9 +40,7 @@ impl SlotManager {
                 slots.push(SlotInfo {
                     name: pkg.name,
                     slot: pkg.slot,
-                    source: format!("{}-{}", pkg.source_type, pkg.source_name)
-                        .parse()
-                        .unwrap_or(PackageSource::Native),
+                    source: slot_source(pkg.source_type.as_str())?,
                     binary_path,
                     version: Some(pkg.version),
                 });
@@ -57,16 +59,14 @@ impl SlotManager {
 
         let packages = pkg_repo.list_packages(None, None, Some(package_name), Some(slot_name))?;
 
-        match packages.into_iter().next() {
+        match packages.into_iter().find(|pkg| pkg.name == package_name) {
             Some(pkg) => {
                 let binary_path = binary_repo.get_primary_binary_path(pkg.id).ok().flatten();
 
                 Ok(Some(SlotInfo {
                     name: pkg.name,
                     slot: pkg.slot,
-                    source: format!("{}-{}", pkg.source_type, pkg.source_name)
-                        .parse()
-                        .unwrap_or(PackageSource::Native),
+                    source: slot_source(pkg.source_type.as_str())?,
                     binary_path,
                     version: Some(pkg.version),
                 }))
@@ -237,6 +237,50 @@ mod tests {
         let manager = SlotManager::new(conn);
 
         assert!(!manager.slot_exists("nonexistent", "default").unwrap());
+    }
+
+    #[test]
+    fn url_slots_use_source_type_even_when_source_name_differs() {
+        let conn = create_test_db();
+        for (slot, source_name) in [("smoke", "url"), ("other", "example")] {
+            conn.execute(
+                "INSERT INTO packages
+                    (name, version, source_type, source_name, slot, install_path, status, install_mode)
+                 VALUES ('bat', '1.0', 'url', ?1, ?2, '/tmp/bat', 'installed', 'user')",
+                [source_name, slot],
+            )
+            .unwrap();
+        }
+        let manager = SlotManager::new(conn);
+        assert_eq!(
+            manager.get_slot("bat", "smoke").unwrap().unwrap().source,
+            PackageSource::Url
+        );
+        let slots = manager.get_slots("bat").unwrap();
+        assert_eq!(slots.len(), 2);
+        assert!(slots.iter().all(|slot| slot.source == PackageSource::Url));
+    }
+
+    #[test]
+    fn unknown_source_is_reported_instead_of_treated_as_native() {
+        assert!(slot_source("future-source").is_err());
+        assert_eq!(slot_source("native").unwrap(), PackageSource::Native);
+    }
+
+    #[test]
+    fn specific_slot_lookup_requires_an_exact_package_name() {
+        let conn = create_test_db();
+        conn.execute(
+            "INSERT INTO packages
+                (name, version, source_type, source_name, slot, install_path, status, install_mode)
+             VALUES ('bat-extra', '1.0', 'url', 'url', 'smoke', '/tmp/bat-extra', 'installed', 'user')",
+            [],
+        )
+        .unwrap();
+        assert!(SlotManager::new(conn)
+            .get_slot("bat", "smoke")
+            .unwrap()
+            .is_none());
     }
 
     #[test]

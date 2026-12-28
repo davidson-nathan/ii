@@ -1,5 +1,6 @@
 use crate::core::errors::{IiError, Result};
 use crate::core::history::History;
+use std::path::PathBuf;
 
 pub fn remove_git_package(
     history: &mut History,
@@ -9,7 +10,7 @@ pub fn remove_git_package(
     let slot_name = slot.unwrap_or("default");
 
     let lookup = history.db.query_row(
-        "SELECT id, install_path as install_dir, launcher_path, NULL as desktop_entry_path
+        "SELECT id, install_path as install_dir, launcher_path
          FROM packages
          WHERE name = ? AND slot = ? AND source_type IN ('git-github', 'git-gitlab')
          AND status = 'installed'
@@ -20,12 +21,11 @@ pub fn remove_git_package(
                 row.get::<_, i64>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
             ))
         },
     );
 
-    let (row_id, install_dir, launcher_path, desktop_entry_path) = match lookup {
+    let (row_id, install_dir, launcher_path) = match lookup {
         Ok(data) => data,
         Err(rusqlite::Error::QueryReturnedNoRows) => {
             return Err(IiError::PackageNotInstalled(format!(
@@ -36,16 +36,23 @@ pub fn remove_git_package(
         Err(e) => return Err(IiError::DatabaseError(e)),
     };
 
+    let desktop_paths: Vec<PathBuf> =
+        crate::core::dal::PackageDesktopEntryRepository::new(&history.db)
+            .list_by_package_id(row_id)?
+            .into_iter()
+            .map(|entry| PathBuf::from(entry.desktop_entry_path))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "desktop"))
+            .collect();
+
     if let Some(path) = launcher_path {
-        let launcher = std::path::PathBuf::from(path);
-        if launcher.exists() {
+        let launcher = PathBuf::from(path);
+        if launcher.symlink_metadata().is_ok() {
             std::fs::remove_file(&launcher).map_err(IiError::IoError)?;
         }
     }
 
-    if let Some(path) = desktop_entry_path {
-        let desktop = std::path::PathBuf::from(path);
-        if desktop.exists() {
+    for desktop in desktop_paths {
+        if desktop.symlink_metadata().is_ok() {
             std::fs::remove_file(&desktop).map_err(IiError::IoError)?;
         }
     }
@@ -79,33 +86,45 @@ mod tests {
         let mut history = History::new(&db_path).unwrap();
         crate::core::schema::SchemaManager::initialize(&history.db).unwrap();
 
-        // Insert test package
         let install_dir = temp.path().join("app");
         std::fs::create_dir_all(&install_dir).unwrap();
+        let executable = install_dir.join("binary");
+        std::fs::write(&executable, "binary").unwrap();
         let launcher = temp.path().join("bat");
-        std::fs::write(&launcher, "binary").unwrap();
+        std::os::unix::fs::symlink(&executable, &launcher).unwrap();
 
         history
-            .db
-            .execute(
-                "INSERT INTO packages (name, version, source_name, source_type, install_mode, install_path, launcher_path, slot, status)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'installed')",
-                rusqlite::params![
-                    "bat",
-                    "1.0.0",
-                    "git-github-sharkdp-bat",
-                    "git-github",
-                    "user",
-                    install_dir.to_string_lossy(),
-                    launcher.to_string_lossy(),
-                    "default",
-                ],
+            .upsert_git_package_metadata(
+                "bat",
+                "git-github",
+                "https://github.com/example/bat",
+                "1.0.0",
+                None,
+                install_dir.to_str().unwrap(),
+                executable.to_str().unwrap(),
+                launcher.to_str().unwrap(),
+                None,
+                None,
+                false,
+                None,
+                None,
+                "default",
             )
             .unwrap();
+        let (target, link): (String, String) = history
+            .db
+            .query_row(
+                "SELECT target_path, symlink_path FROM package_binaries",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(PathBuf::from(target), executable);
+        assert_eq!(PathBuf::from(link), launcher);
 
         remove_git_package(&mut history, "bat", None).unwrap();
 
-        assert!(!launcher.exists());
+        assert!(launcher.symlink_metadata().is_err());
         assert!(!install_dir.exists());
 
         let count: i64 = history

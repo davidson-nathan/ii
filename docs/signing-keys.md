@@ -84,18 +84,15 @@ packages and binary archives, along with the signed checksum manifest.
 ## Third-party release signatures
 
 Set `II_RELEASE_SIGNING_KEY` to a trusted file containing a 64-digit hex
-Ed25519 public key. Git releases must then publish SHA256SUMS and
-SHA256SUMS.ed25519 using the same message format and a tag beginning with v.
-Missing or invalid signatures stop installation. Without this setting, the adaptive policy applies.
+Ed25519 public key. Missing or invalid release signatures stop installation.
+Without this setting, the adaptive policy applies.
 
 ## AppImage signatures
 
 Set `II_APPIMAGE_SIGNING_KEY` to a trusted file containing a 64-digit hex
-Ed25519 public key. Configured verification requires a type 2 AppImage with
-a raw 64-byte Ed25519 signature in .sha256_sig, padded with zero bytes.
-Sign the raw SHA-256 digest of the file with .sha256_sig and .sig_key
-sections zeroed. For an embedded armored OpenPGP signature, supply the trusted OpenPGP public certificate instead. ii verifies the hexadecimal digest using its Rust OpenPGP backend.
-A checksum is still required for remote AppImages.
+Ed25519 public key. For an embedded armored OpenPGP signature, supply the
+trusted OpenPGP public certificate instead. A checksum is still required for
+remote AppImages.
 
 ## Repository keys
 
@@ -150,17 +147,13 @@ location. Obtain keys and identities independently of the download.
 ```
 
 Prefixes must be HTTPS URLs ending in a slash. Overlapping matches fail
-verification. Use a distinct prefix per publisher. GPG accepts an armored or
-binary public certificate and a detached signature. Minisign uses a public key
-file and a modern prehashed signature. Sigstore requires a JSON bundle and the
-expected certificate identity and issuer.
+verification. Use a distinct prefix per publisher.
 
-For Git releases the policy verifies a checksum manifest or a detached signature over the selected file. For SHA256SUMS, use the
-release asset `SHA256SUMS.minisig`, `SHA256SUMS.asc` or
-`SHA256SUMS.sigstore.json`. The selected archive must match the signed manifest when used. For direct URL, tarball and AppImage downloads, publish the signature next to
-the artifact with the corresponding suffix appended to its URL. A trusted
-checksum remains required for direct downloads. Cached downloads are checked
-again. A missing or invalid configured signature stops installation.
+For Git releases the policy verifies a checksum manifest or a detached
+signature over the selected file. The selected archive must match the signed
+manifest when one is used. Cached downloads are checked again. A missing or
+invalid configured signature stops installation. A trusted checksum remains
+required for direct downloads.
 
 Official ii releases always use the embedded ii key. Native packages and
 Flatpaks continue to use their package manager policies. The existing

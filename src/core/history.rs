@@ -15,7 +15,7 @@ use crate::core::db::columns::OPERATION_COLUMNS;
 ///
 /// Accepts CLI short prefixes (`rpm`, `deb`, `zst`, `sys`, `app`, `fpk`) and
 /// maps them to the canonical long forms required by the packages table
-/// (and by legacy DBs that still have a `source_type` CHECK). Empty
+/// Empty
 /// `source_name` is filled from the resolved type; non-empty names are kept.
 ///
 /// Returns: (canonical source_type, resolved source_name)
@@ -710,6 +710,7 @@ impl History {
         commit_hash: Option<&str>,
         install_path: &str,
         binary_path: &str,
+        launcher_path: &str,
         desktop_entry_path: Option<&str>,
         checksum: Option<&str>,
         is_self: bool,
@@ -752,8 +753,8 @@ impl History {
             install_path.to_string(),
         );
         package.slot = normalized_slot.to_string();
-        package.launcher_path = if !binary_path.is_empty() {
-            Some(binary_path.to_string())
+        package.launcher_path = if !launcher_path.is_empty() {
+            Some(launcher_path.to_string())
         } else {
             None
         };
@@ -783,7 +784,7 @@ impl History {
                 pkg_id,
                 binary_name.to_string(),
                 binary_path.to_string(),
-                binary_path.to_string(), // symlink_path same as target for now
+                launcher_path.to_string(),
             );
             let binary_repo = PackageBinaryRepository::new(&self.db);
             let binary_id = binary_repo.insert(&binary)?;
@@ -2409,69 +2410,6 @@ mod tests {
         );
     }
 
-    /// Legacy DBs still enforce a packages.source_type CHECK of long forms only.
-    /// Ensure short CLI tags from cross install (rpm/deb/zst) still insert.
-    #[test]
-    fn test_record_package_survives_legacy_source_type_check(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempdir()?;
-        let db_path = dir.path().join("legacy.db");
-        // Pre-create packages with the live CHECK (CREATE IF NOT EXISTS will not replace it).
-        {
-            let conn = Connection::open(&db_path)?;
-            conn.execute_batch(
-                "CREATE TABLE packages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    name TEXT NOT NULL,
-                    version TEXT NOT NULL,
-                    source_type TEXT NOT NULL CHECK (
-                        source_type IN (
-                            'native', 'git', 'github', 'gitlab', 'git-github', 'git-gitlab',
-                            'tar', 'url', 'local', 'manual', 'appimage', 'flatpak',
-                            'cross-deb', 'cross-rpm', 'cross-zst'
-                        )
-                    ),
-                    source_name TEXT NOT NULL,
-                    repository_id INTEGER,
-                    install_mode TEXT NOT NULL,
-                    slot TEXT NOT NULL DEFAULT 'default',
-                    install_path TEXT NOT NULL,
-                    launcher_path TEXT,
-                    installed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    last_checked_at TEXT,
-                    latest_available TEXT,
-                    is_default INTEGER NOT NULL DEFAULT 0,
-                    is_self INTEGER NOT NULL DEFAULT 0,
-                    status TEXT NOT NULL DEFAULT 'installed',
-                    UNIQUE(name, source_type, source_name, slot)
-                );",
-            )?;
-        }
-
-        let history = History::new(&db_path)?;
-        let id = history.record_package(
-            "mullvad",
-            "mullvad-vpn",
-            "2026.3",
-            "system",
-            None,
-            None,
-            None,
-            "rpm", // short form that would fail the CHECK without normalization
-            "default",
-        )?;
-        assert!(id > 0);
-
-        let stored: String = history.db.query_row(
-            "SELECT source_type FROM packages WHERE name = ?",
-            ["mullvad-vpn"],
-            |row| row.get(0),
-        )?;
-        assert_eq!(stored, "cross-rpm");
-        Ok(())
-    }
-
     #[test]
     fn test_package_info_multiple_repos() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
@@ -2530,6 +2468,7 @@ mod tests {
             None,
             "/home/user/.local/share/ii/apps/opencode",
             "/home/user/.local/bin/opencode",
+            "/home/user/.local/bin/opencode",
             None,
             None,
             false,
@@ -2559,7 +2498,7 @@ mod tests {
     }
 
     #[test]
-    fn upsert_git_package_metadata_migrates_legacy_unique_constraint_for_slots(
+    fn upsert_git_package_metadata_preserves_distinct_slots(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempdir()?;
         let history = setup_test_history(&dir)?;
@@ -2571,6 +2510,7 @@ mod tests {
             "v1.14.18",
             None,
             "/home/user/.local/share/ii/apps/opencode",
+            "/home/user/.local/bin/opencode",
             "/home/user/.local/bin/opencode",
             None,
             None,
@@ -2587,6 +2527,7 @@ mod tests {
             "v1.14.18",
             Some(""),
             "/home/user/.local/share/ii/apps/opencode-musl",
+            "/home/user/.local/bin/opencode-musl",
             "/home/user/.local/bin/opencode-musl",
             None,
             Some(""),

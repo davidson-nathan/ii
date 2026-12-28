@@ -68,14 +68,9 @@ The native package manager determines installation paths.
 
 ## Arch specifics
 
-DEB/RPM on Arch converts via internal PKGBUILD:
-
-1. Extract and analyze the package
-2. Generate PKGBUILD internally
-3. Build with `makepkg` (privilege drop)
-4. Install with `pacman -U`
-
-Requires `sudo pacman -S base-devel`.
+DEB and RPM installation on Arch requires `makepkg` and `pacman`.
+Install the build tools first with `sudo pacman -S base-devel`.
+Installation requires root privileges.
 
 ## Update and remove
 

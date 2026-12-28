@@ -258,6 +258,7 @@ impl Worker {
             None,
             &install_path,
             &binary_path_str,
+            &binary_path_str,
             None,
             None,
             true,

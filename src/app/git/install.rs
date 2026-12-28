@@ -403,6 +403,7 @@ async fn install_git_tarball(
         None, // commit_hash
         &install_dir.to_string_lossy(),
         &executable.to_string_lossy(),
+        &launcher_path.to_string_lossy(),
         desktop_entry_path
             .as_ref()
             .map(|path| path.to_string_lossy())
@@ -533,6 +534,7 @@ async fn install_git_deb(
         None,
         &install_dir.to_string_lossy(),
         &executable.to_string_lossy(),
+        &launcher_path.to_string_lossy(),
         desktop_entry_path
             .as_ref()
             .map(|p| p.to_string_lossy())
@@ -663,6 +665,7 @@ async fn install_git_rpm(
         None,
         &install_dir.to_string_lossy(),
         &executable.to_string_lossy(),
+        &launcher_path.to_string_lossy(),
         desktop_entry_path
             .as_ref()
             .map(|p| p.to_string_lossy())
@@ -770,6 +773,7 @@ async fn install_git_appimage(
         None,
         &install_dir.to_string_lossy(),
         &dest_appimage.to_string_lossy(),
+        &launcher_path.to_string_lossy(),
         None,
         None,
         false,
@@ -1241,7 +1245,8 @@ pub async fn update_git_tarball(
         None,
         &install_dir.to_string_lossy(),
         &executable.to_string_lossy(),
-        Some(launcher_path.to_string_lossy().as_ref()),
+        &launcher_path.to_string_lossy(),
+        None,
         None,
         false,
         Some(asset_name),
@@ -1317,7 +1322,8 @@ pub async fn update_git_appimage(
         None,
         &install_dir.to_string_lossy(),
         &dest_appimage.to_string_lossy(),
-        Some(launcher_path.to_string_lossy().as_ref()),
+        &launcher_path.to_string_lossy(),
+        None,
         None,
         false,
         Some(asset_name),

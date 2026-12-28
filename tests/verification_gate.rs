@@ -90,16 +90,15 @@ async fn download_rejects_oversized_content_length() {
 }
 
 #[test]
-fn history_migration_preserves_existing_operations() {
+fn history_reopen_preserves_existing_operations() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("history.db");
     let db = rusqlite::Connection::open(&path).unwrap();
     ii::core::schema::SchemaManager::initialize(&db).unwrap();
     let history = ii::core::history::History::new(&path).unwrap();
     let id = history.record_install("existing").unwrap();
-    db.execute_batch("DROP TABLE operation_verifications; PRAGMA user_version = 1;")
-        .unwrap();
-    ii::core::schema::SchemaManager::initialize(&db).unwrap();
+    drop(db);
+    let history = ii::core::history::History::new(&path).unwrap();
     assert_eq!(history.get(id).unwrap().package, "existing");
     assert!(history.verification(id).unwrap().is_none());
     let evidence = ii::infra::verification::Provenance {

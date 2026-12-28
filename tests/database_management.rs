@@ -3,24 +3,24 @@ use rusqlite::Connection;
 use std::process::Command;
 
 #[test]
-fn upgrade_preserves_data_and_future_is_untouched() {
+fn unsupported_schemas_are_not_upgraded_or_modified() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("ii.db");
     let conn = db::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE operation_verifications; PRAGMA user_version=1;")
-        .unwrap();
+    conn.execute_batch("PRAGMA user_version=1;").unwrap();
     drop(conn);
-    let conn = db::open(&path).unwrap();
-    assert_eq!(db::user_version(&conn).unwrap(), 2);
-    assert!(dir.path().read_dir().unwrap().any(|e| e
-        .unwrap()
-        .file_name()
-        .to_string_lossy()
-        .starts_with("ii-migration-")));
+    assert!(db::open(&path).is_err());
+    assert_eq!(migrations::inspect(&path).unwrap(), 1);
+    let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA user_version=99").unwrap();
     drop(conn);
     assert!(db::open(&path).is_err());
     assert_eq!(migrations::inspect(&path).unwrap(), 99);
+    assert!(!dir.path().read_dir().unwrap().any(|e| e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with("ii-migration-")));
 }
 
 #[test]
@@ -45,11 +45,8 @@ fn selection_and_downgrade_preview_are_isolated() {
         .success());
     assert!(run(&["db", "use", "a"]).status.success());
     let preview = run(&["db", "downgrade", "--to", "1", "--dry-run"]);
-    assert!(
-        preview.status.success(),
-        "{}",
-        String::from_utf8_lossy(&preview.stderr)
-    );
+    assert!(!preview.status.success());
+    assert!(String::from_utf8_lossy(&preview.stderr).contains("minimum supported schema"));
     assert!(!run(&["db", "downgrade", "--to", "1"]).status.success());
     assert_eq!(migrations::inspect(&path).unwrap(), 2);
     let backup = dir.path().join("backup.db");

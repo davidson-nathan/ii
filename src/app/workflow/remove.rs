@@ -1,7 +1,7 @@
 //! Remove workflow orchestration and output formatting.
 
 use crate::app::common::slots::SlotManager;
-use crate::backends::native::PackageManagerExecutor;
+use crate::backends::cli::PackageManagerExecutor;
 use crate::cli::output::{CellColor, Column, Output, OutputStyle, Row, Table};
 use crate::cli::prompts::{self, Prompt, PromptBehavior};
 use crate::cli::render::non_native::{print_batch_tally, RemoveOperation};
@@ -514,7 +514,7 @@ pub async fn remove(
                     continue;
                 }
                 if slot_info.source == PackageSource::Url {
-                    match remove_url_package(history, &package_name, &slot_info.slot, is_root) {
+                    match remove_url_package(history, &package_name, &slot_info.slot) {
                         Ok(_) => {
                             tracing::info!(
                                 "Successfully removed {} (slot: {})",
@@ -644,7 +644,7 @@ pub async fn remove(
                     continue;
                 }
                 if slot_info.source == PackageSource::Url {
-                    match remove_url_package(history, &package_name, &slot_name, is_root) {
+                    match remove_url_package(history, &package_name, &slot_name) {
                         Ok(_) => {
                             tracing::info!(
                                 "Successfully removed {} (slot: {})",
@@ -767,7 +767,7 @@ pub async fn remove(
                     continue;
                 }
                 if default_slot.source == PackageSource::Url {
-                    match remove_url_package(history, &package_name, "default", is_root) {
+                    match remove_url_package(history, &package_name, "default") {
                         Ok(_) => {
                             tracing::info!("Successfully removed {}", package_name);
                             successfully_removed += 1;
@@ -786,7 +786,6 @@ pub async fn remove(
                 config,
                 history,
                 &package_name,
-                is_root,
                 &mut successfully_removed,
                 &mut failed_packages,
             )
@@ -923,63 +922,47 @@ fn build_remove_operations(history: &History, packages: &[String]) -> Vec<Remove
 }
 
 /// Remove a URL-installed package (cleanup install dir, launcher, history)
-fn remove_url_package(
-    history: &mut History,
-    package_name: &str,
-    slot_name: &str,
-    is_root: bool,
-) -> Result<()> {
-    // Determine install dir (mirrors url::install logic)
-    let install_root = if is_root {
-        PathBuf::from("/opt/ii/apps")
-    } else {
-        dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from("~/.local/share"))
-            .join("ii/apps")
-    };
+fn remove_url_package(history: &mut History, package_name: &str, slot_name: &str) -> Result<()> {
+    use rusqlite::OptionalExtension;
 
-    let install_dir = if slot_name == "default" {
-        install_root.join(package_name)
-    } else {
-        install_root.join(format!("{}-{}", package_name, slot_name))
-    };
+    let (id, install_dir, launcher_path): (i64, String, Option<String>) = history
+        .db
+        .query_row(
+            "SELECT id, install_path, launcher_path FROM packages
+             WHERE name = ? AND slot = ? AND source_type = 'url' AND status = 'installed'
+             LIMIT 1",
+            rusqlite::params![package_name, slot_name],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()
+        .map_err(IiError::DatabaseError)?
+        .ok_or_else(|| IiError::PackageNotInstalled(format!("{package_name}@{slot_name}")))?;
+    let install_dir = PathBuf::from(install_dir);
+    let desktop_entries =
+        crate::core::dal::PackageDesktopEntryRepository::new(&history.db).list_by_package_id(id)?;
 
     // Remove install directory
     if install_dir.exists() {
         fs::remove_dir_all(&install_dir).map_err(IiError::IoError)?;
     }
 
-    // Remove launcher symlink
-    let bin_dir = if is_root {
-        PathBuf::from("/usr/local/bin")
-    } else {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("/tmp"))
-            .join(".local/bin")
-    };
-    let launcher_name = if slot_name == "default" {
-        package_name.to_string()
-    } else {
-        format!("{}-{}", package_name, slot_name)
-    };
-    let launcher_path = bin_dir.join(&launcher_name);
-    if launcher_path.exists() || launcher_path.symlink_metadata().is_ok() {
-        let _ = fs::remove_file(&launcher_path);
+    if let Some(path) = launcher_path {
+        let launcher = PathBuf::from(path);
+        if launcher.symlink_metadata().is_ok() {
+            fs::remove_file(launcher).map_err(IiError::IoError)?;
+        }
+    }
+    for entry in desktop_entries {
+        let path = PathBuf::from(entry.desktop_entry_path);
+        if path.symlink_metadata().is_ok() {
+            fs::remove_file(path).map_err(IiError::IoError)?;
+        }
     }
 
     // Record removal in history
     history.record_remove_for_installed(package_name, Some(slot_name))?;
 
-    // Delete from new schema
-    use crate::core::dal::PackageRepository;
-    let pkg_repo = PackageRepository::new(&history.db);
-    if let Some(pkg) = pkg_repo
-        .get_by_identity(package_name, "url", "local-url", slot_name)
-        .ok()
-        .flatten()
-    {
-        pkg_repo.delete(pkg.id)?;
-    }
+    crate::core::dal::PackageRepository::new(&history.db).delete(id)?;
 
     Ok(())
 }
@@ -991,7 +974,6 @@ async fn remove_non_native_slots(
     config: &Config,
     history: &mut History,
     package_name: &str,
-    is_root: bool,
     successfully_removed: &mut usize,
     failed_packages: &mut Vec<(String, String)>,
 ) -> bool {
@@ -1019,7 +1001,7 @@ async fn remove_non_native_slots(
                 Some(&slot_info.slot),
             )
         } else if slot_info.source == PackageSource::Url {
-            remove_url_package(history, package_name, &slot_info.slot, is_root)
+            remove_url_package(history, package_name, &slot_info.slot)
         } else {
             // Native slot - leave for the package manager.
             continue;
@@ -1062,6 +1044,69 @@ pub async fn purge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_removal_deletes_files_and_only_the_matching_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut history = History::new(&temp.path().join("history.db")).unwrap();
+        crate::core::schema::SchemaManager::initialize(&history.db).unwrap();
+        let install = temp.path().join("bat-smoke");
+        fs::create_dir(&install).unwrap();
+        let binary = install.join("bat");
+        fs::write(&binary, "binary").unwrap();
+        let launcher = temp.path().join("bat-smoke-link");
+        std::os::unix::fs::symlink(&binary, &launcher).unwrap();
+        let desktop = temp.path().join("bat.desktop");
+        fs::write(&desktop, "desktop").unwrap();
+        history
+            .record_package(
+                "",
+                "bat",
+                "1.0",
+                "user",
+                install.to_str(),
+                launcher.to_str(),
+                desktop.to_str(),
+                "url",
+                "smoke",
+            )
+            .unwrap();
+        history
+            .record_package(
+                "another-url",
+                "bat",
+                "1.0",
+                "user",
+                Some("/other"),
+                None,
+                None,
+                "url",
+                "other",
+            )
+            .unwrap();
+        remove_url_package(&mut history, "bat", "smoke").unwrap();
+        assert!(!install.exists());
+        assert!(launcher.symlink_metadata().is_err());
+        assert!(!desktop.exists());
+        let count: i64 = history
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM packages WHERE name = 'bat' AND slot = 'smoke'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+        let remaining: i64 = history
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM packages WHERE name = 'bat' AND slot = 'other'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining, 1);
+    }
 
     #[test]
     fn remove_package_entry_defaults() {

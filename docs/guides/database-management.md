@@ -1,9 +1,9 @@
 # SQLite database management
 
-After an application update, use ii normally. It upgrades an older selected
-database when it opens it, unless the database was explicitly held after a
-downgrade. A current database opens without migration. A database from a newer
-ii is refused. Upgrading the binary does not require access to every user's files.
+The first supported schema ships with ii v0.2.0. Databases from earlier
+pre-release builds are unsupported. Create a fresh database for those builds.
+Future releases can migrate supported schemas when a database is opened.
+Databases from newer releases are refused.
 
 ## Select a database
 
@@ -76,26 +76,15 @@ in advance.
 
 ## Downgrade before rolling back ii
 
-```bash
-ii db downgrade --to 1 --dry-run
-ii db downgrade --to 1
-```
-
-Schema 2 to 1 discards operation verification evidence. The command displays
-the count and requires two interactive confirmations, including a typed
-phrase. A verified snapshot is created before conversion. Re-upgrading
-creates an empty verification table and cannot reconstruct lost evidence.
-The current ii holds the database at the target version until you run
-`ii db upgrade`. An older compatible ii can use the downgraded schema.
+Use `ii db downgrade --to <schema> --dry-run` to preview a registered
+downgrade between supported schemas. The v0.2.0 schema has no supported
+downgrade target. Future downgrade steps may discard data and require two
+interactive confirmations. A verified snapshot is created before conversion.
+Run `ii db upgrade` to resume upgrading a held database.
 
 `ii self-rollback --dry-run` checks the previous binary's recorded schema
-compatibility with the selected database. Rollback is refused if the database
-is newer than the previous receipt permits. Older receipts may lack schema
-information and cause rollback to be refused even after a downgrade. Rollback
-preserves the older schema and may skip recording the rollback in history. Keep
-the current binary and use a compatible installation or a reviewed backup
-for recovery. Check other registered databases separately before using the
-older binary with them.
+compatibility with the selected database. Check other registered databases
+separately before using the previous binary with them.
 
 Restore a snapshot to a new file to recover its complete earlier contents.
 Review subsequent changes separately.

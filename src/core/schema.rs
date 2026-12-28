@@ -14,6 +14,9 @@ use crate::core::DbResultExt;
 /// Additive schema changes are applied idempotently during initialization.
 pub const SCHEMA_VERSION: u32 = 2;
 
+/// First supported on-disk schema, shipped with ii v0.2.0.
+pub const MIN_SCHEMA_VERSION: u32 = 2;
+
 /// Schema manager for database initialization
 pub struct SchemaManager;
 
@@ -33,10 +36,24 @@ impl SchemaManager {
     /// Idempotent via `CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`.
     pub fn apply(db: &Connection) -> Result<(), IiError> {
         let version = crate::core::db::user_version(db)?;
-        if version > SCHEMA_VERSION {
+        if version != 0 && version != SCHEMA_VERSION {
             return Err(IiError::InvalidOperation(format!(
-                "Database schema {version} is newer than supported {SCHEMA_VERSION}"
+                "Cannot initialize schema {SCHEMA_VERSION} over schema {version}; use the migration service"
             )));
+        }
+        if version == 0 {
+            let tables: i64 = db
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+                    [],
+                    |row| row.get(0),
+                )
+                .to_db_result()?;
+            if tables != 0 {
+                return Err(IiError::InvalidOperation(
+                    "Unversioned nonempty databases are unsupported".into(),
+                ));
+            }
         }
         Self::create_keys_table(db)?;
         Self::create_repositories_table(db)?;
@@ -68,7 +85,6 @@ impl SchemaManager {
         Self::create_system_snapshots_table(db)?;
         Self::create_app_configs_table(db)?;
         Self::create_operations_table(db)?;
-        // Additive migration from schema 1. Existing operations remain unchanged.
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS operation_verifications (
                 operation_id INTEGER PRIMARY KEY REFERENCES operations(id) ON DELETE CASCADE,

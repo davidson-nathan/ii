@@ -8,8 +8,7 @@ use std::path::{Path, PathBuf};
 #[derive(Serialize, Deserialize)]
 struct Receipt {
     schema: u32,
-    #[serde(default)]
-    db_schema: Option<u32>,
+    db_schema: u32,
     executable: PathBuf,
     version: String,
     sha256: String,
@@ -118,7 +117,7 @@ fn save_with_assets(
     binary: &Path,
     version: &str,
     assets: Vec<(PathBuf, String)>,
-    db_schema: Option<u32>,
+    db_schema: u32,
 ) -> Result<()> {
     let receipt = Receipt {
         schema: 1,
@@ -177,7 +176,7 @@ pub fn register(version: &str, with_assets: bool) -> Result<()> {
         &binary,
         version,
         assets,
-        Some(crate::core::schema::SCHEMA_VERSION),
+        crate::core::schema::SCHEMA_VERSION,
     )?;
     if let Err(error) = record_installation(&binary, version, "install") {
         if let Some(data) = previous {
@@ -602,8 +601,6 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
     {
         return Err(invalid("Staged binary version does not match release"));
     }
-    // Older releases may not report their supported schema. Keep that
-    // information unknown rather than recording this process's schema.
     let target_db_schema = Command::new(&staged)
         .args(["self-info", "--json"])
         .output()
@@ -611,7 +608,8 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
         .filter(|output| output.status.success())
         .and_then(|output| serde_json::from_slice::<serde_json::Value>(&output.stdout).ok())
         .and_then(|info| info["supported_db_schema"].as_u64())
-        .and_then(|version| u32::try_from(version).ok());
+        .and_then(|version| u32::try_from(version).ok())
+        .ok_or_else(|| invalid("Staged binary did not report its database schema"))?;
     let backup = parent.join(".ii-previous");
     let backup_receipt = parent.join(".ii-previous.json");
     if backup.exists() || backup_receipt.exists() {
@@ -698,9 +696,7 @@ pub fn rollback(yes: bool, dry_run: bool) -> Result<()> {
     let config = crate::config::Config::new()?;
     let selected_schema = if config.db_path.is_file() {
         let version = crate::core::db::migrations::inspect(&config.db_path)?;
-        let supported = receipt.db_schema.ok_or_else(|| invalid(
-            "The previous receipt has no database schema information. Keep the current installation and recover using a compatible binary and backup."
-        ))?;
+        let supported = receipt.db_schema;
         if version > supported {
             return Err(invalid(format!("Previous ii cannot read database schema {version}. Use the current ii to preview and perform a supported database downgrade before rollback.")));
         }
@@ -724,9 +720,7 @@ pub fn rollback(yes: bool, dry_run: bool) -> Result<()> {
         .map_err(|e| IiError::IoError(e.error))?;
     save_with_assets(&binary, &receipt.version, receipt.assets, receipt.db_schema)?;
     if selected_schema == Some(crate::core::schema::SCHEMA_VERSION)
-        && receipt
-            .db_schema
-            .is_some_and(|version| version >= crate::core::schema::SCHEMA_VERSION)
+        && receipt.db_schema >= crate::core::schema::SCHEMA_VERSION
     {
         if let Err(error) = record_installation(&binary, &receipt.version, "rollback") {
             eprintln!("Warning: rollback completed, but installation history could not be recorded: {error}");
@@ -811,9 +805,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("ii");
         fs::write(&binary, b"original").unwrap();
-        save_with_assets(&binary, "v1.0.0", vec![], Some(1)).unwrap();
+        save_with_assets(&binary, "v1.0.0", vec![], 2).unwrap();
         assert_eq!(load(&binary).unwrap().version, "v1.0.0");
-        assert_eq!(load(&binary).unwrap().db_schema, Some(1));
+        assert_eq!(load(&binary).unwrap().db_schema, 2);
         fs::write(&binary, b"modified").unwrap();
         assert!(load(&binary).is_err());
     }
@@ -823,7 +817,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("ii");
         fs::write(&binary, b"binary").unwrap();
-        save_with_assets(&binary, "v1.0.0", vec![], Some(1)).unwrap();
+        save_with_assets(&binary, "v1.0.0", vec![], 2).unwrap();
         let other = dir.path().join("other");
         fs::write(&other, b"binary").unwrap();
         assert!(load(&other).is_err());

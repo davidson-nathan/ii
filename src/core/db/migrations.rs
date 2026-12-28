@@ -2,7 +2,7 @@
 use super::{configure, user_version};
 use crate::core::{
     errors::{IiError, Result},
-    schema::{SchemaManager, SCHEMA_VERSION},
+    schema::{SchemaManager, MIN_SCHEMA_VERSION, SCHEMA_VERSION},
 };
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::path::Path;
@@ -18,20 +18,38 @@ struct Migration {
     apply: fn(&Connection) -> Result<()>,
 }
 
-const MIGRATIONS: &[Migration] = &[
-    Migration {
-        from: 0,
-        to: 2,
-        apply: SchemaManager::apply,
-    },
-    Migration {
-        from: 1,
-        to: 2,
-        apply: SchemaManager::apply,
-    },
-];
+// Add migrations here when a release changes the supported schema.
+const MIGRATIONS: &[Migration] = &[];
 
-fn migrate(conn: &Connection, mut version: u32) -> Result<()> {
+/// A supported downgrade and its data-loss preview.
+pub(crate) struct Downgrade {
+    pub from: u32,
+    pub to: u32,
+    pub preview: fn(&Connection) -> Result<String>,
+    pub apply: fn(&Connection) -> Result<()>,
+}
+
+// Register only transitions between supported releases.
+const DOWNGRADES: &[Downgrade] = &[];
+
+pub(crate) fn downgrade_step(from: u32, to: u32) -> Result<&'static Downgrade> {
+    if to < MIN_SCHEMA_VERSION || from > SCHEMA_VERSION || to >= from {
+        return Err(error(format!(
+            "Unsupported downgrade from schema {from} to {to}; minimum supported schema is {MIN_SCHEMA_VERSION}"
+        )));
+    }
+    DOWNGRADES
+        .iter()
+        .find(|step| step.from == from && step.to == to)
+        .ok_or_else(|| error(format!("No supported downgrade from schema {from} to {to}")))
+}
+
+pub(crate) fn check_upgrade(mut version: u32) -> Result<()> {
+    if version < MIN_SCHEMA_VERSION || version > SCHEMA_VERSION {
+        return Err(error(format!(
+            "Schema {version} is outside the supported range {MIN_SCHEMA_VERSION}..={SCHEMA_VERSION}"
+        )));
+    }
     while version < SCHEMA_VERSION {
         let step = MIGRATIONS
             .iter()
@@ -40,6 +58,18 @@ fn migrate(conn: &Connection, mut version: u32) -> Result<()> {
         if step.to <= version || step.to > SCHEMA_VERSION {
             return Err(error("Invalid migration registry"));
         }
+        version = step.to;
+    }
+    Ok(())
+}
+
+fn migrate(conn: &Connection, mut version: u32) -> Result<()> {
+    check_upgrade(version)?;
+    while version < SCHEMA_VERSION {
+        let step = MIGRATIONS
+            .iter()
+            .find(|step| step.from == version)
+            .ok_or_else(|| error(format!("No migration from schema {version}")))?;
         (step.apply)(conn)?;
         version = user_version(conn)?;
         if version != step.to {
@@ -61,7 +91,7 @@ fn validate_identity(conn: &Connection) -> Result<()> {
         return Ok(());
     }
     let known: i64 = conn.query_row(
-        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('packages','operations','ii_installations','ii_installation_events')",
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('packages','operations')",
         [], |r| r.get(0)).map_err(IiError::DatabaseError)?;
     if known == 0 {
         return Err(error("Unrecognized database; refusing to modify it"));
@@ -96,6 +126,11 @@ fn backup(conn: &Connection, destination: &Path) -> Result<()> {
 pub fn open(path: &Path) -> Result<Connection> {
     if path.exists() {
         let version = inspect(path)?;
+        if version < MIN_SCHEMA_VERSION && version != 0 {
+            return Err(error(format!(
+                "Schema {version} predates the first supported release"
+            )));
+        }
         if version > SCHEMA_VERSION {
             return Err(error(format!("{} uses schema {version}; this ii supports {SCHEMA_VERSION}. Upgrade ii or use a compatible binary.", path.display())));
         }
@@ -125,10 +160,12 @@ pub fn open(path: &Path) -> Result<Connection> {
         }
         let tables: i64 = tx.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'", [], |r| r.get(0)).map_err(IiError::DatabaseError)?;
         if version == 0 && tables > 0 {
-            let known: i64 = tx.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('packages','operations','ii_installations','ii_installation_events')", [], |r| r.get(0)).map_err(IiError::DatabaseError)?;
-            if known == 0 {
-                return Err(error("Unrecognized unversioned database"));
-            }
+            return Err(error("Unversioned nonempty databases are unsupported"));
+        }
+        if version != 0 && version < MIN_SCHEMA_VERSION {
+            return Err(error(format!(
+                "Schema {version} predates the first supported release"
+            )));
         }
         // VACUUM cannot run inside a transaction. Use a separate read connection while
         // the reserved writer prevents concurrent commits.
@@ -143,7 +180,11 @@ pub fn open(path: &Path) -> Result<Connection> {
             let retained = dir.keep();
             eprintln!("Database backup: {}", retained.join("before.db").display());
         }
-        migrate(&tx, version)?;
+        if version == 0 {
+            SchemaManager::apply(&tx)?;
+        } else {
+            migrate(&tx, version)?;
+        }
         let violation: Option<String> = tx
             .query_row(
                 "SELECT 'foreign key violation' FROM pragma_foreign_key_check LIMIT 1",

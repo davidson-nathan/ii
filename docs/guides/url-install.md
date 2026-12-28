@@ -77,7 +77,6 @@ ii remove <package> --all-slots
 
 - **HTTPS required** by default (plain HTTP rejected)
 - Archive path traversal blocked during extract
-- As root, downloads run in an unprivileged worker
 - Existing installs backed up before replace; restored on failure
 
 Trusted HTTP mirrors only:

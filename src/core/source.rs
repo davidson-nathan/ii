@@ -35,7 +35,6 @@ pub enum SourceSelector {
 /// Parse source names and their aliases. Native manager names also require
 /// validation against the detected system before executing a command.
 pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
-    let raw = raw.strip_prefix(':').unwrap_or(raw);
     let (prefix, name) = raw.split_once(':')?;
     let source = match prefix.to_ascii_lowercase().as_str() {
         "sys" | "system" | "native" | "apt" | "dnf" | "pac" | "pacman" | "zypper" | "apk" => {
@@ -66,11 +65,7 @@ pub fn parse_source_selector(raw: &str) -> Option<SourceSelector> {
 /// Return the native manager requested by a selector, if it names one.
 /// Generic native selectors do not constrain the detected manager.
 pub fn selector_native_manager(raw: &str) -> Option<&'static str> {
-    let (prefix, _) = raw
-        .strip_prefix(':')
-        .unwrap_or(raw)
-        .split_once(':')
-        .or_else(|| raw.strip_prefix(':').map(|prefix| (prefix, "")))?;
+    let (prefix, _) = raw.split_once(':')?;
     match prefix.to_ascii_lowercase().as_str() {
         "apt" => Some("apt"),
         "dnf" => Some("dnf"),

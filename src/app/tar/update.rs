@@ -483,14 +483,8 @@ fn install_new_version(
     std::fs::create_dir_all(&desktop_dir).map_err(IiError::IoError)?;
     let desktop_path = desktop_dir.join(desktop::entry_filename(package_name, Some(slot)));
 
-    // Also check legacy system path used by older installs
-    let legacy_path = std::path::PathBuf::from(desktop::SYSTEM_APPLICATIONS_DIR)
-        .join(desktop::entry_filename(package_name, Some(slot)));
-
     if desktop_path.exists() {
         desktop::write_desktop_entry(package_name, &desktop_path, &launcher_path, None)?;
-    } else if legacy_path.exists() {
-        desktop::write_desktop_entry(package_name, &legacy_path, &launcher_path, None)?;
     } else {
         let is_likely_gui = crate::app::cross::helpers::is_likely_gui_app(package_name, None);
         let _ = desktop::maybe_create_desktop_entry(

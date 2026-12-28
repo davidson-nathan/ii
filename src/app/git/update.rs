@@ -344,6 +344,7 @@ pub async fn update_git_package(
             None,
             &install_dir.to_string_lossy(),
             &executable.to_string_lossy(),
+            &launcher_path.to_string_lossy(),
             None,
             None,
             false,
@@ -483,6 +484,7 @@ pub async fn update_git_package(
     // ============================================================
     out.info("Installing new version...");
 
+    let mut updated_paths = None;
     let install_result = (|| -> Result<()> {
         match selected_asset.format {
             AssetFormat::TarGz
@@ -521,6 +523,7 @@ pub async fn update_git_package(
                     };
 
                     crate::app::git::install::create_symlink(&executable, &launcher_path)?;
+                    updated_paths = Some((executable.clone(), launcher_path));
 
                     // Detect and prompt to fix chrome-sandbox permissions
                     use crate::app::common::sandbox_fix;
@@ -578,6 +581,7 @@ pub async fn update_git_package(
                 };
 
                 crate::app::git::install::create_symlink(&dest_appimage, &launcher_path)?;
+                updated_paths = Some((dest_appimage, launcher_path));
 
                 Ok(())
             }
@@ -611,6 +615,9 @@ pub async fn update_git_package(
                 };
 
                 let asset_format_str = format!("{:?}", selected_asset.format);
+                let (binary_path, launcher_path) = updated_paths.as_ref().ok_or_else(|| {
+                    IiError::PackageOperationFailed("Missing updated launcher paths".to_string())
+                })?;
 
                 history.upsert_git_package_metadata(
                     &installed_pkg.name,
@@ -619,7 +626,8 @@ pub async fn update_git_package(
                     &release.version,
                     None, // commit_hash
                     &install_dir.to_string_lossy(),
-                    "",    // binary_path - updated below
+                    &binary_path.to_string_lossy(),
+                    &launcher_path.to_string_lossy(),
                     None,  // desktop_entry_path
                     None,  // checksum
                     false, // is_self
