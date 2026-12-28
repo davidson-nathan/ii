@@ -8,6 +8,8 @@ database. They do not configure your distribution's native package sources.
 
 Use an HTTPS URL from the repository operator. For signed DEB and RPM sources,
 obtain the key URL and verify its fingerprint independently before trusting it.
+DEB repositories require a distribution. Supply it with `--dist` or as the
+first positional argument after the URL.
 
 ```bash
 ii repo add deb mozilla https://packages.mozilla.org/apt \
@@ -49,6 +51,10 @@ ii repo remove mozilla
 `repo status` reports differences between configuration files and the database.
 `repo sync` applies those differences. Repository configuration is stored in
 `~/.config/ii/repos.d/` in user mode or `/etc/ii/repos.d/` in system mode.
+
+`ii repo search` searches configured repositories. If a repository search
+fails, ii reports the failure even when other repositories return results.
+Refresh selected repository types together with `ii refresh deb: rpm:`.
 
 For system package operations, add and refresh ii repositories with sudo.
 User-mode repositories are stored separately.

@@ -251,7 +251,7 @@ impl ErrorReporter {
 
     fn privilege_fix(command: Option<&str>) -> String {
         match command {
-            Some("refresh") => "sudo ii refresh".to_string(),
+            Some("refresh") => "ii refresh sys:".to_string(),
             Some("install") => "sudo ii install <package>".to_string(),
             Some("remove") => "sudo ii remove <package>".to_string(),
             Some("update") => "sudo ii update".to_string(),
@@ -413,6 +413,27 @@ impl ErrorReporter {
                     )
                     .with_internal(error.to_string())
             }
+            IiError::LanguageNotInstalled(language) => {
+                UserError::new(format!("Language is not installed: {}", language), "")
+                    .with_suggestion("Run ii lang list to see installed slots, or ii lang install <language>.".to_string())
+                    .with_internal(error.to_string())
+            }
+            IiError::LanguageAlreadyInstalled(language) => {
+                Self::detailed_error(format!("Language is already installed: {language}"), "",
+                    "Run ii lang list or choose a different --slot.", error)
+            }
+            IiError::LanguageOperationFailed(detail) => Self::detailed_error(
+                "Language operation failed.", detail,
+                "Check the requested version and provider, then retry.", error),
+            IiError::LanguageExecutableMissing(tool, language) => Self::detailed_error(
+                format!("Language executable is unavailable: {tool}"), language,
+                "Check the installed slot with ii lang list and verify the toolchain installation.", error),
+            IiError::OperationFailed { operation, target, detail } => Self::detailed_error(
+                format!("{operation} failed: {target}"), detail,
+                "Review the failure details and retry when the source is available.", error),
+            IiError::ProgramFailed { program, status } => Self::detailed_error(
+                format!("Program failed: {program}"), status,
+                "Review the program output before retrying.", error),
             IiError::PackageAlreadyInstalled(package) => {
                 UserError::new(format!("Package is already installed: {}", package), "")
                     .with_suggestion(
@@ -610,7 +631,7 @@ impl ErrorReporter {
             ),
             IiError::AbortedByUser => Self::detailed_error(
                 "Operation cancelled.",
-                "The package manager was interrupted.",
+                "The operation was interrupted.",
                 "Run the command again when you are ready.",
                 error,
             ),
@@ -688,6 +709,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_language_and_package_have_distinct_messages() {
+        let language = ErrorReporter::report_error(&IiError::LanguageNotInstalled("go".into()));
+        assert_eq!(language.title, "Language is not installed: go");
+        assert!(language.suggestions[0].contains("ii lang list"));
+
+        let package = ErrorReporter::report_error(&IiError::PackageNotInstalled("go".into()));
+        assert_eq!(package.title, "Package is not installed: go");
+    }
+
+    #[test]
+    fn contextual_failures_preserve_target_and_detail() {
+        let error = IiError::OperationFailed {
+            operation: "Search".into(),
+            target: "example".into(),
+            detail: "offline".into(),
+        };
+        let report = ErrorReporter::report_error(&error);
+        assert_eq!(report.title, "Search failed: example");
+        assert_eq!(report.description, "offline");
+        assert_eq!(error.exit_code(), 1);
+    }
+
+    #[test]
     fn test_user_error_creation() {
         let error = UserError::new("Test Error", "This is a test error")
             .with_suggestion("Try again")
@@ -726,7 +770,7 @@ mod tests {
         assert!(user_error
             .suggestions
             .iter()
-            .any(|s| s.contains("sudo ii refresh")));
+            .any(|s| s.contains("ii refresh sys:")));
     }
 
     #[test]
@@ -760,7 +804,7 @@ mod tests {
         assert!(user_error
             .suggestions
             .iter()
-            .any(|s| s.contains("sudo ii refresh")));
+            .any(|s| s.contains("ii refresh sys:")));
     }
 
     #[test]
@@ -775,7 +819,7 @@ mod tests {
         assert!(user_error
             .suggestions
             .iter()
-            .any(|s| s.contains("sudo ii refresh")));
+            .any(|s| s.contains("ii refresh sys:")));
     }
 
     #[test]
@@ -792,7 +836,7 @@ mod tests {
             vec![
                 "error: you cannot perform this operation unless you are root.",
                 "Error: pacman exited with exit status: 1",
-                "Fix: sudo ii refresh"
+                "Fix: ii refresh sys:"
             ]
         );
     }
@@ -860,7 +904,7 @@ mod tests {
             let user_error = ErrorReporter::report_error_for_command(&error, Some("refresh"));
             assert_eq!(
                 user_error.suggestions.first().map(String::as_str),
-                Some("sudo ii refresh"),
+                Some("ii refresh sys:"),
                 "phrase not recognized as privilege error: {}",
                 phrase,
             );
@@ -919,7 +963,7 @@ mod tests {
         let error = IiError::PrivilegeError("permission denied".to_string());
         let user_error = ErrorReporter::report_error_for_command(&error, Some("remove"));
 
-        // Remove must never fall back to a sudo ii refresh default.
+        // Remove must never fall back to a ii refresh sys: default.
         assert_eq!(user_error.suggestions, vec!["sudo ii remove <package>"]);
         assert!(!user_error.suggestions[0].contains("refresh"));
     }
@@ -1080,7 +1124,7 @@ mod tests {
             vec![
                 "error: you cannot perform this operation unless you are root.".to_string(),
                 "error: pacman exited with exit status: 1".to_string(),
-                "Fix: sudo ii refresh".to_string(),
+                "Fix: ii refresh sys:".to_string(),
             ]
         );
     }
@@ -1105,7 +1149,7 @@ mod tests {
             vec![
                 "error: you cannot perform this operation unless you are root.".to_string(),
                 "Error: pacman exited with exit status: 1".to_string(),
-                "Fix: sudo ii refresh".to_string(),
+                "Fix: ii refresh sys:".to_string(),
             ]
         );
     }

@@ -157,14 +157,7 @@ impl Default for UpdateOutput {
 }
 
 fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> String {
-    const WIDTH: usize = 39;
-    let bounded = percent.min(100);
-    let filled = (WIDTH * bounded as usize) / 100;
-    let bar = crate::cli::render::progress::stage_bar(filled, WIDTH);
-    format!(
-        "[{}/{}] {:<24} [{}] {:>3}%",
-        step, total, stage, bar, bounded
-    )
+    crate::infra::progress::render::stage_line(step, total, stage, percent, 24)
 }
 
 // ---- Workflow ----
@@ -192,10 +185,14 @@ impl UpdateKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateScope {
-    Default,
+    Managed,
     All,
     Sources(BTreeSet<UpdateKind>),
     Packages(Vec<PackageTarget>),
+    Mixed {
+        sources: BTreeSet<UpdateKind>,
+        targets: Vec<PackageTarget>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,39 +226,25 @@ pub fn build_update_request(
 ) -> Result<UpdateRequest> {
     if all && !packages.is_empty() {
         return Err(IiError::InvalidOperation(format!(
-            "Package target '{}' cannot be combined with --all",
+            "Package target '{}' cannot be combined with all:",
             packages[0]
         )));
     }
 
     let mut sources = BTreeSet::new();
     let mut targets = Vec::new();
-    let mut first_source_token: Option<String> = None;
+    let mut implicit_source = None;
     for token in packages {
-        match parse_source_selector(&token) {
+        let selector = parse_source_selector(&token);
+        match selector {
             Some(SourceSelector::SourceOnly(source)) => {
-                let kind = update_kind_for_source(source);
-                if !sources.insert(kind) {
-                    return Err(IiError::InvalidOperation(format!(
-                        "Duplicate update source selector '{}'",
-                        token
-                    )));
-                }
-                if !targets.is_empty() {
-                    return Err(IiError::InvalidOperation(format!(
-                        "Whole-source selector '{}' cannot be mixed with package targets",
-                        token
-                    )));
-                }
-                first_source_token.get_or_insert(token);
+                implicit_source.get_or_insert(token);
+                sources.insert(update_kind_for_source(source));
+            }
+            Some(SourceSelector::Package { source, name }) if name == "*" => {
+                sources.insert(update_kind_for_source(source));
             }
             Some(SourceSelector::Package { source, name }) => {
-                if let Some(source_token) = &first_source_token {
-                    return Err(IiError::InvalidOperation(format!(
-                        "Package target '{}' cannot be mixed with whole-source selector '{}'",
-                        token, source_token
-                    )));
-                }
                 targets.push(PackageTarget {
                     kind: Some(update_kind_for_source(source)),
                     name,
@@ -270,41 +253,50 @@ pub fn build_update_request(
             }
             None if token.contains(':') => {
                 return Err(IiError::InvalidOperation(format!(
-                    "Unrecognized update selector '{}'",
-                    token
-                )));
+                    "Unrecognized update selector '{token}'"
+                )))
             }
-            None => {
-                if let Some(source_token) = &first_source_token {
-                    return Err(IiError::InvalidOperation(format!(
-                        "Package target '{}' cannot be mixed with whole-source selector '{}'",
-                        token, source_token
-                    )));
-                }
-                targets.push(PackageTarget {
-                    kind: None,
-                    name: token,
-                    slot: None,
-                });
-            }
+            None => targets.push(PackageTarget {
+                kind: None,
+                name: token,
+                slot: None,
+            }),
         }
     }
-
+    if let Some(source) = implicit_source.filter(|_| !targets.is_empty()) {
+        return Err(IiError::InvalidOperation(format!(
+            "Whole-source selector '{source}' cannot be mixed with package target '{}' without an explicit source:* selector",
+            targets[0].name
+        )));
+    }
+    if sources.contains(&UpdateKind::Git)
+        && (sources.contains(&UpdateKind::GitHub)
+            || sources.contains(&UpdateKind::GitLab)
+            || targets
+                .iter()
+                .any(|t| matches!(t.kind, Some(UpdateKind::GitHub | UpdateKind::GitLab))))
+    {
+        return Err(IiError::InvalidOperation(
+            "Use git: alone or use github: and gitlab: separately".into(),
+        ));
+    }
+    if targets.iter().any(|t| t.kind == Some(UpdateKind::Git))
+        && (sources.contains(&UpdateKind::GitHub) || sources.contains(&UpdateKind::GitLab))
+    {
+        return Err(IiError::InvalidOperation(
+            "Overlapping Git source selections".into(),
+        ));
+    }
     let scope = if all {
         UpdateScope::All
+    } else if !sources.is_empty() && !targets.is_empty() {
+        UpdateScope::Mixed { sources, targets }
     } else if !sources.is_empty() {
-        if sources.contains(&UpdateKind::Git)
-            && (sources.contains(&UpdateKind::GitHub) || sources.contains(&UpdateKind::GitLab))
-        {
-            return Err(IiError::InvalidOperation(
-                "Use git: alone or use github: and gitlab: separately".into(),
-            ));
-        }
         UpdateScope::Sources(sources)
     } else if !targets.is_empty() {
         UpdateScope::Packages(targets)
     } else {
-        UpdateScope::Default
+        UpdateScope::Managed
     };
     Ok(UpdateRequest {
         scope,
@@ -349,6 +341,12 @@ pub async fn update(
     validate_checksum_scope(config, &operation)?;
     if config.dry_run() && request.mode == UpdateMode::Apply {
         let out = Output::new();
+        if operation.groups.iter().all(|group| {
+            group.targets.is_empty()
+                && !matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak)
+        }) {
+            out.info("No managed packages to update.");
+        }
         for group in &operation.groups {
             if group.targets.is_empty()
                 && matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak)
@@ -403,6 +401,53 @@ fn installed_target(
                 .is_none_or(|slot| slot == &package.slot)
         })
         .ok_or_else(|| IiError::PackageNotInstalled(target.name.clone()))
+}
+
+fn resolve_git_package_name(history: &History, kind: UpdateKind, name: &str) -> Result<String> {
+    if !matches!(
+        kind,
+        UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab
+    ) || !name.contains('/')
+    {
+        return Ok(name.to_string());
+    }
+    let url = if name.starts_with("https://") {
+        name.to_string()
+    } else {
+        let host = if kind == UpdateKind::GitLab {
+            "gitlab.com"
+        } else {
+            "github.com"
+        };
+        format!("https://{host}/{name}")
+    };
+    let target = crate::app::git::parse_git_target(&format!("git:{url}"))?;
+    let mut names = std::collections::BTreeSet::new();
+    for package in matching_installed_packages(history, kind, None)? {
+        if let Some(OperationDetails::Git(details)) =
+            latest_install_details(history, &package.name, &package.slot)?
+        {
+            if let Ok(installed) = crate::app::git::parse_git_target(&format!(
+                "git:{}",
+                details.url.strip_prefix("git:").unwrap_or(&details.url)
+            )) {
+                if installed.host.eq_ignore_ascii_case(&target.host)
+                    && installed
+                        .project_path
+                        .eq_ignore_ascii_case(&target.project_path)
+                {
+                    names.insert(package.name);
+                }
+            }
+        }
+    }
+    match names.len() {
+        0 => Err(IiError::PackageNotInstalled(name.to_string())),
+        1 => Ok(names.into_iter().next().expect("one package")),
+        _ => Err(IiError::InvalidOperation(format!(
+            "Repository '{name}' matches multiple installed packages; select a package name"
+        ))),
+    }
 }
 
 /// Resolve package identities before refreshing metadata.
@@ -521,6 +566,14 @@ async fn update_native_target(
     let mut pm = PackageManagerExecutor::new(config)?
         .with_animation(config.loading_animation())
         .with_auto_yes(prompt_behavior.pm_auto_yes()?);
+    if !crate::app::workflow::is_running_as_root() {
+        if prompt_behavior.non_interactive {
+            return Err(IiError::PrivilegeError(
+                "Native updates require root or an interactive sudo session".into(),
+            ));
+        }
+        pm = pm.with_sudo();
+    }
     if config.dry_run() {
         pm = pm.with_dry_run();
     }
@@ -588,8 +641,13 @@ fn build_update_operation(
 
     let mut requested: BTreeMap<UpdateKind, Vec<PackageTarget>> = BTreeMap::new();
     match &request.scope {
-        UpdateScope::Default => {
-            requested.insert(UpdateKind::Native, Vec::new());
+        UpdateScope::Managed => {
+            for kind in all_update_kinds()
+                .into_iter()
+                .filter(|kind| *kind != UpdateKind::Native)
+            {
+                requested.insert(kind, Vec::new());
+            }
         }
         UpdateScope::All => {
             for kind in all_update_kinds() {
@@ -601,81 +659,103 @@ fn build_update_operation(
                 requested.insert(*kind, Vec::new());
             }
         }
-        UpdateScope::Packages(targets) => {
-            for target in targets {
-                if target.kind == Some(UpdateKind::Language) {
-                    let parsed = crate::app::language::workflow::parse(&target.name)?;
-                    if crate::app::language::store::list(&history.db, Some(&parsed.ecosystem))?
-                        .is_empty()
-                    {
-                        return Err(IiError::PackageNotInstalled(target.name.clone()));
-                    }
-                    requested
-                        .entry(UpdateKind::Language)
-                        .or_default()
-                        .push(target.clone());
-                    continue;
+        UpdateScope::Mixed { sources, targets } => {
+            for kind in sources {
+                requested.insert(*kind, Vec::new());
+            }
+            // Explicit targets are resolved below.
+            let _ = targets;
+        }
+        UpdateScope::Packages(_) => {}
+    }
+    if let UpdateScope::Packages(targets) | UpdateScope::Mixed { targets, .. } = &request.scope {
+        for target in targets {
+            if target.kind == Some(UpdateKind::Language) {
+                let parsed = crate::app::language::workflow::parse(&target.name)?;
+                if crate::app::language::store::list(&history.db, Some(&parsed.ecosystem))?
+                    .is_empty()
+                {
+                    return Err(IiError::LanguageNotInstalled(target.name.clone()));
                 }
-                let kind = match target.kind {
-                    Some(UpdateKind::Native) => UpdateKind::Native,
-                    Some(kind) => kind,
-                    None => {
-                        let name = target
-                            .name
-                            .split_once('@')
-                            .map_or(target.name.as_str(), |(name, _)| name);
-                        let installed = history
-                            .get_package(name)?
-                            .ok_or_else(|| IiError::PackageNotInstalled(target.name.to_string()))?;
-                        kind_for_installed_package(history, &installed)?.ok_or_else(|| {
-                            IiError::InvalidOperation(format!(
-                                "Package '{}' cannot be updated from its recorded source '{}'",
-                                target.name, installed.source
-                            ))
-                        })?
-                    }
-                };
-                let (name, slot) = if kind == UpdateKind::Native {
-                    (target.name.clone(), None)
-                } else {
-                    let (name, requested_slot) = target
+                requested
+                    .entry(UpdateKind::Language)
+                    .or_default()
+                    .push(target.clone());
+                continue;
+            }
+            let kind = match target.kind {
+                Some(UpdateKind::Native) => UpdateKind::Native,
+                Some(kind) => kind,
+                None => {
+                    let name = target
                         .name
                         .split_once('@')
-                        .map_or((target.name.as_str(), None), |(name, slot)| {
-                            (name, Some(slot))
-                        });
-                    let candidates = matching_installed_packages(history, kind, Some(name))?;
-                    let preferred = history.get_package(name)?.map(|p| p.slot);
-                    let package = candidates
-                        .iter()
-                        .find(|p| {
-                            requested_slot
-                                .map_or(preferred.as_deref() == Some(p.slot.as_str()), |slot| {
-                                    p.slot == slot
-                                })
-                        })
-                        .or_else(|| {
-                            if requested_slot.is_none() {
-                                candidates.first()
-                            } else {
-                                None
-                            }
-                        })
-                        .ok_or_else(|| IiError::PackageNotInstalled(target.name.clone()))?;
-                    (name.to_string(), Some(package.slot.clone()))
-                };
-                requested.entry(kind).or_default().push(PackageTarget {
-                    kind: Some(kind),
-                    name,
-                    slot,
-                });
-            }
+                        .map_or(target.name.as_str(), |(name, _)| name);
+                    let installed = history
+                        .get_package(name)?
+                        .ok_or_else(|| IiError::PackageNotInstalled(target.name.to_string()))?;
+                    kind_for_installed_package(history, &installed)?.ok_or_else(|| {
+                        IiError::InvalidOperation(format!(
+                            "Package '{}' cannot be updated from its recorded source '{}'",
+                            target.name, installed.source
+                        ))
+                    })?
+                }
+            };
+            let (name, slot) = if kind == UpdateKind::Native {
+                (target.name.clone(), None)
+            } else {
+                let (name, requested_slot) = target
+                    .name
+                    .split_once('@')
+                    .map_or((target.name.as_str(), None), |(name, slot)| {
+                        (name, Some(slot))
+                    });
+                let resolved_name = resolve_git_package_name(history, kind, name)?;
+                let name = resolved_name.as_str();
+                let candidates = matching_installed_packages(history, kind, Some(name))?;
+                let preferred = history.get_package(name)?.map(|p| p.slot);
+                let package = candidates
+                    .iter()
+                    .find(|p| {
+                        requested_slot
+                            .map_or(preferred.as_deref() == Some(p.slot.as_str()), |slot| {
+                                p.slot == slot
+                            })
+                    })
+                    .or_else(|| {
+                        if requested_slot.is_none() {
+                            candidates.first()
+                        } else {
+                            None
+                        }
+                    })
+                    .ok_or_else(|| IiError::PackageNotInstalled(target.name.clone()))?;
+                (name.to_string(), Some(package.slot.clone()))
+            };
+            requested.entry(kind).or_default().push(PackageTarget {
+                kind: Some(kind),
+                name,
+                slot,
+            });
         }
     }
 
-    let source_wide = matches!(&request.scope, UpdateScope::All | UpdateScope::Sources(_));
     let mut groups = Vec::new();
     for (kind, mut targets) in requested {
+        let source_wide = match &request.scope {
+            UpdateScope::Managed | UpdateScope::All => true,
+            UpdateScope::Sources(sources) | UpdateScope::Mixed { sources, .. } => {
+                sources.contains(&kind)
+            }
+            UpdateScope::Packages(_) => false,
+        };
+        if source_wide
+            && matches!(kind, UpdateKind::Native | UpdateKind::Flatpak)
+            && !matches!(request.scope, UpdateScope::Managed)
+        {
+            targets.clear();
+        }
         if source_wide && kind == UpdateKind::Language {
             targets = crate::app::language::store::list(&history.db, None)?
                 .into_iter()
@@ -696,7 +776,10 @@ fn build_update_operation(
                     slot: Some(record.slot),
                 })
                 .collect();
-        } else if source_wide && !matches!(kind, UpdateKind::Native | UpdateKind::Flatpak) {
+        } else if source_wide
+            && (!matches!(kind, UpdateKind::Native | UpdateKind::Flatpak)
+                || (kind == UpdateKind::Flatpak && matches!(request.scope, UpdateScope::Managed)))
+        {
             targets = matching_installed_packages(history, kind, None)?
                 .into_iter()
                 .map(|package| PackageTarget {
@@ -706,6 +789,14 @@ fn build_update_operation(
                 })
                 .collect();
         }
+        if kind == UpdateKind::Flatpak
+            && targets.is_empty()
+            && matches!(request.scope, UpdateScope::Managed)
+        {
+            continue;
+        }
+        let mut seen = std::collections::HashSet::new();
+        targets.retain(|target| seen.insert((target.name.clone(), target.slot.clone())));
         groups.push(SourceOperation {
             kind,
             targets,
@@ -749,19 +840,8 @@ fn all_update_kinds() -> [UpdateKind; 9] {
 fn preflight_update(
     config: &Config,
     operation: &crate::app::workflow::update_operation::UpdateOperation,
-    scope: &UpdateScope,
+    _scope: &UpdateScope,
 ) -> Result<()> {
-    if operation.mode == UpdateMode::Apply
-        && operation.groups.iter().any(|group| group.requires_root)
-        && !crate::app::workflow::is_running_as_root()
-        && !matches!(scope, UpdateScope::All)
-    {
-        return Err(IiError::PrivilegeError(
-            "The selected native or cross-package update scope requires root privileges."
-                .to_string(),
-        ));
-    }
-
     for group in &operation.groups {
         for target in &group.targets {
             config.policy.check_package(&target.name)?;
@@ -804,6 +884,15 @@ async fn execute_update_operation(
 
     let mut outcome = UpdateOutcome::default();
     for group in &operation.groups {
+        Output::new().info(format!(
+            "{} {}...",
+            if operation.mode == UpdateMode::Apply {
+                "Updating"
+            } else {
+                "Checking"
+            },
+            group.kind.label()
+        ));
         if operation.mode == UpdateMode::Apply {
             let result =
                 apply_source_group(config, history, group, request.prompt, &request.scope).await;
@@ -813,12 +902,16 @@ async fn execute_update_operation(
         if !matches!(group.kind, UpdateKind::Native | UpdateKind::Flatpak) {
             let mut result = SourceResult::default();
             for target in &group.targets {
-                if matches!(request.scope, UpdateScope::All | UpdateScope::Sources(_))
-                    && matches!(
-                        group.kind,
-                        UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab
-                    )
-                    && is_running_ii_target(history, target)
+                if matches!(
+                    request.scope,
+                    UpdateScope::Managed
+                        | UpdateScope::All
+                        | UpdateScope::Sources(_)
+                        | UpdateScope::Mixed { .. }
+                ) && matches!(
+                    group.kind,
+                    UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab
+                ) && is_running_ii_target(history, target)
                 {
                     result.skipped += 1;
                     continue;
@@ -876,13 +969,15 @@ async fn execute_update_operation(
         if matches!(request.scope, UpdateScope::All)
             && outcome.by_source.values().any(|r| r.pending > 0)
         {
-            out.hint("Update all", "ii update --all");
+            out.hint("Update all", "ii update all:");
         }
     }
     if outcome.has_failures() {
-        return Err(IiError::InvalidOperation(
-            "One or more selected update sources failed; see the update summary.".to_string(),
-        ));
+        return Err(IiError::OperationFailed {
+            operation: "Update".into(),
+            target: "selected sources".into(),
+            detail: "One or more sources failed; see the update summary.".into(),
+        });
     }
     Ok(())
 }
@@ -903,13 +998,7 @@ async fn apply_source_group(
             return result;
         }
         let update = if group.kind == UpdateKind::Native {
-            update_native_system(
-                config,
-                history,
-                prompt_behavior,
-                matches!(scope, UpdateScope::All),
-            )
-            .await
+            update_native_system(config, history, prompt_behavior, true).await
         } else {
             update_kind(config, history, group.kind, None, prompt_behavior).await
         };
@@ -926,8 +1015,13 @@ async fn apply_source_group(
         if matches!(
             group.kind,
             UpdateKind::Git | UpdateKind::GitHub | UpdateKind::GitLab
-        ) && matches!(scope, UpdateScope::All | UpdateScope::Sources(_))
-            && is_running_ii_target(history, target)
+        ) && matches!(
+            scope,
+            UpdateScope::Managed
+                | UpdateScope::All
+                | UpdateScope::Sources(_)
+                | UpdateScope::Mixed { .. }
+        ) && is_running_ii_target(history, target)
         {
             Output::new().info(
                 "Skipping the running ii binary in Git updates; standalone self-update handles it.",
@@ -1103,7 +1197,7 @@ async fn check_source_group(
                         .as_deref()
                         .map_or(*default, |v| v == r.slot || v == r.artifact.version)
                 })
-                .ok_or_else(|| IiError::PackageNotInstalled(requested.name.clone()))?;
+                .ok_or_else(|| IiError::LanguageNotInstalled(name.clone()))?;
             if record.target.provider == OfficialProvider::Native {
                 return Err(IiError::UnsupportedOperation(
                     "check system toolchains using the distribution package manager".into(),
@@ -1117,6 +1211,7 @@ async fn check_source_group(
             };
             next.toolchain = None;
             let spec = catalog::find(&next.ecosystem).expect("stored catalog language");
+            crate::cli::output::info(format!("Checking latest version of {name}..."));
             let artifact = archives::resolve(&next)?
                 .resolve_version(&next, spec)
                 .await?;
@@ -1682,7 +1777,7 @@ mod tests {
     fn build_update_request_assigns_safe_scopes() {
         assert!(matches!(
             request(&[], false).unwrap().scope,
-            UpdateScope::Default
+            UpdateScope::Managed
         ));
         assert!(matches!(
             request(&[], true).unwrap().scope,
@@ -1702,7 +1797,6 @@ mod tests {
     fn build_update_request_rejects_ambiguous_or_unknown_tokens() {
         for (tokens, all, offending) in [
             (vec!["foo"], true, "foo"),
-            (vec!["git:", "git:"], false, "git:"),
             (vec!["unknown:"], false, "unknown:"),
             (vec!["git:", "foo"], false, "foo"),
             (vec!["foo", "git:"], false, "git:"),
@@ -1713,12 +1807,38 @@ mod tests {
     }
 
     #[test]
+    fn explicit_whole_sources_can_mix_with_targets() {
+        let mixed = request(&["git:*", "deb:firefox", "deb:chromium"], false).unwrap();
+        assert!(
+            matches!(mixed.scope, UpdateScope::Mixed { sources, targets }
+            if sources.contains(&UpdateKind::Git) && targets.len() == 2)
+        );
+        assert!(request(&["git:", "deb:firefox"], false).is_err());
+        assert!(request(&["git:foo", "deb:"], false).is_err());
+        assert!(matches!(request(&["git:", "git:"], false).unwrap().scope,
+            UpdateScope::Sources(sources) if sources.len() == 1));
+    }
+
+    #[test]
     fn build_update_request_preserves_check_and_prompt_modes() {
         let prompt = PromptBehavior::new(true, false);
         let request = build_update_request(Vec::new(), false, true, true, prompt).unwrap();
         assert_eq!(request.mode, UpdateMode::CheckOnly);
         assert_eq!(request.prompt, prompt);
         assert!(request.refreshed);
+    }
+
+    #[test]
+    fn default_check_and_update_select_managed_sources() {
+        let prompt = PromptBehavior::default();
+        let check = build_update_request(Vec::new(), false, true, false, prompt).unwrap();
+        let update = build_update_request(Vec::new(), false, false, false, prompt).unwrap();
+        let all = build_update_request(Vec::new(), true, true, false, prompt).unwrap();
+        assert_eq!(check.scope, UpdateScope::Managed);
+        assert_eq!(check.mode, UpdateMode::CheckOnly);
+        assert_eq!(update.scope, UpdateScope::Managed);
+        assert_eq!(update.mode, UpdateMode::Apply);
+        assert_eq!(all.scope, UpdateScope::All);
     }
 
     #[test]

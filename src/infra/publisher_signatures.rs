@@ -3,6 +3,130 @@
 use serde::Deserialize;
 use std::path::PathBuf;
 
+#[cfg(feature = "sigstore")]
+fn verify_sigstore(
+    data: &[u8],
+    signature: &[u8],
+    identity: &str,
+    issuer: &str,
+) -> Result<(), String> {
+    use sigstore_types::{
+        bundle::X509Certificate, Bundle, KindVersion, MediaType, VerificationMaterialContent,
+    };
+    use sigstore_verify::{VerificationPolicy, Verifier};
+
+    if identity.trim().is_empty() || issuer.trim().is_empty() {
+        return Err("Sigstore requires an exact identity and issuer".into());
+    }
+    let json = std::str::from_utf8(signature).map_err(|e| e.to_string())?;
+    let mut bundle = Bundle::from_json(json).map_err(|e| e.to_string())?;
+    sigstore_verify::bundle::validate_bundle(&bundle).map_err(|e| e.to_string())?;
+    let entries = &bundle.verification_material.tlog_entries;
+    // The previous verifier required a Rekor SET and an inclusion proof for
+    // every entry. Do not accept a TSA timestamp or a v2 entry in their place.
+    if entries.is_empty()
+        || entries.iter().any(|entry| {
+            !matches!(
+                entry.kind_version,
+                KindVersion::HashedRekordV001 | KindVersion::DsseV001 | KindVersion::IntotoV002
+            ) || entry.integrated_time.is_none()
+                || entry.inclusion_promise.is_none()
+                || entry.inclusion_proof.is_none()
+        })
+    {
+        return Err("Sigstore requires Rekor v1 timestamps and inclusion proofs".into());
+    }
+    let mut root = super::sigstore_trust::root()?;
+    // Keep only the final CA in each authenticated chain as a trust anchor.
+    // Intermediate certificates must be validated along the signing path.
+    let mut intermediates = Vec::new();
+    for authority in &mut root.certificate_authorities {
+        let chain = &mut authority.cert_chain.certificates;
+        if chain.is_empty() {
+            return Err("Empty Fulcio authority chain".into());
+        }
+        let anchor = chain.pop().ok_or("Empty Fulcio authority chain")?;
+        use x509_cert::der::Decode;
+        let cert = x509_cert::Certificate::from_der(anchor.raw_bytes.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let validity = cert.tbs_certificate.validity;
+        let timestamp = |time: x509_cert::time::Time| {
+            let seconds =
+                i64::try_from(time.to_unix_duration().as_secs()).map_err(|e| e.to_string())?;
+            jiff::Timestamp::from_second(seconds).map_err(|e| e.to_string())
+        };
+        let mut window = sigstore_types::TimeRange::new(
+            timestamp(validity.not_before)?,
+            Some(timestamp(validity.not_after)?),
+        );
+        if let Some(metadata) = authority.valid_for {
+            window.start = window.start.max(metadata.start);
+            if let Some(end) = metadata.end {
+                window.end = Some(window.end.unwrap().min(end));
+            }
+        }
+        if window.end.is_some_and(|end| end < window.start) {
+            return Err("Invalid Fulcio authority validity window".into());
+        }
+        authority.valid_for = Some(window);
+        intermediates.extend(chain.drain(..).map(|cert| cert.raw_bytes));
+        chain.push(anchor);
+    }
+    let leaf = bundle
+        .signing_certificate()
+        .cloned()
+        .ok_or("Sigstore requires a signing certificate")?;
+    // Enforce the previous leaf key-usage policy. Signature and chain
+    // verification remain entirely with the upstream verifier.
+    use x509_cert::{
+        der::Decode,
+        ext::pkix::{BasicConstraints, KeyUsage},
+        Certificate,
+    };
+    let cert = Certificate::from_der(leaf.as_bytes()).map_err(|e| e.to_string())?;
+    let tbs = &cert.tbs_certificate;
+    let is_ca = tbs
+        .get::<BasicConstraints>()
+        .map_err(|e| e.to_string())?
+        .is_some_and(|(_, constraints)| constraints.ca);
+    let can_sign = tbs
+        .get::<KeyUsage>()
+        .map_err(|e| e.to_string())?
+        .is_some_and(|(_, usage)| usage.digital_signature());
+    if is_ca || !can_sign {
+        return Err("Sigstore requires a digital-signature end-entity certificate".into());
+    }
+    let mut certificates = match &bundle.verification_material.content {
+        VerificationMaterialContent::X509CertificateChain { certificates } => certificates.clone(),
+        VerificationMaterialContent::Certificate(_) => vec![X509Certificate::new(leaf)],
+        _ => return Err("Sigstore requires a signing certificate".into()),
+    };
+    certificates.extend(intermediates.into_iter().map(X509Certificate::new));
+    bundle.verification_material.content =
+        VerificationMaterialContent::X509CertificateChain { certificates };
+    // The original bundle was validated above. Use the chain representation
+    // internally so the pinned intermediate participates in path validation.
+    bundle.media_type = MediaType::Bundle0_2;
+    let verifier = Verifier::new(&root).map_err(|e| e.to_string())?;
+    let policy = VerificationPolicy::new(identity, issuer);
+    let result = verifier
+        .verify(data, &bundle, &policy)
+        .map_err(|e| e.to_string())?;
+    if !result.certificate_verified()
+        || !result.sct_verified()
+        || !result.tlog_verified()
+        || !result.identity_policy_checked()
+    {
+        return Err("Sigstore verification did not establish all required guarantees".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "sigstore"))]
+fn verify_sigstore(_: &[u8], _: &[u8], _: &str, _: &str) -> Result<(), String> {
+    Err("Sigstore verification requires the sigstore feature".into())
+}
+
 #[derive(Clone, Debug, Deserialize, serde::Serialize)]
 #[serde(tag = "format", rename_all = "lowercase", deny_unknown_fields)]
 pub enum PublisherSignature {
@@ -41,17 +165,7 @@ impl PublisherSignature {
             }
             Self::Gpg { key } => verify_openpgp(data, signature, key).map(|_| ()),
             Self::Sigstore { identity, issuer } => {
-                if identity.trim().is_empty() || issuer.trim().is_empty() {
-                    return Err("Sigstore requires an exact identity and issuer".into());
-                }
-                let policy = sigstore_verifier::VerificationPolicy {
-                    cert_identity: sigstore_verifier::IdentityMatch::Exact(identity.clone()),
-                    cert_issuer: issuer.clone(),
-                };
-                sigstore_verifier::SigstoreBlobVerifier::with_static_trust_root()
-                    .verify(data, signature, &policy)
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
+                verify_sigstore(data, signature, identity, issuer)
             }
         }
     }
@@ -110,6 +224,16 @@ pub(crate) fn verify_openpgp(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "sigstore")]
+    const SIGSTORE_DATA: &[u8] = include_bytes!("../../tests/fixtures/sigstore-conformance/a.txt");
+    #[cfg(feature = "sigstore")]
+    const SIGSTORE_BUNDLE: &[u8] =
+        include_bytes!("../../tests/fixtures/sigstore-conformance/happy-path-v0.3.sigstore.json");
+    #[cfg(feature = "sigstore")]
+    const SIGSTORE_IDENTITY: &str = "https://github.com/sigstore-conformance/extremely-dangerous-public-oidc-beacon/.github/workflows/extremely-dangerous-oidc-beacon.yml@refs/heads/main";
+    #[cfg(feature = "sigstore")]
+    const SIGSTORE_ISSUER: &str = "https://token.actions.githubusercontent.com";
+
     #[test]
     fn minisign_rejects_modified_data() {
         let key = minisign_verify::PublicKey::from_base64(
@@ -128,20 +252,106 @@ y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+b
     }
 
     #[test]
-    fn sigstore_requires_matching_identity_and_data() {
-        let verifier = sigstore_verifier::SigstoreBlobVerifier::with_static_trust_root();
-        let data = include_bytes!("../../tests/fixtures/sigstore-conformance/a.txt");
-        let bundle = include_bytes!(
-            "../../tests/fixtures/sigstore-conformance/happy-path-v0.3.sigstore.json"
+    #[cfg(feature = "sigstore")]
+    fn sigstore_verifies_offline_and_requires_matching_identity_and_data() {
+        assert_eq!(
+            verify_sigstore(
+                SIGSTORE_DATA,
+                SIGSTORE_BUNDLE,
+                SIGSTORE_IDENTITY,
+                SIGSTORE_ISSUER
+            ),
+            Ok(())
         );
-        let mut policy = sigstore_verifier::VerificationPolicy {
-            cert_identity: sigstore_verifier::IdentityMatch::Exact("https://github.com/sigstore-conformance/extremely-dangerous-public-oidc-beacon/.github/workflows/extremely-dangerous-oidc-beacon.yml@refs/heads/main".into()),
-            cert_issuer: "https://token.actions.githubusercontent.com".into(),
-        };
-        assert!(verifier.verify(data, bundle, &policy).is_ok());
-        assert!(verifier.verify(b"tampered", bundle, &policy).is_err());
-        policy.cert_issuer = "https://example.invalid".into();
-        assert!(verifier.verify(data, bundle, &policy).is_err());
+        assert!(verify_sigstore(
+            b"tampered",
+            SIGSTORE_BUNDLE,
+            SIGSTORE_IDENTITY,
+            SIGSTORE_ISSUER
+        )
+        .is_err());
+        assert!(verify_sigstore(
+            SIGSTORE_DATA,
+            SIGSTORE_BUNDLE,
+            "https://example.invalid",
+            SIGSTORE_ISSUER
+        )
+        .is_err());
+        assert!(verify_sigstore(
+            SIGSTORE_DATA,
+            SIGSTORE_BUNDLE,
+            SIGSTORE_IDENTITY,
+            "https://example.invalid"
+        )
+        .is_err());
+    }
+
+    #[test]
+    #[cfg(feature = "sigstore")]
+    fn sigstore_rejects_corrupted_or_missing_evidence() {
+        let original: serde_json::Value = serde_json::from_slice(SIGSTORE_BUNDLE).unwrap();
+        // Corrupt only the certificate's issuer signature, keeping its DER
+        // structure and key-usage extensions intact.
+        let parsed =
+            sigstore_types::Bundle::from_json(std::str::from_utf8(SIGSTORE_BUNDLE).unwrap())
+                .unwrap();
+        let mut certificate = parsed.signing_certificate().unwrap().as_bytes().to_vec();
+        *certificate.last_mut().unwrap() ^= 1;
+        let mut bundle = original.clone();
+        bundle["verificationMaterial"]["certificate"]["rawBytes"] =
+            serde_json::to_value(sigstore_types::DerCertificate::from_bytes(&certificate)).unwrap();
+        let bytes = serde_json::to_vec(&bundle).unwrap();
+        let error =
+            verify_sigstore(SIGSTORE_DATA, &bytes, SIGSTORE_IDENTITY, SIGSTORE_ISSUER).unwrap_err();
+        assert!(error.contains("chain"), "{error}");
+        for pointer in [
+            "/messageSignature/signature",
+            "/verificationMaterial/certificate/rawBytes",
+            "/verificationMaterial/tlogEntries/0/inclusionPromise/signedEntryTimestamp",
+            "/verificationMaterial/tlogEntries/0/inclusionProof/rootHash",
+        ] {
+            let mut bundle = original.clone();
+            let value = bundle.pointer_mut(pointer).unwrap().as_str().unwrap();
+            let replacement = if value.starts_with('A') { "B" } else { "A" };
+            let corrupted = format!("{replacement}{}", &value[1..]);
+            *bundle.pointer_mut(pointer).unwrap() = corrupted.into();
+            let bytes = serde_json::to_vec(&bundle).unwrap();
+            assert!(
+                verify_sigstore(SIGSTORE_DATA, &bytes, SIGSTORE_IDENTITY, SIGSTORE_ISSUER).is_err(),
+                "{pointer}"
+            );
+        }
+        for field in ["inclusionPromise", "inclusionProof", "integratedTime"] {
+            let mut bundle = original.clone();
+            bundle["verificationMaterial"]["tlogEntries"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            let bytes = serde_json::to_vec(&bundle).unwrap();
+            assert!(
+                verify_sigstore(SIGSTORE_DATA, &bytes, SIGSTORE_IDENTITY, SIGSTORE_ISSUER).is_err(),
+                "{field}"
+            );
+        }
+        let mut bundle = original.clone();
+        bundle["verificationMaterial"]["tlogEntries"][0]["integratedTime"] = "1".into();
+        let bytes = serde_json::to_vec(&bundle).unwrap();
+        assert!(
+            verify_sigstore(SIGSTORE_DATA, &bytes, SIGSTORE_IDENTITY, SIGSTORE_ISSUER).is_err()
+        );
+        let mut bundle = original.clone();
+        bundle["verificationMaterial"]["tlogEntries"][0]["inclusionProof"]["checkpoint"]
+            ["envelope"] = "invalid checkpoint".into();
+        let bytes = serde_json::to_vec(&bundle).unwrap();
+        assert!(
+            verify_sigstore(SIGSTORE_DATA, &bytes, SIGSTORE_IDENTITY, SIGSTORE_ISSUER).is_err()
+        );
+        let mut bundle = original;
+        bundle["verificationMaterial"]["tlogEntries"] = serde_json::json!([]);
+        let bytes = serde_json::to_vec(&bundle).unwrap();
+        assert!(
+            verify_sigstore(SIGSTORE_DATA, &bytes, SIGSTORE_IDENTITY, SIGSTORE_ISSUER).is_err()
+        );
     }
 
     #[test]

@@ -80,8 +80,15 @@ pub async fn cmd_language(
             target.system = environment::system_root(config);
             workflow::remove_target(config, history, target, prompt, true).await
         }
-        LanguageAction::Update { language } => {
-            workflow::update(config, history, &language, prompt).await
+        LanguageAction::Update { language, slot } => {
+            if slot.is_some() && language.contains('@') {
+                return Err(invalid("select the slot with either @ or --slot".into()));
+            }
+            let selection = match slot {
+                Some(slot) => format!("{language}@{slot}"),
+                None => language,
+            };
+            workflow::update(config, history, &selection, prompt).await
         }
         LanguageAction::Default { language, version } => {
             workflow::select(config, history, &language, &version)
@@ -98,7 +105,7 @@ pub async fn cmd_language(
                     "component": r.target.component, "scope": if r.target.system { "system" } else { "user" },
                     "default": default, "binaries": r.binaries, "environment": r.environment,
                 })).collect::<Vec<_>>();
-                println!("{}", serde_json::to_string_pretty(&output)?);
+                out.print(serde_json::to_string_pretty(&output)?);
             } else if records.is_empty() {
                 out.print("No languages installed.");
             } else if out.style() == OutputStyle::Polished {
@@ -139,39 +146,7 @@ pub async fn cmd_language(
             }
             Ok(())
         }
-        LanguageAction::Info { language, json } => {
-            let target = workflow::parse(&language)?;
-            let spec = catalog::find(&target.ecosystem).expect("parsed catalog language");
-            let providers = spec
-                .providers
-                .iter()
-                .map(|p| catalog::provider_name(*p))
-                .collect::<Vec<_>>();
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "language": spec.name, "description": spec.description, "providers": providers,
-                        "provider": catalog::provider_name(target.provider), "package_manager": target.package_manager,
-                        "managers": spec.managers, "strategy": spec.strategy, "integrity": spec.integrity,
-                        "dependencies": spec.dependencies, "system_only": spec.system_only,
-                    }))?
-                );
-            } else {
-                out.header(format!("{} — {}", spec.name, spec.description));
-                out.key_value("Providers", providers.join(", "));
-                out.key_value(
-                    "Package managers",
-                    spec.managers
-                        .iter()
-                        .map(|m| m.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                );
-                out.key_value("System only", spec.system_only.to_string());
-            }
-            Ok(())
-        }
+        LanguageAction::Info { language, json } => language_info(history, &language, json),
         LanguageAction::ShellInit { shell } => {
             print!(
                 "{}",
@@ -184,4 +159,56 @@ pub async fn cmd_language(
             Ok(())
         }
     }
+}
+
+/// Show catalog details and locally installed slots for a language selector.
+pub fn language_info(history: &History, language: &str, json: bool) -> Result<()> {
+    let target = workflow::parse(language)?;
+    let spec =
+        catalog::find(&target.ecosystem).ok_or_else(|| invalid("unknown language".into()))?;
+    let providers = spec
+        .providers
+        .iter()
+        .map(|p| catalog::provider_name(*p))
+        .collect::<Vec<_>>();
+    let records = store::list(&history.db, Some(&target.ecosystem))?;
+    let installed = records.iter().map(|(record, default)| serde_json::json!({
+        "version": record.artifact.version, "slot": record.slot, "default": default,
+        "provider": catalog::provider_name(record.target.provider), "binaries": record.binaries,
+    })).collect::<Vec<_>>();
+    let out = Output::new();
+    if json {
+        out.print(serde_json::to_string_pretty(&serde_json::json!({
+            "language": spec.name, "description": spec.description, "providers": providers,
+            "provider": catalog::provider_name(target.provider), "package_manager": target.package_manager,
+            "managers": spec.managers, "strategy": spec.strategy, "integrity": spec.integrity,
+            "dependencies": spec.dependencies, "system_only": spec.system_only, "installed": installed,
+        }))?);
+    } else {
+        out.header(format!("{} — {}", spec.name, spec.description));
+        out.key_value("Providers", providers.join(", "));
+        out.key_value(
+            "Package managers",
+            spec.managers
+                .iter()
+                .map(|m| m.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        out.key_value("System only", spec.system_only.to_string());
+        if records.is_empty() {
+            out.info("No installed slots.");
+        } else {
+            out.subheader("Installed slots");
+            for (record, default) in records {
+                out.print(format!(
+                    "  {}  {}{}",
+                    record.slot,
+                    record.artifact.version,
+                    if default { "  (default)" } else { "" }
+                ));
+            }
+        }
+    }
+    Ok(())
 }

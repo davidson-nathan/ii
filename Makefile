@@ -214,7 +214,12 @@ audit:
 	@scripts/ci-audit.sh
 
 # CI: full release gate (formatting + clippy + tests)
-ci: fmt-check ci-clippy test audit
+.PHONY: ci-sigstore
+ci-sigstore:
+	$(CARGO) clippy --locked --all-targets --features "cli,output-capture,sigstore" -- -D warnings
+	$(CARGO) test --locked --features "cli,output-capture,sigstore" --lib sigstore
+
+ci: fmt-check ci-clippy test ci-sigstore audit
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"
 	@printf "$(GREEN)  ✓ All CI checks passed (fmt + clippy + tests)!$(NC)\n"
 	@printf "$(GREEN)━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━$(NC)\n"

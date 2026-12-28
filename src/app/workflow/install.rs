@@ -175,6 +175,13 @@ pub async fn install(
     cli_system: bool,
     options: InstallOptions,
 ) -> Result<()> {
+    if config.dry_run() {
+        let out = Output::new();
+        for package in &packages {
+            out.info(format!("Would install {package}"));
+        }
+        return Ok(());
+    }
     let slot = options.slot;
     let git_options = options.git;
     let prompt_behavior = options.prompt;
@@ -436,7 +443,7 @@ pub async fn install(
                                     e
                                 );
                             }
-                            failed_packages.push((package.clone(), "tar package".to_string()));
+                            failed_packages.push((package.clone(), format!("tar package: {e}")));
                             continue;
                         }
                     }
@@ -473,7 +480,7 @@ pub async fn install(
                                     e
                                 );
                             }
-                            failed_packages.push((package.clone(), "git package".to_string()));
+                            failed_packages.push((package.clone(), format!("git package: {e}")));
                             continue;
                         }
                     }
@@ -511,7 +518,7 @@ pub async fn install(
                                     e
                                 );
                             }
-                            failed_packages.push((package.clone(), "url package".to_string()));
+                            failed_packages.push((package.clone(), format!("url package: {e}")));
                             continue;
                         }
                     }
@@ -560,7 +567,7 @@ pub async fn install(
                                     e
                                 );
                             }
-                            failed_packages.push((package.clone(), "cross package".to_string()));
+                            failed_packages.push((package.clone(), format!("cross package: {e}")));
                             continue;
                         }
                     }
@@ -726,7 +733,7 @@ pub async fn install(
                         if !matches!(e, IiError::AbortedByUser) {
                             tracing::error!("Failed to install Flatpak {}: {}", package, e);
                         }
-                        failed_packages.push((package.clone(), "Flatpak".to_string()));
+                        failed_packages.push((package.clone(), format!("Flatpak: {e}")));
                         out.error(format!("Failed to install '{}': {}", package, e));
                     }
                 }
@@ -825,7 +832,7 @@ pub async fn install(
                         if !matches!(e, IiError::AbortedByUser) {
                             tracing::error!("Failed to install AppImage {}: {}", package_name, e);
                         }
-                        failed_packages.push((package.clone(), "AppImage".to_string()));
+                        failed_packages.push((package.clone(), format!("AppImage: {e}")));
                         out.error(format!("Failed to install '{}': {}", package_name, e));
                     }
                 }
@@ -872,7 +879,7 @@ pub async fn install(
                         if !matches!(e, IiError::AbortedByUser) {
                             tracing::error!("Failed to install tarball {}: {}", package, e);
                         }
-                        failed_packages.push((package.clone(), "tarball".to_string()));
+                        failed_packages.push((package.clone(), format!("tarball: {e}")));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
@@ -902,7 +909,7 @@ pub async fn install(
                                 e
                             );
                         }
-                        failed_packages.push((package.clone(), "cross-distro".to_string()));
+                        failed_packages.push((package.clone(), format!("cross-distro: {e}")));
                     }
                 }
             }
@@ -946,7 +953,7 @@ pub async fn install(
                         if !matches!(e, IiError::AbortedByUser) {
                             tracing::error!("Failed to install .deb file {}: {}", package, e);
                         }
-                        failed_packages.push((package.clone(), ".deb file".to_string()));
+                        failed_packages.push((package.clone(), format!(".deb file: {e}")));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }
@@ -983,7 +990,7 @@ pub async fn install(
                         if !matches!(e, IiError::AbortedByUser) {
                             tracing::error!("Failed to install .rpm file {}: {}", package, e);
                         }
-                        failed_packages.push((package.clone(), ".rpm file".to_string()));
+                        failed_packages.push((package.clone(), format!(".rpm file: {e}")));
                         spinner.fail(format!("Failed to install '{}'", package));
                     }
                 }

@@ -80,7 +80,13 @@ pub async fn run(
                             child.id()
                         ));
                     } else {
-                        child.wait().map_err(IiError::from)?;
+                        let status = child.wait().map_err(IiError::from)?;
+                        if !status.success() {
+                            return Err(IiError::ProgramFailed {
+                                program: path.clone(),
+                                status: status.to_string(),
+                            });
+                        }
                     }
                     Ok(())
                 }

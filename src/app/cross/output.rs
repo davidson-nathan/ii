@@ -394,7 +394,7 @@ fn joined_or_none(items: &[String]) -> String {
 }
 
 fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> String {
-    format!("({}/{}) {}... {}%", step, total, stage, percent)
+    crate::infra::progress::render::compact_stage_line(step, total, stage, percent)
 }
 
 /// Cross package type for installation output.
@@ -521,13 +521,6 @@ impl CrossInstallOutput {
     }
 
     fn render_stage_line(step: usize, total: usize, stage: &str, percent: u8) -> String {
-        const WIDTH: usize = 39;
-        let bounded = percent.min(100);
-        let filled = (WIDTH * bounded as usize) / 100;
-        let bar = crate::cli::render::progress::stage_bar(filled, WIDTH);
-        format!(
-            "[{}/{}] {:<16} [{}] {:>3}%",
-            step, total, stage, bar, bounded
-        )
+        crate::infra::progress::render::stage_line(step, total, stage, percent, 16)
     }
 }

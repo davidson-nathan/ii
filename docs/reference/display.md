@@ -26,9 +26,7 @@ II_THEME=dark ii status
 ## Output styles
 
 `polished` is the default styled presentation. `compact` uses concise headings
-and lowercase error labels. Both styles can use terminal colors. `Plain` is an
-internal no-ANSI style used when color output is disabled; it is not a user
-configuration value.
+and lowercase error labels. Both styles can use terminal colors.
 
 ```toml
 # ~/.config/ii/ii.conf
@@ -37,10 +35,10 @@ style = "compact"
 ```
 
 Use `--output-style` to override the saved style for one invocation. This
-command prints the demo greeting to stdout:
+command prints the test greeting to stdout:
 
 ```bash
-ii --output-style compact demo --name "Ada"
+ii --output-style compact test --name "Ada"
 ```
 
 The accepted CLI values are `polished` and `compact`. The configuration value
@@ -62,18 +60,18 @@ The accepted CLI values are `polished` and `compact`. The configuration value
 | Random each run | `random` |
 
 ```bash
-ii demo --animation moon
+ii test --animation moon
 # ii.conf: loading_animation = "moon"
 ```
 
-### Demo mode
+### Test animations
 
 ```bash
-ii demo
-ii demo --animation pacman
-ii demo --process install
-ii demo --process compute
-ii demo --name "Alice"
+ii test
+ii test --animation pacman
+ii test --process install
+ii test --process compute
+ii test --name "Alice"
 ```
 
 ## Non-native install and remove flow
@@ -124,7 +122,7 @@ When stdout is not a terminal, spinners and download bars are hidden and loading
 
 Errors are written to stderr. In color-capable terminals, the ii `Error:` label
 is red. Error reports retain the backend diagnostic or internal cause, followed
-by a command-specific `Fix:` instruction such as `sudo ii refresh` when root
+by a command-specific `Fix:` instruction such as `ii refresh sys:` when root
 privileges are required.
 
 ## History output

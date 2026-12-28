@@ -27,28 +27,29 @@ checksums and publisher signatures for one invocation. Use \-\-slot to install a
 .B remove [PACKAGE ...], purge [PACKAGE ...]
 Remove packages. Purge also removes configuration where supported.
 .TP
-.B update [PACKAGE ...|TYPE:] [\-\-all] [\-\-check] [\-\-refresh] [\-\-checksum SHA256] [\-\-insecure]
-Update native packages by default. Use \-\-all for every source or TYPE: for
-one source. The \-\-check option checks without applying updates.
+.B update [PACKAGE ...|TYPE:|all:] [\-\-all] [\-\-refresh] [\-\-checksum SHA256] [\-\-insecure]
+Update managed packages by default. Use sys: for native packages, all: or \-\-all for every source, or TYPE: for
+one source.
 All-source updates include a registered standalone ii installation.
 Package-manager installations are updated by their package manager. Use
 .B ii update ii
 to update an eligible standalone installation explicitly. Run all-source updates
 as the normal user to include user-local installations. Native package-manager
 commands request sudo when needed. System-owned ii-managed files may require root.
-The \-\-refresh option explicitly refreshes metadata, including with \-\-check.
+The \-\-refresh option explicitly refreshes metadata.
 The global \-\-dry-run option skips changes.
 .TP
-.B refresh [TYPE]
-Refresh metadata. Native package manager refresh requires root.
+.B refresh [TYPE|all:] [\-\-all]
+Refresh ii-managed repositories by default. Use sys: for native metadata or all: for both. Native refresh requests sudo when needed.
 .TP
-.B list [TYPE:] [\-\-slots] [\-\-updates] [\-\-json]
-List installed packages. Use \-\-slots to show versions or \-\-updates to
-show available updates. Use \-\-name to filter by name.
+.B list [TYPE:|all:] [\-\-all] [\-\-slots] [\-\-json]
+List packages recorded by ii. Use sys: for the full native inventory. Use \-\-name to filter by name.
 .TP
-.B search PACKAGE [\-\-repo] [\-\-json]
-Search for a package. Limit the search to configured repositories with
-\-\-repo.
+.B outdated [PACKAGE ...|TYPE:|all:] [\-\-all] [\-\-refresh]
+Check ii-managed sources for updates. Use sys: for native packages or all: for all sources. Refresh metadata with \-\-refresh.
+.TP
+.B search [sys:|all:]PACKAGE [\-\-all] [\-\-json]
+Search configured repositories by default. Use sys: for native packages or all: or \-\-all for both.
 .TP
 .B info PACKAGE [\-\-json], status [\-\-json]
 Show package details or the system overview and health.
@@ -67,17 +68,22 @@ Reverse or replay a recorded operation. Some operations cannot be reversed.
 Manage repositories, signing keys, language runtimes, app settings or
 configuration. Use \-\-help after a command for its subcommands.
 .TP
+.B trust status, trust refresh
+Inspect or refresh the Sigstore trust cache. Requires a build with the
+sigstore feature. Set II_SIGSTORE_OFFLINE to use cached trust without network
+access during verification.
+.TP
 .B db
 Inspect, select, back up and maintain SQLite databases. See DATABASE COMMANDS.
 .TP
 .B fix locks
 Inspect and remove stale package manager locks. Use \-\-dry-run to preview.
 .TP
-.B cleanup [\-\-all] [\-\-expired] [\-\-downloads] [\-\-git] [\-\-repo]
-Clean cache entries. Choose a cache category or expiration filter.
+.B cleanup [\-\-all] [\-\-expired] [\-\-full] [\-\-downloads] [\-\-git] [\-\-repo]
+Clean expired cache entries by default. Use \-\-full with a category or \-\-all for all entries. Full cleanup requests confirmation.
 .TP
-.B build PATH [\-\-install], demo
-Build a PKGBUILD, optionally installing it, or display an animation demo.
+.B build PATH [\-\-install], test
+Build a PKGBUILD, optionally installing it, or test loading animations.
 .TP
 .B completions {bash|zsh|fish|tlsh} [\-\-workspace PATH] [\-\-force]
 Print a bundled completion script. With tlsh, \-\-workspace installs the

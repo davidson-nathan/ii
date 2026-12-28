@@ -1,7 +1,7 @@
 //! List command handler
 //!
 //! Lists all installed packages with optional filtering by source type,
-//! package name, update status, and slots.
+//! package name and slots.
 
 use crate::app::AppState;
 use crate::backends::native::detect::PackageManager;
@@ -17,7 +17,6 @@ pub async fn cmd_list(
     history: &History,
     type_filter: Option<&str>,
     name_filter: Option<&str>,
-    updates_only: bool,
     show_slots: bool,
     json: bool,
 ) -> Result<()> {
@@ -25,7 +24,11 @@ pub async fn cmd_list(
     let config = &app_state.config;
 
     // Parse the type filter if provided
-    let source_filter = type_filter.map(parse_type_filter).transpose()?;
+    let all_sources = type_filter == Some("all:");
+    let source_filter = type_filter
+        .filter(|_| !all_sources)
+        .map(parse_type_filter)
+        .transpose()?;
 
     // Get packages from ii database
     let mut ii_packages = history.list_packages()?;
@@ -46,18 +49,21 @@ pub async fn cmd_list(
         ii_packages.retain(|pkg| pkg.name.to_lowercase().contains(&name_lower));
     }
 
-    // Filter to only show packages with updates if requested
-    if updates_only {
-        ii_packages.retain(|pkg| pkg.has_update());
-    }
-
-    // Get native packages if no filter or native filter is specified
+    // The full system inventory is only queried when explicitly requested.
+    // The default list contains packages recorded by ii.
     let mut native_packages = Vec::new();
-    if source_filter
-        .as_ref()
-        .is_none_or(|sources| sources.iter().any(PackageSource::is_native))
-    {
+    if all_sources || native_inventory_requested(source_filter.as_deref()) {
+        // Native records in the database may also occur in the system inventory.
+        ii_packages.retain(|pkg| {
+            pkg.source
+                .parse::<PackageSource>()
+                .is_ok_and(|s| !s.is_native())
+        });
         native_packages = get_native_packages(config)?;
+        if let Some(name) = name_filter {
+            let name = name.to_lowercase();
+            native_packages.retain(|pkg| pkg.name.to_lowercase().contains(&name));
+        }
     }
 
     if json {
@@ -144,14 +150,9 @@ pub async fn cmd_list(
     if !ii_packages.is_empty() {
         use std::collections::HashMap;
         let mut type_counts: HashMap<String, usize> = HashMap::new();
-        let mut update_counts: HashMap<String, usize> = HashMap::new();
-
         for pkg in &ii_packages {
             let type_label = get_type_label(&pkg.source).to_string();
             *type_counts.entry(type_label.clone()).or_insert(0) += 1;
-            if pkg.has_update() {
-                *update_counts.entry(type_label).or_insert(0) += 1;
-            }
         }
 
         // Sort by type label
@@ -159,15 +160,7 @@ pub async fn cmd_list(
         sorted_types.sort_by(|a, b| a.0.cmp(&b.0));
 
         for (type_label, count) in sorted_types {
-            let updates = update_counts.get(&type_label).unwrap_or(&0);
-            if *updates > 0 {
-                out.print(format!(
-                    "  - {}: {} ({} updates available)",
-                    type_label, count, updates
-                ));
-            } else {
-                out.print(format!("  - {}: {}", type_label, count));
-            }
+            out.print(format!("  - {}: {}", type_label, count));
         }
     }
 
@@ -176,6 +169,10 @@ pub async fn cmd_list(
     }
 
     Ok(())
+}
+
+fn native_inventory_requested(sources: Option<&[PackageSource]>) -> bool {
+    sources.is_some_and(|sources| sources.iter().any(PackageSource::is_native))
 }
 
 /// Parse type filter string (e.g., "git:", "tar:", "deb:")
@@ -227,6 +224,7 @@ fn get_type_label(source: &str) -> &'static str {
         "cross-rpm" | "Cross-RPM" => "rpm",
         "appimage" => "appimage",
         "flatpak" => "flatpak",
+        "language" => "lang",
         _ => "other",
     }
 }
@@ -249,12 +247,11 @@ fn display_managed_table(
                 format!("@{}", pkg.slot)
             };
             out.print(format!(
-                "{}{} {} {} {}",
+                "{}{} {} {}",
                 pkg.name,
                 slot,
                 pkg.version,
-                get_type_label(&pkg.source),
-                package_status(pkg)
+                get_type_label(&pkg.source)
             ));
         }
         return;
@@ -266,8 +263,7 @@ fn display_managed_table(
         .column(Column::new("Slot", 12))
         .column(Column::new("Version", 16))
         .column(Column::new("Source", 12))
-        .column(Column::new("Repository", 18))
-        .column(Column::new("Status", 22));
+        .column(Column::new("Repository", 18));
     for pkg in packages {
         let slot = if pkg.slot == "default" && !show_slots {
             "-"
@@ -280,65 +276,33 @@ fn display_managed_table(
                 .cell(slot)
                 .cell(pkg.version.as_str())
                 .cell(get_type_label(&pkg.source))
-                .cell(pkg.repo_name.as_str())
-                .cell_with_color(
-                    package_status(pkg),
-                    if pkg.has_update() {
-                        CellColor::Cyan
-                    } else {
-                        CellColor::Dim
-                    },
-                ),
+                .cell(pkg.repo_name.as_str()),
         );
     }
     out.table(&table);
-}
-
-fn package_status(pkg: &crate::core::history::PackageInfo) -> String {
-    if pkg.has_update() {
-        format!(
-            "Update: {}",
-            pkg.latest_available.as_deref().unwrap_or("unknown")
-        )
-    } else {
-        "Current".to_string()
-    }
 }
 
 /// Display native packages
 fn display_native_packages(out: &Output, packages: &[NativePackage]) {
     out.subheader("Native packages:");
     if out.style() == OutputStyle::Compact {
-        for pkg in packages.iter().take(50) {
-            out.print(format!("{} {} native current", pkg.name, pkg.version));
+        for pkg in packages.iter() {
+            out.print(format!("{} {} native", pkg.name, pkg.version));
         }
     } else {
         let mut table = Table::new()
             .column(Column::new("Package", 28).color(CellColor::Cyan))
             .column(Column::new("Version", 24))
-            .column(Column::new("Source", 12))
-            .column(Column::new("Status", 12));
-        for pkg in packages.iter().take(50) {
+            .column(Column::new("Source", 12));
+        for pkg in packages.iter() {
             table = table.add_row(
                 Row::new()
                     .cell(pkg.name.as_str())
                     .cell(pkg.version.as_str())
-                    .cell("native")
-                    .cell("Current"),
+                    .cell("native"),
             );
         }
         out.table(&table);
-    }
-
-    if packages.len() > 50 {
-        out.print(format!("  ... and {} more", packages.len() - 50));
-        out.blank();
-        out.print("  (Showing first 50 native packages only)");
-        out.print("   Use your native package manager directly for a full list:");
-        out.print("   - Debian/Ubuntu: dpkg -l");
-        out.print("   - Fedora/RHEL: dnf list installed");
-        out.print("   - Arch: pacman -Q");
-        out.print("   - openSUSE: zypper search --installed-only");
     }
 }
 
@@ -363,11 +327,15 @@ fn get_native_packages(_config: &crate::config::Config) -> Result<Vec<NativePack
         })?;
 
     if !output.status.success() {
-        tracing::warn!(
-            "Native package list command failed: {:?}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return Ok(Vec::new());
+        return Err(crate::core::errors::IiError::OperationFailed {
+            operation: "List native packages".into(),
+            target: cmd.join(" "),
+            detail: format!(
+                "{}: {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        });
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -443,6 +411,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_inventory_requires_explicit_selection() {
+        assert!(!native_inventory_requested(None));
+        assert!(!native_inventory_requested(Some(&[PackageSource::Tar])));
+        assert!(native_inventory_requested(Some(&[PackageSource::Native])));
+    }
+
+    #[test]
     fn test_get_type_label() {
         // Test tar packages (database format)
         assert_eq!(get_type_label("tar"), "tar");
@@ -460,25 +435,5 @@ mod tests {
         assert_eq!(get_type_label("flatpak"), "flatpak");
         // Test unknown package types
         assert_eq!(get_type_label("unknown"), "other");
-    }
-
-    #[test]
-    fn package_status_marks_available_updates_without_color() {
-        let package = crate::core::history::PackageInfo {
-            id: 0,
-            name: "example".to_string(),
-            latest_available: Some("2.0".to_string()),
-            version: "1.0".to_string(),
-            repo_name: "default".to_string(),
-            install_mode: "user".to_string(),
-            install_date: "".to_string(),
-            last_checked: None,
-            install_dir: None,
-            launcher_path: None,
-            desktop_entry_path: None,
-            source: "native".to_string(),
-            slot: "default".to_string(),
-        };
-        assert_eq!(package_status(&package), "Update: 2.0");
     }
 }

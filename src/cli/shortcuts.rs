@@ -138,6 +138,7 @@ fn is_known_command(token: &str) -> bool {
             | "purge"
             | "run"
             | "update"
+            | "outdated"
             | "up"
             | "refresh"
             | "sync"
@@ -162,7 +163,7 @@ fn is_known_command(token: &str) -> bool {
             | "lang"
             | "customize"
             | "config"
-            | "demo"
+            | "test"
             | "internal-worker"
             | "completions"
             | "db"
@@ -292,8 +293,8 @@ mod tests {
         assert_eq!(expand(&["ii", "list"]), vec!["ii", "list"]);
         assert_eq!(expand(&["ii", "list", "git:"]), vec!["ii", "list", "git:"]);
         assert_eq!(
-            expand(&["ii", "list", "--updates"]),
-            vec!["ii", "list", "--updates"]
+            expand(&["ii", "outdated", "git:"]),
+            vec!["ii", "outdated", "git:"]
         );
     }
 

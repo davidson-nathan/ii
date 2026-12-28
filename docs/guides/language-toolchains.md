@@ -30,6 +30,10 @@ Arguments after `--` are passed to the selected tool. Run the build example
 from a Go project. The `lang:` selector also works with the general install,
 remove and update commands where the operation is supported.
 
+Use `ii lang update go --slot 1.22` or `ii lang update go@1.22` to update a
+specific slot. Without a slot, the default is selected. Use `ii lang info go`
+or `ii info lang:go` to see installed slots and the default.
+
 ## Shell setup
 
 `ii lang shell-init bash` prints initialization code. Use `zsh` or `fish` for

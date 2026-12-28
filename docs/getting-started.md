@@ -16,15 +16,6 @@ example, on Debian or Ubuntu, replace the filename with the downloaded package.
 sudo apt install ./ii-v0.2.0-amd64-debian.deb
 ```
 
-Alternatively, build from source.
-
-```bash
-git clone https://github.com/davidson-nathan/ii.git
-cd ii
-cargo build --release --locked
-./target/release/ii --version
-```
-
 For a portable installation, verify and extract the Linux archive and place
 `ii` in a directory on your `PATH`. Check the installed version with
 `ii --version`.
@@ -76,12 +67,12 @@ ii list
 ii list --slots
 ii history
 ii self-info --json
-ii update --all --check
-ii update ii --check
+ii outdated all:
+ii outdated ii
 ii --dry-run update ii
 ```
 
-Run `ii update --all` as your normal user to update all eligible sources,
+Run `ii update all:` as your normal user to update all eligible sources,
 including standalone installations with a matching receipt. Use
 `ii update ii` for a standalone-only update. Package-manager installations
 are updated through their package manager.

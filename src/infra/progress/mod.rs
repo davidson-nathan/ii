@@ -3,12 +3,16 @@
 //! This module provides comprehensive progress reporting for package operations,
 //! including downloads, installations, and updates, with features similar to pacman.
 
+pub mod animations;
+pub mod bars;
 pub mod download_bar;
 pub mod formatter;
 pub mod multi_bar;
+pub mod render;
 pub mod spinner;
 pub mod stage_tracker;
 
+pub use bars::{BarConfig, ProgressTask, TaskSnapshot, TaskStatus, Visibility};
 pub use formatter::format_size;
 pub use spinner::{apply_spinner_style, Spinner, SpinnerOptions, SpinnerTheme, SpinnerType};
 pub use stage_tracker::StageTracker;

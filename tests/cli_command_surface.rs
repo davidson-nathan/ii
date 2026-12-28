@@ -12,7 +12,7 @@ fn update_dry_run_does_not_create_user_state() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_ii"))
-        .args(["--user", "--dry-run", "update", "--all", "--refresh"])
+        .args(["--user", "--dry-run", "update", "all:", "--refresh"])
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_DATA_HOME", root.join("data"))
@@ -33,14 +33,15 @@ fn update_dry_run_does_not_create_user_state() {
 fn update_scope_and_flag_contract() {
     use ii::cli::commands::update::validate_update;
     for args in [
-        ["ii", "update", "--all", "--check"].as_slice(),
-        ["ii", "update", "--all", "--refresh"].as_slice(),
+        ["ii", "outdated", "all:"].as_slice(),
+        ["ii", "update", "all:", "--refresh"].as_slice(),
         ["ii", "update", "tar:foo", "--checksum", &"a".repeat(64)].as_slice(),
-        ["ii", "update", "lang:rust", "--check"].as_slice(),
+        ["ii", "outdated", "lang:rust"].as_slice(),
     ] {
         assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
     }
-    assert!(Cli::try_parse_from(["ii", "update", "--all", "foo"]).is_err());
+    let mut conflicting = Cli::parse_from(["ii", "update", "--all", "foo"]).command;
+    assert!(ii::cli::selectors::normalize_command(&mut conflicting).is_err());
     assert!(Cli::try_parse_from(["ii", "cleanup", "--all", "--expired"]).is_err());
     assert!(Cli::try_parse_from(["ii", "cleanup", "--all", "--git"]).is_err());
     let checksum = "a".repeat(64);
@@ -225,7 +226,7 @@ fn polished_default_and_script_modes_are_distinct() {
     let json: serde_json::Value = serde_json::from_str(&run(&["status", "--json"])).unwrap();
     assert_eq!(json["installed_total"], 0);
     assert_eq!(
-        run(&["--no-progress", "demo", "--name", "test"])
+        run(&["--no-progress", "test", "--name", "test"])
             .lines()
             .count(),
         1

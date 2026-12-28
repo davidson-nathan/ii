@@ -9,8 +9,8 @@ use std::io;
 
 use crate::core::errors::{IiError, Result};
 use crate::core::IoResultExt;
-use crate::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
 use crate::infra::path::expand_tilde;
+use crate::infra::progress::animations::{LoadingAnimation, LoadingAnimator};
 use crate::infra::temp::create_temp_dir;
 use crate::security::Security;
 use crate::traits::{CommandExecutor, RealCommandExecutor};

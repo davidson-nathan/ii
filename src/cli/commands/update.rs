@@ -61,7 +61,7 @@ fn refresh_sources(
             .collect());
     }
     if packages.is_empty() {
-        return Ok(["sys:"].into_iter().collect());
+        return Ok(["deb:", "rpm:", "tar:", "zst:"].into_iter().collect());
     }
     let mut sources = BTreeSet::new();
     for package in packages {
@@ -110,12 +110,26 @@ fn refresh_sources(
 pub async fn cmd_update(
     config: &Config,
     history: &mut History,
-    packages: Vec<String>,
+    mut packages: Vec<String>,
     refresh_first: bool,
     all: bool,
     check_only: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    // An explicit ii target follows its installation owner. Standalone
+    // targets are dispatched by main before reaching this handler.
+    let explicit_ii = packages.len() == 1 && packages[0] == "ii";
+    if explicit_ii {
+        if let Some(name) = crate::self_manage::native_package()? {
+            packages = vec![format!("sys:{name}")];
+        }
+    }
+    let default_scope = packages.is_empty() && !all;
+    let native_ii = if default_scope {
+        crate::self_manage::native_package()?
+    } else {
+        None
+    };
     crate::app::workflow::update::validate_update_targets(
         config,
         history,
@@ -125,7 +139,22 @@ pub async fn cmd_update(
         prompt_behavior,
     )?;
     if refresh_first && !config.dry_run() {
-        for source in refresh_sources(&packages, all, history)? {
+        let mut refresh_targets = if check_only && packages.is_empty() && !all {
+            ["deb:", "rpm:", "zst:", "tar:"]
+                .map(str::to_string)
+                .to_vec()
+        } else {
+            packages.clone()
+        };
+        if native_ii.is_some() {
+            if refresh_targets.is_empty() {
+                refresh_targets = ["deb:", "rpm:", "tar:", "zst:"]
+                    .map(str::to_string)
+                    .to_vec();
+            }
+            refresh_targets.push("sys:".into());
+        }
+        for source in refresh_sources(&refresh_targets, all, history)? {
             if source == "sys:" && !crate::app::workflow::is_running_as_root() {
                 if prompt_behavior.non_interactive {
                     return Err(IiError::PrivilegeError(
@@ -146,7 +175,7 @@ pub async fn cmd_update(
         tracing::info!("Update check requested for {:?}", packages);
     }
 
-    let result = crate::app::workflow::update(
+    crate::app::workflow::update(
         config,
         history,
         packages,
@@ -155,8 +184,25 @@ pub async fn cmd_update(
         refresh_first && !config.dry_run(),
         prompt_behavior,
     )
-    .await;
-    if all {
+    .await?;
+    if let Some(name) = native_ii {
+        let pm = crate::backends::native::PackageManagerExecutor::new(config)?;
+        if !check_only && !pm.supports_targeted_update() {
+            crate::cli::output::info("The native package manager requires a full system upgrade for ii. Use ii update sys:.");
+        } else {
+            crate::app::workflow::update(
+                config,
+                history,
+                vec![format!("sys:{name}")],
+                false,
+                check_only,
+                refresh_first && !config.dry_run(),
+                prompt_behavior,
+            )
+            .await?;
+        }
+    }
+    if all || default_scope {
         let self_result = match crate::self_manage::managed_installation() {
             Ok(true) => {
                 crate::self_manage::update_for_all(
@@ -168,9 +214,11 @@ pub async fn cmd_update(
                 .await
             }
             Ok(false) => {
-                crate::cli::output::info(
-                    "Skipping standalone ii update: installation is not self-managed.",
-                );
+                if all {
+                    crate::cli::output::info(
+                        "Skipping standalone ii update: installation is not self-managed.",
+                    );
+                }
                 Ok(())
             }
             Err(error) => Err(error),
@@ -178,7 +226,7 @@ pub async fn cmd_update(
         if let Err(error) = &self_result {
             crate::cli::output::error(format!("ii self-update failed: {error}"));
         }
-        return result.and(self_result);
+        return self_result;
     }
-    result
+    Ok(())
 }

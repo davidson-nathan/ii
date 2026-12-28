@@ -203,6 +203,11 @@ pub async fn install(
             return set_pnpm(config, history, record, Some("latest"), true).await;
         }
     }
+    crate::cli::output::info(format!(
+        "Resolving {} {}...",
+        target.ecosystem,
+        target.version.as_deref().unwrap_or("latest")
+    ));
     let artifact = adapter.resolve_version(&target, spec).await?;
     install_artifact(config, history, target, artifact, true).await
 }
@@ -231,7 +236,7 @@ async fn install_with_archive(
     super::target::validate_version(&artifact.version).map_err(fail)?;
     let slot = slot_name(&target, &artifact.version)?;
     if store::exists(&history.db, &target.ecosystem, &slot)? {
-        return Err(IiError::PackageAlreadyInstalled(format!(
+        return Err(IiError::LanguageAlreadyInstalled(format!(
             "{}@{slot}",
             target.ecosystem
         )));
@@ -258,6 +263,7 @@ async fn install_with_archive(
     }
     let archive = temp.path().join(filename);
     if let Some(local) = local_archive {
+        crate::cli::output::info(format!("Copying and verifying {filename}..."));
         super::integrity::official_url(&artifact.url, spec)?;
         super::integrity::validate_sha256(&artifact.sha256)?;
         fs::copy(local, &archive)?;
@@ -265,10 +271,12 @@ async fn install_with_archive(
             .verify(&archive, &artifact.sha256)
             .map_err(|e| IiError::VerificationFailed(e.to_string()))?;
     } else {
+        crate::cli::output::info(format!("Downloading {filename}..."));
         archives::download(&artifact, spec, &archive).await?;
     }
     let staged = temp.path().join("slot");
     if target.provider == super::OfficialProvider::Rustup {
+        crate::cli::output::info(format!("Installing {} toolchain...", target.ecosystem));
         archives::install_rustup(&staged, &archive, &artifact.version).await?;
     } else if matches!(
         target.provider,
@@ -277,15 +285,19 @@ async fn install_with_archive(
             | super::OfficialProvider::Perl
             | super::OfficialProvider::Ruby
     ) {
+        crate::cli::output::info(format!("Extracting {} source...", target.ecosystem));
         let source = temp.path().join("source");
         slots::extract(&archive, &source)?;
+        crate::cli::output::info(format!("Building {} from source...", target.ecosystem));
         super::source_build::build(target.provider, &source, &destination, temp.path(), &staged)
             .await?;
     } else if target.provider == super::OfficialProvider::Dotnet {
+        crate::cli::output::info(format!("Extracting {}...", target.ecosystem));
         slots::extract_flat(&archive, &staged)?;
         fs::create_dir(staged.join("bin"))?;
         std::os::unix::fs::symlink("../dotnet", staged.join("bin/dotnet"))?;
     } else if artifact.archive_name.ends_with(".zip") {
+        crate::cli::output::info(format!("Extracting {}...", target.ecosystem));
         slots::extract_zip(&archive, &staged)?;
         if target.provider == super::OfficialProvider::Kotlin {
             use std::os::unix::fs::PermissionsExt;
@@ -294,6 +306,7 @@ async fn install_with_archive(
             fs::set_permissions(file, fs::Permissions::from_mode(mode | 0o111))?;
         }
     } else {
+        crate::cli::output::info(format!("Extracting {}...", target.ecosystem));
         slots::extract(&archive, &staged)?;
     }
     let executable = staged.join("bin").join(adapter.executable());
@@ -317,6 +330,7 @@ async fn install_with_archive(
         }
     }
     binaries.sort();
+    crate::cli::output::info(format!("Indexing installed {} files...", target.ecosystem));
     let inventory = slots::inventory(&staged)?;
     let record = LanguageRecord {
         target: target.clone(),
@@ -386,9 +400,13 @@ fn select_internal(
     let (selected, _) = records
         .iter()
         .find(|(r, _)| r.slot == version || r.artifact.version == version)
-        .ok_or_else(|| IiError::PackageNotInstalled(format!("{}@{version}", target.ecosystem)))?;
+        .ok_or_else(|| IiError::LanguageNotInstalled(format!("{}@{version}", target.ecosystem)))?;
     let old = records.iter().find(|(_, d)| *d).map(|(r, _)| r);
     if old.is_some_and(|r| r.slot == selected.slot) {
+        crate::cli::output::info(format!(
+            "{}@{} is already selected.",
+            target.ecosystem, selected.slot
+        ));
         return Ok(());
     }
     if config.dry_run() {
@@ -463,7 +481,17 @@ pub fn remove(config: &Config, history: &History, target: LanguageTarget, log: b
                 .as_deref()
                 .map_or(*d, |v| v == r.slot || v == r.artifact.version)
         })
-        .ok_or_else(|| IiError::PackageNotInstalled(target.ecosystem.clone()))?;
+        .ok_or_else(|| {
+            IiError::LanguageNotInstalled(format!(
+                "{}{}",
+                target.ecosystem,
+                target
+                    .version
+                    .as_ref()
+                    .map(|v| format!("@{v}"))
+                    .unwrap_or_default()
+            ))
+        })?;
     if target.component == super::LanguageComponent::PackageManager
         && target.package_manager == Some(super::PackageManagerId::Pnpm)
     {
@@ -471,6 +499,10 @@ pub fn remove(config: &Config, history: &History, target: LanguageTarget, log: b
     }
     let root = base(config, &target.ecosystem);
     let path = root.join(&record.slot);
+    crate::cli::output::info(format!(
+        "Checking files for {}@{} before removal...",
+        target.ecosystem, record.slot
+    ));
     if fs::symlink_metadata(&path)?.file_type().is_symlink()
         || slots::inventory(&path)? != record.inventory
     {
@@ -539,7 +571,7 @@ pub async fn execute(
                 .as_deref()
                 .map_or(*d, |v| v == r.slot || v == r.artifact.version)
         })
-        .ok_or_else(|| IiError::PackageNotInstalled(name.into()))?;
+        .ok_or_else(|| IiError::LanguageNotInstalled(name.into()))?;
     if record.target.provider == super::OfficialProvider::Native {
         let executable = args
             .first()
@@ -565,7 +597,7 @@ pub async fn execute(
             (record.binaries[0].as_str(), args)
         };
         let binary = which::which(executable)
-            .map_err(|_| IiError::PackageManagerNotFound(executable.into()))?;
+            .map_err(|_| IiError::LanguageExecutableMissing(executable.into(), name.into()))?;
         if config.dry_run() {
             crate::cli::output::info(format!("Would run {} {:?}", binary.display(), forwarded));
             return Ok(());
@@ -618,7 +650,7 @@ pub async fn execute(
     };
     let binary = slot.join("bin").join(&executable);
     if !binary.is_file() {
-        return Err(fail("selected tool is not installed"));
+        return Err(IiError::LanguageExecutableMissing(executable, name.into()));
     }
     if config.dry_run() {
         crate::cli::output::info(format!("Would run {} {:?}", binary.display(), forwarded));
@@ -765,7 +797,14 @@ pub async fn update(
                 .as_deref()
                 .map_or(*d, |v| v == r.slot || v == r.artifact.version)
         })
-        .ok_or_else(|| IiError::PackageNotInstalled(name.into()))?;
+        .ok_or_else(|| IiError::LanguageNotInstalled(name.into()))?;
+    crate::cli::output::info(format!(
+        "Selected {} slot {} ({}{})",
+        target.ecosystem,
+        old.slot,
+        old.artifact.version,
+        if *was_default { ", default" } else { "" }
+    ));
     let mut next = old.target.clone();
     next.version = None;
     next.version = if next.provider == super::OfficialProvider::Rustup {
@@ -781,6 +820,7 @@ pub async fn update(
     }
     confirm_source_build(config, &next, prompt)?;
     let spec = catalog::find(&next.ecosystem).ok_or_else(|| fail("unknown language"))?;
+    crate::cli::output::info(format!("Checking latest version of {name}..."));
     let artifact = archives::resolve(&next)?
         .resolve_version(&next, spec)
         .await?;
@@ -1110,7 +1150,7 @@ pub async fn remove_target(
         let (record, _) = records
             .iter()
             .find(|(r, d)| target.version.as_deref().map_or(*d, |v| v == r.slot))
-            .ok_or_else(|| IiError::PackageNotInstalled(target.ecosystem.clone()))?;
+            .ok_or_else(|| IiError::LanguageNotInstalled(target.ecosystem.clone()))?;
         return super::native::remove(config, history, record, prompt, log).await;
     }
     remove(config, history, target, log)
@@ -1165,6 +1205,18 @@ mod tests {
             archive_name: "go.tar.gz".into(),
         };
         (temp, config, history, artifact)
+    }
+
+    #[tokio::test]
+    async fn tool_reports_missing_language() {
+        let (_temp, config, history, _artifact) = fixture();
+        for selector in ["go", "go@1.24.5"] {
+            let error = execute(&config, &history, selector, &["--version".into()])
+                .await
+                .unwrap_err();
+            assert!(matches!(&error, IiError::LanguageNotInstalled(name) if name == selector));
+            assert_eq!(error.exit_code(), 3);
+        }
     }
 
     #[tokio::test]

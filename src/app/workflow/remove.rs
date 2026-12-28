@@ -208,6 +208,27 @@ pub async fn remove(
     all_slots: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
+    remove_with_mode(config, history, packages, all_slots, prompt_behavior, false).await
+}
+
+async fn remove_with_mode(
+    config: &Config,
+    history: &mut History,
+    packages: Vec<String>,
+    all_slots: bool,
+    prompt_behavior: PromptBehavior,
+    purge: bool,
+) -> Result<()> {
+    if config.dry_run() {
+        let out = Output::new();
+        for package in &packages {
+            out.info(format!(
+                "Would {} {package}",
+                if purge { "purge" } else { "remove" }
+            ));
+        }
+        return Ok(());
+    }
     tracing::info!("Removing packages: {:?}", packages);
     let assume_yes = prompt_behavior.auto_yes || prompt_behavior.no_confirm;
 
@@ -340,7 +361,7 @@ pub async fn remove(
             pm = pm.with_dry_run();
         }
 
-        match pm.remove(&native_packages).await {
+        match remove_native(&pm, &native_packages, purge).await {
             Ok(_) => {
                 for pkg in &native_packages {
                     if let Err(e) = history.record_remove_for_installed(pkg, None) {
@@ -356,6 +377,7 @@ pub async fn remove(
 
     // Process non-native packages individually through ii's slot-aware dispatch.
     for package in &non_native_packages {
+        out.info(format!("Removing {package}..."));
         if let Some((selector, name)) = package.split_once(':') {
             let expected = match selector {
                 "github" => Some(PackageSource::GitHub),
@@ -415,8 +437,10 @@ pub async fn remove(
                     if !matches!(e, IiError::AbortedByUser) {
                         tracing::debug!("Failed to remove cross package {}: {}", package, e);
                     }
-                    failed_packages
-                        .push(((*package).clone(), format!("cross package ({})", pkg_type)));
+                    failed_packages.push((
+                        (*package).clone(),
+                        format!("cross package ({pkg_type}): {e}"),
+                    ));
                     continue;
                 }
             }
@@ -481,7 +505,7 @@ pub async fn remove(
                                 e
                             );
                             failed_packages
-                                .push((package_name.clone(), "slot removal failed".to_string()));
+                                .push((package_name.clone(), format!("slot removal failed: {e}")));
                         }
                     }
                     continue;
@@ -508,7 +532,7 @@ pub async fn remove(
                                 e
                             );
                             failed_packages
-                                .push((package_name.clone(), "slot removal failed".to_string()));
+                                .push((package_name.clone(), format!("slot removal failed: {e}")));
                         }
                     }
                     continue;
@@ -531,7 +555,7 @@ pub async fn remove(
                                 e
                             );
                             failed_packages
-                                .push((package_name.clone(), "slot removal failed".to_string()));
+                                .push((package_name.clone(), format!("slot removal failed: {e}")));
                         }
                     }
                     continue;
@@ -543,7 +567,7 @@ pub async fn remove(
                         "Cannot remove '{}' - native packages require root privileges.",
                         package_name
                     ));
-                    out.info("Run with sudo:  sudo ii --remove <package>");
+                    out.info("Run with sudo: sudo ii remove <package>");
                     failed_packages.push((
                         package_name.clone(),
                         "requires root (run with sudo)".to_string(),
@@ -558,7 +582,7 @@ pub async fn remove(
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(std::slice::from_ref(&package_name)).await {
+                match remove_native(&pm, std::slice::from_ref(&package_name), purge).await {
                     Ok(_) => {
                         history
                             .record_remove_for_installed(&package_name, Some(&slot_info.slot))?;
@@ -579,7 +603,7 @@ pub async fn remove(
                             );
                         }
                         failed_packages
-                            .push((package_name.clone(), "slot removal failed".to_string()));
+                            .push((package_name.clone(), format!("slot removal failed: {e}")));
                     }
                 }
             }
@@ -611,7 +635,7 @@ pub async fn remove(
                                 e
                             );
                             failed_packages
-                                .push((package_name.clone(), "slot removal failed".to_string()));
+                                .push((package_name.clone(), format!("slot removal failed: {e}")));
                         }
                     }
                     continue;
@@ -638,7 +662,7 @@ pub async fn remove(
                                 e
                             );
                             failed_packages
-                                .push((package_name.clone(), "slot removal failed".to_string()));
+                                .push((package_name.clone(), format!("slot removal failed: {e}")));
                         }
                     }
                     continue;
@@ -661,7 +685,7 @@ pub async fn remove(
                                 e
                             );
                             failed_packages
-                                .push((package_name.clone(), "slot removal failed".to_string()));
+                                .push((package_name.clone(), format!("slot removal failed: {e}")));
                         }
                     }
                     continue;
@@ -672,7 +696,7 @@ pub async fn remove(
                         "Cannot remove '{}' - native packages require root privileges.",
                         package_name
                     ));
-                    out.info("Run with sudo:  sudo ii --remove <package>");
+                    out.info("Run with sudo: sudo ii remove <package>");
                     failed_packages.push((
                         package_name.clone(),
                         "requires root (run with sudo)".to_string(),
@@ -687,7 +711,7 @@ pub async fn remove(
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(std::slice::from_ref(&package_name)).await {
+                match remove_native(&pm, std::slice::from_ref(&package_name), purge).await {
                     Ok(_) => {
                         history.record_remove_for_installed(&package_name, Some(&slot_name))?;
                         tracing::info!(
@@ -707,7 +731,7 @@ pub async fn remove(
                             );
                         }
                         failed_packages
-                            .push((package_name.clone(), "slot removal failed".to_string()));
+                            .push((package_name.clone(), format!("slot removal failed: {e}")));
                     }
                 }
             } else {
@@ -740,7 +764,7 @@ pub async fn remove(
                                 tracing::error!("Failed to remove {}: {}", package_name, e);
                             }
                             failed_packages
-                                .push((package_name.to_string(), "git package".to_string()));
+                                .push((package_name.to_string(), format!("git package: {e}")));
                         }
                     }
                     continue;
@@ -761,7 +785,7 @@ pub async fn remove(
                                 tracing::error!("Failed to remove {}: {}", package_name, e);
                             }
                             failed_packages
-                                .push((package_name.to_string(), "appimage package".to_string()));
+                                .push((package_name.to_string(), format!("appimage package: {e}")));
                         }
                     }
                     continue;
@@ -777,7 +801,7 @@ pub async fn remove(
                                 tracing::error!("Failed to remove {}: {}", package_name, e);
                             }
                             failed_packages
-                                .push((package_name.to_string(), "url package".to_string()));
+                                .push((package_name.to_string(), format!("url package: {e}")));
                         }
                     }
                     continue;
@@ -802,7 +826,7 @@ pub async fn remove(
                     "Cannot remove '{}' - native packages require root privileges.",
                     package_name
                 ));
-                out.info("Run with sudo:  sudo ii --remove <package>");
+                out.info("Run with sudo: sudo ii remove <package>");
                 failed_packages.push((
                     package_name.to_string(),
                     "requires root (run with sudo)".to_string(),
@@ -815,7 +839,7 @@ pub async fn remove(
                     pm = pm.with_dry_run();
                 }
 
-                match pm.remove(std::slice::from_ref(&package_name)).await {
+                match remove_native(&pm, std::slice::from_ref(&package_name), purge).await {
                     Ok(_) => {
                         history.record_remove_for_installed(&package_name, Some("default"))?;
                         tracing::info!("Successfully removed {}", package_name);
@@ -828,7 +852,7 @@ pub async fn remove(
                         }
                         failed_packages.push((
                             package_name.to_string(),
-                            "native package manager".to_string(),
+                            format!("native package manager: {e}"),
                         ));
                     }
                 }
@@ -1021,7 +1045,10 @@ async fn remove_non_native_slots(
                         e
                     );
                 }
-                failed_packages.push((package_name.to_string(), "slot removal failed".to_string()));
+                failed_packages.push((
+                    package_name.to_string(),
+                    format!("slot removal failed: {e}"),
+                ));
             }
         }
     }
@@ -1037,8 +1064,19 @@ pub async fn purge(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     tracing::info!("Purging packages: {:?}", packages);
-    // Purge is currently aliased to remove - configs are handled by individual package managers
-    remove(config, history, packages, all_slots, prompt_behavior).await
+    remove_with_mode(config, history, packages, all_slots, prompt_behavior, true).await
+}
+
+async fn remove_native(
+    pm: &PackageManagerExecutor,
+    packages: &[String],
+    purge: bool,
+) -> Result<()> {
+    if purge {
+        pm.purge(packages).await
+    } else {
+        pm.remove(packages).await
+    }
 }
 
 #[cfg(test)]

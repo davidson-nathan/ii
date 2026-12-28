@@ -3,6 +3,39 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn package_owned_ii_routes_explicit_update_to_native_backend() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("ii");
+    fs::copy(env!("CARGO_BIN_EXE_ii"), &binary).unwrap();
+    let query = dir.path().join("dpkg-query");
+    fs::write(&query, "#!/bin/sh\nprintf 'ii: %s\\n' \"$2\"\n").unwrap();
+    fs::set_permissions(&query, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        dir.path().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let output = Command::new(&binary)
+        .args(["--dry-run", "update", "ii"])
+        .env("PATH", path)
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path().join("config"))
+        .env("XDG_DATA_HOME", dir.path().join("data"))
+        .env("XDG_CACHE_HOME", dir.path().join("cache"))
+        .output()
+        .unwrap();
+    let message = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{message}");
+    assert!(message.contains("sys:ii"), "{message}");
+    assert!(!dir.path().join(".ii-install.json").exists());
+}
+
+#[test]
 fn standalone_receipt_controls_removal() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("bin");

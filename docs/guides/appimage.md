@@ -27,7 +27,7 @@ Update AppImages from their original source URL:
 
 ```bash
 ii update app:myapp --checksum "$SHA256"
-ii update app: --check       # check all AppImages
+ii outdated app:       # check all AppImages
 ```
 
 Use the digest of the new artifact and update files with different digests

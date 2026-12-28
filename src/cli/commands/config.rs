@@ -86,7 +86,10 @@ fn config_edit(config: &Config) -> Result<()> {
     if status.success() {
         out.success(format!("Edited {}", path.display()));
     } else {
-        out.error("Editor exited with non-zero status");
+        return Err(IiError::ProgramFailed {
+            program: editor,
+            status: status.to_string(),
+        });
     }
     Ok(())
 }

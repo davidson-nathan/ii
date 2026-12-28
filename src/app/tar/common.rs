@@ -4,12 +4,6 @@ use crate::config::{RepoConfig, RepoType};
 use crate::core::errors::{IiError, Result};
 use crate::core::models::Repository;
 use crate::infra::progress::{SpinnerOptions, SpinnerTheme, SpinnerType};
-use indicatif::ProgressBar;
-
-/// Progress bar style template for tar operations.
-const PROGRESS_STYLE: &str = "{spinner:.green} [{bar:40}] {percent}% {msg}";
-/// Progress bar characters: filled, edge, empty: edge animates by cycling.
-const PROGRESS_CHARS: &str = "█▓▒░";
 
 pub(crate) fn tar_spinner_options() -> SpinnerOptions {
     SpinnerOptions {
@@ -79,29 +73,20 @@ pub(crate) fn extract_with_progress(
     dest_dir: &Path,
     estimated_size: u64,
 ) -> Result<()> {
-    let pb = ProgressBar::new(estimated_size.max(1));
-    pb.set_style(
-        indicatif::ProgressStyle::default_bar()
-            .template(PROGRESS_STYLE)
-            .expect("invalid progress template")
-            .progress_chars(PROGRESS_CHARS),
-    );
-    pb.set_message("Extracting...");
+    let pb =
+        crate::infra::progress::BarConfig::tar_extraction(estimated_size).start("Extracting...");
     let result = crate::infra::safe_extract::extract_with_progress(
         archive_path,
         dest_dir,
         &crate::infra::safe_extract::ExtractPolicy::default(),
         |bytes| {
-            if pb.position().saturating_add(bytes) > pb.length().unwrap_or(0) {
-                pb.set_length(pb.position().saturating_add(bytes));
-            }
-            pb.inc(bytes);
+            pb.inc_with_estimate(bytes);
         },
     );
     if result.is_ok() {
-        pb.finish_with_message("Extraction complete.");
+        pb.finish("Extraction complete.");
     } else {
-        pb.abandon_with_message("Extraction failed.");
+        pb.abandon("Extraction failed.");
     }
     result
 }

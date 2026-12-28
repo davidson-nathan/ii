@@ -652,48 +652,15 @@ impl Output {
         if !crate::infra::terminal::progress_enabled() {
             return;
         }
-        let percent = if total > 0 {
-            ((downloaded.min(total) as f64 / total as f64) * 100.0) as u8
-        } else {
-            0
-        };
-
-        // Fixed-width name column (25 chars)
-        let name_display: String = name.chars().take(25).collect();
-
-        // Size
-        let size = format_size(downloaded);
-
-        // Progress bar (40 chars)
-        let bar_len = crate::infra::terminal::stdout_width()
-            .unwrap_or(100)
-            .saturating_sub(65)
-            .clamp(4, 40);
-        let filled = if total > 0 {
-            (bar_len as f64 * (percent as f64 / 100.0)) as usize
-        } else {
-            0
-        };
-        let filled = filled.min(bar_len);
-        let empty = bar_len - filled;
-        let bar = if self.style == OutputStyle::Polished {
-            format!("{}{}", "━".repeat(filled), "·".repeat(empty))
-        } else {
-            format!("[{}{}]", "#".repeat(filled), "-".repeat(empty))
-        };
-
-        // Build the line
-        let mut line = format!("{:<25} {:>10}", name_display, size);
-
-        if let Some(s) = speed {
-            line.push_str(&format!(" {:>12}", s));
-        }
-
-        if let Some(e) = eta {
-            line.push_str(&format!(" {:>5}", e));
-        }
-
-        line.push_str(&format!(" {} {:>3}%", bar, percent));
+        let line = crate::infra::progress::render::download_line(
+            name,
+            downloaded,
+            total,
+            speed,
+            eta,
+            self.style == OutputStyle::Polished,
+            crate::infra::terminal::stdout_width().unwrap_or(100),
+        );
 
         if !self.use_ansi() {
             println!("{}", line);
@@ -704,23 +671,6 @@ impl Output {
                     .style_text(&line, self.theme.progress, false, false, true)
             );
         }
-    }
-}
-
-/// Format bytes as human-readable size
-fn format_size(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = KB * 1024;
-    const GB: u64 = MB * 1024;
-
-    if bytes >= GB {
-        format!("{:.2} GiB", bytes as f64 / GB as f64)
-    } else if bytes >= MB {
-        format!("{:.1} MiB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{:.1} KiB", bytes as f64 / KB as f64)
-    } else {
-        format!("{} B", bytes)
     }
 }
 

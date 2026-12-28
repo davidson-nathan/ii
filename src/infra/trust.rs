@@ -10,6 +10,10 @@ use std::{
 
 #[derive(Debug, clap::Subcommand)]
 pub enum Action {
+    /// Show cached Sigstore trust status
+    Status,
+    /// Refresh Sigstore trust using authenticated TUF metadata
+    Refresh,
     List,
     Show {
         source: String,
@@ -174,10 +178,21 @@ pub fn resolve(config: &Config, urls: &[&str]) -> Result<(bool, Vec<PublisherSig
     Ok((strict, keys))
 }
 pub fn run(config: &Config, action: Action, yes: bool, non_interactive: bool) -> Result<()> {
+    match action {
+        Action::Status => return super::sigstore_trust::status().map_err(invalid),
+        Action::Refresh => {
+            if config.dry_run() {
+                return Ok(());
+            }
+            return super::sigstore_trust::refresh().map_err(invalid);
+        }
+        _ => {}
+    }
     let root = &config.root_dir;
     let mut store = read(root)?;
     let mut copy = None;
     match action {
+        Action::Status | Action::Refresh => unreachable!("handled before publisher trust"),
         Action::List | Action::Show { .. } => {
             let filter = if let Action::Show { source } = action {
                 Some(normalize(&source)?)

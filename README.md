@@ -27,21 +27,6 @@ directory, open a new terminal when prompted. Check with `ii --version`.
 **Warning:** System package management and other system-wide operations require
 sudo. Install ii system-wide to use `sudo ii`.
 
-### Build from source
-
-Install the Rust toolchain specified in `rust-toolchain.toml`, a C compiler,
-Make, Perl, and libclang development files. OpenSSL is built from source and
-linked statically. On Debian/Ubuntu, install `build-essential perl libclang-dev`.
-On Fedora, install `gcc make perl-core clang-devel`.
-Then run
-
-```bash
-git clone https://github.com/davidson-nathan/ii.git
-cd ii
-cargo build --release --locked
-./target/release/ii --version
-```
-
 ## Quick start
 
 ```bash
@@ -65,16 +50,21 @@ AppImages, and Flatpaks normally install for the current user. See
 | Search for packages | `ii search <query>` |
 | List installed packages | `ii list` |
 | Show user/system feature support | `ii features` |
-| Check for updates | `ii update --all --check` |
-| Update native packages | `sudo ii update` |
-| Update all sources | `ii update --all` |
+| Check for updates | `ii outdated all:` |
+| Update native packages | `ii update sys:` |
+| Update managed packages and ii | `ii update` |
+| Update ii only | `ii update ii` |
+| Update all sources | `ii update all:` |
 | Remove a user-local package | `ii remove <package>` |
 | View operation history | `ii history` |
 | Undo or redo an operation | `ii undo` / `ii redo` |
 | Show help | `ii --help` |
 
-Run `ii update --all` as your normal user to include user-local packages and
+Run `ii update all:` as your normal user to include user-local packages and
 standalone ii installations. Native package commands request sudo when needed.
+The default `ii update` also updates ii itself. Package-owned installations use
+the native package manager. On pacman systems, use `ii update sys:` for a full
+system upgrade.
 
 `ii features --json` prints the scope matrix and compiled feature flags as JSON.
 Scope support depends on the available distribution tools and providers.

@@ -1,35 +1,38 @@
 # Signing and Verification
 
-Use a SHA-256 digest from a trusted source to verify downloads.
+ii verifies downloaded packages before installation. When a source does not
+provide a checksum, supply a SHA-256 digest obtained from a trusted channel.
 
 ## Verify a download
 
-For a direct URL or AppImage, replace the example URL and set `SHA256` to the trusted digest for that specific file before installing:
+Set `SHA256` to the trusted digest for the specific file before installing.
 
 ```bash
 ii url:https://example.com/tool.tar.gz --checksum "$SHA256"
 ii app:https://example.com/tool.AppImage --checksum "$SHA256"
 ```
 
-Set `SHA256` separately for each file. Updates to AppImages also require the digest of
-the new artifact. Direct URL installations have no automatic update channel.
+AppImage updates also require the digest for the new file. Direct URL
+installations have no automatic update channel.
 
 ## Adaptive verification
 
-By default, ii accepts a third-party download with a matching SHA-256 digest
-and warns when it cannot authenticate the publisher. A checksum supplied by
-the same release protects against corruption. It cannot independently
-establish who published the file. Use an independently obtained digest
-with `--checksum` for stronger assurance.
+By default, ii accepts a matching SHA-256 digest and warns when it cannot
+authenticate the publisher. A checksum from the same release helps detect
+corruption. Obtain the digest independently or trust the publisher for
+stronger assurance.
 
-| Source | Default checksum and signature behavior |
+| Source | Verification |
 | --- | --- |
-| GitHub and GitLab | Use a matching signed manifest for trusted publishers, otherwise discover the GitHub SHA-256 asset digest, a file-specific .sha256 or a named checksum manifest. Supply a digest if none is available. |
-| Direct URL and remote AppImage | Supply the SHA-256 for each version. Configured signatures also apply to cached downloads. |
-| Tarball | Use repository metadata when available or supply the digest. Verify configured detached signatures before extraction. |
-| Native and Flatpak | The system package manager or Flatpak handles verification. |
+| GitHub and GitLab | ii uses available release checksums or a trusted publisher signature. Supply a digest if none is available. |
+| Direct URL and remote AppImage | Supply a digest for each version. |
+| Tarball | ii uses repository metadata when available. Otherwise, supply a digest. |
+| Native and Flatpak | The package manager handles verification. |
 
-### Trust a publisher
+## Trust a publisher
+
+Obtain the publisher's public key or signing identity through a trusted
+channel. Check the displayed fingerprint or identity before confirming.
 
 ```bash
 ii trust add github.com/owner/tool --key ./publisher.pub
@@ -37,62 +40,30 @@ ii trust add https://downloads.example.org/tool/ --key ./publisher.asc
 ii trust add github.com/owner/other --identity "$IDENTITY" --issuer "$ISSUER"
 ii trust list
 ii trust show github.com/owner/tool
-ii trust mode strict
-ii trust mode adaptive
 ```
 
-Check the displayed key file SHA-256 or identity through a separate trusted
-channel before confirming. The active configuration directory stores
-`trust.toml` and copies of public keys under `publisher-keys/`. System
-entries in `/etc/ii` take precedence. Strict mode requires a trusted signature
-even for new publishers. Adaptive mode requires one as soon as you add trust.
-Missing, invalid or unexpected signatures then stop ordinary installs and updates.
+Adaptive mode requires a valid signature for publishers you trust. To require
+trusted signatures for all third-party publishers, use `ii trust mode strict`.
+Use `ii trust mode adaptive` to restore the default.
 
-To rotate keys, add the replacement first. Use the exact identifier shown by
-`ii trust list` to revoke the old key. Revoking the last trusted key blocks
-the publisher. Removing trust entirely returns the publisher to the default
-policy.
+To rotate a key, add its replacement first. Use the identifier shown by
+`ii trust list` to revoke the old key.
 
 ```bash
 ii trust revoke github.com/owner/tool "$FINGERPRINT"
 ii trust remove github.com/owner/tool
 ```
 
-### Skip checks for one command
+Revoking the last key blocks the publisher. Removing the publisher's trust
+restores the default policy.
 
-**Warning** — `--insecure` (alias `--skip-verification`) skips both artifact
-checksums and publisher signatures, including configured trust and strict
-mode. It can install altered files. It applies to all third-party targets
-of that invocation. Do not combine it with `--checksum`. It never changes
-stored trust, HTTPS requirements, extraction safeguards, official ii
-self-verification or the underlying package manager's own checks.
+### Sigstore
 
-```bash
-ii git:https://github.com/owner/tool --insecure
-ii url:https://example.org/tool.tar.gz --insecure
-ii app:https://example.org/tool.AppImage --insecure
-ii tar:tool --insecure
-```
-
-## ii releases
-
-The self-updater requires an Ed25519 signature on SHA256SUMS.
-Verification uses the public key embedded in ii. Users need no Cosign or
-additional cryptographic tools for self-updates. Releases contain native
-packages and binary archives, along with the signed checksum manifest.
-
-## Third-party release signatures
-
-Set `II_RELEASE_SIGNING_KEY` to a trusted file containing a 64-digit hex
-Ed25519 public key. Missing or invalid release signatures stop installation.
-Without this setting, the adaptive policy applies.
-
-## AppImage signatures
-
-Set `II_APPIMAGE_SIGNING_KEY` to a trusted file containing a 64-digit hex
-Ed25519 public key. For an embedded armored OpenPGP signature, supply the
-trusted OpenPGP public certificate instead. A checksum is still required for
-remote AppImages.
+Sigstore verification requires a build with the `sigstore` feature. Inspect
+or refresh its trust cache with `ii trust status` and `ii trust refresh`.
+Set `II_SIGSTORE_OFFLINE=1` to verify without network access. Offline mode
+uses cached trust metadata or the embedded snapshot when no cache exists.
+Invalid or expired cached metadata is rejected.
 
 ## Repository keys
 
@@ -103,60 +74,40 @@ ii key remove <repository-name>
 
 Run these commands in the same user or system context used to add the
 repository. If a key is compromised, remove the affected repository and key.
-Verify the replacement fingerprint through the operator's trusted channel
-before adding the repository again with `--key-url`.
+Verify the replacement fingerprint with the repository operator before adding
+the repository again.
 
-To block a key, create `blocked-fingerprints` in the keyring directory
-(normally `~/.config/ii/keyrings`). Add one full fingerprint per line.
-Verification rejects a matching fingerprint even when the key remains in
-a keyring. Restrict write access to the account that manages the keys.
+To block a fingerprint, add it to `blocked-fingerprints` in the keyring
+directory, normally `~/.config/ii/keyrings`, one full fingerprint per line.
 
-A bad, expired, revoked or blocked signature stops metadata verification.
-The detached signature is used only when InRelease is absent. Adding a
-repository with `--no-key` skips the key requirement and carries a security
-risk.
+## Skip checks for one command
 
-Use `ii history show <id>` to inspect recorded checksums and signing key
-fingerprints when available.
+**Warning** — `--insecure` skips third-party checksums and publisher signatures,
+including strict mode. It can install altered files. It cannot be combined
+with `--checksum` and does not disable official ii or package-manager checks.
 
-## Publisher policies for third-party signatures
+## ii releases
 
-Set `II_SIGNATURE_POLICIES` to the path of a local JSON file containing
-an array of publisher policies. Store the file and public keys in a trusted
-location. Obtain keys and identities independently of the download.
+Self-updates verify the signed checksum manifest using the public key embedded
+in ii. No additional signing tools are required.
+
+## Additional signature settings
+
+For existing setups, `II_RELEASE_SIGNING_KEY` and
+`II_APPIMAGE_SIGNING_KEY` accept paths to trusted public keys. AppImages still
+require a checksum. `II_SIGNATURE_POLICIES` accepts a path to a local JSON
+file defining publisher policies. Keep policy files and keys in a trusted
+location. A publisher policy takes precedence for matching third-party downloads.
+
+For example, a policy file can contain the following array. Use a distinct
+HTTPS prefix ending in a slash for each publisher.
 
 ```json
 [
   {
-    "prefix": "https://github.com/example/tool/releases/download/",
+    "prefix": "https://downloads.example.org/tool/",
     "format": "minisign",
     "key": "/home/user/.config/ii/keys/tool.pub"
-  },
-  {
-    "prefix": "https://downloads.example.org/project/",
-    "format": "gpg",
-    "key": "/home/user/.config/ii/keys/project.asc"
-  },
-  {
-    "prefix": "https://github.com/example/other/releases/download/",
-    "format": "sigstore",
-    "identity": "https://github.com/example/other/.github/workflows/release.yml@refs/heads/main",
-    "issuer": "https://token.actions.githubusercontent.com"
   }
 ]
 ```
-
-Prefixes must be HTTPS URLs ending in a slash. Overlapping matches fail
-verification. Use a distinct prefix per publisher.
-
-For Git releases the policy verifies a checksum manifest or a detached
-signature over the selected file. The selected archive must match the signed
-manifest when one is used. Cached downloads are checked again. A missing or
-invalid configured signature stops installation. A trusted checksum remains
-required for direct downloads.
-
-Official ii releases always use the embedded ii key. Native packages and
-Flatpaks continue to use their package manager policies. The existing
-`II_RELEASE_SIGNING_KEY` and `II_APPIMAGE_SIGNING_KEY` options retain their
-separate Ed25519 formats. A publisher policy takes precedence for matching
-third-party downloads.

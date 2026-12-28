@@ -16,9 +16,9 @@ CLI reference for ii. Angle-bracketed values are placeholders. Replace them befo
 | Install cross-distro | `sudo ii deb:firefox` |
 | Remove a user-local package | `ii remove <package>` |
 | Remove all slots | `ii remove <package> --all-slots` |
-| Update native system | `sudo ii update` |
-| Update every source | `ii update --all` |
-| Check for updates | `ii update --all --check` |
+| Update native system | `ii update sys:` |
+| Update every source | `ii update all:` |
+| Check for updates | `ii outdated all:` |
 | Update by type | `ii update git:` or `ii git:` |
 | Search | `ii search <query>` |
 | List | `ii list` |
@@ -64,7 +64,7 @@ Running `ii` without arguments prints help.
 | `-q`, `--quiet` | Suppress normal stdout; errors still go to stderr |
 | `--debug` | Debug diagnostics logging |
 | `--debug-log <PATH>` | Custom debug log path (implies `--debug`) |
-| `--dry-run` | Show actions without executing |
+| `--dry-run` | Preview supported actions without executing; unsupported mutating commands fail |
 | `--system` | System-wide mode (root/sudo). Conflicts with `--user`. |
 | `--user` | User-local mode. Conflicts with `--system`. |
 | `-y`, `--yes` | Auto-answer yes to prompts |
@@ -148,56 +148,80 @@ ii purge <package> [package...] [--all-slots]
 ### update
 
 ```bash
-ii update [package...|type:] [--refresh] [--check] [--checksum <SHA256>] [--insecure]
-ii update --all [--refresh] [--check]
+ii update [package...|type:] [--refresh] [--checksum <SHA256>] [--insecure]
+ii update all: [--refresh]
+ii update --all [--refresh]
 ```
 
 ```bash
-sudo ii update           # Native system packages
-ii update --all          # All eligible sources, including standalone ii
-ii update --all --check # Check for updates
+ii update                # Managed packages
+ii update sys:           # Native system packages
+ii update all:          # All eligible sources, including standalone ii
 ii update ii
 ii update git:
 ii git:                 # shorthand for update --refresh git:
 ii ru git:              # same operation
 ```
 
-`update` defaults to the native system only. `--all` is required to select
+`update` defaults to ii-managed packages and the running ii installation.
+A standalone installation updates using its verified release. A package-owned
+installation delegates to the native package manager. Use `sys:` for all native
+packages. `all:` or `--all` selects
 every source and cannot be combined with package names. A source selector
-updates only that source. `--all` includes the running standalone installation
+updates only that source. `all:` includes the running standalone installation
 when it has a valid installation receipt. Distribution-owned installations are
-updated through their package manager. Managed language slots are checked
+updated through their package manager. `ii update ii` explicitly updates only
+ii through the same ownership routing. Pacman requires a full system upgrade;
+use `ii update sys:` for a pacman-owned installation. Managed language slots are checked
 individually, and non-default slots retain their selection status.
 
-Run `ii update --all` as your normal user to include user-local installations.
-Native package-manager commands request sudo when needed. Root-owned standalone
-ii installations request sudo for self-update when their executable and path
-are safe to elevate. Other system-owned ii-managed files may still require root.
+Run `ii update all:` as your normal user to include user-local installations.
+Native package-manager commands request sudo when needed. For root-owned
+standalone ii installations, a normal update suggests `sudo ii update ii` only
+when a newer version is available. Other system-owned ii-managed files may still require root.
 Review the selected database and scope before using sudo.
 
-`--check` discovers pending updates without applying them. Native checks report
-against the last refreshed package databases. Add `--refresh` to explicitly
-refresh metadata first, including with `--check`. `--dry-run` prevents
-refresh, cleanup and update history writes. `--checksum` requires one
+Use `ii outdated` to discover pending updates. Native checks report against
+the last refreshed package databases. Add `--refresh` to refresh metadata
+first. `--dry-run` prevents refresh, cleanup and update history writes. `--checksum` requires one
 downloadable package target. Native and cross-format transactions are
 confirmed by the native package manager, Flatpak owns its transaction, and ii
 confirms ii-managed replacements. With `--non-interactive`, pass `-y`/`--yes`
 so the native package manager can proceed without prompting.
 
-### refresh
-
-Default refreshes **ii-managed** repos (deb/rpm/tar/zst metadata) without root.
-Native package manager cache (pacman/apt/dnf) runs only under `sudo`, or with
-an explicit `sys:` filter.
+### outdated
 
 ```bash
-ii refresh              # ii repos; native only if root
-ii refresh rpm:         # ii RPM repos only
-ii refresh deb:
-ii refresh tar:
-sudo ii refresh sys:    # native PM only
-sudo ii refresh         # ii repos + native PM
+ii outdated [package...|type:] [--refresh]
+ii outdated all: [--refresh]
+ii outdated --all [--refresh]
+ii outdated
+ii outdated sys:
+ii outdated lang:go
 ```
+
+Checks ii-managed sources and the running ii installation by default. Use `sys:` for native system packages
+or `all:` to include them and the standalone ii installation when managed by
+ii. Package targets and whole-source selectors cannot be mixed. Checks do not
+apply updates. `--refresh` refreshes relevant metadata before checking.
+
+### refresh
+
+```bash
+ii refresh              # ii-managed repositories
+ii refresh sys:         # native package metadata
+ii refresh all:         # ii-managed and native metadata
+ii refresh --all        # same scope
+ii refresh deb:         # DEB repositories
+ii refresh tar:         # tar repositories
+```
+
+Native refresh requests sudo when needed. The default always refreshes only
+ii-managed repositories, regardless of the effective user. Source-only
+arguments accept either form, such as `sys` and `sys:`. Commands that
+also accept package names require the colon for source-wide operations,
+such as `ii update sys:` and `ii outdated git:`. A bare name is treated
+as a package name in those commands.
 
 ### run
 
@@ -208,11 +232,31 @@ ii run firefox@nightly
 
 ## Source-type prefixes
 
-Source selectors include `sys`, `git`, `github`, `gitlab`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported. Direct URLs are install-only.
+Source selectors include `sys`, `git`, `github`, `gitlab`, `deb`, `rpm`, `tar`, `zst`, `app`, `fpk`, `url` and `lang`. Use a selector without a package name to update a source where supported. Direct URLs are install-only. The `all:` selector is available for list, update, outdated, refresh and search.
+Each also accepts `--all` for the same scope.
 
 `github:` selects GitHub releases and `gitlab:` selects GitLab releases. Both accept repository paths or matching HTTPS URLs. `git:` accepts supported Git release URLs and selects both GitHub and GitLab for bulk updates and listing. The `git:owner/repo` shorthand defaults to GitHub.
 
 Descriptive aliases normalize to the canonical selector. `system` and `native` mean `sys`, `tarball` means `tar`, `appimage` means `app`, and `flatpak` means `fpk`.
+
+For install, remove, purge, update and outdated, a source followed by a colon
+applies to subsequent package names until the next selector. Repeated
+qualified targets also work. Identical targets are processed once.
+
+```bash
+ii install git: sharkdp/bat sharkdp/fd sys: curl jq
+ii update git: app tool deb: firefox chromium --refresh
+ii outdated git:app git:tool
+ii remove tar: code@nightly code@stable
+ii update 'git:*' deb: firefox chromium
+ii refresh deb: rpm: tar:
+```
+
+For update and outdated, source-only selectors select whole sources. When
+mixing whole sources with individual packages, use `source:*` explicitly.
+Quote the wildcard in shells that expand it. Install, remove and purge
+require package targets. Commas are preserved as part of names and URLs;
+separate packages with whitespace.
 
 Native manager selectors `apt:`, `dnf:`, `pac:` / `pacman:`, `zypper:` and `apk:` require the matching native backend. A mismatch fails before the command runs. Use `deb:` or `rpm:` for cross-distro package installation.
 
@@ -243,11 +287,23 @@ When `--json` is set, valid JSON is emitted only on stdout and diagnostics go to
 ### list / info / search / status
 
 ```bash
-ii list [type_filter] [--name <text>] [--updates] [--slots] [--json]
+ii list [type_filter] [--name <text>] [--slots] [--json]
+ii list all:
+ii list --all
 ii info <package> [--json]
-ii search <query> [--repo] [--json]
+ii search <query> [--all] [--json]
+ii search sys:<query>
+ii search all:<query>
 ii status [--json]
 ```
+
+By default, `ii list` shows packages recorded by ii. Use `ii list sys:` to
+query the full native system inventory, including packages installed outside ii.
+Use `ii list all:` to include both inventories.
+Use `ii outdated` to check for available updates. Search defaults to configured
+ii repositories. Use `sys:` for native packages or `all:` / `--all` for both.
+Search reports source failures and exits unsuccessfully even if other sources
+returned results.
 
 ## Repositories
 
@@ -268,7 +324,7 @@ Manage language-owned toolchains and their slots. See the [language guide](../gu
 ```bash
 ii lang install <language> [--version <VERSION>] [--provider <PROVIDER>] [--slot <SLOT>]
 ii lang remove <language[@slot]>
-ii lang update <language[@slot]>
+ii lang update <language[@slot]> [--slot <SLOT>]
 ii lang list [--json]
 ii lang info <language> [--json]
 ii lang default <language> <slot>
@@ -363,15 +419,24 @@ Retry the original command after clearing a stale lock.
 
 ```bash
 ii build <path-to-PKGBUILD> [--install]
-ii cleanup [--all] [--expired] [--downloads] [--git] [--repo]
-ii demo [--animation <NAME>] [--process <TYPE>] [--name <NAME>]
+ii cleanup [--all] [--expired] [--full] [--downloads] [--git] [--repo]
+ii test [--animation <NAME>] [--process <TYPE>] [--name <NAME>]
 ```
+
+Cleanup defaults to expired entries, including when selecting categories. Use
+`ii cleanup --full --downloads` for all downloads, or `ii cleanup --all` for
+all categories. Full cleanup asks for confirmation. Use `--yes` to confirm
+non-interactively.
+
+Use `ii test` to preview loading animations and output styles. Choose an
+animation with `--animation`, a simulated process with `--process`, or a
+greeting name with `--name`.
 
 ## Self-management
 
 ```bash
 ii self-info --json
-ii update ii --check
+ii outdated ii
 ii --dry-run update ii
 ii update ii
 ii self-rollback --dry-run
@@ -458,6 +523,16 @@ Full list: [configuration](configuration.md#environment-variables).
 
 
 ## Publisher trust
+
+Sigstore verification is available in builds with the `sigstore` Cargo feature.
+Its authenticated TUF cache refreshes on demand after 24 hours. Set
+`II_SIGSTORE_OFFLINE=1` to use cached metadata without network access.
+Without a cache, offline mode uses the embedded production trust snapshot.
+Expired or invalid cached metadata is rejected.
+
+Use `ii trust status` to inspect the Sigstore cache and `ii trust refresh`
+to request an immediate authenticated refresh. These commands require the
+`sigstore` feature. Other signature formats continue to work in default builds.
 
 Use `ii trust add`, `list`, `show`, `revoke`, `remove` and `mode` to manage
 [adaptive verification](../signing-keys.md#adaptive-verification).

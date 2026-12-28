@@ -36,6 +36,9 @@ struct HistoryEntryJson {
 
 /// Show detail for one installed package.
 pub fn cmd_info(history: &History, package: &str, json: bool) -> Result<()> {
+    if let Some(language) = package.strip_prefix("lang:") {
+        return super::language::language_info(history, language, json);
+    }
     let (name, source) = match package.split_once(':') {
         Some(("github", name)) => (name, Some("git-github")),
         Some(("gitlab", name)) => (name, Some("git-gitlab")),

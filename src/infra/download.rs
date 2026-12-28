@@ -1,4 +1,3 @@
-use indicatif::{ProgressBar, ProgressStyle};
 use reqwest;
 use sha2::Digest;
 use std::fs::File;
@@ -9,7 +8,7 @@ use url::Url;
 
 use crate::core::errors::{IiError, Result};
 use crate::infra::cursor::Cursor;
-use crate::infra::progress::{apply_spinner_style, SpinnerOptions};
+use crate::infra::progress::{apply_spinner_style, BarConfig, SpinnerOptions};
 use crate::infra::rate_limit::RateLimiter;
 use crate::infra::temp::create_temp_dir;
 use std::sync::Arc;
@@ -283,19 +282,13 @@ impl Downloader {
 
         let progress_bar = if show_progress {
             if total_size > 0 {
-                let pb = ProgressBar::new(total_size);
+                let pb = BarConfig::download(total_size).build();
                 let filename = dest
                     .file_name()
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
 
-                pb.set_style(
-                    ProgressStyle::default_bar()
-                        .template("{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}")
-                        .expect("invalid progress template")
-        .progress_chars("▓░"),
-        );
                 pb.set_prefix("Downloading");
                 pb.set_message(filename);
                 Some(pb)
@@ -303,11 +296,11 @@ impl Downloader {
                 // Hide cursor for spinner animation
                 Cursor::hide();
 
-                let pb = ProgressBar::new_spinner();
+                let pb = BarConfig::default().build();
                 apply_spinner_style(
                     &pb,
                     SpinnerOptions::for_loading_animation(
-                        crate::infra::loading_animations::LoadingAnimation::MovingDots,
+                        crate::infra::progress::animations::LoadingAnimation::MovingDots,
                     ),
                 );
                 pb.set_message(format!(

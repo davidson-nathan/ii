@@ -112,10 +112,7 @@ impl Default for AppImageOutput {
 }
 
 fn render_stage_line(stage: &str, percent: u8) -> String {
-    const WIDTH: usize = 39;
-    let filled = (WIDTH * percent as usize) / 100;
-    let bar = crate::cli::render::progress::stage_bar(filled, WIDTH);
-    format!(":: {:<24} [{}] {:>3}%", stage, bar, percent)
+    crate::infra::progress::render::appimage_stage_line(stage, percent)
 }
 
 #[cfg(test)]

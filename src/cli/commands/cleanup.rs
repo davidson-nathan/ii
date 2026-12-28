@@ -11,14 +11,20 @@ pub fn cmd_cleanup(
     config: &Config,
     all: bool,
     expired: bool,
+    full: bool,
     downloads: bool,
     git: bool,
     repo: bool,
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
-    if all && (expired || downloads || git || repo) {
+    if all && (expired || full || downloads || git || repo) {
         return Err(IiError::InvalidOperation(
-            "--all cannot be combined with --expired or cache-target flags".to_string(),
+            "--all cannot be combined with --expired, --full or cache-target flags".to_string(),
+        ));
+    }
+    if full && (expired || !(downloads || git || repo)) {
+        return Err(IiError::InvalidOperation(
+            "--full requires a cache category and cannot be combined with --expired".into(),
         ));
     }
 
@@ -34,8 +40,38 @@ pub fn cmd_cleanup(
     let stats = manager.get_stats()?;
     render_stats(&out, &stats);
 
-    if !all && !expired && !downloads && !git && !repo {
+    if !all && !full && !expired && !downloads && !git && !repo {
         return interactive_cleanup(&manager, &out, prompt_behavior);
+    }
+
+    let expired = expired || (!all && !full);
+    let categories = if all {
+        "downloads, Git metadata, and repository metadata".to_string()
+    } else if !downloads && !git && !repo {
+        "all cache categories".to_string()
+    } else {
+        [
+            (downloads, "downloads"),
+            (git, "Git metadata"),
+            (repo, "repository metadata"),
+        ]
+        .into_iter()
+        .filter_map(|(selected, name)| selected.then_some(name))
+        .collect::<Vec<_>>()
+        .join(", ")
+    };
+    out.info(format!(
+        "Cleanup scope: {} entries in {}.",
+        if expired { "expired" } else { "all" },
+        categories
+    ));
+    if !expired
+        && !Prompt::new("Remove all entries in the selected cache scope?")
+            .default_no()
+            .ask_behavior(prompt_behavior)?
+    {
+        out.info("Cleanup canceled.");
+        return Ok(());
     }
 
     let cleaned = run_cleanup_mode(&manager, all, expired, downloads, git, repo, &out)?;
@@ -192,6 +228,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn full_cleanup_requires_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache_dir = temp.path().join("cache");
+        std::fs::create_dir_all(cache_dir.join("downloads")).unwrap();
+        let file = cache_dir.join("downloads").join("artifact");
+        std::fs::write(&file, b"test").unwrap();
+        let mut config = Config {
+            cache_dir: cache_dir.clone(),
+            ..Default::default()
+        };
+        config.cache.directory = Some(cache_dir);
+        assert!(cmd_cleanup(
+            &config,
+            false,
+            false,
+            true,
+            true,
+            false,
+            false,
+            PromptBehavior::from_cli(false, true)
+        )
+        .is_err());
+        assert!(file.exists());
+        cmd_cleanup(
+            &config,
+            false,
+            false,
+            true,
+            true,
+            false,
+            false,
+            PromptBehavior::from_cli(true, true),
+        )
+        .unwrap();
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn selecting_a_category_only_removes_expired_entries_by_default() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache_dir = temp.path().join("cache");
+        std::fs::create_dir_all(cache_dir.join("downloads")).unwrap();
+        let file = cache_dir.join("downloads").join("recent");
+        std::fs::write(&file, b"test").unwrap();
+        let mut config = Config {
+            cache_dir: cache_dir.clone(),
+            ..Default::default()
+        };
+        config.cache.directory = Some(cache_dir);
+        cmd_cleanup(
+            &config,
+            false,
+            false,
+            false,
+            true,
+            false,
+            false,
+            PromptBehavior::from_cli(false, true),
+        )
+        .unwrap();
+        assert!(file.exists());
+    }
+
+    #[test]
     fn cleanup_rejects_conflicting_modes() {
         let temp = tempfile::tempdir().unwrap();
         let cache_dir = temp.path().join("cache");
@@ -207,6 +307,7 @@ mod tests {
         let result = cmd_cleanup(
             &config,
             true,
+            false,
             false,
             true,
             false,

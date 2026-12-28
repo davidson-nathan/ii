@@ -40,20 +40,7 @@ ii url:https://example.com/app-2.0.tar.gz --checksum "$SHA256_V2" --name app --s
 ii run app@v1
 ```
 
-## Name detection
-
-1. Last path segment
-2. Skip generic segments (`stable`, `latest`, `download`, `releases`, ...)
-3. Strip known extensions
-4. Fall back to domain if needed
-
-| URL | Detected name |
-| --- | --- |
-| `https://example.com/app-1.0.tar.gz` | `app-1.0` |
-| `https://example.com/downloads/tool-v2.AppImage` | `tool-v2` |
-| `https://go.dev/dl/go1.22.5.linux-amd64.tar.gz` | `go1.22.5.linux-amd64` |
-
-Use `--name` when the URL yields a bad name.
+Use `--name <package>` to choose a name when the URL does not produce the name you want.
 
 ## Paths
 

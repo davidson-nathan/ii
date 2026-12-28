@@ -142,7 +142,7 @@ pub async fn install(
     let distro = Distro::detect()?;
     let packages = baseline(distro.clone(), &compiler)?;
     if store::exists(&history.db, &target.ecosystem, &compiler)? {
-        return Err(IiError::PackageAlreadyInstalled(format!(
+        return Err(IiError::LanguageAlreadyInstalled(format!(
             "{}@{compiler}",
             target.ecosystem
         )));

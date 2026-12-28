@@ -47,7 +47,72 @@ fn external_owner(binary: &Path) -> Option<&'static str> {
             return Some(advice);
         }
     }
+    if Command::new("apk")
+        .args(["info", "--who-owns"])
+        .arg(binary)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return Some("Use apk to manage this installation");
+    }
     None
+}
+
+/// Find the native package owning this executable. Only accept an unambiguous
+/// package name returned by the package database.
+pub fn native_package() -> Result<Option<String>> {
+    use std::process::{Command, Stdio};
+    let binary = executable()?;
+    let path = binary
+        .to_str()
+        .ok_or_else(|| invalid("Non-UTF8 executable path"))?;
+    for (command, args, format) in [
+        ("dpkg-query", vec!["-S", path], "dpkg"),
+        (
+            "rpm",
+            vec!["-qf", "--queryformat", "%{NAME}\n", path],
+            "name",
+        ),
+        ("pacman", vec!["-Qoq", path], "name"),
+        ("apk", vec!["info", "--who-owns", path], "apk"),
+    ] {
+        let Ok(output) = Command::new(command)
+            .args(args)
+            .stderr(Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let name = match format {
+            "dpkg" => stdout
+                .trim()
+                .strip_suffix(&format!(": {path}"))
+                .map(|s| s.split(':').next().unwrap_or(s)),
+            "apk" => stdout
+                .trim()
+                .strip_prefix(&format!("{path} is owned by "))
+                .and_then(|s| s.rsplit_once('-'))
+                .and_then(|(s, _)| s.rsplit_once('-'))
+                .map(|(s, _)| s),
+            _ => Some(stdout.trim()),
+        };
+        if let Some(name) = name.filter(|s| {
+            !s.is_empty()
+                && !s.starts_with('-')
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+._-".contains(&b))
+        }) {
+            return Ok(Some(name.to_string()));
+        }
+        return Err(invalid("Could not determine the native package owning ii"));
+    }
+    Ok(None)
 }
 
 fn require_standalone(binary: &Path) -> Result<()> {
@@ -222,13 +287,13 @@ pub fn managed_installation() -> Result<bool> {
     }
 }
 
-/// Update the standalone binary, elevating only this operation for a
-/// root-owned installation. Never elevate a user-writable executable.
+/// Update standalone ii without prompting for elevation. Check for a newer
+/// release before advising how to update a system installation.
 pub async fn update_for_all(
     version: &str,
     check: bool,
     dry_run: bool,
-    non_interactive: bool,
+    _non_interactive: bool,
 ) -> Result<()> {
     let binary = executable()?;
     if check || dry_run || crate::security::Security::is_root() {
@@ -240,37 +305,17 @@ pub async fn update_for_all(
     use std::os::unix::ffi::OsStrExt;
     let parent_c = std::ffi::CString::new(parent.as_os_str().as_bytes())
         .map_err(|_| invalid("Invalid binary path"))?;
+    use std::os::unix::fs::MetadataExt;
+    if fs::metadata(&binary)?.uid() == 0 {
+        return update_inner(version, false, false, true).await;
+    }
     if unsafe { libc::access(parent_c.as_ptr(), libc::W_OK) } == 0 {
         return update(version, false, false).await;
     }
-    use std::os::unix::fs::MetadataExt;
-    let receipt = receipt_path(&binary);
-    for path in binary.ancestors().chain(std::iter::once(receipt.as_path())) {
-        let metadata = fs::symlink_metadata(path)?;
-        if metadata.uid() != 0 || metadata.mode() & 0o022 != 0 || metadata.file_type().is_symlink()
-        {
-            return Err(invalid(format!(
-                "Cannot elevate an installation with an untrusted path: {}",
-                path.display()
-            )));
-        }
-    }
-    let mut command = tokio::process::Command::new("sudo");
-    if non_interactive {
-        command.arg("-n");
-    }
-    let status = command
-        .arg("--")
-        .arg(&binary)
-        .args(["update", "ii"])
-        .status()
-        .await?;
-    if !status.success() {
-        return Err(IiError::PackageOperationFailed(format!(
-            "Standalone ii update exited with {status}"
-        )));
-    }
-    Ok(())
+    Err(IiError::PrivilegeError(format!(
+        "Cannot write to the ii installation directory: {}",
+        parent.display()
+    )))
 }
 
 fn history_status(binary: &Path) -> &'static str {
@@ -481,6 +526,27 @@ fn select_asset<'a>(
 }
 
 pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
+    update_inner(version, check, dry_run, false).await
+}
+
+fn show_update_notice(current: &str, available: &str, needs_privileges: bool) {
+    let out = crate::cli::output::Output::new();
+    out.header("ii update available");
+    out.key_value("Installed", current);
+    out.key_value("Available", available);
+    if needs_privileges {
+        out.hint("Install update", "sudo ii update ii");
+    } else {
+        out.hint("Install update", "ii update ii");
+    }
+}
+
+async fn update_inner(
+    version: &str,
+    check: bool,
+    dry_run: bool,
+    needs_privileges: bool,
+) -> Result<()> {
     use crate::app::git::UpdateChecker;
     use crate::app::tar::{downloader::TarDownloader, installer::TarInstaller};
     use crate::core::history::{compare_versions, VersionCompare};
@@ -502,13 +568,26 @@ pub async fn update(version: &str, check: bool, dry_run: bool) -> Result<()> {
             latest.version.trim_start_matches('v'),
         ) != VersionCompare::Greater
     {
-        println!("ii is up to date or the release is older ({version})");
-        if !check && !dry_run && history_status(&binary) != "current" {
+        if !needs_privileges {
+            println!("ii is up to date or the release is older ({version})");
+        }
+        if !needs_privileges && !check && !dry_run && history_status(&binary) != "current" {
             record_installation(&binary, &installed.version, "reconcile")?;
         }
         return Ok(());
     }
+    if needs_privileges {
+        show_update_notice(version, &latest.version, true);
+        return Ok(());
+    }
     let asset = release_asset(&latest.release)?;
+    if check {
+        use std::os::unix::fs::MetadataExt;
+        let needs_privileges =
+            !crate::security::Security::is_root() && fs::metadata(&binary)?.uid() == 0;
+        show_update_notice(version, &latest.version, needs_privileges);
+        return Ok(());
+    }
     println!(
         "Update {version} to {} using {} at {}",
         latest.version,

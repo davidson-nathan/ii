@@ -252,12 +252,12 @@ fn test_global_output_style_flag_parsing() {
 }
 
 #[test]
-fn test_demo_command_parses() {
+fn test_animation_command_parses() {
     let cli = Cli::parse_from([
         "ii",
         "--output-style",
         "compact",
-        "demo",
+        "test",
         "--animation",
         "dots",
         "--name",
@@ -267,7 +267,7 @@ fn test_demo_command_parses() {
     ]);
     assert_eq!(cli.output_style, Some(output::OutputStyle::Compact));
     match cli.command.unwrap() {
-        Commands::Demo {
+        Commands::Test {
             animation,
             process,
             name,
@@ -276,8 +276,13 @@ fn test_demo_command_parses() {
             assert_eq!(process, "install");
             assert_eq!(name.as_deref(), Some("Ada"));
         }
-        _ => panic!("Expected Demo command"),
+        _ => panic!("Expected Test command"),
     }
+}
+
+#[test]
+fn legacy_demo_command_is_rejected() {
+    assert!(Cli::try_parse_from(["ii", "demo"]).is_err());
 }
 
 #[test]
@@ -304,44 +309,36 @@ fn test_global_debug_flags_parsing() {
 
 #[test]
 fn test_update_specific_package_parsing() {
-    let cli = Cli::parse_from(["ii", "update", "ii", "--refresh", "--check"]);
+    let cli = Cli::parse_from(["ii", "update", "ii", "--refresh"]);
     match cli.command.unwrap() {
         Commands::Update {
             packages,
             refresh,
             all,
-            check,
             ..
         } => {
             assert_eq!(packages, vec!["ii"]);
             assert!(refresh);
             assert!(!all);
-            assert!(check);
         }
         _ => panic!("Expected Update command"),
     }
 }
 
 #[test]
-fn update_scope_flags_parse_and_conflict() {
+fn update_scope_selectors_parse_and_flags_are_rejected() {
     for args in [
-        ["ii", "update", "--all"].as_slice(),
-        ["ii", "update", "--check"].as_slice(),
-        ["ii", "update", "--all", "--check"].as_slice(),
+        ["ii", "update", "all:"].as_slice(),
+        ["ii", "outdated", "all:"].as_slice(),
+        ["ii", "outdated", "lang:rust", "--refresh"].as_slice(),
     ] {
         assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
     }
-    assert!(Cli::try_parse_from(["ii", "update", "--all", "foo"]).is_err());
-
-    let cli = Cli::parse_from(["ii", "update", "--all", "--check"]);
-    assert!(matches!(
-        cli.command,
-        Some(Commands::Update {
-            all: true,
-            check: true,
-            ..
-        })
-    ));
+    assert!(Cli::try_parse_from(["ii", "update", "--all"]).is_ok());
+    assert!(Cli::try_parse_from(["ii", "outdated", "--all"]).is_ok());
+    assert!(Cli::try_parse_from(["ii", "refresh", "--all"]).is_ok());
+    assert!(Cli::try_parse_from(["ii", "update", "--check"]).is_err());
+    assert!(Cli::try_parse_from(["ii", "list", "--updates"]).is_err());
 }
 
 #[test]
@@ -352,8 +349,8 @@ fn update_help_names_native_default() {
         .find_subcommand_mut("update")
         .expect("update subcommand");
     let help = update.render_long_help().to_string();
-    assert!(help.contains("Default: native system update"), "{help}");
-    assert!(help.contains("--all"), "{help}");
+    assert!(help.contains("Default: ii-managed packages"), "{help}");
+    assert!(help.contains("all:"), "{help}");
 }
 
 #[test]
@@ -481,13 +478,11 @@ fn legacy_bare_git_prefix_expands_to_update_refresh() {
             packages,
             refresh,
             all,
-            check,
             ..
         } => {
             assert_eq!(packages, vec!["git:"]);
             assert!(refresh);
             assert!(!all);
-            assert!(!check);
         }
         _ => panic!("Expected Update command"),
     }
@@ -582,6 +577,7 @@ fn test_cleanup_parsing() {
             downloads,
             git,
             repo,
+            ..
         } => {
             assert!(!all);
             assert!(expired);
@@ -594,67 +590,47 @@ fn test_cleanup_parsing() {
 }
 
 #[test]
+fn language_update_accepts_explicit_slot() {
+    let cli = Cli::parse_from(["ii", "lang", "update", "go", "--slot", "1.22"]);
+    assert!(matches!(cli.command, Some(Commands::Lang {
+        action: LanguageAction::Update { language, slot: Some(slot) }
+    }) if language == "go" && slot == "1.22"));
+}
+
+#[test]
 fn test_list_command_family_filters() {
-    type ListFilterCase<'a> = (
-        &'a [&'a str],
-        Option<&'a str>,
-        Option<&'a str>,
-        bool,
-        bool,
-        bool,
-    );
-    let cases: &[ListFilterCase] = &[
-        (&["ii", "list"], None, None, false, false, false),
+    for (args, source, name, slots, json) in [
+        (vec!["ii", "list"], None, None, false, false),
+        (vec!["ii", "list", "git:"], Some("git:"), None, false, false),
         (
-            &["ii", "list", "git:"],
-            Some("git:"),
-            None,
-            false,
-            false,
-            false,
-        ),
-        (
-            &["ii", "list", "--name", "firefox", "--json"],
+            vec!["ii", "list", "--name", "firefox", "--json"],
             None,
             Some("firefox"),
             false,
-            false,
             true,
         ),
         (
-            &[
-                "ii",
-                "list",
-                "tar:",
-                "--name",
-                "vscode",
-                "--updates",
-                "--slots",
-            ],
+            vec!["ii", "list", "tar:", "--name", "vscode", "--slots"],
             Some("tar:"),
             Some("vscode"),
             true,
-            true,
             false,
         ),
-    ];
-    for (args, type_filter, name, updates, slots, json) in cases {
-        let cli = Cli::parse_from(*args);
-        match cli.command.unwrap() {
+    ] {
+        match Cli::parse_from(args).command.unwrap() {
             Commands::List {
-                type_filter: tf,
-                name: n,
-                updates: u,
-                slots: s,
-                json: j,
+                type_filter,
+                name: actual_name,
+                slots: actual_slots,
+                json: actual_json,
+                ..
             } => {
-                assert_eq!(tf.as_deref(), *type_filter, "args={:?}", args);
-                assert_eq!(n.as_deref(), *name, "args={:?}", args);
-                assert_eq!(u, *updates, "args={:?}", args);
-                assert_eq!(s, *slots, "args={:?}", args);
-                assert_eq!(j, *json, "args={:?}", args);
+                assert_eq!(type_filter.as_deref(), source);
+                assert_eq!(actual_name.as_deref(), name);
+                assert_eq!(actual_slots, slots);
+                assert_eq!(actual_json, json);
             }
-            _ => panic!("Expected List command for {:?}", args),
+            _ => panic!("Expected List command"),
         }
     }
 }
@@ -743,6 +719,7 @@ fn search_repo_and_json_parse() {
             package,
             repo,
             json,
+            ..
         } => {
             assert_eq!(package, "curl");
             assert!(repo);
@@ -775,7 +752,7 @@ fn help_lists_canonical_commands() {
         "customize",
         "build",
         "cleanup",
-        "demo",
+        "test",
     ] {
         assert!(help.contains(name), "help missing {name}");
     }

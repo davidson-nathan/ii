@@ -2,6 +2,10 @@ use super::adapter::{Artifact, LanguageAdapter, ResolveFuture};
 use super::{integrity, LanguageSpec, LanguageTarget, OfficialProvider};
 use crate::core::errors::{IiError, Result};
 use serde::Deserialize;
+use std::time::Duration;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct Go;
 pub struct Node;
@@ -49,27 +53,34 @@ pub(super) async fn get(url: &str, spec: &LanguageSpec) -> Result<String> {
     let client = reqwest::Client::builder()
         .user_agent("ii-language/1")
         .redirect(policy)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .timeout(Duration::from_secs(120))
         .build()
-        .map_err(|e| IiError::PackageOperationFailed(e.to_string()))?;
+        .map_err(|e| IiError::LanguageOperationFailed(e.to_string()))?;
     let response = client
         .get(url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| IiError::PackageOperationFailed(e.to_string()))?;
+        .map_err(|e| {
+            IiError::LanguageOperationFailed(format!(
+                "failed to fetch language metadata from {url}: {e}"
+            ))
+        })?;
     if !response.status().is_success() {
-        return Err(IiError::PackageOperationFailed(format!(
+        return Err(IiError::LanguageOperationFailed(format!(
             "HTTP {} for {url}",
             response.status()
         )));
     }
     let mut response = response;
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| IiError::PackageOperationFailed(e.to_string()))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        IiError::LanguageOperationFailed(format!(
+            "failed to read language metadata from {url}: {e}"
+        ))
+    })? {
         if bytes.len() + chunk.len() > 32 * 1024 * 1024 {
             return Err(IiError::VerificationFailed(
                 "language metadata exceeds size limit".into(),
@@ -146,9 +157,10 @@ impl LanguageAdapter for Go {
                     });
                 }
             }
-            Err(IiError::PackageOperationFailed(
-                "no matching Go release".into(),
-            ))
+            Err(IiError::LanguageOperationFailed(format!(
+                "no matching Go release for {} on linux/{arch}",
+                target.version.as_deref().unwrap_or("latest stable")
+            )))
         })
     }
 }
@@ -200,7 +212,7 @@ impl LanguageAdapter for Node {
                     archive_name: filename,
                 });
             }
-            Err(IiError::PackageOperationFailed(
+            Err(IiError::LanguageOperationFailed(
                 "no matching Node.js release".into(),
             ))
         })
@@ -243,7 +255,6 @@ pub async fn download(
     spec: &LanguageSpec,
     dest: &std::path::Path,
 ) -> Result<()> {
-    use std::io::Write;
     if let Some(hash) = &artifact.sha512 {
         if hash.len() != 128 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(IiError::VerificationFailed("invalid SHA512 digest".into()));
@@ -271,40 +282,29 @@ pub async fn download(
     let client = reqwest::Client::builder()
         .user_agent("ii-language/1")
         .redirect(policy)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
         .build()
-        .map_err(|e| IiError::PackageOperationFailed(e.to_string()))?;
-    let mut response = client
+        .map_err(|e| IiError::LanguageOperationFailed(e.to_string()))?;
+    let response = client
         .get(&artifact.url)
         .send()
         .await
         .and_then(|r| r.error_for_status())
-        .map_err(|e| IiError::PackageOperationFailed(e.to_string()))?;
+        .map_err(|e| {
+            IiError::LanguageOperationFailed(format!(
+                "failed to download {}: {e}",
+                artifact.archive_name
+            ))
+        })?;
     if !response.status().is_success() {
-        return Err(IiError::PackageOperationFailed(format!(
+        return Err(IiError::LanguageOperationFailed(format!(
             "HTTP {}",
             response.status()
         )));
     }
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(dest)?;
-    let mut size = 0u64;
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|e| IiError::PackageOperationFailed(e.to_string()))?
-    {
-        size += chunk.len() as u64;
-        if size > 2 * 1024 * 1024 * 1024 {
-            return Err(IiError::VerificationFailed(
-                "archive exceeds size limit".into(),
-            ));
-        }
-        file.write_all(&chunk)?;
-    }
-    file.flush()?;
-    drop(file);
+    write_response(response, dest, &artifact.archive_name).await?;
+    crate::cli::output::info(format!("Verifying {} checksum...", artifact.archive_name));
     if let Some(expected) = &artifact.sha512 {
         use sha2::{Digest, Sha512};
         use std::io::Read;
@@ -327,6 +327,35 @@ pub async fn download(
             .verify(dest, &artifact.sha256)
             .map_err(|e| IiError::VerificationFailed(e.to_string()))
     }
+}
+
+async fn write_response(
+    mut response: reqwest::Response,
+    dest: &std::path::Path,
+    archive_name: &str,
+) -> Result<()> {
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)?;
+    let progress = crate::infra::progress::BarConfig::language_bytes(response.content_length())
+        .start("Downloading");
+    let mut size = 0u64;
+    while let Some(chunk) = response.chunk().await.map_err(|e| {
+        IiError::LanguageOperationFailed(format!("failed to read download {}: {e}", archive_name))
+    })? {
+        size += chunk.len() as u64;
+        if size > 2 * 1024 * 1024 * 1024 {
+            return Err(IiError::VerificationFailed(
+                "archive exceeds size limit".into(),
+            ));
+        }
+        file.write_all(&chunk)?;
+        progress.inc(chunk.len() as u64);
+    }
+    file.flush()?;
+    Ok(())
 }
 
 pub struct Rustup;
@@ -607,7 +636,7 @@ impl LanguageAdapter for VendorArchive {
                 .iter()
                 .find(|a| a.name == filename && a.name.starts_with(&pattern))
                 .ok_or_else(|| {
-                    IiError::PackageOperationFailed(format!("release does not contain {filename}"))
+                    IiError::LanguageOperationFailed(format!("release does not contain {filename}"))
                 })?;
             let expected_prefix = format!("https://github.com/{repo}/releases/download/");
             if !asset.browser_download_url.starts_with(&expected_prefix) {
@@ -731,7 +760,7 @@ impl LanguageAdapter for Dotnet {
                         })
                 })
                 .ok_or_else(|| {
-                    IiError::PackageOperationFailed("no matching .NET SDK channel".into())
+                    IiError::LanguageOperationFailed("no matching .NET SDK channel".into())
                 })?;
             let releases: DotnetReleases =
                 serde_json::from_str(&get(&channel.releases, spec).await?)?;
@@ -764,7 +793,7 @@ impl LanguageAdapter for Dotnet {
                     }
                 }
             }
-            Err(IiError::PackageOperationFailed(
+            Err(IiError::LanguageOperationFailed(
                 "no matching .NET SDK".into(),
             ))
         })
@@ -865,7 +894,7 @@ impl LanguageAdapter for JavaVendor {
                             archive_name: pkg.name,
                         });
                     }
-                    Err(IiError::PackageOperationFailed(
+                    Err(IiError::LanguageOperationFailed(
                         "no matching Zulu JDK".into(),
                     ))
                 }
@@ -970,7 +999,7 @@ impl LanguageAdapter for JavaVendor {
                         }
                     }
                     let (version, filename) = selected.ok_or_else(|| {
-                        IiError::PackageOperationFailed("no matching Microsoft JDK".into())
+                        IiError::LanguageOperationFailed("no matching Microsoft JDK".into())
                     })?;
                     let url = format!("https://aka.ms/download-jdk/{filename}");
                     let sums = get(&format!("{url}.sha256sum.txt"), spec).await?;
@@ -993,5 +1022,51 @@ impl LanguageAdapter for JavaVendor {
                 )),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn serve_partial(stall: bool) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let thread = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabc")
+                .unwrap();
+            stream.flush().unwrap();
+            if stall {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
+        (url, thread)
+    }
+
+    #[tokio::test]
+    async fn incomplete_download_fails_and_staging_is_removed() {
+        for stall in [false, true] {
+            let (url, server) = serve_partial(stall);
+            let staging = tempfile::tempdir().unwrap();
+            let path = staging.path().to_owned();
+            let client = reqwest::Client::builder()
+                .no_proxy()
+                .read_timeout(Duration::from_millis(150))
+                .build()
+                .unwrap();
+            let response = client.get(url).send().await.unwrap();
+            assert!(write_response(response, &path.join("archive"), "archive")
+                .await
+                .is_err());
+            drop(staging);
+            assert!(!path.exists());
+            server.join().unwrap();
+        }
     }
 }

@@ -233,7 +233,10 @@ pub async fn cmd_customize_edit(config: &Config, package: &str) -> Result<()> {
             package
         ));
     } else {
-        out.error("Editor exited with non-zero status");
+        return Err(crate::core::errors::IiError::ProgramFailed {
+            program: editor,
+            status: status.to_string(),
+        });
     }
 
     Ok(())

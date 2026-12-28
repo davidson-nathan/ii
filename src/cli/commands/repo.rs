@@ -41,6 +41,50 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                 ));
             }
 
+            // Handle extra positional arguments for DEB repos
+            if !extra_args.is_empty() {
+                match repo_type {
+                    RepoTypeArg::Deb => {
+                        // First extra arg is dist, second is component
+                        if !extra_args.is_empty() {
+                            if dist.is_some() {
+                                return Err(IiError::ConfigParseError(format!(
+                                    "Cannot specify both positional dist ('{}') and --dist flag",
+                                    extra_args[0]
+                                )));
+                            }
+                            dist = Some(extra_args[0].clone());
+                        }
+                        if extra_args.len() >= 2 {
+                            if component.is_some() {
+                                return Err(IiError::ConfigParseError(
+                                    format!("Cannot specify both positional component ('{}') and --component flag", extra_args[1])
+                                ));
+                            }
+                            component = Some(extra_args[1].clone());
+                        }
+                        if extra_args.len() > 2 {
+                            return Err(IiError::ConfigParseError(
+                                format!("Too many arguments. Expected at most 2 extra arguments for DEB repos (dist, component), got {}", extra_args.len())
+                            ));
+                        }
+                    }
+                    RepoTypeArg::Rpm | RepoTypeArg::Tarball => {
+                        return Err(IiError::ConfigParseError(
+                            format!("Extra positional arguments are only supported for DEB repos, not for {:?} repos", repo_type)
+                        ));
+                    }
+                }
+            }
+
+            if repo_type == RepoTypeArg::Deb
+                && dist.as_deref().is_none_or(|value| value.trim().is_empty())
+            {
+                return Err(IiError::ConfigParseError(
+                    "DEB repositories require a distribution. Specify --dist <DIST> or a positional distribution.".into()
+                ));
+            }
+
             // Check if repository already exists FIRST (before any network operations)
             if config.repo_exists(&name) {
                 out.error(format!("Repository '{}' already exists!", name));
@@ -99,45 +143,13 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                 key_url = auto_detected_key;
             }
 
-            // Handle extra positional arguments for DEB repos
-            if !extra_args.is_empty() {
-                match repo_type {
-                    RepoTypeArg::Deb => {
-                        // First extra arg is dist, second is component
-                        if !extra_args.is_empty() {
-                            if dist.is_some() {
-                                return Err(IiError::ConfigParseError(format!(
-                                    "Cannot specify both positional dist ('{}') and --dist flag",
-                                    extra_args[0]
-                                )));
-                            }
-                            dist = Some(extra_args[0].clone());
-                        }
-                        if extra_args.len() >= 2 {
-                            if component.is_some() {
-                                return Err(IiError::ConfigParseError(
-                                    format!("Cannot specify both positional component ('{}') and --component flag", extra_args[1])
-                                ));
-                            }
-                            component = Some(extra_args[1].clone());
-                        }
-                        if extra_args.len() > 2 {
-                            return Err(IiError::ConfigParseError(
-                                format!("Too many arguments. Expected at most 2 extra arguments for DEB repos (dist, component), got {}", extra_args.len())
-                            ));
-                        }
-                    }
-                    RepoTypeArg::Rpm | RepoTypeArg::Tarball => {
-                        return Err(IiError::ConfigParseError(
-                            format!("Extra positional arguments are only supported for DEB repos, not for {:?} repos", repo_type)
-                        ));
-                    }
-                }
-            }
-
             let repo_type = match repo_type {
                 RepoTypeArg::Deb => {
-                    let dist_value = dist.clone().unwrap_or_else(|| "jammy".to_string());
+                    let dist_value = dist.clone().filter(|value| !value.trim().is_empty()).ok_or_else(|| {
+                        IiError::ConfigParseError(
+                            "DEB repositories require a distribution. Specify --dist <DIST> or a positional distribution.".into()
+                        )
+                    })?;
 
                     // Try to auto-detect GPG key if not manually specified
                     if key_url.is_none() {
@@ -317,8 +329,10 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
                     out.print(format!("Repository '{}' enabled and ready to use", name));
                 }
                 Err(e) => {
-                    out.warning(format!("Failed to enable repository: {}", e));
-                    out.print(format!("Run 'ii repo enable {}' to enable manually", name));
+                    return Err(IiError::OperationFailed {
+                        operation: "Enable repository".into(), target: name.clone(),
+                        detail: format!("Configuration was added but database synchronization failed: {e}. Run ii repo sync to retry."),
+                    });
                 }
             }
 
@@ -329,11 +343,11 @@ pub async fn cmd_repo(app_state: &AppState, action: RepoAction, verbose: bool) -
         }
         RepoAction::Remove { name } => {
             config.remove_repo(&name)?;
+            out.success(format!("Removed repository: {name}"));
             tracing::info!("Removed repository: {}", name);
         }
         RepoAction::Search { package } => {
-            tracing::info!("Searching for {} in configured repositories", package);
-            // TODO: Implement repository search
+            return super::search::cmd_search(app_state, &package, true, false, false).await;
         }
         RepoAction::Sync => {
             return cmd_repo_sync(app_state).await;

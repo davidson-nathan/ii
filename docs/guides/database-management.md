@@ -66,7 +66,7 @@ Before updating ii, back up important databases and preview their schema version
 ```bash
 ii db status --json
 ii db upgrade --all --dry-run
-ii update ii --check
+ii outdated ii
 ```
 
 The preview is optional and does not guarantee that migration will succeed.

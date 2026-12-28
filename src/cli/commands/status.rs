@@ -135,7 +135,7 @@ pub fn cmd_status(app_state: &AppState, history: &History, json: bool) -> Result
             last_refresh.as_deref().unwrap_or("unavailable"),
         );
         if updates > 0 {
-            out.hint("Review", "ii list --updates");
+            out.hint("Review", "ii outdated");
         }
         return Ok(());
     }

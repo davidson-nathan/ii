@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use indicatif::{MultiProgress, ProgressBar};
 
 use super::download_bar::DownloadProgressBar;
 use super::{apply_spinner_style, SpinnerOptions};
@@ -49,17 +49,19 @@ impl MultiProgressManager {
     /// * `name` - Display name for the download
     /// * `total_bytes` - Total size in bytes
     pub fn add_download_bar(&self, id: &str, name: &str, total_bytes: u64) -> DownloadProgressBar {
-        let bar = self.multi.add(ProgressBar::new(total_bytes));
-
-        // Set style
-        let style = ProgressStyle::default_bar().template("{msg}").unwrap();
-        bar.set_style(style);
-
-        // Store reference
-        let mut bars = self.bars.lock().unwrap();
-        bars.insert(id.to_string(), bar.clone());
-
-        DownloadProgressBar::with_style(name, total_bytes, self.use_colors)
+        let out = crate::cli::output::Output::new();
+        let bar = self.multi.add(
+            super::BarConfig::download_with_eta(
+                total_bytes,
+                out.style() == crate::cli::output::OutputStyle::Polished,
+            )
+            .build(),
+        );
+        self.bars
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), bar.clone());
+        DownloadProgressBar::from_bar(bar, name, total_bytes, self.use_colors)
     }
 
     /// Add an operation progress bar (for non-download operations)
@@ -71,7 +73,7 @@ impl MultiProgressManager {
         // Hide cursor for spinner animation
         Cursor::hide();
 
-        let bar = self.multi.add(ProgressBar::new_spinner());
+        let bar = self.multi.add(super::BarConfig::default().build());
         apply_spinner_style(&bar, SpinnerOptions::default());
         bar.set_message(message.to_string());
 
@@ -89,10 +91,19 @@ impl MultiProgressManager {
     /// * `total` - Total value for the progress bar
     /// * `message` - Initial message to display
     pub fn add_bar(&self, id: &str, total: u64, message: &str) -> ProgressBar {
-        let bar = self.multi.add(ProgressBar::new(total));
+        let bar = self.multi.add(
+            super::BarConfig {
+                length: Some(total),
+                ..super::BarConfig::default()
+            }
+            .build(),
+        );
 
-        let style = ProgressStyle::default_bar().template("{msg}").unwrap();
-        bar.set_style(style);
+        bar.set_style(
+            indicatif::ProgressStyle::default_bar()
+                .template("{msg}")
+                .unwrap(),
+        );
         bar.set_message(format!("[TEST] {}", message));
 
         // Store reference

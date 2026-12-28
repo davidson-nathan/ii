@@ -24,4 +24,15 @@ pub mod verification;
 pub mod version_text;
 
 pub mod publisher_signatures;
+#[cfg(feature = "sigstore")]
+pub mod sigstore_trust;
 pub mod trust;
+#[cfg(not(feature = "sigstore"))]
+pub mod sigstore_trust {
+    pub fn status() -> Result<(), String> {
+        Err("Sigstore support requires the sigstore feature".into())
+    }
+    pub fn refresh() -> Result<(), String> {
+        status()
+    }
+}

@@ -128,7 +128,7 @@ pub fn cmd_fix_locks(dry_run: bool, prompt_behavior: PromptBehavior) -> Result<(
 
     if removed > 0 {
         out.success(format!("Removed {removed} stale lock(s)."));
-        out.info("Retry the previous command (for example: sudo ii refresh).");
+        out.info("Retry the previous command (for example: ii refresh sys:).");
     } else {
         out.info("No locks were removed.");
     }

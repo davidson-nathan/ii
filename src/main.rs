@@ -11,7 +11,7 @@ use ii::cli::output::{self, Output};
 use ii::cli::theme::{ThemeConfig, ThemeName};
 use ii::cli::user_messages::ErrorReporter;
 use ii::cli::RuntimeOverrides;
-use ii::infra::loading_animations::{LoadingAnimation, LoadingAnimator};
+use ii::infra::progress::animations::{LoadingAnimation, LoadingAnimator};
 use ii::{Cli, Commands, Config, ConfigMode, History, IiError, PackageManagerExecutor, Result};
 use tracing_subscriber::prelude::*;
 
@@ -87,8 +87,8 @@ fn init_logging(config: &Config, verbose: bool, debug: bool) -> Result<()> {
     Ok(())
 }
 
-/// Demo mode - shows loading animation demo with greeting
-fn cmd_demo(animation: Option<&str>, process: &str, name: Option<&str>, verbose: bool) {
+/// Test loading animations and greeting output
+fn cmd_test(animation: Option<&str>, process: &str, name: Option<&str>, verbose: bool) {
     use std::io;
     let mut stdout = io::stdout();
 
@@ -96,7 +96,7 @@ fn cmd_demo(animation: Option<&str>, process: &str, name: Option<&str>, verbose:
         .and_then(|value| value.parse::<LoadingAnimation>().ok())
         .unwrap_or(LoadingAnimation::Random);
     let animator = LoadingAnimator::new(animation);
-    animator.show(&mut stdout, &format!("Demo: {} process", process), 3);
+    animator.show(&mut stdout, &format!("Test: {} process", process), 3);
 
     let out = Output::new();
     if let Some(name) = name {
@@ -170,13 +170,51 @@ fn main() {
 
 /// Run the CLI after argument parsing so every returned top-level error is
 /// rendered through ErrorReporter instead of Rust's default termination text.
+fn validate_dry_run_command(command: Option<&Commands>, dry_run: bool) -> Result<()> {
+    // Commands without a dry-run implementation must never execute under this flag.
+    if dry_run
+        && matches!(
+            command,
+            Some(
+                Commands::Run { .. }
+                    | Commands::SelfRegister { .. }
+                    | Commands::Build { .. }
+                    | Commands::Undo { .. }
+                    | Commands::Redo { .. }
+                    | Commands::Config {
+                        action: ii::cli::ConfigAction::Set { .. } | ii::cli::ConfigAction::Edit
+                    }
+                    | Commands::Customize {
+                        action: ii::cli::CustomizeAction::Set { .. }
+                            | ii::cli::CustomizeAction::Edit { .. }
+                            | ii::cli::CustomizeAction::Delete { .. }
+                    }
+                    | Commands::Repo {
+                        action: ii::cli::RepoAction::Add { .. }
+                            | ii::cli::RepoAction::Remove { .. }
+                            | ii::cli::RepoAction::Sync
+                            | ii::cli::RepoAction::Prune
+                    }
+                    | Commands::Key {
+                        action: ii::cli::KeyAction::Remove { .. }
+                    }
+            )
+        )
+    {
+        return Err(IiError::UnsupportedOperation(
+            "This command does not support --dry-run; no changes were made.".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn run(mut cli: Cli) -> Result<()> {
     ii::cli::selectors::normalize_command(&mut cli.command)?;
     let overrides = RuntimeOverrides::from_cli(&cli)?;
+    validate_dry_run_command(cli.command.as_ref(), overrides.dry_run)?;
     if let Some(Commands::Update {
         packages,
         all,
-        check,
         checksum,
         insecure,
         ..
@@ -185,7 +223,7 @@ fn run(mut cli: Cli) -> Result<()> {
         ii::cli::commands::update::validate_update(
             packages,
             *all,
-            *check,
+            false,
             checksum.as_deref(),
             *insecure,
         )?;
@@ -249,18 +287,31 @@ fn run(mut cli: Cli) -> Result<()> {
 
     match cli.command.as_ref() {
         Some(Commands::Update {
-            packages,
-            check,
-            insecure,
-            ..
-        }) if packages.len() == 1 && packages[0] == "ii" => {
+            packages, insecure, ..
+        }) if packages.len() == 1
+            && packages[0] == "ii"
+            && ii::self_manage::native_package()?.is_none() =>
+        {
             if *insecure {
                 return Err(IiError::ValidationError(
                     "Official ii updates always require verification".into(),
                 ));
             }
             let rt = tokio::runtime::Runtime::new().map_err(|e| IiError::Unknown(e.to_string()))?;
-            return rt.block_on(ii::self_manage::update(VERSION, *check, overrides.dry_run));
+            return rt.block_on(ii::self_manage::update_for_all(
+                VERSION,
+                false,
+                overrides.dry_run,
+                cli.non_interactive,
+            ));
+        }
+        Some(Commands::Outdated { packages, .. })
+            if packages.len() == 1
+                && packages[0] == "ii"
+                && ii::self_manage::native_package()?.is_none() =>
+        {
+            let rt = tokio::runtime::Runtime::new().map_err(|e| IiError::Unknown(e.to_string()))?;
+            return rt.block_on(ii::self_manage::update(VERSION, true, overrides.dry_run));
         }
         Some(Commands::SelfInfo { json }) => return ii::self_manage::info(VERSION, *json),
         Some(Commands::SelfRegister {
@@ -307,13 +358,13 @@ fn run(mut cli: Cli) -> Result<()> {
         return Ok(());
     }
 
-    if let Some(Commands::Demo {
+    if let Some(Commands::Test {
         animation,
         process,
         name,
     }) = cli.command.as_ref()
     {
-        cmd_demo(
+        cmd_test(
             animation.as_deref(),
             process,
             name.as_deref(),
@@ -338,7 +389,7 @@ fn run(mut cli: Cli) -> Result<()> {
         .map_err(|e| IiError::Unknown(format!("Failed to create tokio runtime: {}", e)))?;
 
     let language_command = matches!(cli.command, Some(Commands::Lang { .. }))
-        || matches!(&cli.command, Some(Commands::Install { packages, .. } | Commands::Remove { packages, .. } | Commands::Update { packages, .. }) if packages.iter().any(|p| p.starts_with("lang:")));
+        || matches!(&cli.command, Some(Commands::Install { packages, .. } | Commands::Remove { packages, .. } | Commands::Update { packages, .. } | Commands::Outdated { packages, .. }) if packages.iter().any(|p| p.starts_with("lang:")));
     let config_mode = if language_command && !overrides.system {
         ConfigMode::User
     } else {
@@ -347,7 +398,7 @@ fn run(mut cli: Cli) -> Result<()> {
 
     let update_or_cleanup = matches!(
         cli.command,
-        Some(Commands::Update { .. } | Commands::Cleanup { .. })
+        Some(Commands::Update { .. } | Commands::Outdated { .. } | Commands::Cleanup { .. })
     );
     let mut preview_config = Config::with_mode(config_mode)?;
     if update_or_cleanup {
@@ -356,14 +407,7 @@ fn run(mut cli: Cli) -> Result<()> {
     let preview = update_or_cleanup
         && (overrides.dry_run
             || preview_config.dry_run()
-            || matches!(
-                cli.command,
-                Some(Commands::Update {
-                    check: true,
-                    refresh: false,
-                    ..
-                })
-            ));
+            || matches!(cli.command, Some(Commands::Outdated { .. })));
     let preview_dir = if preview {
         Some(tempfile::tempdir()?)
     } else {
@@ -403,6 +447,12 @@ fn run(mut cli: Cli) -> Result<()> {
         },
         overrides.cache_threshold.as_deref(),
     )?;
+    app_state.config.rate_limiter = std::sync::Arc::new(
+        ii::infra::rate_limit::RateLimiter::with_config(ii::infra::rate_limit::RateLimiterConfig {
+            max_concurrent: overrides.concurrent,
+            ..Default::default()
+        }),
+    );
     app_state
         .config
         .apply_output_style_cli_override(overrides.output_style);
@@ -411,6 +461,7 @@ fn run(mut cli: Cli) -> Result<()> {
     if overrides.dry_run {
         app_state.config.set_dry_run(true);
     }
+    validate_dry_run_command(cli.command.as_ref(), app_state.config.dry_run())?;
     if let Some(
         Commands::Install {
             insecure,
@@ -433,7 +484,7 @@ fn run(mut cli: Cli) -> Result<()> {
         }
         if checksum.is_some() && matches!(cli.command, Some(Commands::Update { all: true, .. })) {
             return Err(IiError::ValidationError(
-                "--checksum cannot be used with --all".into(),
+                "--checksum cannot be used with all:".into(),
             ));
         }
         app_state.config.verification = ii::infra::verification::VerificationOptions {
@@ -498,9 +549,13 @@ fn run(mut cli: Cli) -> Result<()> {
 
     // Recovery is side-effecting (restores files, removes stale journals), so
     // only run it for commands that can mutate state. Read-only commands such
-    // as `ii history` or `ii update --check` must not trigger it.
+    // as `ii history` or `ii outdated` must not trigger it.
     let mutating_command = matches!(cli.command, Some(ref command) if command.mutates_state());
-    if mutating_command && !overrides.dry_run && !config.dry_run() {
+    if mutating_command
+        && !matches!(cli.command, Some(Commands::Outdated { .. }))
+        && !overrides.dry_run
+        && !config.dry_run()
+    {
         let recovery = ii::core::transaction::Transaction::recover_pending(&config.journal_dir)?;
         for transaction_id in recovery.recovered {
             out.warning(format!(
@@ -515,14 +570,15 @@ fn run(mut cli: Cli) -> Result<()> {
         }
     }
     let prompt_behavior = overrides.prompt_behavior();
-    let skip_auto_cleanup = overrides.dry_run
+    let skip_auto_cleanup = !mutating_command
+        || overrides.dry_run
         || config.dry_run()
         || matches!(
             cli.command.as_ref(),
             Some(
                 Commands::Cleanup { .. }
                     | Commands::InternalWorker { .. }
-                    | Commands::Update { check: true, .. }
+                    | Commands::Outdated { .. }
             )
         );
 
@@ -637,7 +693,6 @@ fn run(mut cli: Cli) -> Result<()> {
             insecure: _,
             checksum: _,
             all,
-            check,
         }) => {
             rt.block_on(cmd_update(
                 config,
@@ -645,12 +700,36 @@ fn run(mut cli: Cli) -> Result<()> {
                 packages,
                 refresh,
                 all,
-                check,
+                false,
                 prompt_behavior,
             ))?;
         }
-        Some(Commands::Refresh { type_filter }) => {
-            rt.block_on(cmd_refresh(config, prompt_behavior, type_filter))?;
+        Some(Commands::Outdated {
+            packages,
+            refresh,
+            all,
+        }) => {
+            rt.block_on(cmd_update(
+                config,
+                &mut history,
+                packages,
+                refresh,
+                all,
+                true,
+                prompt_behavior,
+            ))?;
+        }
+        Some(Commands::Refresh {
+            type_filter,
+            additional,
+            ..
+        }) => {
+            rt.block_on(cmd_refresh(
+                config,
+                prompt_behavior,
+                type_filter,
+                additional,
+            ))?;
         }
         Some(Commands::History {
             action,
@@ -679,11 +758,21 @@ fn run(mut cli: Cli) -> Result<()> {
         Some(Commands::Cleanup {
             all,
             expired,
+            full,
             downloads,
             git,
             repo,
         }) => {
-            cmd_cleanup(config, all, expired, downloads, git, repo, prompt_behavior)?;
+            cmd_cleanup(
+                config,
+                all,
+                expired,
+                full,
+                downloads,
+                git,
+                repo,
+                prompt_behavior,
+            )?;
         }
         Some(Commands::Undo { id }) => {
             rt.block_on(cmd_undo(
@@ -721,14 +810,15 @@ fn run(mut cli: Cli) -> Result<()> {
         Some(Commands::Search {
             package,
             repo,
+            all,
             json,
         }) => {
-            rt.block_on(cmd_search(&app_state, &package, repo, json))?;
+            rt.block_on(cmd_search(&app_state, &package, repo, all, json))?;
         }
         Some(Commands::List {
             type_filter,
+            all: _,
             name,
-            updates,
             slots,
             json,
         }) => {
@@ -737,7 +827,6 @@ fn run(mut cli: Cli) -> Result<()> {
                 &history,
                 type_filter.as_deref(),
                 name.as_deref(),
-                updates,
                 slots,
                 json,
             ))?;
@@ -771,7 +860,7 @@ fn run(mut cli: Cli) -> Result<()> {
         Some(
             Commands::Completions { .. }
             | Commands::Features { .. }
-            | Commands::Demo { .. }
+            | Commands::Test { .. }
             | Commands::Db { .. }
             | Commands::SelfInfo { .. }
             | Commands::SelfRegister { .. }
@@ -792,6 +881,7 @@ fn command_name(command: Option<&Commands>) -> Option<&'static str> {
         Some(Commands::Remove { .. }) => Some("remove"),
         Some(Commands::Purge { .. }) => Some("purge"),
         Some(Commands::Update { .. }) => Some("update"),
+        Some(Commands::Outdated { .. }) => Some("outdated"),
         Some(Commands::Run { .. }) => Some("run"),
         Some(Commands::Info { .. }) => Some("info"),
         Some(Commands::Status { .. }) => Some("status"),

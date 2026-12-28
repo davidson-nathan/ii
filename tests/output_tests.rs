@@ -27,6 +27,7 @@ fn test_cleanup_command() {
         false,
         false,
         false,
+        false,
         PromptBehavior::new(true, true),
     )
     .unwrap();

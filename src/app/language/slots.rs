@@ -41,7 +41,11 @@ fn extract_staged(archive: &Path, destination: &Path, strip_root: bool) -> Resul
         .prefix(".ii-language-")
         .tempdir_in(parent)?;
     let root = temp.path().join("archive");
-    safe_extract::extract(archive, &root, &ExtractPolicy::default())?;
+    let progress = crate::infra::progress::BarConfig::language_bytes(None).start("Extracting");
+    safe_extract::extract_with_progress(archive, &root, &ExtractPolicy::default(), |bytes| {
+        progress.inc(bytes);
+    })?;
+    drop(progress);
     if destination.exists() || destination.is_symlink() {
         return Err(invalid("language extraction destination already exists"));
     }

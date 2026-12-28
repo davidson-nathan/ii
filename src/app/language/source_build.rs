@@ -99,7 +99,7 @@ impl LanguageAdapter for SourceRelease {
                     if r.maturity != "released"
                         || !super::archives::matches_version(&version, requested)
                     {
-                        return Err(IiError::PackageOperationFailed(
+                        return Err(IiError::LanguageOperationFailed(
                             "no matching Perl release".into(),
                         ));
                     }
@@ -115,7 +115,7 @@ impl LanguageAdapter for SourceRelease {
                     };
                     let r: PhpRelease = serde_json::from_str(&get(&endpoint, spec).await?)?;
                     if !super::archives::matches_version(&r.version, requested) {
-                        return Err(IiError::PackageOperationFailed(
+                        return Err(IiError::LanguageOperationFailed(
                             "no matching PHP release".into(),
                         ));
                     }
@@ -154,7 +154,7 @@ impl LanguageAdapter for SourceRelease {
                         .collect::<Vec<_>>();
                     versions.sort_by(|a, b| b.0.cmp(&a.0));
                     let version = versions.into_iter().next().map(|(_, v)| v).ok_or_else(|| {
-                        IiError::PackageOperationFailed("no matching CPython release".into())
+                        IiError::LanguageOperationFailed("no matching CPython release".into())
                     })?;
                     let release: serde_json::Value = serde_json::from_str(
                         &get(
@@ -223,7 +223,7 @@ impl LanguageAdapter for SourceRelease {
                         break;
                     }
                     let (version, url, news) = selected.ok_or_else(|| {
-                        IiError::PackageOperationFailed("no matching Ruby release".into())
+                        IiError::LanguageOperationFailed("no matching Ruby release".into())
                     })?;
                     let page = get(&news, spec).await?;
                     let start = page.find(&url).ok_or_else(|| {

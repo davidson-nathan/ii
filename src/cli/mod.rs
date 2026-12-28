@@ -27,7 +27,7 @@ fn help_styles() -> clap::builder::Styles {
 #[command(name = "ii", styles = help_styles(), after_help = "Examples:
   ii ripgrep                         Install a native package
   ii git:https://github.com/sharkdp/bat
-  ii update --all --check            Check without applying updates
+  ii outdated all:                  Check for available updates
   ii history                         Review recent changes")]
 #[command(author, version = crate::VERSION, about, long_about = None)]
 pub struct Cli {
@@ -352,7 +352,7 @@ pub enum Commands {
 
     /// Update installed packages
     ///
-    /// Default: native system update. Use --all for every eligible source,
+    /// Default: ii-managed packages and ii itself. Use sys: for native packages and all: for every eligible source,
     /// including a self-managed ii installation. Type selectors are
     /// sys:, git:, deb:, rpm:, zst:, tar:, app:, fpk:, and lang:.
     #[command(alias = "up")]
@@ -372,13 +372,21 @@ pub enum Commands {
         #[arg(long)]
         refresh: bool,
 
-        /// Update every supported source (conflicts with package targets)
-        #[arg(long, conflicts_with = "packages")]
-        all: bool,
-
-        /// Check for updates without applying them
+        /// Update every eligible source (equivalent to all:)
         #[arg(long)]
-        check: bool,
+        all: bool,
+    },
+
+    /// Show available updates without applying them
+    Outdated {
+        /// Package names or source selectors, such as lang: or sys:
+        packages: Vec<String>,
+        /// Check every source (equivalent to all:)
+        #[arg(long)]
+        all: bool,
+        /// Refresh repository metadata before checking
+        #[arg(long)]
+        refresh: bool,
     },
 
     /// Refresh package manager cache
@@ -386,8 +394,15 @@ pub enum Commands {
     Refresh {
         /// Optional type filter to refresh only specific repository types
         ///
-        /// Supported types: sys, git, deb, rpm, zst, tar, app, fpk
+        /// Supported types: all, sys, deb, rpm, zst, tar
         type_filter: Option<String>,
+
+        /// Additional repository source selectors
+        additional: Vec<String>,
+
+        /// Refresh both managed and native metadata
+        #[arg(long)]
+        all: bool,
     },
 
     /// Show operation history
@@ -429,22 +444,26 @@ pub enum Commands {
     #[command(alias = "clean")]
     Cleanup {
         /// Clean all cache entries
-        #[arg(long, conflicts_with_all = ["expired", "downloads", "git", "repo"])]
+        #[arg(long, conflicts_with_all = ["expired", "full", "downloads", "git", "repo"])]
         all: bool,
 
-        /// Clean only expired entries
-        #[arg(long)]
+        /// Clean only expired entries (the default)
+        #[arg(long, conflicts_with = "full")]
         expired: bool,
 
-        /// Clean download cache only
+        /// Clean all entries in selected cache categories
+        #[arg(long)]
+        full: bool,
+
+        /// Clean expired download cache entries
         #[arg(long)]
         downloads: bool,
 
-        /// Clean git metadata cache only
+        /// Clean expired git metadata cache entries
         #[arg(long)]
         git: bool,
 
-        /// Clean repository metadata cache only
+        /// Clean expired repository metadata cache entries
         #[arg(long)]
         repo: bool,
     },
@@ -482,13 +501,19 @@ pub enum Commands {
         install: bool,
     },
 
-    /// Search for a package
+    /// Search configured repositories for a package
+    ///
+    /// Use sys:QUERY for native packages or all:QUERY / --all for both.
     #[command(alias = "s")]
     Search {
         /// Package name to search for
         package: String,
 
-        /// Search only configured repositories
+        /// Search managed and native sources (equivalent to all:QUERY)
+        #[arg(long, conflicts_with = "repo")]
+        all: bool,
+
+        /// Search configured repositories
         #[arg(long)]
         repo: bool,
 
@@ -497,21 +522,24 @@ pub enum Commands {
         json: bool,
     },
 
-    /// List installed packages
+    /// List packages recorded by ii
+    ///
+    /// Use `ii list sys:` for native packages or `ii list all:` for both.
     #[command(alias = "ls")]
     List {
         /// Optional source type filter
         ///
-        /// Supported: sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:, lang:
+        /// Supported: all:, sys:, git:, deb:, rpm:, tar:, zst:, app:, fpk:, lang:
+        /// sys: queries all installed native system packages.
         type_filter: Option<String>,
+
+        /// Include the native inventory (equivalent to all:)
+        #[arg(long)]
+        all: bool,
 
         /// Filter by package name (case-insensitive substring match)
         #[arg(long)]
         name: Option<String>,
-
-        /// Show packages with updates available
-        #[arg(long)]
-        updates: bool,
 
         /// Show slots for packages (display multiple versions)
         #[arg(long)]
@@ -557,17 +585,17 @@ pub enum Commands {
         action: CustomizeAction,
     },
 
-    /// Run loading animation demo
-    Demo {
+    /// Test loading animations
+    Test {
         /// Loading animation type (dots, moon, bar, rainbow, bouncing, typing, pacman, snake, moving_dots, random)
         #[arg(short, long, value_name = "ANIMATION")]
         animation: Option<String>,
 
-        /// Choose process type for demo: fetch, install, compute
+        /// Choose process type for animation testing: fetch, install, compute
         #[arg(short = 'p', long, default_value = "fetch")]
         process: String,
 
-        /// Set a custom name for demo greeting
+        /// Set a custom name for the test greeting
         #[arg(short = 'n', long)]
         name: Option<String>,
     },
@@ -647,7 +675,7 @@ impl Commands {
     pub fn mutates_state(&self) -> bool {
         match self {
             Commands::Db { .. } | Commands::Trust { .. } => false,
-            Commands::Completions { .. } | Commands::Run { .. } | Commands::Demo { .. } => false,
+            Commands::Completions { .. } | Commands::Run { .. } | Commands::Test { .. } => false,
             Commands::Config { action } => {
                 matches!(action, ConfigAction::Set { .. } | ConfigAction::Edit)
             }
@@ -664,7 +692,6 @@ impl Commands {
             | Commands::SelfUninstall { .. }
             | Commands::SelfRollback { .. }
             | Commands::SelfRegister { .. } => true,
-            Commands::Update { check: true, .. } => false,
             Commands::Update { .. } => true,
             Commands::History { .. }
             | Commands::Features { .. }
@@ -673,6 +700,7 @@ impl Commands {
             | Commands::Info { .. }
             | Commands::SelfInfo { .. }
             | Commands::Status { .. } => false,
+            Commands::Outdated { refresh, .. } => *refresh,
             Commands::Key { action } => matches!(action, KeyAction::Remove { .. }),
             Commands::Repo { action } => matches!(
                 action,
@@ -899,7 +927,12 @@ pub enum LanguageAction {
     /// Remove an installed runtime
     Remove { language: String },
     /// Update an installed runtime
-    Update { language: String },
+    Update {
+        language: String,
+        /// Select the installed slot to update
+        #[arg(long)]
+        slot: Option<String>,
+    },
     /// List installed languages
     List {
         #[arg(long)]

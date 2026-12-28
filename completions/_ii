@@ -1,11 +1,13 @@
 #compdef ii
 _ii() {
   local -a commands globals shells styles
-  commands=(install i add ri ru up sync rm s ls log clean remove purge run update refresh history cleanup undo redo repo build search list info status fix lang customize self-info self-rollback self-uninstall config completions)
+  commands=(install i add ri ru up sync rm s ls log clean remove purge run update outdated refresh history cleanup undo redo repo build search list info status fix lang customize test self-info self-rollback self-uninstall config completions)
   globals=(--quiet -q --verbose -v --output-style --theme --user --system --yes --non-interactive --dry-run)
   shells=(bash zsh fish tlsh)
   styles=(polished compact)
-  if [[ $words[2] == completions ]]; then
+  if [[ $words[2] == test ]]; then
+    _values "test option" --animation --process --name
+  elif [[ $words[2] == completions ]]; then
     if (( CURRENT == 3 )); then
       _describe -t shells shell shells
     elif [[ $words[3] == tlsh ]]; then
@@ -17,9 +19,19 @@ _ii() {
     else
       _values 'language or option' c c++ go rust node python java dotnet csharp ruby php kotlin scala perl tulipscript --version --channel --toolchain --provider --package-manager --slot --garden --json
     fi
+  elif [[ $words[2] == (cleanup|clean) ]]; then
+    _values 'cleanup option' --all --expired --full --downloads --git --repo
+  elif [[ $words[2] == (search|s) ]]; then
+    _values 'search option or selector' --all --repo --json sys: all:
+  elif [[ $words[2] == outdated ]]; then
+    _values 'outdated option or selector' --all all: --refresh sys: native: system: apt: dnf: pac: pacman: zypper: apk: git: deb: rpm: zst: tar: tarball: app: appimage: fpk: flatpak: lang:
   elif [[ $words[2] == update ]]; then
-    _values 'update option or selector' --all --check --refresh --checksum --insecure --skip-verification sys: native: system: apt: dnf: pac: pacman: zypper: apk: git: deb: rpm: zst: tar: tarball: app: appimage: fpk: flatpak: lang:
-  elif [[ $words[2] == (install|i|add|ri|ru|list|ls|refresh|sync) ]]; then
+    _values 'update option or selector' --all all: --refresh --checksum --insecure --skip-verification sys: native: system: apt: dnf: pac: pacman: zypper: apk: git: deb: rpm: zst: tar: tarball: app: appimage: fpk: flatpak: lang:
+  elif [[ $words[2] == (refresh|sync) ]]; then
+    _values 'refresh selector' --all all: sys: native: system: apt: dnf: pac: pacman: zypper: apk: deb: rpm: zst: tar: tarball:
+  elif [[ $words[2] == (list|ls) ]]; then
+    _values 'source selector' --all all: sys: git: deb: rpm: zst: tar: app: fpk: lang:
+  elif [[ $words[2] == (install|i|add|ri|ru) ]]; then
     _values 'source selector' sys: native: system: apt: dnf: pac: pacman: zypper: apk: git: deb: rpm: zst: tar: tarball: app: appimage: fpk: flatpak: url: lang:
   elif (( CURRENT == 2 )) && [[ $words[2] == config ]]; then
     _values action check

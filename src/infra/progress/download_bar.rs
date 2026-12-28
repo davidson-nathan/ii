@@ -5,10 +5,9 @@
 
 use std::time::{Duration, Instant};
 
-use indicatif::{ProgressBar, ProgressStyle};
+use indicatif::ProgressBar;
 
 use super::{DownloadState, SpeedCalculator};
-use crate::infra::terminal::stdout_is_terminal;
 
 /// Download progress bar with speed and ETA tracking
 pub struct DownloadProgressBar {
@@ -27,32 +26,31 @@ impl DownloadProgressBar {
     /// * `name` - Package/file name
     /// * `total_bytes` - Total size in bytes
     pub fn new(name: &str, total_bytes: u64) -> Self {
-        let bar = ProgressBar::new(total_bytes);
         let out = crate::cli::output::Output::new();
-        let template = if out.style() == crate::cli::output::OutputStyle::Polished {
-            "{prefix} {msg}\n{wide_bar} {percent:>3}%  {bytes_per_sec}  ETA {eta}"
-        } else {
-            "{prefix} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}, ETA {eta}"
-        };
-        bar.set_style(
-            ProgressStyle::default_bar()
-                .template(template)
-                .expect("invalid progress template")
-                .progress_chars("█▉▊▋▌▍▎▏·"),
-        );
+        let bar = super::BarConfig::download_with_eta(
+            total_bytes,
+            out.style() == crate::cli::output::OutputStyle::Polished,
+        )
+        .with_visibility(super::Visibility::InteractiveStdout)
+        .build();
+        Self::from_bar(bar, name, total_bytes, true)
+    }
+
+    pub(super) fn from_bar(
+        bar: ProgressBar,
+        name: &str,
+        total_bytes: u64,
+        use_colors: bool,
+    ) -> Self {
         bar.set_prefix("Downloading");
         bar.set_message(name.to_string());
-        if !stdout_is_terminal() || !crate::infra::terminal::progress_enabled() {
-            bar.set_draw_target(indicatif::ProgressDrawTarget::hidden());
-        }
-
         Self {
             bar,
             state: DownloadState::new(total_bytes),
             speed_calculator: SpeedCalculator::default(),
             start_time: Instant::now(),
             name: name.to_string(),
-            use_colors: true,
+            use_colors,
         }
     }
 

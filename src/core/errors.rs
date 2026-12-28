@@ -57,6 +57,28 @@ pub enum IiError {
     #[error("Package {0} is not installed")]
     PackageNotInstalled(String),
 
+    #[error("Language {0} is not installed")]
+    LanguageNotInstalled(String),
+
+    #[error("Language {0} is already installed")]
+    LanguageAlreadyInstalled(String),
+
+    #[error("Language operation failed: {0}")]
+    LanguageOperationFailed(String),
+
+    #[error("Executable '{0}' is unavailable for {1}")]
+    LanguageExecutableMissing(String, String),
+
+    #[error("{operation} failed for {target}: {detail}")]
+    OperationFailed {
+        operation: String,
+        target: String,
+        detail: String,
+    },
+
+    #[error("Program '{program}' exited with {status}")]
+    ProgramFailed { program: String, status: String },
+
     #[error("Package {0} is already installed")]
     PackageAlreadyInstalled(String),
 
@@ -239,6 +261,7 @@ impl IiError {
             | IiError::AbortedByUser => 2,
 
             IiError::PackageNotInstalled(_)
+            | IiError::LanguageNotInstalled(_)
             | IiError::PackageNotFoundInRepo(_, _)
             | IiError::RepoNotFound(_)
             | IiError::FileNotFound(_)

@@ -10,26 +10,35 @@ const completion = {
         { name: "remove" },
         { name: "purge" },
         { name: "run" },
+        { name: "test", description: "Test loading animations" },
         {
             name: "update",
-            arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "lang:"] }],
+            arguments: [{ index: 0, name: "source", kind: "values", values: ["all:", "sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "lang:"] }],
             options: [
-                { names: ["--all"], description: "Update every supported source" },
-                { names: ["--check"], description: "Discover updates without applying" },
+                { names: ["--all"], description: "Select all sources" },
                 { names: ["--refresh"], description: "Refresh metadata first" },
                 { names: ["--checksum"], description: "SHA256 for one artifact" },
                 { names: ["--insecure", "--skip-verification"], description: "Skip third-party verification (unsafe)" }
             ]
         },
-        { name: "refresh", arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "url:", "lang:"] }] },
+        { name: "outdated", description: "Show available updates", options: [
+            { names: ["--all"], description: "Check all sources" },
+            { names: ["--refresh"], description: "Refresh metadata before checking" }
+        ], arguments: [{ index: 0, name: "source", kind: "values", values: ["all:", "sys:", "git:", "deb:", "rpm:", "zst:", "tar:", "app:", "fpk:", "lang:"] }] },
+        { name: "refresh", options: [{ names: ["--all"], description: "Refresh all sources" }], arguments: [{ index: 0, name: "source", kind: "values", values: ["all:", "sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "deb:", "rpm:", "zst:", "tar:", "tarball:"] }] },
         { name: "history" },
-        { name: "cleanup" },
+        { name: "cleanup", options: [
+            { names: ["--all"], description: "Clean all cache entries" },
+            { names: ["--expired"], description: "Clean expired entries" },
+            { names: ["--full"], description: "Clean all entries in selected categories" },
+            { names: ["--downloads", "--git", "--repo"], description: "Select cache category" }
+        ] },
         { name: "undo" },
         { name: "redo" },
         { name: "repo" },
         { name: "build" },
-        { name: "search" },
-        { name: "list", arguments: [{ index: 0, name: "source", kind: "values", values: ["sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "url:", "lang:"] }] },
+        { name: "search", options: [{ names: ["--all"], description: "Search all sources" }], arguments: [{ index: 0, name: "query", kind: "values", values: ["sys:", "all:"] }] },
+        { name: "list", options: [{ names: ["--all"], description: "List all sources" }], arguments: [{ index: 0, name: "source", kind: "values", values: ["all:", "sys:", "native:", "system:", "apt:", "dnf:", "pac:", "pacman:", "zypper:", "apk:", "git:", "deb:", "rpm:", "zst:", "tar:", "tarball:", "app:", "appimage:", "fpk:", "flatpak:", "url:", "lang:"] }] },
         { name: "info" },
         { name: "status" },
         { name: "fix" },

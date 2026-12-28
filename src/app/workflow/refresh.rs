@@ -140,80 +140,64 @@ impl RefreshSpec {
 
 /// Refresh package manager cache workflow
 ///
-/// Default `ii refresh` (no filter):
-/// 1. Always refresh **ii-managed** cross-distro repos (deb/rpm/tar/zst metadata).
-///    This does not need root.
-/// 2. Refresh the **native** package manager (pacman/apt/dnf/…) only when running
-///    as root. Without root, native is skipped with a clear message instead of
-///    failing the whole command (so `ii refresh` works after `ii repo add`).
-///
-/// Explicit filters:
-/// - `ii refresh rpm:` / `deb:` / `tar:` / `zst:` → ii repos only
-/// - `ii refresh sys:` → native PM only (still requires root)
+/// Refresh managed repositories by default. Native metadata is refreshed only
+/// when explicitly selected with sys: or all:.
 pub async fn refresh(
     config: &Config,
-    _prompt_behavior: PromptBehavior,
+    prompt_behavior: PromptBehavior,
     type_filter: Option<String>,
 ) -> Result<()> {
     let out = Output::new();
+    if config.dry_run() {
+        out.info(format!(
+            "Would refresh {} metadata.",
+            type_filter.as_deref().unwrap_or("ii-managed repository")
+        ));
+        return Ok(());
+    }
 
     // If a type filter is specified, only refresh that type
     if let Some(filter) = &type_filter {
+        if filter == "all:" || filter == "all" {
+            refresh_cross_distro(config).await?;
+            return refresh_by_kind(config, RefreshKind::Native, prompt_behavior).await;
+        }
         let spec = RefreshSpec::parse(filter).ok_or_else(|| {
             crate::core::errors::IiError::InvalidOperation(format!(
-                "Unknown refresh type filter: '{}'. Supported: deb, rpm, tar, tarball, zst, sys, system, native",
+                "Unknown refresh type filter: '{}'. Supported: all, deb, rpm, tar, tarball, zst, sys",
                 filter
             ))
         })?;
 
-        return refresh_by_kind(config, spec.kind).await;
+        return refresh_by_kind(config, spec.kind, prompt_behavior).await;
     }
 
-    // Default: ii repos first (no root), then native PM only if root.
-    tracing::info!("Refreshing ii repositories and optional native cache");
+    tracing::info!("Refreshing ii repositories");
     out.section_header("Refreshing ii repositories...");
 
-    refresh_cross_distro(config).await?;
-
-    if crate::app::workflow::is_running_as_root() {
-        let mut pm =
-            PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
-        if config.dry_run() {
-            pm = pm.with_dry_run();
-        }
-
-        out.section_header("Refreshing native package cache...");
-        match pm.refresh().await {
-            Ok(_) => {
-                tracing::info!("Successfully refreshed native package cache");
-                out.success("Successfully refreshed native package cache");
-            }
-            Err(e) => {
-                if !matches!(e, IiError::AbortedByUser) {
-                    tracing::debug!("Failed to refresh native cache: {}", e);
-                }
-                return Err(e);
-            }
-        }
-    } else {
-        out.info(
-            "Skipping native package cache (pacman/apt/dnf/…). Run 'sudo ii refresh' or 'sudo ii refresh sys:' to refresh it.",
-        );
-    }
-
-    Ok(())
+    refresh_cross_distro(config).await
 }
 
 /// Refresh only a specific type of repository
-async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
+async fn refresh_by_kind(
+    config: &Config,
+    kind: RefreshKind,
+    prompt_behavior: PromptBehavior,
+) -> Result<()> {
     let out = Output::new();
 
     match kind {
         RefreshKind::Native => {
             let mut pm =
                 PackageManagerExecutor::new(config)?.with_animation(config.loading_animation());
-            if config.dry_run() {
-                pm = pm.with_dry_run();
+            if !crate::app::workflow::is_running_as_root() {
+                if prompt_behavior.non_interactive {
+                    return Err(IiError::PrivilegeError(
+                        "Refreshing native metadata requires root or an interactive sudo session"
+                            .into(),
+                    ));
+                }
+                pm = pm.with_sudo();
             }
 
             tracing::info!("Refreshing native package cache");
@@ -276,6 +260,16 @@ async fn refresh_by_kind(config: &Config, kind: RefreshKind) -> Result<()> {
                 out.info(format!("No {} repositories configured.", repo_type_filter));
             }
 
+            if result.errors > 0 {
+                return Err(IiError::OperationFailed {
+                    operation: "Refresh repositories".into(),
+                    target: repo_type_filter.into(),
+                    detail: format!(
+                        "{} repository refresh(es) failed; see the summary.",
+                        result.errors
+                    ),
+                });
+            }
             Ok(())
         }
     }
@@ -305,6 +299,16 @@ async fn refresh_cross_distro(config: &Config) -> Result<()> {
         });
     }
 
+    if result.errors > 0 {
+        return Err(IiError::OperationFailed {
+            operation: "Refresh repositories".into(),
+            target: "configured repositories".into(),
+            detail: format!(
+                "{} repository refresh(es) failed; see the summary.",
+                result.errors
+            ),
+        });
+    }
     Ok(())
 }
 

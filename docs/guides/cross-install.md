@@ -48,7 +48,7 @@ sudo ii repo add deb mozilla https://packages.mozilla.org/apt \
   --key-url https://packages.mozilla.org/apt/repo-signing-key.gpg
 
 gpg --show-keys --with-fingerprint /etc/ii/keyrings/mozilla.gpg
-sudo ii refresh
+ii refresh
 sudo ii install deb:firefox
 ```
 
@@ -58,7 +58,7 @@ sudo ii install deb:firefox
 sudo ii repo add rpm google-chrome https://dl.google.com/linux/chrome/rpm/stable/x86_64/google-chrome.repo \
   --key-url 'https://dl.google.com/linux/linux_signing_key.pub'
 
-sudo ii refresh
+ii refresh
 sudo ii install rpm:google-chrome-stable
 ```
 
@@ -79,7 +79,7 @@ sudo ii update deb:
 sudo ii update rpm:
 sudo ii deb:                       # shortcut: refresh + update DEB
 sudo ii rpm:
-ii update --all --refresh           # refresh + update all sources
+ii update all: --refresh           # refresh + update all sources
 
 sudo ii remove <package>           # via apt / dnf / pacman / zypper
 ```
