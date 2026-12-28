@@ -119,9 +119,9 @@ fn normalize_packages(
                     parse_source_selector(&token),
                     Some(SourceSelector::SourceOnly(_))
                 ))
-            && iter.peek().is_some_and(|next| {
-                parse_source_selector(next).is_none() && !next.starts_with('-')
-            })
+            && iter
+                .peek()
+                .is_some_and(|next| parse_source_selector(next).is_none() && !next.starts_with('-'))
         {
             token.push_str(iter.next().expect("peeked package"));
         }

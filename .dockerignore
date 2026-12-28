@@ -10,7 +10,10 @@
 src/ii_version_generated.rs
 !tests/
 !tests/**
+!install.sh
+!scripts/
 !scripts/ci-install-rust.sh
+!scripts/pin-installer.py
 !docker/
 !docker/**
 !completions/
