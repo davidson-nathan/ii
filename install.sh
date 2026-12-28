@@ -9,7 +9,7 @@
 #
 # Requirements:
 #   - curl (for downloading releases)
-#   - python3 (for verifying an existing installation)
+#   - python3 and openssl (for release signature verification)
 #   - cargo (only for --build option)
 #   - sudo (optional, for system-wide installation)
 #
@@ -537,9 +537,16 @@ curl_secure() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
 }
 
-# Normalize an explicit version tag. Published installers use their pinned tag.
+# Resolve the latest release through GitHub's release redirect.
 resolve_version_tag() {
     local requested="$1"
+    if [[ "$requested" == latest ]]; then
+        local url
+        url=$(curl_secure -o /dev/null -w '%{url_effective}' \
+            "https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest") || return 1
+        requested=${url##*/}
+    fi
+    [[ "$requested" =~ ^v?[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]] || return 1
     if [[ "$requested" == v* ]]; then
         printf '%s\n' "$requested"
     else
@@ -569,15 +576,8 @@ download_release() {
     
     # Resolve version
     local version_tag
-    if [[ -z "$INSTALLER_RELEASE_TAG" ]]; then
-        die "$EXIT_INSTALLATION_FAILED" "This source installer has no release pins. Use --build from a source checkout."
-    fi
-    if [[ "$requested_version" == latest ]]; then
-        requested_version="$INSTALLER_RELEASE_TAG"
-    fi
-    version_tag=$(resolve_version_tag "$requested_version")
-    [[ "$version_tag" == "$INSTALLER_RELEASE_TAG" ]] || die "$EXIT_INVALID_ARGS" \
-        "This installer is pinned to $INSTALLER_RELEASE_TAG. Download the installer for $version_tag."
+    version_tag=$(resolve_version_tag "$requested_version") || die "$EXIT_NETWORK_ERROR" \
+        "Could not resolve the requested release."
     RESOLVED_VERSION="$version_tag"
     print_info "Version: $RESOLVED_VERSION"
     
@@ -610,10 +610,25 @@ download_release() {
             "Try building from source: install.sh --build"
     fi
 
-    # Release builds inject archive pins into pinned_archive_hash.
+    # Authenticate the manifest with the public key embedded in this installer.
     local signature_path="$TMP_BASE/SHA256SUMS.ed25519"
     curl_secure -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
         || die "$EXIT_INSTALLATION_FAILED" "Missing release signature."
+    command_exists openssl && command_exists python3 || die "$EXIT_DEPENDENCY_MISSING" \
+        "openssl and python3 are required to verify release signatures."
+    python3 - "$TMP_BASE" <<'PYKEY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.joinpath("public.der").write_bytes(bytes.fromhex(
+    "302a300506032b6570032100"
+    "6b1d5555159217577d4d3a2a0ce2b74055d25c495e529dbe448805c797d6bd1d"))
+PYKEY
+    printf 'ii-release-v1\0%s\0' "$version_tag" > "$TMP_BASE/message"
+    cat "$TMP_CHECKSUMS" >> "$TMP_BASE/message"
+    openssl pkeyutl -verify -pubin -keyform DER -inkey "$TMP_BASE/public.der" \
+        -rawin -in "$TMP_BASE/message" -sigfile "$signature_path" >/dev/null 2>&1 \
+        || die "$EXIT_INSTALLATION_FAILED" "Release manifest signature verification failed."
 
     # Try distro-specific binary, fallback to static
     local archive_name="ii-${version_tag}-${architecture}-${suffix}.tar.gz"
@@ -627,12 +642,22 @@ download_release() {
         curl_secure -o "$archive_path" "${base_url}/${archive_name}"
     fi
     
-    # Authenticate the bootstrap archive with a pin embedded in this installer.
     local pinned_hash actual_checksum
-    if ! pinned_hash=$(pinned_archive_hash "$archive_name"); then
-        die "$EXIT_INSTALLATION_FAILED" "No trusted archive pin for $archive_name."
-    fi
-    [[ -n "$pinned_hash" ]] || die "$EXIT_INSTALLATION_FAILED" "No trusted archive pin."
+    pinned_hash=$(python3 - "$TMP_CHECKSUMS" "$archive_name" <<'PYSUM'
+from pathlib import Path
+import re, sys
+matches = []
+for line in Path(sys.argv[1]).read_text().splitlines():
+    fields = line.split()
+    if len(fields) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", fields[0]):
+        raise SystemExit(1)
+    if fields[1].removeprefix("*").removeprefix("./") == sys.argv[2]:
+        matches.append(fields[0].lower())
+if len(matches) != 1:
+    raise SystemExit(1)
+print(matches[0])
+PYSUM
+    ) || die "$EXIT_INSTALLATION_FAILED" "Missing or invalid signed archive checksum."
     actual_checksum=$(sha256sum "$archive_path" | awk '{print $1}')
     [[ "$actual_checksum" == "$pinned_hash" ]] || die "$EXIT_INSTALLATION_FAILED" "Archive pin mismatch."
 
