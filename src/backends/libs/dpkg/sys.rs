@@ -7,6 +7,15 @@
 
 use std::ffi::{c_char, c_int, c_void};
 
+/// Layout of libdpkg's struct dpkg_version.
+#[repr(C)]
+#[allow(non_camel_case_types)]
+pub struct dpkg_version {
+    pub epoch: u32,
+    pub version: *const c_char,
+    pub revision: *const c_char,
+}
+
 /// Package want/action values
 #[repr(C)]
 #[allow(non_camel_case_types)]
@@ -134,7 +143,7 @@ extern "C" {
     pub fn pkg_dep_relation(dep: *mut c_void) -> c_int;
 
     // Version comparison
-    pub fn dpkg_version_compare(a: *const c_char, b: *const c_char) -> c_int;
+    pub fn dpkg_version_compare(a: *const dpkg_version, b: *const dpkg_version) -> c_int;
     pub fn dpkg_version_parse(version: *const c_char, out: *mut c_void) -> c_int;
 
     // File list

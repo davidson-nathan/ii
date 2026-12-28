@@ -112,12 +112,68 @@ debug: fmt version-generate
 test:
 	$(CARGO) test --locked --features cli,output-capture
 
-.PHONY: test-docker test-debian test-ubuntu test-arch test-fedora test-sources test-quality
+.PHONY: test-docker test-debian test-ubuntu test-arch test-fedora test-sources test-quality ci-release
 test-system test-backend test-docker:
 	bash scripts/docker-test.sh all
 
 test-debian test-ubuntu test-arch test-fedora test-sources test-quality:
 	bash scripts/docker-test.sh $(@:test-%=%)
+
+# Run release-oriented checks without containers or publishing.
+ci-release: private SHELL := /bin/bash
+ci-release: private .SHELLFLAGS := -eu -o pipefail -c
+ci-release: ci
+	@echo "Checking release scripts and repository whitespace"
+	@for script in scripts/release-build-container.sh scripts/ci-install-rust.sh \
+	  scripts/generate_version.sh scripts/build_arch_pkg.sh scripts/build_debian_pkg.sh \
+	  scripts/build_ubuntu_pkg.sh scripts/build_fedora_pkg.sh scripts/docker-test.sh \
+	  docker/run.sh docker/dependencies.sh; do bash -n "$$script"; done
+	@git diff --check
+	@git diff --cached --check
+	@if python3 -c 'import yaml' 2>/dev/null; then \
+	  printf '%s\n' \
+	    'from pathlib import Path' \
+	    'import subprocess, yaml' \
+	    'for path in Path(".github/workflows").glob("*.yml"):' \
+	    '    workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)' \
+	    '    for job in workflow["jobs"].values():' \
+	    '        for step in job.get("steps", []):' \
+	    '            if "run" in step:' \
+	    '                subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True)' \
+	    '    print(f"Workflow syntax OK: {path}")' \
+	    '    if path.name == "release.yml":' \
+	    '        needs = workflow["jobs"]["release"]["needs"]' \
+	    '        assert set(needs) >= {"build", "musl"}, "Release build missing"' \
+	    '        assert "ci-gate" in workflow["jobs"]["build"]["needs"], "CI gate missing"' \
+	    '        assert "ci-gate" in workflow["jobs"]["musl"]["needs"], "Musl CI gate missing"' \
+	    | python3 -; \
+	else echo "Skipping workflow YAML validation (PyYAML unavailable)"; fi
+	@if command -v actionlint >/dev/null; then actionlint; \
+	  else echo "Skipping actionlint (not installed)"; fi
+	@echo "Checking package-manager, workflow, source and verification contracts"
+	$(CARGO) test --locked --features cli,output-capture --test backend_commands \
+	  --test workflow_install_remove --test workflow_source_lifecycle \
+	  --test verification_gate --test cli_command_surface
+	@features=cli,output-capture; skipped=""; \
+	  dpkglib=$$(command -v cc >/dev/null && cc -print-file-name=libdpkg.a || true); \
+	  if [[ -n "$$dpkglib" && -f "$$dpkglib" ]]; then features+=,dpkg; else skipped="$$skipped dpkg"; fi; \
+	  for pair in flatpak:flatpak rpm:rpm alpm:libalpm; do \
+	    feature=$$(echo "$$pair" | cut -d: -f1); lib=$$(echo "$$pair" | cut -d: -f2); \
+	    if command -v pkg-config >/dev/null && pkg-config --exists "$$lib"; then \
+	      features+=",$$feature"; \
+	    else skipped="$$skipped $$feature"; fi; \
+	  done; \
+	  echo "Checking release-profile compilation: $$features"; \
+	  $(CARGO) check --release --locked --all-targets --features "$$features"; \
+	  if [[ "$$features" != cli,output-capture ]]; then \
+	    echo "Checking available native backends: $$features"; \
+	    $(CARGO) clippy --locked --all-targets --features "$$features" -- -D warnings; \
+	    $(CARGO) test --locked --features "$$features" --lib --tests; \
+	  fi; \
+	  if [[ -n "$$skipped" ]]; then \
+	    echo "Native backends not linked (libraries missing):$$skipped"; \
+	  fi; \
+	  echo "Simulation complete. Real distro installs and package builds require distro environments."
 
 # Run tests with coverage
 test-coverage: version-generate

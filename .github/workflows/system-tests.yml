@@ -1,55 +1,70 @@
-name: Docker integration
+name: System tests
+
 on:
   workflow_call:
-    inputs:
-      target:
-        type: string
-        default: all
-  pull_request:
-    branches: [main, develop]
-  push:
-    branches: [main, develop]
-  schedule:
-    - cron: '0 6 * * 1'
-  workflow_dispatch:
-    inputs:
-      target:
-        description: Docker suite
-        type: choice
-        default: all
-        options: [all, debian, ubuntu, arch, fedora, sources]
 
 permissions:
   contents: read
 
-concurrency:
-  group: docker-${{ github.event_name }}-${{ github.ref }}-${{ inputs.target }}
-  cancel-in-progress: true
-
 jobs:
-  native:
-    if: inputs.target != 'sources'
+  ubuntu:
+    name: Ubuntu hosted lifecycle
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu dependencies
+        run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y \
+            build-essential pkg-config libclang-dev libssl-dev libdpkg-dev libmd-dev \
+            libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev libzstd-dev libarchive-dev
+          bash scripts/ci-install-rust.sh
+      - name: Test Ubuntu on the hosted runner
+        run: |
+          set -euo pipefail
+          features=dpkg,flatpak,output-capture
+          cargo clippy --locked --all-targets --features "$features" -- -D warnings
+          cargo test --locked --features "$features" --lib
+          test_binary=$(cargo test --locked --features "$features" --test system_tests \
+            --no-run --message-format=json | python3 -c '
+          import json, sys
+          for line in sys.stdin:
+              item = json.loads(line)
+              if item.get("reason") == "compiler-artifact" and item["target"]["name"] == "system_tests" and item.get("executable"):
+                  print(item["executable"])')
+          test -x "$test_binary"
+          # Hosted images may already contain tree. Restore it after the test.
+          if [[ $(dpkg-query -W -f='${db:Status-Status}' tree 2>/dev/null || true) == installed ]]; then
+            sudo env LC_ALL=C apt-get -s remove --no-auto-remove tree | awk '
+              /^Remv / { if ($2 != "tree") bad=1; count++ }
+              END { if (bad || count != 1) exit 1 }'
+            was_auto=$(apt-mark showauto tree)
+            restore_tree() {
+              sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get install -y tree
+              if [[ -n "$was_auto" ]]; then sudo apt-mark auto tree; fi
+            }
+            trap restore_tree EXIT
+            sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get remove -y --no-auto-remove tree
+          fi
+          sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" RUNNER_OS="$RUNNER_OS" \
+            II_GITHUB_HOSTED_UBUNTU=1 "$test_binary" --ignored --exact native_lifecycle --nocapture
+
+  docker:
+    name: Docker ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        distro: ${{ fromJSON(inputs.target && inputs.target != 'all' && format('["{0}"]', inputs.target) || '["debian","ubuntu","arch","fedora"]') }}
+        suite: [debian, arch, fedora, sources]
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - run: bash scripts/docker-test.sh "$DISTRO"
+      - name: Run suite
         env:
-          DISTRO: ${{ matrix.distro }}
-
-  sources:
-    if: github.event_name == 'schedule' || inputs.target == 'sources' || inputs.target == 'all'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - run: make test-sources
+          SUITE: ${{ matrix.suite }}
+        run: bash scripts/docker-test.sh "$SUITE"

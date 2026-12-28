@@ -11,442 +11,98 @@ on:
 
 permissions:
   contents: write
-  id-token: write
 
 jobs:
-  quality:
-    name: CI
+  ci-gate:
+    name: Verify tagged commit passed main CI
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: ./.github/workflows/ci.yml
-
-  integration:
-    name: Docker integration
-    permissions:
-      contents: read
-    uses: ./.github/workflows/system-tests.yml
-    with:
-      target: all
-
-  build-arch:
-    name: Build Arch
-    runs-on: ubuntu-latest
-    container:
-      image: archlinux:latest
-    defaults:
-      run:
-        shell: bash
+      actions: read
     steps:
-      - name: Install basic utilities
-        shell: sh
-        run: |
-          pacman -Syu --noconfirm --needed \
-            bash coreutils tar gzip curl ca-certificates git
-
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        run: |
-          pacman -Syu --noconfirm --needed \
-            pacman-contrib base-devel perl clang flatpak zstd
-
-      - name: Make scripts executable
-        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
-
-      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
-      - name: Install Rust toolchain
-        run: bash "${GITHUB_WORKSPACE}/scripts/ci-install-rust.sh"
-
-      - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
-
-      - name: Build Binary
-        run: |
-          . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,alpm,generated"
-          strip "${GITHUB_WORKSPACE}/target/release/ii"
-
-      - name: Build Arch Package
-        run: |
-          . "$HOME/.cargo/env"
-          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_arch_pkg.sh" \
-            "${GITHUB_WORKSPACE}/target/release/ii" \
-            "${GITHUB_WORKSPACE}/target/release"
-
-      - name: Prepare Release Asset
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          ARCH=$(uname -m)
-          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-arch.tar.gz" \
-            -C "${GITHUB_WORKSPACE}/target/release" ii
-
-      - name: Verify Artifact Filenames
+          persist-credentials: false
+      - name: Check successful push run
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          echo "Files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.tar.gz
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-arch.pkg.tar.zst
+          sha=$(git rev-parse HEAD)
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$sha&per_page=100" \
+            | jq -e --arg sha "$sha" 'any(.[].workflow_runs[];
+                .head_sha == $sha and .head_branch == "main" and
+                .event == "push" and .status == "completed" and .conclusion == "success")' \
+            > /dev/null || {
+              echo "::error::No successful main push CI run for $sha. Wait for CI or tag a tested commit."
+              exit 1
+            }
 
-      - name: Upload Artifacts
+  build:
+    name: Build ${{ matrix.distro }} packages
+    needs: ci-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            image: archlinux:latest
+          - distro: debian
+            image: debian:stable-slim
+          - distro: ubuntu
+            image: ubuntu:24.04
+          - distro: fedora
+            image: fedora:latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build distro packages
+        env:
+          DISTRO: ${{ matrix.distro }}
+          IMAGE: ${{ matrix.image }}
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e GITHUB_REF_NAME -e GITHUB_REF_TYPE=tag -e GITHUB_SHA "$IMAGE" bash scripts/release-build-container.sh "$DISTRO"
+      - name: Upload distro artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: arch-artifacts
-          path: |
-            target/release/ii-*-arch.tar.gz
-            target/release/ii-*-arch.pkg.tar.zst
+          name: ${{ matrix.distro }}-artifacts
+          path: release-assets/ii-*
           if-no-files-found: error
           retention-days: 1
 
-      - name: Debug Arch job on failure
-        if: ${{ failure() }}
-        run: |
-          set +e
-          echo "pwd: $(pwd)"
-          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
-          echo "Listing target/release:"
-          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
-          echo "Matching ii files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
-
-  build-debian:
-    name: Build Debian
+  musl:
+    name: Build musl static binary
+    needs: ci-gate
     runs-on: ubuntu-latest
-    container:
-      image: debian:stable-slim
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 360
     steps:
-      - name: Install basic utilities
-        shell: sh
-        run: |
-          apt-get update
-          apt-get install -y bash coreutils tar gzip curl ca-certificates git
-
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
-
-      - name: Install system dependencies
-        run: |
-          apt-get update
-          apt-get install -y \
-            pkg-config libssl-dev libclang-dev build-essential \
-            libdpkg-dev libmd-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
-            libzstd-dev libarchive-dev dpkg-dev
-
-      - name: Make scripts executable
-        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
-
-      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
-      - name: Install Rust toolchain
-        run: bash "${GITHUB_WORKSPACE}/scripts/ci-install-rust.sh"
-
-      - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
-
-      - name: Build Binary
-        run: |
-          . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,dpkg,generated"
-          strip "${GITHUB_WORKSPACE}/target/release/ii"
-
-      - name: Build Debian Package
-        run: |
-          . "$HOME/.cargo/env"
-          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_debian_pkg.sh" \
-            "${GITHUB_WORKSPACE}/target/release/ii" \
-            "${GITHUB_WORKSPACE}/target/release" \
-            debian
-
-      - name: Prepare Release Asset
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          ARCH=$(uname -m)
-          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-debian.tar.gz" \
-            -C "${GITHUB_WORKSPACE}/target/release" ii
-
-      - name: Verify Artifact Filenames
+          persist-credentials: false
+      - name: Build musl binary
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          echo "Files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.tar.gz
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-debian.deb
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: debian-artifacts
-          path: |
-            target/release/ii-*-debian.tar.gz
-            target/release/ii-*-debian.deb
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Debug Debian job on failure
-        if: ${{ failure() }}
-        run: |
-          set +e
-          echo "pwd: $(pwd)"
-          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
-          echo "Listing target/release:"
-          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
-          echo "Matching ii files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
-
-  build-ubuntu:
-    name: Build Ubuntu
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            bash curl ca-certificates pkg-config libssl-dev libclang-dev build-essential \
-            libdpkg-dev libmd-dev libflatpak-dev libostree-dev libglib2.0-dev liblzma-dev \
-            libzstd-dev libarchive-dev dpkg-dev
-
-      - name: Make scripts executable
-        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
-
-      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
-      - name: Install Rust toolchain
-        run: bash "${GITHUB_WORKSPACE}/scripts/ci-install-rust.sh"
-
-      - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
-
-      - name: Build Binary
-        run: |
-          . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,dpkg,generated"
-          strip "${GITHUB_WORKSPACE}/target/release/ii"
-
-      - name: Build Ubuntu Package
-        run: |
-          . "$HOME/.cargo/env"
-          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_ubuntu_pkg.sh" \
-            "${GITHUB_WORKSPACE}/target/release/ii" \
-            "${GITHUB_WORKSPACE}/target/release"
-
-      - name: Prepare Release Asset
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          ARCH=$(uname -m)
-          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-ubuntu.tar.gz" \
-            -C "${GITHUB_WORKSPACE}/target/release" ii
-
-      - name: Verify Artifact Filenames
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          echo "Files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.tar.gz
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-ubuntu.deb
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: ubuntu-artifacts
-          path: |
-            target/release/ii-*-ubuntu.tar.gz
-            target/release/ii-*-ubuntu.deb
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Debug Ubuntu job on failure
-        if: ${{ failure() }}
-        run: |
-          set +e
-          echo "pwd: $(pwd)"
-          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
-          echo "Listing target/release:"
-          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
-          echo "Matching ii files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
-
-  build-fedora:
-    name: Build Fedora
-    runs-on: ubuntu-latest
-    container:
-      image: fedora:latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Install basic utilities
-        shell: sh
-        run: |
-          dnf install -y bash coreutils tar gzip curl ca-certificates findutils git
-
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      - name: Install system dependencies
-        run: |
-          dnf install -y \
-            gcc make perl-core clang-devel pkg-config openssl-devel rpm-devel \
-            flatpak-devel ostree-devel glib2-devel xz-devel libzstd-devel \
-            libarchive-devel rpm-build
-
-      - name: Make scripts executable
-        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
-
-      # Official rustup + rust-toolchain.toml (no third-party toolchain action).
-      - name: Install Rust toolchain
-        run: bash "${GITHUB_WORKSPACE}/scripts/ci-install-rust.sh"
-
-      - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
-
-      - name: Build Binary
-        run: |
-          . "$HOME/.cargo/env"
-          cargo build --release --features "flatpak,rpm,generated"
-          strip "${GITHUB_WORKSPACE}/target/release/ii"
-
-      - name: Build Fedora Package
-        run: |
-          . "$HOME/.cargo/env"
-          II_RELEASE_TAG="${GITHUB_REF_NAME}" bash "${GITHUB_WORKSPACE}/scripts/build_fedora_pkg.sh" \
-            "${GITHUB_WORKSPACE}/target/release/ii" \
-            "${GITHUB_WORKSPACE}/target/release"
-
-      - name: Prepare Release Asset
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          ARCH=$(uname -m)
-          tar -czf "${GITHUB_WORKSPACE}/target/release/ii-${VERSION}-${ARCH}-fedora.tar.gz" \
-            -C "${GITHUB_WORKSPACE}/target/release" ii
-
-      - name: Verify Artifact Filenames
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          echo "Files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.tar.gz
-          ls "${GITHUB_WORKSPACE}/target/release/ii-${TAG}-"*-fedora.rpm
-
-      - name: Upload Artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: fedora-artifacts
-          path: |
-            target/release/ii-*-fedora.tar.gz
-            target/release/ii-*-fedora.rpm
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Debug Fedora job on failure
-        if: ${{ failure() }}
-        run: |
-          set +e
-          echo "pwd: $(pwd)"
-          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
-          echo "Listing target/release:"
-          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
-          echo "Matching ii files in target/release:"
-          find "${GITHUB_WORKSPACE}/target/release" -maxdepth 1 -type f -name "ii-*" | sort || true
-
-  build-musl:
-    name: Build Linux
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          fetch-depth: 0
-
-      - name: Make scripts executable
-        run: chmod +x "${GITHUB_WORKSPACE}/scripts"/*.sh
-
-      # Official rustup + rust-toolchain.toml; add musl target for static Linux builds.
-      - name: Install Rust toolchain
-        run: bash "${GITHUB_WORKSPACE}/scripts/ci-install-rust.sh" x86_64-unknown-linux-musl
-
-      - name: Install musl-tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y musl-tools musl-dev libclang-dev
-
-      - name: Generate Version
-        run: bash "${GITHUB_WORKSPACE}/scripts/generate_version.sh"
-
-      - name: Build Binary
-        run: |
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
-            CC_x86_64_unknown_linux_musl=musl-gcc \
-            cargo build --release --locked --features "generated" --target x86_64-unknown-linux-musl
-          strip "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii"
-
-      - name: Prepare Release Asset
-        run: |
-          VERSION="${GITHUB_REF_NAME}"
-          tar -czf "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${VERSION}-x86_64-linux.tar.gz" \
-            -C "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" ii
-
-      - name: Verify Artifact Filenames
-        run: |
-          set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          echo "Files in musl release directory:"
-          find "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" -maxdepth 1 -type f -name "ii-*" | sort
-          ls "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release/ii-${TAG}-x86_64-linux.tar.gz"
-
-      - name: Upload Artifacts
+          docker run --rm -v "$GITHUB_WORKSPACE:/work" -w /work -e GITHUB_REF_NAME -e GITHUB_REF_TYPE=tag -e GITHUB_SHA ubuntu:24.04 bash scripts/release-build-container.sh musl
+      - name: Upload musl artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: musl-artifacts
-          path: target/x86_64-unknown-linux-musl/release/ii-*-linux.tar.gz
+          path: release-assets/ii-*
           if-no-files-found: error
           retention-days: 1
-
-      - name: Debug musl job on failure
-        if: ${{ failure() }}
-        run: |
-          set +e
-          echo "pwd: $(pwd)"
-          echo "GITHUB_WORKSPACE: ${GITHUB_WORKSPACE}"
-          echo "Listing target/x86_64-unknown-linux-musl/release:"
-          ls -lah "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" || true
-          echo "Matching ii files in musl release dir:"
-          find "${GITHUB_WORKSPACE}/target/x86_64-unknown-linux-musl/release" -maxdepth 1 -type f -name "ii-*" | sort || true
-          echo "Listing target/release:"
-          ls -lah "${GITHUB_WORKSPACE}/target/release" || true
 
   release:
     name: Create Release
     needs:
-      - quality
-      - integration
-      - build-arch
-      - build-debian
-      - build-ubuntu
-      - build-fedora
-      - build-musl
+      - build
+      - musl
     runs-on: ubuntu-latest
     defaults:
       run:

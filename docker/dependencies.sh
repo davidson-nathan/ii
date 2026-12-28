@@ -7,7 +7,7 @@ case "$ID" in
   debian|ubuntu)
     apt-get update
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      build-essential perl libclang-dev curl ca-certificates git pkg-config liblzma-dev libdpkg-dev libmd-dev \
+      build-essential perl python3 libclang-dev curl ca-certificates git pkg-config liblzma-dev libdpkg-dev libmd-dev \
       libflatpak-dev libostree-dev libglib2.0-dev passwd file
     ;;
   arch)

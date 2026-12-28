@@ -134,19 +134,20 @@ mod tests {
     fn test_version_compare_with_epochs() {
         // 1:2.0 > 2.0 (has epoch)
         let cmp = Package::compare_versions("1:2.0", "2.0");
-        assert!(cmp < 0, "1:2.0 should be less than 2.0 due to epoch");
+        assert!(cmp > 0, "1:2.0 should be greater than 2.0 due to epoch");
 
         // 1:2.0-1 > 1:2.0
         let cmp = Package::compare_versions("1:2.0-1", "1:2.0");
         assert!(cmp > 0, "1:2.0-1 should be greater than 1:2.0");
     }
 
-    /// Test version comparison with pre-release
+    /// Test Debian revisions and prerelease ordering
     #[test]
     fn test_version_compare_prerelease() {
-        // 1.0-1 < 1.0
+        // A missing Debian revision is equivalent to revision 0.
         let cmp = Package::compare_versions("1.0-1", "1.0");
-        assert!(cmp < 0, "1.0-1 should be less than 1.0");
+        assert!(cmp > 0, "1.0-1 should be greater than 1.0");
+        assert_eq!(Package::compare_versions("1.0-0", "1.0"), 0);
 
         // 1.0~beta < 1.0
         let cmp = Package::compare_versions("1.0~beta", "1.0");

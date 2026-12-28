@@ -353,8 +353,11 @@ async fn install_git_tarball(
         }
         None => {
             // Ask user interactively
-            let should_create =
-                crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            let should_create = crate::app::common::desktop::prompt_for_desktop_creation(
+                package_name,
+                true,
+                prompt_behavior,
+            )?;
             if should_create {
                 let desktop_dir = git_desktop_dir(is_root)?;
                 std::fs::create_dir_all(&desktop_dir)?;
@@ -495,6 +498,7 @@ async fn install_git_deb(
         is_root,
         &launcher_path,
         git_options.create_desktop,
+        prompt_behavior,
     )?;
 
     // Clean up backup on success
@@ -624,6 +628,7 @@ async fn install_git_rpm(
         is_root,
         &launcher_path,
         git_options.create_desktop,
+        prompt_behavior,
     )?;
 
     // Clean up backup on success
@@ -942,6 +947,7 @@ fn create_desktop_entry_if_needed(
     is_root: bool,
     launcher_path: &Path,
     create_desktop: Option<bool>,
+    prompt_behavior: PromptBehavior,
 ) -> Result<Option<PathBuf>> {
     match create_desktop {
         Some(true) => {
@@ -971,8 +977,11 @@ fn create_desktop_entry_if_needed(
         }
         Some(false) => Ok(None),
         None => {
-            let should_create =
-                crate::app::cross::helpers::prompt_for_desktop_creation(package_name, true)?;
+            let should_create = crate::app::common::desktop::prompt_for_desktop_creation(
+                package_name,
+                true,
+                prompt_behavior,
+            )?;
             if should_create {
                 let desktop_dir = git_desktop_dir(is_root)?;
                 std::fs::create_dir_all(&desktop_dir)?;

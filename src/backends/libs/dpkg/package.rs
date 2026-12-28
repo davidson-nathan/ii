@@ -226,11 +226,39 @@ impl<'a> Package<'a> {
     /// - `0` if `a == b`
     /// - `> 0` if `a > b`
     pub fn compare_versions(a: &str, b: &str) -> std::ffi::c_int {
-        let a_c = CString::new(a).unwrap_or_default();
-        let b_c = CString::new(b).unwrap_or_default();
+        fn parts(input: &str) -> Option<(u32, CString, CString)> {
+            let (epoch, rest) = match input.split_once(':') {
+                Some((epoch, rest)) => (epoch.parse().ok()?, rest),
+                None => (0, input),
+            };
+            let (version, revision) = rest.rsplit_once('-').unwrap_or((rest, ""));
+            Some((
+                epoch,
+                CString::new(version).ok()?,
+                CString::new(revision).ok()?,
+            ))
+        }
 
-        // SAFETY: Both C strings are valid
-        unsafe { sys::dpkg_version_compare(a_c.as_ptr(), b_c.as_ptr()) }
+        let (Some(a_parts), Some(b_parts)) = (parts(a), parts(b)) else {
+            return match a.cmp(b) {
+                std::cmp::Ordering::Less => -1,
+                std::cmp::Ordering::Equal => 0,
+                std::cmp::Ordering::Greater => 1,
+            };
+        };
+        let a_version = sys::dpkg_version {
+            epoch: a_parts.0,
+            version: a_parts.1.as_ptr(),
+            revision: a_parts.2.as_ptr(),
+        };
+        let b_version = sys::dpkg_version {
+            epoch: b_parts.0,
+            version: b_parts.1.as_ptr(),
+            revision: b_parts.2.as_ptr(),
+        };
+        // SAFETY: libdpkg expects version structs, and their C strings remain
+        // alive throughout the comparison.
+        unsafe { sys::dpkg_version_compare(&a_version, &b_version) }
     }
 }
 
