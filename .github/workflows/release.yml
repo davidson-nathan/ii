@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   ci-gate:
-    name: Verify tagged commit passed main CI
+    name: CI verification
     runs-on: ubuntu-latest
     permissions:
       contents: read

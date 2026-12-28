@@ -32,7 +32,7 @@ case "$distro" in
   musl)
     apt-get update
     apt-get install -y bash git curl ca-certificates tar gzip build-essential perl \
-      pkg-config musl-tools musl-dev libclang-dev
+      pkg-config musl-tools musl-dev clang libclang-dev
     features=generated
     ;;
   *) echo "Unknown release distro: $distro" >&2; exit 2 ;;
@@ -47,6 +47,11 @@ source "$HOME/.cargo/env"
 bash scripts/generate_version.sh
 
 if [[ $distro == musl ]]; then
+  # bindgen needs Clang's builtin headers and the target's musl headers.
+  clang_resource_dir=$(clang -print-resource-dir)
+  test -r "$clang_resource_dir/include/stddef.h"
+  test -r /usr/include/x86_64-linux-musl/stdlib.h
+  export BINDGEN_EXTRA_CLANG_ARGS_x86_64_unknown_linux_musl="-resource-dir=$clang_resource_dir -isystem /usr/include/x86_64-linux-musl"
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     CC_x86_64_unknown_linux_musl=musl-gcc \
     cargo build --release --locked --features "$features" --target x86_64-unknown-linux-musl
