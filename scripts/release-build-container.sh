@@ -31,7 +31,8 @@ case "$distro" in
     ;;
   musl)
     apt-get update
-    apt-get install -y bash git curl ca-certificates tar gzip musl-tools musl-dev libclang-dev
+    apt-get install -y bash git curl ca-certificates tar gzip build-essential perl \
+      pkg-config musl-tools musl-dev libclang-dev
     features=generated
     ;;
   *) echo "Unknown release distro: $distro" >&2; exit 2 ;;
