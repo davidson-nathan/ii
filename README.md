@@ -64,6 +64,7 @@ AppImages, and Flatpaks normally install for the current user. See
 | --- | --- |
 | Search for packages | `ii search <query>` |
 | List installed packages | `ii list` |
+| Show user/system feature support | `ii features` |
 | Check for updates | `ii update --all --check` |
 | Update native packages | `sudo ii update` |
 | Update all sources | `ii update --all` |
@@ -74,6 +75,9 @@ AppImages, and Flatpaks normally install for the current user. See
 
 Run `ii update --all` as your normal user to include user-local packages and
 standalone ii installations. Native package commands request sudo when needed.
+
+`ii features --json` prints the scope matrix and compiled feature flags as JSON.
+Scope support depends on the available distribution tools and providers.
 
 ## Package sources
 

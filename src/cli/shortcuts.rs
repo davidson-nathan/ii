@@ -157,6 +157,7 @@ fn is_known_command(token: &str) -> bool {
             | "ls"
             | "info"
             | "status"
+            | "features"
             | "fix"
             | "lang"
             | "customize"

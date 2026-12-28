@@ -12,9 +12,46 @@ fn guided_setup_contains_stages_and_completion() {
     ] {
         assert!(script.contains(stage), "Missing stage: {stage}");
     }
-    assert!(script.contains("[####################]"));
-    assert!(script.contains("100%%"));
+    assert!(!script.contains("[####################]"));
     assert!(script.contains("Run: ii --help"));
+}
+
+#[test]
+fn download_progress_is_limited_to_interactive_non_quiet_downloads() {
+    use std::process::Command;
+
+    let script = include_str!("../install.sh");
+    let function = script
+        .split_once("curl_download() {")
+        .unwrap()
+        .1
+        .split_once("# Resolve the latest release")
+        .unwrap()
+        .0;
+    let harness = format!(
+        "set -eu\ncurl_secure() {{ printf '%s\\n' \"$@\"; }}\ncurl_download() {{ {function}\nQUIET=$1\ncurl_download example\n"
+    );
+    for quiet in ["true", "false"] {
+        let output = Command::new("bash")
+            .args(["-c", &harness, "bash", quiet])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"example\n");
+        assert!(output.stderr.is_empty());
+    }
+
+    // Give stderr a terminal to exercise curl's live-progress options.
+    let output = Command::new("python3")
+        .args([
+            "-c",
+            "import os, pty, subprocess, sys\nm, s = pty.openpty()\np = subprocess.run(['bash', '-c', sys.argv[1], 'bash', 'false'], stderr=s, stdout=subprocess.PIPE)\nos.close(s)\nos.close(m)\nsys.stdout.buffer.write(p.stdout)\nsys.exit(p.returncode)",
+            &harness,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"--no-silent\n--progress-bar\nexample\n");
 }
 
 #[test]

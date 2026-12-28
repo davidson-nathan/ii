@@ -200,6 +200,10 @@ fn run(mut cli: Cli) -> Result<()> {
         output::configure(verbosity, false, output::current_style());
     }
 
+    if let Some(Commands::Features { json }) = cli.command.as_ref() {
+        return ii::cli::features::show(*json, overrides.user, overrides.system);
+    }
+
     let mode = determine_config_mode(&overrides)?;
     let mut db_config = Config::with_mode(mode)?;
     if let Some(Commands::Trust { action }) = cli.command {
@@ -766,6 +770,7 @@ fn run(mut cli: Cli) -> Result<()> {
         }
         Some(
             Commands::Completions { .. }
+            | Commands::Features { .. }
             | Commands::Demo { .. }
             | Commands::Db { .. }
             | Commands::SelfInfo { .. }

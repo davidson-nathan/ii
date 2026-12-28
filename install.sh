@@ -295,7 +295,6 @@ print_completion() {
     fi
     printf '\n    %bUser directories%b\n' "$COLOR_BOLD" "$COLOR_RESET"
     printf '      %-8s %s\n' 'Config' "$USER_CONFIG_DIR" 'Data' "$USER_DATA_DIR" 'Cache' "$USER_CACHE_DIR"
-    printf '\n    %b[####################]%b 100%%\n' "$COLOR_GREEN" "$COLOR_RESET"
     printf '\n============================================================\n'
     print_centered "Run: ii --help"
     printf '============================================================\n'
@@ -542,6 +541,22 @@ curl_secure() {
     curl --proto '=https' --tlsv1.2 -fsSL "$@"
 }
 
+# Show curl's live progress only for downloads in an interactive terminal.
+curl_download() {
+    if [[ "$QUIET" == true || ! -t 2 ]]; then
+        curl_secure "$@"
+        return
+    fi
+
+    local status=0
+    curl_secure --no-silent --progress-bar "$@" || status=$?
+    if (( status == 0 )); then
+        # curl ends its progress bar with a newline. Clear that line.
+        printf '\033[1A\r\033[2K' >&2
+    fi
+    return "$status"
+}
+
 # Resolve the latest release through GitHub's release redirect.
 resolve_version_tag() {
     local requested="$1"
@@ -609,7 +624,7 @@ download_release() {
     
     # Download checksums
     print_step "Downloading checksums..."
-    if ! curl_secure -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS" 2>/dev/null; then
+    if ! curl_download -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS"; then
         die "$EXIT_NETWORK_ERROR" \
             "Failed to download checksums." \
             "Try building from source: install.sh --build"
@@ -617,7 +632,7 @@ download_release() {
 
     # Authenticate the manifest with the public key embedded in this installer.
     local signature_path="$TMP_BASE/SHA256SUMS.ed25519"
-    curl_secure -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
+    curl_download -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
         || die "$EXIT_INSTALLATION_FAILED" "Missing release signature."
     command_exists openssl && command_exists python3 || die "$EXIT_DEPENDENCY_MISSING" \
         "openssl and python3 are required to verify release signatures."
@@ -640,11 +655,11 @@ PYKEY
     local archive_path="$TMP_BASE/$archive_name"
     
     print_step "Downloading binary for $distro..."
-    if ! curl_secure -o "$archive_path" "${base_url}/${archive_name}"; then
+    if ! curl_download -o "$archive_path" "${base_url}/${archive_name}"; then
         print_info "Distro-specific binary not found, trying Linux build..."
         archive_name="ii-${version_tag}-${architecture}-linux.tar.gz"
         archive_path="$TMP_BASE/$archive_name"
-        curl_secure -o "$archive_path" "${base_url}/${archive_name}"
+        curl_download -o "$archive_path" "${base_url}/${archive_name}"
     fi
     
     local pinned_hash actual_checksum

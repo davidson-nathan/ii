@@ -3,6 +3,7 @@ use std::path::PathBuf;
 
 pub mod commands;
 pub mod completions;
+pub mod features;
 pub mod logo;
 pub mod output;
 pub mod prompts;
@@ -208,6 +209,13 @@ pub enum KeyAction {
 /// Main commands for ii.
 #[derive(Subcommand, Debug)]
 pub enum Commands {
+    /// Show supported installation scopes and compiled features
+    Features {
+        /// Print machine-readable information
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Inspect and maintain SQLite databases
     Db {
         #[command(subcommand)]
@@ -659,6 +667,7 @@ impl Commands {
             Commands::Update { check: true, .. } => false,
             Commands::Update { .. } => true,
             Commands::History { .. }
+            | Commands::Features { .. }
             | Commands::Search { .. }
             | Commands::List { .. }
             | Commands::Info { .. }
