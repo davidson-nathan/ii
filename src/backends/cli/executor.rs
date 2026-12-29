@@ -620,30 +620,41 @@ impl PackageManagerExecutor {
         };
 
         // Force non-interactive PM behavior even if flags were ignored.
+        // Package managers often enable their download meters only on a TTY.
+        // Keep stderr attached in interactive sessions so they can detect it.
+        let interactive_stderr = crate::infra::terminal::progress_enabled()
+            && std::io::IsTerminal::is_terminal(&std::io::stderr());
         command
             .env("DEBIAN_FRONTEND", "noninteractive")
             .env("DNF5_FORCE_INTERACTIVE", "0")
             .stdin(Stdio::null())
             .stdout(Stdio::inherit())
-            .stderr(Stdio::piped());
+            .stderr(if interactive_stderr {
+                Stdio::inherit()
+            } else {
+                Stdio::piped()
+            });
 
         let mut child = command
             .spawn()
             .map_err(crate::core::errors::IiError::IoError)?;
-        let child_stderr = child.stderr.take().ok_or_else(|| {
-            IiError::Unknown("package-manager stderr capture was unavailable".to_string())
-        })?;
-        let stderr_task = tokio::spawn(forward_and_capture_stderr(child_stderr));
+        let stderr_task = child
+            .stderr
+            .take()
+            .map(|stderr| tokio::spawn(forward_and_capture_stderr(stderr)));
 
         let status_result = child.wait().await;
-        let stderr = stderr_task
-            .await
-            .map_err(|error| {
-                IiError::Unknown(format!(
-                    "failed to collect package-manager error output: {error}"
-                ))
-            })?
-            .map_err(IiError::IoError)?;
+        let stderr = if let Some(task) = stderr_task {
+            task.await
+                .map_err(|error| {
+                    IiError::Unknown(format!(
+                        "failed to collect package-manager error output: {error}"
+                    ))
+                })?
+                .map_err(IiError::IoError)?
+        } else {
+            String::new()
+        };
 
         let status = status_result.map_err(crate::core::errors::IiError::IoError)?;
 

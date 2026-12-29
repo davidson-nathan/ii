@@ -63,7 +63,9 @@ pub async fn download_key_to(url: &str, name: &str, keyrings_dir: &Path) -> Resu
 
     // Download key using Downloader
     let mut downloader = Downloader::new();
-    downloader.download(url, &raw_key_path).await?;
+    downloader
+        .download_with_progress(url, &raw_key_path)
+        .await?;
     normalize_key_for_gpgv(&raw_key_path, &key_path)?;
     let _ = fs::remove_file(&raw_key_path);
 

@@ -137,7 +137,7 @@ async fn metadata(url: &str) -> Result<Vec<u8>> {
     let file = temp.path().join("metadata");
     Downloader::new()
         .with_max_download_bytes(8 * 1024 * 1024)
-        .download(url, &file)
+        .download_with_progress(url, &file)
         .await?;
     Ok(std::fs::read(file)?)
 }
@@ -401,7 +401,9 @@ pub async fn git_download(
     downloader: &mut Downloader,
 ) -> Result<Provenance> {
     let (hash, mut pin, detached) = resolve_release(config, release, asset, repo).await?;
-    download(downloader, &asset.download_url, path, hash.as_deref()).await?;
+    downloader
+        .download_with_size_hint(&asset.download_url, path, hash.as_deref(), asset.size)
+        .await?;
     if let Some((keys, sig, ext)) = detached {
         if std::fs::metadata(path)?.len() > 512 * 1024 * 1024 {
             return Err(failure("Signed artifact exceeds 512 MiB"));

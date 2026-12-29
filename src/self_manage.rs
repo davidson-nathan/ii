@@ -615,11 +615,11 @@ async fn update_inner(
     let manifest_path = verification.path().join("SHA256SUMS");
     let signature_path = verification.path().join("SHA256SUMS.ed25519");
     downloader
-        .download(&sums.download_url, &manifest_path)
+        .download_with_progress(&sums.download_url, &manifest_path)
         .await
         .map_err(operation)?;
     downloader
-        .download(&signature.download_url, &signature_path)
+        .download_with_progress(&signature.download_url, &signature_path)
         .await
         .map_err(operation)?;
     let manifest = fs::read(&manifest_path)?;

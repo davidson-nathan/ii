@@ -22,13 +22,44 @@ async fn download_progress_child() {
     let url = url.to_string_lossy();
     let destination = std::env::var("II_TEST_DOWNLOAD_PATH").unwrap();
     let checksum = format!("{:x}", Sha256::digest(vec![b'x'; 32768]));
-    ii::infra::download::Downloader::new()
-        .download_and_verify_with_progress(&url, destination.as_ref(), &checksum)
-        .await
-        .unwrap();
+    if std::env::var_os("II_TEST_GIT_DOWNLOAD").is_none() {
+        ii::infra::download::Downloader::new()
+            .download_and_verify_with_progress(&url, destination.as_ref(), &checksum)
+            .await
+            .unwrap();
+        return;
+    }
+    let mut asset = ii::app::git::GitAsset::from_name_and_url("archive".into(), url.into(), 32768);
+    asset.digest = Some(format!("sha256:{checksum}"));
+    let release = ii::app::git::GitRelease {
+        version: "v1".into(),
+        name: None,
+        prerelease: false,
+        assets: vec![asset.clone()],
+    };
+    ii::infra::verification::git_download(
+        &ii::Config::default(),
+        &release,
+        &asset,
+        "https://example.org/project/",
+        destination.as_ref(),
+        &mut ii::infra::download::Downloader::new(),
+    )
+    .await
+    .unwrap();
 }
 
 fn run_download(terminal: bool, disable_progress: bool, known_length: bool) -> String {
+    run_download_with_header_check(terminal, disable_progress, known_length, false)
+}
+
+fn run_download_with_header_check(
+    terminal: bool,
+    disable_progress: bool,
+    known_length: bool,
+    check_pending_headers: bool,
+) -> String {
+    let (release_headers, wait_for_display) = std::sync::mpsc::channel();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/archive", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
@@ -42,6 +73,11 @@ fn run_download(terminal: bool, disable_progress: bool, known_length: bool) -> S
                     break;
                 }
             }
+        }
+        if check_pending_headers {
+            wait_for_display
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
         }
         if known_length {
             stream
@@ -78,6 +114,11 @@ fn run_download(terminal: bool, disable_progress: bool, known_length: bool) -> S
     } else {
         command.env_remove("II_TEST_NO_PROGRESS");
     }
+    if check_pending_headers {
+        command.env("II_TEST_GIT_DOWNLOAD", "1");
+    } else {
+        command.env_remove("II_TEST_GIT_DOWNLOAD");
+    }
     let (status, output) = if terminal {
         let (mut master, slave) = unsafe {
             let mut master = -1;
@@ -104,10 +145,38 @@ fn run_download(terminal: bool, disable_progress: bool, known_length: bool) -> S
         let mut child = command.spawn().unwrap();
         drop(command);
         let mut bytes = Vec::new();
+        let mut displayed_before_headers = true;
+        if check_pending_headers {
+            use std::os::fd::AsRawFd;
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            displayed_before_headers = false;
+            while std::time::Instant::now() < deadline {
+                let mut poll_fd = libc::pollfd {
+                    fd: master.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                if unsafe { libc::poll(&mut poll_fd, 1, 100) } <= 0 {
+                    continue;
+                }
+                let mut buffer = [0; 4096];
+                let count = master.read(&mut buffer).unwrap();
+                bytes.extend_from_slice(&buffer[..count]);
+                displayed_before_headers = String::from_utf8_lossy(&bytes).contains("Downloading");
+                if displayed_before_headers {
+                    break;
+                }
+            }
+            release_headers.send(()).unwrap();
+        }
         // Linux PTY masters return EIO when the final slave closes.
         if let Err(error) = master.read_to_end(&mut bytes) {
             assert_eq!(error.raw_os_error(), Some(libc::EIO));
         }
+        assert!(
+            displayed_before_headers,
+            "no download activity while awaiting headers"
+        );
         (child.wait().unwrap(), bytes)
     } else {
         let output = command.stderr(Stdio::piped()).output().unwrap();
@@ -121,6 +190,18 @@ fn run_download(terminal: bool, disable_progress: bool, known_length: bool) -> S
     );
     assert_eq!(std::fs::read(destination).unwrap(), vec![b'x'; 32768]);
     String::from_utf8_lossy(&output).into_owned()
+}
+
+#[test]
+fn git_download_shows_activity_before_response_headers() {
+    let output = run_download_with_header_check(true, false, true, true);
+    assert!(output.contains("Downloading"), "{output:?}");
+}
+
+#[test]
+fn git_download_uses_release_size_when_content_length_is_missing() {
+    let output = run_download_with_header_check(true, false, false, true);
+    assert!(output.contains(" KiB/32.00 KiB"), "{output:?}");
 }
 
 #[test]

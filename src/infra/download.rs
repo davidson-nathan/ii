@@ -172,12 +172,12 @@ impl Downloader {
     /// Download a file with progress bar (async)
     /// Download a file with progress bar (async)
     pub async fn download_with_progress(&mut self, url: &str, dest: &Path) -> Result<()> {
-        self.download_internal(url, dest, true, None).await
+        self.download_internal(url, dest, true, None, None).await
     }
 
     /// Download a file without progress (async)
     pub async fn download(&mut self, url: &str, dest: &Path) -> Result<()> {
-        self.download_internal(url, dest, false, None).await
+        self.download_internal(url, dest, false, None, None).await
     }
 
     /// Download a file to a string (async)
@@ -236,6 +236,7 @@ impl Downloader {
         dest: &Path,
         show_progress: bool,
         expected_sha256: Option<&str>,
+        size_hint: Option<u64>,
     ) -> Result<()> {
         validate_download_url(url)?;
         tracing::info!("Downloading: {} -> {}", url, dest.display());
@@ -264,6 +265,29 @@ impl Downloader {
             }
         }
 
+        // Show activity while DNS, TLS, redirects, or response headers are pending.
+        let show_display = show_progress
+            && crate::infra::terminal::progress_enabled()
+            && std::io::stderr().is_terminal();
+        let mut progress_bar = show_display.then(|| {
+            let pb = BarConfig::default().build();
+            let options = SpinnerOptions::for_loading_animation(
+                crate::infra::progress::animations::LoadingAnimation::MovingDots,
+            );
+            apply_spinner_style(&pb, options);
+            pb.set_style(
+                crate::infra::progress::spinner::spinner_style(options)
+                    .template("{spinner} {msg} {bytes} @ {bytes_per_sec}")
+                    .expect("valid download spinner template"),
+            );
+            pb.set_message(format!(
+                "Downloading {}",
+                dest.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            pb.enable_steady_tick(std::time::Duration::from_millis(300));
+            DownloadDisplay(pb)
+        });
+
         let response = request_builder
             .send()
             .await
@@ -288,37 +312,18 @@ impl Downloader {
             ));
         }
 
-        let progress_bar = if show_progress
-            && crate::infra::terminal::progress_enabled()
-            && std::io::stderr().is_terminal()
-        {
-            if total_size > 0 {
-                let pb = BarConfig::download(total_size).build();
-                pb.set_prefix("Downloading");
-                // Refresh while waiting for network chunks as well as when bytes arrive.
-                pb.enable_steady_tick(std::time::Duration::from_millis(100));
-                Some(DownloadDisplay(pb))
-            } else {
-                let pb = BarConfig::default().build();
-                let options = SpinnerOptions::for_loading_animation(
-                    crate::infra::progress::animations::LoadingAnimation::MovingDots,
-                );
-                apply_spinner_style(&pb, options);
-                pb.set_style(
-                    crate::infra::progress::spinner::spinner_style(options)
-                        .template("{spinner} {msg} {bytes} @ {bytes_per_sec}")
-                        .expect("valid download spinner template"),
-                );
-                pb.set_message(format!(
-                    "Downloading {}",
-                    dest.file_name().unwrap_or_default().to_string_lossy()
-                ));
-                pb.enable_steady_tick(std::time::Duration::from_millis(300));
-                Some(DownloadDisplay(pb))
-            }
-        } else {
-            None
-        };
+        // Release metadata can supply a display total when the server omits Content-Length.
+        // Size limits still use the actual response length and streamed byte count.
+        let display_size = (total_size > 0)
+            .then_some(total_size)
+            .or(size_hint.filter(|&size| size > 0));
+        if let (true, Some(size)) = (show_display, display_size) {
+            drop(progress_bar.take());
+            let pb = BarConfig::download(size).build();
+            pb.set_prefix("Downloading");
+            pb.enable_steady_tick(std::time::Duration::from_millis(100));
+            progress_bar = Some(DownloadDisplay(pb));
+        }
 
         // Atomic File Write Pattern:
         // 1. Write to .tmp.<uuid> in the same directory (ensures atomic rename is possible)
@@ -465,7 +470,7 @@ impl Downloader {
         dest: &Path,
         expected_sha256: &str,
     ) -> Result<()> {
-        self.download_internal(url, dest, false, Some(expected_sha256))
+        self.download_internal(url, dest, false, Some(expected_sha256), None)
             .await
     }
 
@@ -476,7 +481,19 @@ impl Downloader {
         dest: &Path,
         expected_sha256: &str,
     ) -> Result<()> {
-        self.download_internal(url, dest, true, Some(expected_sha256))
+        self.download_internal(url, dest, true, Some(expected_sha256), None)
+            .await
+    }
+
+    /// Show progress using release metadata when Content-Length is unavailable.
+    pub(crate) async fn download_with_size_hint(
+        &mut self,
+        url: &str,
+        dest: &Path,
+        expected_sha256: Option<&str>,
+        size_hint: u64,
+    ) -> Result<()> {
+        self.download_internal(url, dest, true, expected_sha256, Some(size_hint))
             .await
     }
 
@@ -491,7 +508,7 @@ impl Downloader {
         let temp_dir = create_temp_dir()?;
 
         let dest = temp_dir.path().join(filename);
-        self.download(url, &dest).await?;
+        self.download_with_progress(url, &dest).await?;
         Ok((temp_dir, dest))
     }
 }
@@ -503,7 +520,7 @@ pub fn download_file_sync(url: &str, dest: &Path) -> Result<()> {
         .ok_or_else(|| IiError::Unknown("No tokio runtime available".to_string()))?
         .block_on(async {
             let mut downloader = Downloader::new();
-            downloader.download(url, dest).await
+            downloader.download_with_progress(url, dest).await
         })
 }
 
@@ -537,7 +554,7 @@ pub fn download_and_verify_sync(url: &str, dest: &Path, expected_sha256: &str) -
         .block_on(async {
             let mut downloader = Downloader::new();
             downloader
-                .download_and_verify(url, dest, expected_sha256)
+                .download_and_verify_with_progress(url, dest, expected_sha256)
                 .await
         })
 }
