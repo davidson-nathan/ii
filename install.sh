@@ -449,9 +449,10 @@ cleanup_created_directories() {
         for dir in "${CREATED_SYSTEM_DIRS[@]}"; do
             [[ ! -e "$dir" && ! -L "$dir" ]] || return 0
         done
-        local entry name password gid members
+        # The first two group fields are positional; cleanup only needs the GID and members.
+        local entry gid members
         entry=$(getent group ii 2>/dev/null) || return 0
-        IFS=: read -r name password gid members <<< "$entry"
+        IFS=: read -r _ _ gid members <<< "$entry"
         if [[ "$gid" == "$CREATED_II_GID" && -z "$members" ]] &&
             ! getent passwd | awk -F: -v gid="$gid" '$4 == gid {found=1} END {exit !found}'; then
             if (( EUID == 0 )); then
@@ -467,7 +468,7 @@ cleanup_created_directories() {
 # CLEANUP & SIGNAL HANDLING
 # ==============================================================================
 
-# Handle user interruption (Ctrl+C, etc.)
+# Signal traps supply their exit status; cancellation uses EXIT_USER_CANCELLED.
 handle_interrupt() {
     USER_CANCELLED=true
     exit "${1:-$EXIT_USER_CANCELLED}"
@@ -613,7 +614,7 @@ run_sudo() {
 # Require sudo for critical operations
 require_sudo() {
     if [[ "$USER_CANCELLED" = true ]]; then
-        handle_interrupt
+        handle_interrupt "$EXIT_USER_CANCELLED"
     fi
     
     if [[ "$HAS_SUDO" = false ]]; then
@@ -776,8 +777,10 @@ download_release() {
     local signature_path="$TMP_BASE/SHA256SUMS.ed25519"
     curl_download -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
         || die "$EXIT_INSTALLATION_FAILED" "Missing release signature."
-    command_exists openssl && command_exists python3 || die "$EXIT_DEPENDENCY_MISSING" \
-        "openssl and python3 are required to verify release signatures."
+    if ! command_exists openssl || ! command_exists python3; then
+        die "$EXIT_DEPENDENCY_MISSING" \
+            "openssl and python3 are required to verify release signatures."
+    fi
     python3 - "$TMP_BASE" <<'PYKEY'
 from pathlib import Path
 import sys

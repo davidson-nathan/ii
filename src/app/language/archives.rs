@@ -1031,9 +1031,16 @@ mod download_tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    fn serve_partial(stall: bool) -> (String, std::thread::JoinHandle<()>) {
+    fn serve_partial(
+        stall: bool,
+    ) -> (
+        String,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
+        let (release, wait) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 1024];
@@ -1043,27 +1050,28 @@ mod download_tests {
                 .unwrap();
             stream.flush().unwrap();
             if stall {
-                std::thread::sleep(Duration::from_millis(500));
+                let _ = wait.recv();
             }
         });
-        (url, thread)
+        (url, release, thread)
     }
 
     #[tokio::test]
     async fn incomplete_download_fails_and_staging_is_removed() {
         for stall in [false, true] {
-            let (url, server) = serve_partial(stall);
+            let (url, release, server) = serve_partial(stall);
             let staging = tempfile::tempdir().unwrap();
             let path = staging.path().to_owned();
             let client = reqwest::Client::builder()
                 .no_proxy()
-                .read_timeout(Duration::from_millis(150))
+                .read_timeout(Duration::from_secs(2))
                 .build()
                 .unwrap();
             let response = client.get(url).send().await.unwrap();
             assert!(write_response(response, &path.join("archive"), "archive")
                 .await
                 .is_err());
+            drop(release);
             drop(staging);
             assert!(!path.exists());
             server.join().unwrap();
