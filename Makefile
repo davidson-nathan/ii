@@ -19,9 +19,6 @@ BASH_COMPLETIONDIR ?= $(PREFIX)/share/bash-completion/completions
 ZSH_COMPLETIONDIR ?= $(PREFIX)/share/zsh/site-functions
 FISH_COMPLETIONDIR ?= $(PREFIX)/share/fish/vendor_completions.d
 
-# Version generation - run script to generate version info
-VERSION_FILE := src/ii_version.rs
-
 # Use the package version for development builds, as generate_version.sh does.
 PACKAGE_VERSION := $(shell sed -nE 's/^version = "([^"]+)".*/\1/p' Cargo.toml | head -n 1)
 VERSION := $(shell git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || \
@@ -51,14 +48,10 @@ build: fmt version-generate tidy
 # Alias for build (backward compatibility)
 all: build
 
-# Generate the gitignored version source (src/ii_version_generated.rs) from git.
+# Generate the gitignored version source (build/ii_version_generated.rs) from git.
 # The tracked src/ii_version.rs is a hand-maintained fallback and is never written here.
 version-generate:
-	@if [ -f scripts/generate_version.sh ]; then \
-		./scripts/generate_version.sh; \
-	else \
-		echo "pub const VERSION: &str = \"v0.0.0-dev\";" > $(VERSION_FILE); \
-	fi
+	@bash scripts/generate_version.sh
 
 # Clean local artifacts and incremental cache without nuking heavy external dependencies
 tidy:

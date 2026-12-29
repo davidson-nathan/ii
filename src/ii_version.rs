@@ -3,7 +3,7 @@
 // Two mutually-exclusive sources, selected by the `generated` feature:
 //
 //   make build / make test / release   (feature `generated` on)
-//     -> include!() pulls in src/ii_version_generated.rs, which is produced
+//     -> include!() pulls in build/ii_version_generated.rs, which is produced
 //        by scripts/generate_version.sh from git state and is gitignored.
 //
 //   cargo build / cargo test           (no `generated` feature)
@@ -13,7 +13,10 @@
 // values live in the gitignored generated file, so they never dirty the tree.
 
 #[cfg(feature = "generated")]
-include!("ii_version_generated.rs");
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/build/ii_version_generated.rs"
+));
 
 #[cfg(not(feature = "generated"))]
 pub const VERSION: &str = env!("II_BUILD_VERSION");

@@ -9,7 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-OUTPUT_DIR="${PROJECT_DIR}/src"
+OUTPUT_DIR="${PROJECT_DIR}/build"
 
 # Version output file (gitignored; never committed)
 VERSION_FILE="${OUTPUT_DIR}/ii_version_generated.rs"

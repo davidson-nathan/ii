@@ -132,7 +132,7 @@ rpm = []        # librpm - Fedora/OpenSUSE
 flatpak = []    # libflatpak - all distros
 
 # Inject the git-derived version (Version/Commit/BuildDate) from
-# src/ii_version_generated.rs (gitignored). Set by the Makefile and the
+# build/ii_version_generated.rs (gitignored). Set by the Makefile and the
 # release workflow; a plain `cargo build` without this feature falls back to
 # the static values in src/ii_version.rs.
 generated = []
