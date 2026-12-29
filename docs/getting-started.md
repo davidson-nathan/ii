@@ -13,7 +13,7 @@ Install the verified package using your distribution's package manager. For
 example, on Debian or Ubuntu, replace the filename with the downloaded package.
 
 ```bash
-sudo apt install ./ii-v0.2.0-amd64-debian.deb
+sudo apt install ./ii-v0.3.0-amd64-debian.deb
 ```
 
 For a portable installation, verify and extract the Linux archive and place

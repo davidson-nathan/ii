@@ -22,14 +22,10 @@ FISH_COMPLETIONDIR ?= $(PREFIX)/share/fish/vendor_completions.d
 # Version generation - run script to generate version info
 VERSION_FILE := src/ii_version.rs
 
-# Compute version from git tags (same logic as generate_version.sh)
-VERSION := $(shell git describe --tags --exact-match --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null || \
-	(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null | \
-		sed 's/^v//' | \
-		xargs -I {} printf "v{}-dev+%s.%s" \
-		$$(git rev-list --count $$(git describe --tags --abbrev=0 --match "v[0-9]*.[0-9]*.[0-9]*" 2>/dev/null)..HEAD 2>/dev/null || echo "0") \
-		$$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")) || \
-	printf "v0.0.0-dev+%s.%s" $$(git rev-list --count HEAD 2>/dev/null || echo "0") $$(git rev-parse --short HEAD 2>/dev/null || echo "unknown"))
+# Use the package version for development builds, as generate_version.sh does.
+PACKAGE_VERSION := $(shell sed -nE 's/^version = "([^"]+)".*/\1/p' Cargo.toml | head -n 1)
+VERSION := $(shell git describe --tags --exact-match --match 'v[0-9]*' 2>/dev/null || \
+	printf 'v%s-dev+%s' '$(PACKAGE_VERSION)' $$(git rev-parse --short HEAD 2>/dev/null || echo unknown))
 COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 

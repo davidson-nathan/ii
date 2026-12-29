@@ -2,6 +2,29 @@
 
 Release notes for ii are listed in reverse chronological order.
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- Add `ii features` for scope and compiled-feature availability
+- Add `ii outdated` and grouped source selectors
+- Add optional Sigstore verification with authenticated TUF trust metadata
+
+### Changed
+
+- Default updates to ii-managed packages and ii itself
+- Route package-owned ii updates through the native package manager
+- Verify installer downloads against signed release manifests
+- Expand source-aware search, refresh and cleanup controls
+- Refine interactive progress rendering
+
+### Fixed
+
+- Restore interrupted installer replacements and clean up temporary resources
+- Configure user-local PATH when missing
+- Reject incomplete downloads and remove staging files
+- Guard unsupported dry-run commands
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
