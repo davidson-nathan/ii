@@ -45,7 +45,7 @@ const completion = {
         {
             name: "lang",
             arguments: [{ index: 0, name: "action", kind: "values",
-                values: ["install", "remove", "update", "list", "info", "default", "tool", "shell-init"] }]
+                values: ["install", "remove", "update", "list", "info", "default", "tool", "shell-init", "shell-setup"] }]
         },
         { name: "customize" },
         { name: "self-info" },

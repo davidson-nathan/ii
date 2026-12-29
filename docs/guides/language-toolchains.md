@@ -1,7 +1,7 @@
 # Language Toolchains
 
-Use `ii lang` to install and manage runtimes. Language slots have their own
-default selection and can be used through `ii lang tool`.
+Use `ii lang` to install runtimes, switch between versions, and run tools.
+You can keep multiple versions of a language in separate slots.
 
 ## Install and select a runtime
 
@@ -27,8 +27,7 @@ ii remove lang:go@1.22
 ```
 
 Arguments after `--` are passed to the selected tool. Run the build example
-from a Go project. The `lang:` selector also works with the general install,
-remove and update commands where the operation is supported.
+from a Go project. You can also remove a slot with `ii lang remove go@1.22`.
 
 Use `ii lang update go --slot 1.22` or `ii lang update go@1.22` to update a
 specific slot. Without a slot, the default is selected. Use `ii lang info go`
@@ -36,14 +35,39 @@ or `ii info lang:go` to see installed slots and the default.
 
 ## Shell setup
 
-`ii lang shell-init bash` prints initialization code. Use `zsh` or `fish` for
-those shells. Review the output before adding it to your shell configuration.
-ii does not modify shell startup files.
+To run installed tools by name, configure your shell. After an interactive
+user installation, ii offers to do this for you. The default answer is no.
+Installations with `-y`, `--non-interactive`, or `--dry-run` skip the offer.
 
-## Providers and components
+For existing installations, run the following commands.
 
-Use `ii lang info <language>` to see the catalog's providers and components.
-A catalog entry may include options that are unavailable for installation.
+```sh
+ii lang shell-setup zsh --check
+ii lang shell-setup zsh
+```
+
+Omit the shell to use the login shell. Bash uses `~/.bashrc`, Zsh uses
+`.zshrc` under ZDOTDIR or your home directory, and Fish uses
+`fish/config.fish` under the user config directory. Review the path before
+confirming. ii preserves your existing settings and refuses to edit linked
+files or modified ii setup sections.
+Open a new terminal after setup. For the current Zsh session, run
+`eval "$(ii lang shell-init zsh)"`.
+
+Shell setup makes ii's launchers and default language tools available on PATH.
+For a different version, use `ii lang tool go@1.22 -- version` or change the
+default with `ii lang default go 1.22`.
+
+`--check` exits unsuccessfully if the initialization line is missing.
+`ii lang shell-setup zsh --remove` removes the setup added by ii.
+If you edited that section yourself, remove it manually.
+For scripts, explicit `ii lang shell-setup zsh --yes` approves the edit.
+For symlinked files or Tlsh workspaces, review `ii lang shell-init <shell>`
+and integrate its output manually. This command only prints shell code.
+
+## Available runtimes and providers
+
+Use `ii lang info <language>` to see supported providers and installed versions.
 
 | Runtime | Available providers |
 | --- | --- |
@@ -58,7 +82,6 @@ currently unavailable. Unsupported selections return an error.
 
 Source builds require the upstream build dependencies and ask for confirmation
 before running upstream build scripts. Use `--yes` to confirm noninteractively.
-Source downloads are verified before extraction.
 
 Node includes npm. An explicit pnpm selection uses the installed Node slot.
 Other package-manager installation workflows are unavailable. Use the

@@ -545,14 +545,43 @@ pub fn remove(config: &Config, history: &History, target: LanguageTarget, log: b
 
 pub fn paths(config: &Config, history: &History) -> Result<Vec<PathBuf>> {
     let mut result = Vec::new();
-    for (record, default) in store::list(&history.db, None)? {
-        if default && record.target.provider != super::OfficialProvider::Native {
-            result.push(base(config, &record.target.ecosystem).join("bin"));
+    for (scope, record) in shell_defaults(config, history)? {
+        if record.target.provider != super::OfficialProvider::Native {
+            result.push(base(&scope, &record.target.ecosystem).join("bin"));
         }
     }
-    result.sort();
-    result.dedup();
     Ok(result)
+}
+
+/// Read system defaults when available, then prefer the user's defaults.
+fn shell_defaults(config: &Config, history: &History) -> Result<Vec<(Config, LanguageRecord)>> {
+    let mut defaults = std::collections::BTreeMap::new();
+    if config.mode == crate::config::ConfigMode::User {
+        let db_path = PathBuf::from("/var/lib/ii/ii.db");
+        if db_path != config.db_path && db_path.is_file() {
+            if let Ok(db) = rusqlite::Connection::open_with_flags(
+                &db_path,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            ) {
+                if let Ok(records) = store::list(&db, None) {
+                    let mut system = config.clone();
+                    system.db_path = db_path;
+                    for (record, default) in records {
+                        if default {
+                            defaults
+                                .insert(record.target.ecosystem.clone(), (system.clone(), record));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (record, default) in store::list(&history.db, None)? {
+        if default {
+            defaults.insert(record.target.ecosystem.clone(), (config.clone(), record));
+        }
+    }
+    Ok(defaults.into_values().collect())
 }
 
 pub async fn execute(
@@ -1158,10 +1187,8 @@ pub async fn remove_target(
 
 pub fn shell_variables(config: &Config, history: &History) -> Result<Vec<(String, String)>> {
     let mut vars = Vec::new();
-    for (record, default) in store::list(&history.db, None)? {
-        if default {
-            vars.extend(environment::variables(config, &record.target.ecosystem));
-        }
+    for (scope, record) in shell_defaults(config, history)? {
+        vars.extend(environment::variables(&scope, &record.target.ecosystem));
     }
     vars.sort();
     vars.dedup();

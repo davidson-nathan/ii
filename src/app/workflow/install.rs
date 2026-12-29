@@ -1028,7 +1028,21 @@ pub async fn install(
         )));
     }
 
+    if packages.iter().any(|package| needs_shell_setup(package)) {
+        crate::cli::shell_setup::offer(config, prompt_behavior);
+    }
     Ok(())
+}
+
+fn needs_shell_setup(package: &str) -> bool {
+    match parse_cross_package_prefix(package).0 {
+        Some("lang" | "tar" | "git" | "url") => true,
+        Some(_) => false,
+        None => matches!(
+            PackageType::detect(package),
+            Ok(PackageType::AppImage | PackageType::Tarball)
+        ),
+    }
 }
 
 fn non_native_install_status(index: usize, total: usize, package: &str) -> String {
@@ -1038,6 +1052,29 @@ fn non_native_install_status(index: usize, total: usize, package: &str) -> Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_setup_only_for_ii_managed_paths() {
+        for package in [
+            "lang:go",
+            "tar:tool",
+            "git:owner/repo",
+            "url:https://example.com/tool",
+            "appimage:example",
+            "tool.tar.gz",
+        ] {
+            assert!(needs_shell_setup(package), "{package}");
+        }
+        for package in [
+            "vim",
+            "flatpak:org.example.App",
+            "fpk:org.example.App",
+            "deb:tool",
+            "tool.rpm",
+        ] {
+            assert!(!needs_shell_setup(package), "{package}");
+        }
+    }
 
     #[test]
     fn parse_package_slot_splits_name_and_slot() {

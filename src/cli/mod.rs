@@ -9,6 +9,7 @@ pub mod output;
 pub mod prompts;
 pub mod render;
 pub mod selectors;
+pub mod shell_setup;
 pub mod shortcuts;
 pub mod theme;
 pub mod user_messages;
@@ -952,6 +953,18 @@ pub enum LanguageAction {
         #[arg(last = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Configure user shell integration, inspect it, or remove the ii block
+    ShellSetup {
+        /// Defaults to the login shell
+        #[arg(value_enum)]
+        shell: Option<CompletionShell>,
+        /// Report whether initialization is present without editing
+        #[arg(long, conflicts_with = "remove")]
+        check: bool,
+        /// Remove only the unmodified block created by ii
+        #[arg(long)]
+        remove: bool,
+    },
     /// Print opt-in shell initialization code
     ShellInit {
         #[arg(value_enum)]
@@ -968,6 +981,7 @@ impl LanguageAction {
                 | Self::Update { .. }
                 | Self::Default { .. }
                 | Self::Tool { .. }
+                | Self::ShellSetup { check: false, .. }
         )
     }
 }

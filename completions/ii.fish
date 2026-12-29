@@ -14,7 +14,7 @@ complete -c ii -n '__fish_seen_subcommand_from completions; and __fish_seen_subc
 complete -c ii -n '__fish_seen_subcommand_from completions; and __fish_seen_subcommand_from tlsh' -l force -d 'Replace a different tlsh completion'
 complete -c ii -n '__fish_seen_subcommand_from config' -xa check
 
-complete -c ii -n '__fish_seen_subcommand_from lang' -xa 'install remove update list info default tool shell-init'
+complete -c ii -n '__fish_seen_subcommand_from lang' -xa 'install remove update list info default tool shell-init shell-setup'
 complete -c ii -n '__fish_seen_subcommand_from lang' -xa 'c c++ go rust node python java dotnet csharp ruby php kotlin scala perl tulipscript'
 complete -c ii -n '__fish_seen_subcommand_from lang' -l version -r
 complete -c ii -n '__fish_seen_subcommand_from lang' -l channel -r

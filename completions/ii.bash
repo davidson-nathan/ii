@@ -20,11 +20,13 @@ _ii() {
             ;;
         lang)
             if (( COMP_CWORD == 2 )); then
-                mapfile -t COMPREPLY < <(compgen -W "install remove update list info default tool shell-init" -- "$cur")
+                mapfile -t COMPREPLY < <(compgen -W "install remove update list info default tool shell-init shell-setup" -- "$cur")
             elif [[ "$prev" == "--provider" ]]; then
                 mapfile -t COMPREPLY < <(compgen -W "go rustup node cpython pyenv miniconda temurin oracle corretto zulu microsoft dotnet ruby ruby-distro php kotlin scala perl native tulipscript" -- "$cur")
             elif [[ "$prev" == "--package-manager" ]]; then
                 mapfile -t COMPREPLY < <(compgen -W "npm pnpm pip venv conda composer maven gradle coursier sbt cpan rubygems bundler cargo nuget garden" -- "$cur")
+            elif [[ "${COMP_WORDS[2]}" == "shell-setup" ]]; then
+                mapfile -t COMPREPLY < <(compgen -W "bash zsh fish --check --remove" -- "$cur")
             elif [[ "${COMP_WORDS[2]}" == "shell-init" ]]; then
                 mapfile -t COMPREPLY < <(compgen -W "bash zsh fish tlsh" -- "$cur")
             else

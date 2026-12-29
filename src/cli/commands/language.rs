@@ -73,7 +73,9 @@ pub async fn cmd_language(
             }
             target.slot = slot;
             target.system = environment::system_root(config);
-            workflow::install(config, history, target, prompt).await
+            workflow::install(config, history, target, prompt).await?;
+            crate::cli::shell_setup::offer(config, prompt);
+            Ok(())
         }
         LanguageAction::Remove { language } => {
             let mut target = workflow::parse(&language)?;
@@ -147,7 +149,16 @@ pub async fn cmd_language(
             Ok(())
         }
         LanguageAction::Info { language, json } => language_info(history, &language, json),
+        LanguageAction::ShellSetup {
+            shell,
+            check,
+            remove,
+        } => crate::cli::shell_setup::run(config, shell, check, remove, prompt),
         LanguageAction::ShellInit { shell } => {
+            print!(
+                "{}",
+                environment::launcher_shell_init(shell, &environment::launcher_paths())
+            );
             print!(
                 "{}",
                 environment::shell_init(shell, &workflow::paths(config, history)?)

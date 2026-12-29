@@ -329,7 +329,8 @@ ii lang list [--json]
 ii lang info <language> [--json]
 ii lang default <language> <slot>
 ii lang tool <language[@slot]> -- [args...]
-ii lang shell-init <bash|zsh|fish>
+ii lang shell-init <bash|zsh|fish|tlsh>
+ii lang shell-setup [bash|zsh|fish] [--check|--remove]
 ```
 
 ```bash

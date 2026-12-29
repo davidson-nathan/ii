@@ -15,7 +15,7 @@ _ii() {
     fi
   elif [[ $words[2] == lang ]]; then
     if (( CURRENT == 3 )); then
-      _values 'language action' install remove update list info default tool shell-init
+      _values 'language action' install remove update list info default tool shell-init shell-setup
     else
       _values 'language or option' c c++ go rust node python java dotnet csharp ruby php kotlin scala perl tulipscript --version --channel --toolchain --provider --package-manager --slot --garden --json
     fi
