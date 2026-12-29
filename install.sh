@@ -662,7 +662,7 @@ curl_download() {
     local destination="$2"
     local headers="$TMP_BASE/download.headers" errors="$TMP_BASE/download.errors"
     local bytes=0 total="" status=0 interactive=false
-    if [[ "$QUIET" != true && -t 1 && -t 2 && "${TERM:-}" != dumb ]]; then
+    if [[ "${DOWNLOAD_METADATA:-false}" != true && "$QUIET" != true && -t 1 && -t 2 && "${TERM:-}" != dumb ]]; then
         interactive=true
     fi
     curl "${CURL_OPTIONS[@]}" --dump-header "$headers" "$@" 2>"$errors" &
@@ -767,7 +767,7 @@ download_release() {
     
     # Download checksums
     print_step "Downloading checksums..."
-    if ! curl_download -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS"; then
+    if ! DOWNLOAD_METADATA=true curl_download -o "$TMP_CHECKSUMS" "${base_url}/SHA256SUMS"; then
         die "$EXIT_NETWORK_ERROR" \
             "Failed to download checksums." \
             "Try building from source: install.sh --build"
@@ -775,7 +775,7 @@ download_release() {
 
     # Authenticate the manifest with the public key embedded in this installer.
     local signature_path="$TMP_BASE/SHA256SUMS.ed25519"
-    curl_download -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
+    DOWNLOAD_METADATA=true curl_download -o "$signature_path" "${base_url}/SHA256SUMS.ed25519" \
         || die "$EXIT_INSTALLATION_FAILED" "Missing release signature."
     if ! command_exists openssl || ! command_exists python3; then
         die "$EXIT_DEPENDENCY_MISSING" \

@@ -556,15 +556,15 @@ pub async fn install(
 /// Install a tarball with progress bar and path sanitization
 fn install_tar(archive: &Path, dest: &Path, checksum: Option<&str>) -> Result<()> {
     let size = std::fs::metadata(archive)?.len();
-    let progress = crate::infra::progress::BarConfig::default().start("Extracting archive...");
+    let progress = crate::infra::progress::BarConfig::tar_extraction(size.saturating_mul(3))
+        .start("Extracting archive...");
     crate::infra::safe_extract::extract_verified(
         archive,
         dest,
         &crate::infra::safe_extract::ExtractPolicy::default(),
         checksum,
         |bytes| {
-            progress.inc(bytes);
-            progress.set_message(format!("Extracting {size} byte archive"));
+            progress.inc_with_estimate(bytes);
         },
     )?;
     progress.finish("Extraction complete");

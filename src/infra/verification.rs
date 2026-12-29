@@ -78,7 +78,11 @@ pub async fn download(
     expected: Option<&str>,
 ) -> Result<()> {
     match expected {
-        Some(checksum) => downloader.download_and_verify(url, path, checksum).await,
+        Some(checksum) => {
+            downloader
+                .download_and_verify_with_progress(url, path, checksum)
+                .await
+        }
         None => downloader.download_with_progress(url, path).await,
     }
 }

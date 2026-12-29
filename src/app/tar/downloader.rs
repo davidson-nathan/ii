@@ -39,7 +39,7 @@ impl TarDownloader {
         Self::validate_https(url)?;
         if let Some(expected) = expected_sha256 {
             self.inner
-                .download_and_verify(url, destination, expected)
+                .download_and_verify_with_progress(url, destination, expected)
                 .await?;
         } else {
             self.inner.download_with_progress(url, destination).await?;

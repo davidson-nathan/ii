@@ -108,18 +108,6 @@ impl AppImageHandler {
                 fingerprint,
             )?)
         };
-        let file_size = fs::metadata(&downloaded)
-            .ok()
-            .map(|meta| meta.len())
-            .unwrap_or(0);
-        let source_name = downloaded
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("package.AppImage")
-            .to_string();
-        self.output
-            .show_download(&source_name, file_size, file_size, None, None);
-
         let paths = self.paths();
         fs::create_dir_all(&paths.install_root).to_io_result()?;
         fs::create_dir_all(&paths.bin_dir).to_io_result()?;

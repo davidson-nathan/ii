@@ -548,8 +548,9 @@ async fn update_inner(
     needs_privileges: bool,
 ) -> Result<()> {
     use crate::app::git::UpdateChecker;
-    use crate::app::tar::{downloader::TarDownloader, installer::TarInstaller};
+    use crate::app::tar::installer::TarInstaller;
     use crate::core::history::{compare_versions, VersionCompare};
+    use crate::infra::download::Downloader;
     use std::process::Command;
     let binary = executable()?;
     let installed = load(&binary)?;
@@ -603,7 +604,7 @@ async fn update_inner(
         .iter()
         .find(|a| a.name == "SHA256SUMS")
         .ok_or_else(|| IiError::VerificationFailed("Missing SHA256SUMS".into()))?;
-    let mut downloader = TarDownloader::new(None);
+    let mut downloader = Downloader::new();
     let signature = latest
         .release
         .assets
@@ -614,11 +615,11 @@ async fn update_inner(
     let manifest_path = verification.path().join("SHA256SUMS");
     let signature_path = verification.path().join("SHA256SUMS.ed25519");
     downloader
-        .download(&sums.download_url, &manifest_path, None)
+        .download(&sums.download_url, &manifest_path)
         .await
         .map_err(operation)?;
     downloader
-        .download(&signature.download_url, &signature_path, None)
+        .download(&signature.download_url, &signature_path)
         .await
         .map_err(operation)?;
     let manifest = fs::read(&manifest_path)?;
@@ -654,7 +655,7 @@ async fn update_inner(
     let stage = tempfile::tempdir_in(parent)?;
     let archive = stage.path().join("release.tar.gz");
     downloader
-        .download(&asset.download_url, &archive, Some(&checksum))
+        .download_and_verify_with_progress(&asset.download_url, &archive, &checksum)
         .await
         .map_err(operation)?;
     let extracted = stage.path().join("extract");

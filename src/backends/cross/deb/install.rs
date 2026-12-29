@@ -10,7 +10,6 @@ use crate::cli::render::non_native::{phase, OpPhase};
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::infra::download::Downloader;
-use crate::infra::progress::Spinner;
 use std::path::{Path, PathBuf};
 
 /// Install a .deb file (local or from URL)
@@ -55,13 +54,11 @@ pub async fn install_deb_file_with_identity(
     prompt_behavior: PromptBehavior,
 ) -> Result<()> {
     let out = Output::new();
-    let spinner_opts = config.spinner_options();
 
     // Check if this is a URL or local file
     let download_temp =
         if package_path.starts_with("http://") || package_path.starts_with("https://") {
             phase(&out, OpPhase::Downloading, Some("DEB package"));
-            let spinner = Spinner::start_with_options("Downloading DEB package...", spinner_opts);
 
             let temp_dir = tempfile::Builder::new()
                 .prefix("ii-deb-download-")
@@ -73,7 +70,7 @@ pub async fn install_deb_file_with_identity(
             let local_path = temp_dir.path().join(filename);
 
             tracing::info!("Downloading .deb file from: {}", package_path);
-            let download_result = {
+            {
                 let mut downloader = Downloader::new();
                 let checksum = config.verification.expected(package_path, None)?;
                 crate::infra::verification::download(
@@ -82,13 +79,8 @@ pub async fn install_deb_file_with_identity(
                     &local_path,
                     checksum.as_deref(),
                 )
-                .await
-            };
-            if let Err(e) = download_result {
-                spinner.fail("Download failed");
-                return Err(e);
+                .await?;
             }
-            spinner.clear();
             Some((temp_dir, local_path))
         } else {
             None

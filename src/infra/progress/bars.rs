@@ -75,7 +75,7 @@ impl BarConfig {
         Self {
             length: Some(total),
             template: Some(
-                "{prefix:.cyan} {msg}\n{bar:40} {bytes}/{total_bytes} @ {bytes_per_sec}".into(),
+                "{prefix:.cyan} [{bar:24}] {bytes}/{total_bytes} @ {bytes_per_sec}".into(),
             ),
             characters: Some("▓░".into()),
             ..Self::default()
@@ -160,7 +160,9 @@ impl BarConfig {
             bar.set_style(style);
         }
         let visible = match self.visibility {
-            Visibility::Default => true,
+            Visibility::Default => {
+                crate::infra::terminal::progress_enabled() && std::io::stderr().is_terminal()
+            }
             Visibility::InteractiveStderr => {
                 crate::infra::terminal::progress_enabled()
                     && std::io::stderr().is_terminal()
@@ -302,6 +304,16 @@ mod tests {
         assert_eq!(BarConfig::language_bytes(Some(42)).length, Some(42));
         assert_eq!(BarConfig::language_bytes(Some(0)).length, None);
         assert_eq!(BarConfig::language_bytes(None).length, None);
+    }
+
+    #[test]
+    fn download_display_fits_on_one_line_without_a_completion_message() {
+        let config = BarConfig::download(862);
+        let template = config.template.unwrap();
+        assert!(!template.contains('\n'));
+        assert!(!template.contains("{msg}"));
+        assert!(template.contains("{bytes}/{total_bytes}"));
+        assert_eq!(config.length, Some(862));
     }
 
     #[test]

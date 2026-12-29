@@ -7,7 +7,6 @@ use crate::backends::cross::distro;
 use crate::config::Config;
 use crate::core::errors::{IiError, Result};
 use crate::infra::download::Downloader;
-use crate::infra::progress::Spinner;
 use std::path::{Path, PathBuf};
 
 /// Install a .pkg.tar.zst file (local or from URL)
@@ -38,11 +37,6 @@ use std::path::{Path, PathBuf};
 /// # }
 /// ```
 pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()> {
-    let spinner = Spinner::start_with_options(
-        "Preparing .pkg.tar.zst installation...",
-        config.spinner_options(),
-    );
-
     // Check if this is a URL or local file
     let download_temp =
         if package_path.starts_with("http://") || package_path.starts_with("https://") {
@@ -57,9 +51,10 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
             let local_path = temp_dir.path().join(filename);
 
             tracing::info!("Downloading .pkg.tar.zst file from: {}", package_path);
-            spinner.set_message("Downloading .pkg.tar.zst package...");
             let mut downloader = Downloader::new();
-            downloader.download(package_path, &local_path).await?;
+            downloader
+                .download_with_progress(package_path, &local_path)
+                .await?;
             Some((temp_dir, local_path))
         } else {
             // Use local file
@@ -100,10 +95,11 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
             .to_string()
     });
 
-    spinner.set_message(format!(
-        "Installing '{}' from Arch package...",
-        package_name
-    ));
+    crate::cli::render::non_native::phase(
+        &crate::cli::output::Output::new(),
+        crate::cli::render::non_native::OpPhase::Installing,
+        Some(&package_name),
+    );
 
     // Route to appropriate backend based on current distribution
     let result = distro::install_with_distro_backend(distro::CrossInstallParams {
@@ -125,7 +121,7 @@ pub async fn install_zst_file(config: &Config, package_path: &str) -> Result<()>
     }
 
     if result.is_ok() {
-        spinner.success(format!("Successfully installed '{}'", package_name));
+        crate::cli::output::success(format!("Successfully installed '{}'", package_name));
     }
 
     result

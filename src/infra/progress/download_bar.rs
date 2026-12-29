@@ -31,7 +31,7 @@ impl DownloadProgressBar {
             total_bytes,
             out.style() == crate::cli::output::OutputStyle::Polished,
         )
-        .with_visibility(super::Visibility::InteractiveStdout)
+        .with_visibility(super::Visibility::InteractiveStderr)
         .build();
         Self::from_bar(bar, name, total_bytes, true)
     }

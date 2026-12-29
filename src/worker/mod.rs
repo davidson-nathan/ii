@@ -54,7 +54,11 @@ impl Worker {
         let target_str = target
             .to_str()
             .ok_or_else(|| IiError::InvalidPath(target.to_path_buf()))?;
-        let mut args = vec!["internal-worker", "download", url, target_str];
+        let mut args = Vec::new();
+        if !crate::infra::terminal::progress_enabled() {
+            args.push("--no-progress");
+        }
+        args.extend(["internal-worker", "download", url, target_str]);
 
         if let Some(s) = sha256 {
             args.push("--sha256");
@@ -113,10 +117,10 @@ impl Worker {
         let mut downloader = Downloader::new();
         if let Some(expected) = sha256 {
             downloader
-                .download_and_verify(url, target, &expected)
+                .download_and_verify_with_progress(url, target, &expected)
                 .await?;
         } else {
-            downloader.download(url, target).await?;
+            downloader.download_with_progress(url, target).await?;
         }
 
         Ok(())

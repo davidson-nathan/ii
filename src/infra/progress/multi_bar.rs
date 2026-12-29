@@ -10,7 +10,6 @@ use indicatif::{MultiProgress, ProgressBar};
 
 use super::download_bar::DownloadProgressBar;
 use super::{apply_spinner_style, SpinnerOptions};
-use crate::infra::cursor::Cursor;
 
 /// Multi-progress bar manager for concurrent operations
 pub struct MultiProgressManager {
@@ -24,7 +23,7 @@ impl MultiProgressManager {
     pub fn new() -> Self {
         let multi = MultiProgress::new();
         if !crate::infra::terminal::progress_enabled()
-            || !crate::infra::terminal::stdout_is_terminal()
+            || !std::io::IsTerminal::is_terminal(&std::io::stderr())
         {
             multi.set_draw_target(indicatif::ProgressDrawTarget::hidden());
         }
@@ -70,9 +69,6 @@ impl MultiProgressManager {
     /// * `id` - Unique identifier for this operation
     /// * `message` - Initial message to display
     pub fn add_operation_bar(&self, id: &str, message: &str) -> ProgressBar {
-        // Hide cursor for spinner animation
-        Cursor::hide();
-
         let bar = self.multi.add(super::BarConfig::default().build());
         apply_spinner_style(&bar, SpinnerOptions::default());
         bar.set_message(message.to_string());
@@ -101,10 +97,10 @@ impl MultiProgressManager {
 
         bar.set_style(
             indicatif::ProgressStyle::default_bar()
-                .template("{msg}")
+                .template("{msg} [{bar:24}] {percent}%")
                 .unwrap(),
         );
-        bar.set_message(format!("[TEST] {}", message));
+        bar.set_message(message.to_string());
 
         // Store reference
         let mut bars = self.bars.lock().unwrap();
@@ -151,11 +147,9 @@ impl MultiProgressManager {
     /// Finish a progress bar with a message
     pub fn finish_with_message(&self, id: &str, message: &str) {
         if let Some(bar) = self.get_bar(id) {
-            bar.finish_with_message(format!("[TEST] {}", message));
+            bar.finish_with_message(message.to_string());
         }
         self.remove_bar(id);
-        // Show cursor after spinner finishes
-        Cursor::show();
     }
 
     /// Finish a progress bar silently (no message printed)
@@ -164,8 +158,6 @@ impl MultiProgressManager {
             bar.finish();
         }
         self.remove_bar(id);
-        // Show cursor after spinner finishes
-        Cursor::show();
     }
 
     /// Abandon a progress bar with a message (for errors)
@@ -174,8 +166,6 @@ impl MultiProgressManager {
             bar.abandon_with_message(message.to_string());
         }
         self.remove_bar(id);
-        // Show cursor after spinner finishes
-        Cursor::show();
     }
 
     /// Finish all progress bars
@@ -186,8 +176,6 @@ impl MultiProgressManager {
                 bar.finish();
             }
         }
-        // Show cursor after all spinners finish
-        Cursor::show();
     }
 
     /// Clear all progress bars

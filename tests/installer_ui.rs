@@ -99,6 +99,17 @@ sys.exit(p.wait())
     assert!(progress.contains("\x1b[2K"));
     assert!(progress.contains("━") || progress.contains("─"));
     assert!(progress.contains('%'));
+
+    let metadata = Command::new("python3")
+        .args(["-c", pty, &harness])
+        .env("TERM", "xterm")
+        .env("TMP_BASE", temp.path())
+        .env("PATH", &path)
+        .env("DOWNLOAD_METADATA", "true")
+        .output()
+        .unwrap();
+    assert!(metadata.status.success());
+    assert!(metadata.stdout.is_empty());
 }
 
 #[test]

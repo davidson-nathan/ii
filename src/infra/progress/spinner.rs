@@ -6,9 +6,8 @@ use tokio::runtime::Handle;
 use tokio::sync::oneshot;
 
 use crate::infra::ansi::{paint, Color};
-use crate::infra::cursor::Cursor;
 use crate::infra::progress::animations::LoadingAnimation;
-use crate::infra::terminal::stdout_is_terminal;
+use std::io::IsTerminal;
 
 const BRAILLE_FORWARD: &[&str] = &["⠁", "⠂", "⠄", "⡀", "⢀", "⠠", "⠐", "⠈"];
 const DOTS: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -174,16 +173,22 @@ pub struct Spinner {
     state: Mutex<SpinnerState>,
 }
 
+impl Drop for Spinner {
+    fn drop(&mut self) {
+        if !self.pb.is_finished() {
+            self.pb.finish_and_clear();
+        }
+    }
+}
+
 impl Spinner {
     pub fn start(message: impl Into<String>) -> Self {
         Self::start_with_options(message, SpinnerOptions::default())
     }
 
     pub fn start_with_options(message: impl Into<String>, options: SpinnerOptions) -> Self {
-        let interactive = stdout_is_terminal() && crate::infra::terminal::progress_enabled();
-        if interactive {
-            Cursor::hide();
-        }
+        let interactive =
+            std::io::stderr().is_terminal() && crate::infra::terminal::progress_enabled();
 
         let pb = super::BarConfig::default().build();
         apply_spinner_style(&pb, options);
@@ -242,18 +247,9 @@ impl Spinner {
 
     pub fn clear(&self) {
         self.pb.finish_and_clear();
-        // Show cursor again after spinner finishes
-        if !self.pb.is_hidden() {
-            Cursor::show();
-        }
     }
 
     fn finish(&self, outcome: SpinnerOutcome, message: String) {
-        // Show cursor again after spinner finishes
-        if !self.pb.is_hidden() {
-            Cursor::show();
-        }
-
         match outcome {
             SpinnerOutcome::Success => self.pb.finish_with_message(self.style_success(message)),
             SpinnerOutcome::Failure => self.pb.finish_with_message(self.style_failure(message)),

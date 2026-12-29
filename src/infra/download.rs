@@ -1,17 +1,25 @@
 use reqwest;
 use sha2::Digest;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 use tempfile::TempDir;
 use url::Url;
 
 use crate::core::errors::{IiError, Result};
-use crate::infra::cursor::Cursor;
 use crate::infra::progress::{apply_spinner_style, BarConfig, SpinnerOptions};
 use crate::infra::rate_limit::RateLimiter;
 use crate::infra::temp::create_temp_dir;
 use std::sync::Arc;
+
+// Clear the interactive display on success, errors, and cancellation.
+struct DownloadDisplay(indicatif::ProgressBar);
+
+impl Drop for DownloadDisplay {
+    fn drop(&mut self) {
+        self.0.finish_and_clear();
+    }
+}
 
 /// Default timeout values for downloads
 pub const DEFAULT_DOWNLOAD_TIMEOUT_SECS: u64 = 300;
@@ -280,35 +288,33 @@ impl Downloader {
             ));
         }
 
-        let progress_bar = if show_progress {
+        let progress_bar = if show_progress
+            && crate::infra::terminal::progress_enabled()
+            && std::io::stderr().is_terminal()
+        {
             if total_size > 0 {
                 let pb = BarConfig::download(total_size).build();
-                let filename = dest
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_string();
-
                 pb.set_prefix("Downloading");
-                pb.set_message(filename);
-                Some(pb)
+                // Refresh while waiting for network chunks as well as when bytes arrive.
+                pb.enable_steady_tick(std::time::Duration::from_millis(100));
+                Some(DownloadDisplay(pb))
             } else {
-                // Hide cursor for spinner animation
-                Cursor::hide();
-
                 let pb = BarConfig::default().build();
-                apply_spinner_style(
-                    &pb,
-                    SpinnerOptions::for_loading_animation(
-                        crate::infra::progress::animations::LoadingAnimation::MovingDots,
-                    ),
+                let options = SpinnerOptions::for_loading_animation(
+                    crate::infra::progress::animations::LoadingAnimation::MovingDots,
+                );
+                apply_spinner_style(&pb, options);
+                pb.set_style(
+                    crate::infra::progress::spinner::spinner_style(options)
+                        .template("{spinner} {msg} {bytes} @ {bytes_per_sec}")
+                        .expect("valid download spinner template"),
                 );
                 pb.set_message(format!(
                     "Downloading {}",
                     dest.file_name().unwrap_or_default().to_string_lossy()
                 ));
                 pb.enable_steady_tick(std::time::Duration::from_millis(300));
-                Some(pb)
+                Some(DownloadDisplay(pb))
             }
         } else {
             None
@@ -364,7 +370,7 @@ impl Downloader {
                 }
 
                 if let Some(pb) = &progress_bar {
-                    pb.inc(chunk.len() as u64);
+                    pb.0.inc(chunk.len() as u64);
                 }
             }
 
@@ -372,12 +378,7 @@ impl Downloader {
             dest_file.flush().map_err(IiError::IoError)?;
             dest_file.sync_all().map_err(IiError::IoError)?;
 
-            if let Some(pb) = &progress_bar {
-                pb.finish_with_message("✓ Download complete");
-            }
-
-            // Always show cursor after download completes (success or error)
-            Cursor::show();
+            drop(progress_bar);
 
             // Verify
             if let Some(expected) = expected_sha256 {
@@ -465,6 +466,17 @@ impl Downloader {
         expected_sha256: &str,
     ) -> Result<()> {
         self.download_internal(url, dest, false, Some(expected_sha256))
+            .await
+    }
+
+    /// Download with interactive progress and verify before publishing the file.
+    pub async fn download_and_verify_with_progress(
+        &mut self,
+        url: &str,
+        dest: &Path,
+        expected_sha256: &str,
+    ) -> Result<()> {
+        self.download_internal(url, dest, true, Some(expected_sha256))
             .await
     }
 
